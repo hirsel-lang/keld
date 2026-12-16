@@ -22,7 +22,7 @@ fn only_named_roles_bind(clock: Clock, random: Random) {
         fail("the shipped empty key set produced a verifier")
     }
     let (keys, signer) = test_keys(random)
-    let g = jwtbind.public_grant(result.unwrap(verifier(keys, clock)))
+    let g = codebase.auth.Keys(owner: jwtbind.public_grant(result.unwrap(verifier(keys, clock))), agents: None)
     let now = host.wall_ms(clock) / 1000u64
     let end = now + 600u64
     for bad in [

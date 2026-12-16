@@ -6,9 +6,44 @@ pub const ISSUER_URL: String = "hirsel-os"
 
 pub const AUDIENCE: String = "codebase"
 
+pub type Keys: send {
+    owner: jwtbind.PublicGrant,
+    agents: Option[jwtbind.PublicGrant],
+}
+
+pub fn share(keys: Keys) -> Keys {
+    let agents = match view keys.agents {
+        None => None,
+        Some(a) => Some(jwtbind.share_public(a)),
+    }
+    Keys(owner: jwtbind.share_public(keys.owner), agents: take agents)
+}
+
 pub type Role: codec + send = Owner | Agent | Reader
 
+fn session_subject(subject: Bytes, prefix: Bytes) -> bool {
+    if list.len(subject) != list.len(prefix) + 40 || !list.starts_with(subject, prefix) {
+        return false
+    }
+    for i in list.len(prefix) .. list.len(subject) {
+        let c = subject[i]
+        if !int.is_ascii_digit(c) && !(c >= b'a' && c <= b'f') {
+            return false
+        }
+    }
+    true
+}
+
 pub fn role(caller: runner.Caller) -> Option[Role] {
+    if caller.issuer == 3u8 {
+        if session_subject(caller.subject, b"agent:") {
+            return Some(Agent)
+        }
+        if session_subject(caller.subject, b"reader:") {
+            return Some(Reader)
+        }
+        return None
+    }
     if caller.issuer != ISSUER {
         return None
     }
@@ -27,7 +62,10 @@ pub fn role(caller: runner.Caller) -> Option[Role] {
 fn named(subject: Bytes, prefix: Bytes) -> bool {
     let n = list.len(subject)
     let p = list.len(prefix)
+    // Change authors are stored by subject. Reserve the Store-derived form
+    // for the session issuer so two different issuers cannot share an author.
     n > p && n - p <= NAME_MAX && list.starts_with(subject, prefix)
+        && !session_subject(subject, prefix)
 }
 
 pub fn can_read(caller: runner.Caller) -> bool {

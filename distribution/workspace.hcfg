@@ -1,0 +1,21 @@
+pkg_v1.Workspace(
+    members: ["hub", "session", "manager", "analysis/lib", "analysis/engine", "analysis/reader", "analysis/place", "accounts/lib", "accounts/place"],
+    dependencies: Some([
+        ("inference", Path(package: "hirsel.ai/inference", major: 1, path: "accounts/lib", authority: [Dir, Net, Clock, Random, Telemetry, Tasks, Stdout, Secret, Cred, Places, Seed])),
+        ("analysis", Path(package: "hirsel.ai/analysis", major: 1, path: "analysis/lib", authority: [])),
+        ("codebase", Published(
+            package: "hirsel.ai/codebase",
+            major: 1,
+            root: "sha256:c8a1354841aa1170e40040e4b0a913a1bdb32376905c3e09edebef773fc5df72",
+            locator: Archive("vendor/codebase.hpkg"),
+            authority: [],
+        )),
+        ("lash", Published(
+            package: "hirsel.ai/lash",
+            major: 1,
+            root: "sha256:afc2171d0228705d2dcffc9c8da41808f6aad88606bb0c442985a3d18b749370",
+            locator: Archive("vendor/lash-aef32201474b.hpkg"),
+            authority: [Dir, Net, Clock, Random, Telemetry, Tasks, Stdout, Secret, Cred, Places, Seed],
+        )),
+    ]),
+)

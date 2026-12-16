@@ -8,6 +8,45 @@ import { chromium } from "playwright-core";
 const pair = JSON.parse(await readFile(resolve(process.argv[2], "origins.json"), "utf8"));
 assert.deepEqual(Object.keys(pair).sort(), ["copper", "indigo"]);
 assert.notEqual(pair.copper, pair.indigo);
+const inventory = JSON.parse(await readFile(resolve(process.argv[2], "catalog.json"), "utf8"));
+assert.deepEqual(inventory.services, []);
+assert.equal(inventory.apps.length, 2);
+
+async function openFromHome(profile) {
+  // Only Home uses the test transport. Both children still serve their own HTTP responses.
+  const home = await profile.newPage();
+  const assets = new Set(["index.html", "home.css", "home.js", "catalog.js", "mark.svg", "workstation.svg"]);
+  await home.route("http://home.localhost/**", route => {
+    const file = new URL(route.request().url()).pathname.slice(1) || "index.html";
+    if (file === "catalog.json") return route.fulfill({json: {hub: inventory, links: []}});
+    assert.ok(assets.has(file));
+    return route.fulfill({path: resolve(import.meta.dirname, "../home", file)});
+  });
+  await home.goto("http://home.localhost/");
+  await home.getByRole("navigation").getByRole("button", {name: /Installed/}).click();
+  assert.equal(await home.locator(".row").count(), 2);
+  for (const [site, origin] of Object.entries(pair)) {
+    const entry = inventory.apps.find(item => item.key === Buffer.from(site).toString("hex"));
+    assert.equal(entry.reach.base, origin + "/hirsel");
+    await home.locator(".row").filter({hasText: site}).click();
+    const facts = await home.locator("#inspector dd").allTextContents();
+    assert.ok(facts.includes(entry.reach.place.text) && facts.includes(entry.activation));
+    const open = home.getByRole("link", {name: new RegExp("^Open " + site)});
+    assert.equal(await open.getAttribute("href"), origin + "/");
+    const popup = home.waitForEvent("popup");
+    await open.click();
+    const child = await popup;
+    await child.waitForLoadState("load");
+    assert.equal(child.url(), origin + "/");
+    assert.equal(await child.title(), site);
+    assert.equal(await child.locator("main").getAttribute("data-generation"), site);
+    assert.equal(await child.evaluate(() => window.opener), null);
+    assert.equal(await child.evaluate(() => localStorage.getItem("installation")), site);
+    await child.close();
+  }
+  await home.close();
+  console.log("Home inspected and opened both live sites at the exact issued origins");
+}
 const browser = await chromium.launch({
   headless: true, chromiumSandbox: true,
   executablePath: process.env.CHROME || resolve(homedir(), ".local/share/hirsel-browser/current/chrome"),
@@ -39,6 +78,7 @@ try {
     assert.equal(await tab.evaluate(() => localStorage.getItem("installation")), name);
   }
   console.log("The two ordinary installed sites have independent browser storage, HTML and scripts");
+  await openFromHome(profile);
   await profile.close();
 } finally {
   await browser.close();

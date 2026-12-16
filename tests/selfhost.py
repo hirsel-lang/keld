@@ -25,17 +25,11 @@ def discovery(tree):
         result[path] = kind, data.replace(old, new)
 
     path = "os/hub/lifecycle.hirsel"
-    edit(path, b"    children: List[places.Child]\n", b"    children: List[places.Child],\n    services: List[String]\n")
-    edit(path, b"fn inventory(apps: places.Places,", b"fn inventory(m: Manager,")
-    edit(path, b"    let children = places.list(apps, page.after,", b"""    let mut names: List[String] = list.new()
-    for item in m.services {
-        list.push(mut names, clone(item.name))
-    }
-    let children = places.list(m.apps, page.after,""")
-    edit(path, b"children: take children))", b"children: take children, services: take names))")
-    edit(path, b"inventory(m.apps, revision, p)", b"inventory(m, revision, p)")
-    edit("dev/web/views/nav.js", b"    rows = paths.filter((p) => p.toLowerCase().includes(q))",
-         b"    const terms = q.split(/\\s+/);\n    rows = paths.filter((p) => terms.every(term => p.toLowerCase().includes(term)))")
+    edit(path, b"type Page: codec + send {", b"const PAGE_LIMIT: u32 = 64u32\n\ntype Page: codec + send {")
+    edit(path, b"page.limit > 64u32", b"page.limit > PAGE_LIMIT")
+    edit(path, b"places.list(apps, after, 64u32)", b"places.list(apps, after, PAGE_LIMIT)")
+    edit("dev/web/views/nav.js", b"ui.filter.trim().toLowerCase()",
+         b'ui.filter.trim().replaceAll("\\\\", "/").toLowerCase()')
     return result
 
 

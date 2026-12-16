@@ -17,7 +17,7 @@ import owner
 from roundtrip import expect, process
 
 
-TEMPLATES = {"hub/agents": "agent", "hub/sessions": "session", "hub/compilers": "analysis"}
+TEMPLATES = {"hub/agents": "agent", "hub/sessions": "session", "hub/compilers": "analysis", "hub/accounts": "accounts"}
 
 
 def prepared(output, target, recipe):
@@ -49,7 +49,7 @@ def as_owner(state, url, operations):
 
 def fixture(args):
     workspace = owner.prepare(args.state, dev=args.dev)
-    flags = [*owner.PUBLICATION_LIMITS, "--port", str(args.port)]
+    flags = [*owner.launch_limits(args.dev), "--port", str(args.port)]
     if args.approve_classes:
         flags.extend(["--approve-classes", args.approve_classes])
     log = args.state / f"installed-{os.getpid()}.log"
@@ -60,7 +60,7 @@ def fixture(args):
         assert url == f"ws://127.0.0.1:{args.port}/hirsel", url
         with as_owner(args.state, url, ["list_apps"]) as session:
             page = session.call("main/list_apps", after=hub.NONE, limit=64)
-            assert page["services"] == (["agent", "compiler"] if args.dev else []), page["services"]
+            assert page["services"] == (["agent", "compiler", "accounts"] if args.dev else []), page["services"]
             print("Catalog", len(page["children"]), "applications,", page["services"], flush=True)
         print("Hub ready", flush=True)
         if sys.stdin.readline().rstrip() != "verified":

@@ -123,8 +123,19 @@ try {
     await page.getByRole("button", {name: "SAVE 2", exact: true}).click();
     await page.getByRole("button", {name: "NO EDITS", exact: true}).waitFor();
     const retained = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage, location.href]));
-    for (const token of [config.codebase.token, config.agent?.token, config.agent?.access]) {
-      if (token) assert.ok(!retained.includes(token), "A credential persisted outside browser memory");
+    const tokens = [config.codebase.token, config.compiler?.token].filter(Boolean);
+    for (const token of tokens) assert.ok(!retained.includes(token), "A credential persisted outside browser memory");
+    if (config.agentsView) {
+      // The handoff opens a separate tab; record it instead of following it.
+      await page.evaluate(() => { window.opened = []; window.open = (...args) => { window.opened.push(args); return null; }; });
+      await page.getByRole("button", {name: "ASK AN AGENT", exact: true}).click();
+      const [[href, target, features]] = await page.evaluate(() => window.opened);
+      assert.deepEqual([target, features], ["_blank", "noopener,noreferrer"]);
+      const {parseContext} = await import("../agents/web/model.js");
+      const url = new URL(href);
+      assert.equal(href.split("#")[0], new URL(config.agentsView).href);
+      assert.deepEqual(Object.keys(parseContext(url.hash)).sort(), ["change", "selections", "tip"]);
+      for (const token of tokens) assert.ok(!decodeURIComponent(href).includes(token), "The Agents link carries a credential");
     }
     await page.close();
     assert.deepEqual(faults, []);

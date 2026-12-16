@@ -10,7 +10,7 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "lib",
             ),
-            edges: ["jwtbind@1", "runner@1"],
+            edges: ["jwtbind@1", "runner@1", "std@1"],
         )),
         ("hirsel.ai/analysis_engine@1", LockRow(
             kind: Member(
@@ -99,13 +99,6 @@ pkg_v1.Lock(
                 dir: "reader",
             ),
             edges: ["std@1"],
-        )),
-        ("local/project_inputs@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "inputs",
-            ),
-            edges: ["local/inventory@1", "std@1"],
         )),
         ("runner@1", LockRow(
             kind: Toolchain,

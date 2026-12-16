@@ -1,5 +1,5 @@
 // The installed service and clients use the same typed operations and identities.
-pub type Grant: send = Verify(jwtbind.PublicGrant) | Query(Sender[Work])
+pub type Grant: send = Verify(jwtbind.PublicGrant, Option[jwtbind.PublicGrant]) | Query(Sender[Work])
 
 pub type Work: send =
     Stage(Chunk, Sender[Result[bool, analysis.Failure]])
@@ -28,8 +28,22 @@ fn receive[T: send](reply: Receiver[Result[T, analysis.Failure]]) -> Result[T, a
     }
 }
 
+fn session_subject(subject: Bytes, prefix: Bytes) -> bool {
+    if list.len(subject) != list.len(prefix) + 40 || !list.starts_with(subject, prefix) {
+        return false
+    }
+    for i in list.len(prefix) .. list.len(subject) {
+        let c = subject[i]
+        if !int.is_ascii_digit(c) && !(c >= b'a' && c <= b'f') {
+            return false
+        }
+    }
+    true
+}
+
 pub fn admitted(caller: runner.Caller) -> bool {
-    caller.issuer == 2u8 && (caller.subject == b"dev" || caller.subject == b"agent:dev")
+    (caller.issuer == 2u8 && caller.subject == b"dev")
+        || (caller.issuer == 3u8 && session_subject(caller.subject, b"agent:"))
 }
 
 pub fn installer(caller: runner.Caller) -> bool {

@@ -25,14 +25,21 @@ fn bind(
     g: analysis.main.Grant,
     credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    let Verify(verifier) = view g else {
+    let Verify(verifier, agent) = view g else {
         return Error(Rejected)
     }
     let jwtbind.Verified(
         caller: take caller,
         expires_at_ms: expires,
         claims: _,
-    ) = jwtbind.verify_public(verifier, credential)?
+    ) = match jwtbind.verify_public(verifier, credential) {
+        Ok(take user) => take user,
+        Error(Rejected) => {
+            let Some(key) = view agent else { return Error(Rejected) }
+            jwtbind.verify_public(key, credential)?
+        },
+        Error(e) => return Error(e),
+    }
     if !analysis.main.admitted(caller) && !analysis.main.installer(caller) {
         return Error(Rejected)
     }
@@ -101,7 +108,13 @@ fn place(mut reg: runner.Registry[analysis.main.Grant, ()]) -> Result[(), runner
 
 fn mint(seed: analysis.main.Grant, _h: (), _input: ()) -> Result[analysis.main.Grant, Capacity] {
     match view seed {
-        Verify(verifier) => Ok(Verify(jwtbind.share_public(verifier))),
+        Verify(verifier, other) => {
+            let session = match view other {
+                Some(key) => Some(jwtbind.share_public(key)),
+                None => None,
+            }
+            Ok(Verify(jwtbind.share_public(verifier), take session))
+        },
         Query(inbox) => Ok(Query(channel.sender(inbox))),
     }
 }
@@ -139,7 +152,7 @@ fn config[S: send](
         clock,
         random,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
-        wire: Some(runner.wire(code.describe(bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS)),
+        wire: Some(runner.wire(code.describe(bind), 2u64 * jwtbind.BIND_BYTES, 2u64 * jwtbind.BIND_STEPS)),
         grants: take grants,
         triggers: None,
         idle: None,
@@ -187,6 +200,15 @@ fn serve(
     issuer.leeway_s = 0u64
     let verifier = jwtbind.static_verifier(take issuer, trust.ISSUER_JWKS, clock)
         ?=> |_| Exit(status: 2u8)
+    let agents: Option[jwtbind.PublicGrant] = if trust.SESSION_JWKS == "" {
+        None
+    } else {
+        let mut policy = jwtbind.issuer_defaults("hirsel-agents", "compiler", 3u8, std.jwt.allow(EdDsa))
+        policy.max_life_s = 120
+        policy.leeway_s = 0
+        let v = jwtbind.static_verifier(take policy, trust.SESSION_JWKS, clock) ?=> |_| Exit(status: 2u8)
+        Some(jwtbind.public_grant(v))
+    }
     let mut entries = runner.triggers.empty_entries()
     let call = runner.triggers.granted(code.describe(analysis.main.analyze))
         ?=> |_| Exit(status: 2u8)
@@ -214,7 +236,7 @@ fn serve(
     ] = runner.Grants(
         attempt: None,
         claim: None,
-        bind: Some(factory(Verify(jwtbind.public_grant(verifier)))),
+        bind: Some(factory(Verify(jwtbind.public_grant(verifier), take agents))),
         call: Some(runner.CallMint(mint: factory(Query(take send)), entries: take entries)),
     )
     let serving = config(

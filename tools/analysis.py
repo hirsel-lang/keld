@@ -15,6 +15,11 @@ import bundle
 ROOT = Path(__file__).resolve().parents[1]
 
 
+WORKER_LIMITS = ("--set", "host.registry.check.cpu_seconds=20",
+                 "--set", "host.registry.check.wall_ms=20000",
+                 "--set", "host.registry.check.memory_bytes=536870912")
+
+
 def layout(lock):
     members, pins = bundle.inventory(lock)
     return sorted(directory for directory, _ in members), sorted(root for root, _ in pins)
@@ -59,9 +64,9 @@ def request(files, store, questions, *, tests=True, changes=(), limit=2000):
             "queries": questions, "max_rows": str(limit)}
 
 
-def invoke(body, *, executable=None):
-    command = [executable] if executable else [os.environ.get("HIRSEL", "hirsel"), "run",
-                                              str(ROOT / "dev/analysis/cli"), "--frozen"]
+def invoke(body):
+    command = [os.environ.get("HIRSEL", "hirsel"), "run", str(ROOT / "dev/analysis/cli"),
+               "--frozen", *WORKER_LIMITS]
     result = subprocess.run(command, input=json.dumps(body, separators=(",", ":")).encode(),
                             stdout=subprocess.PIPE, check=True)
     return json.loads(result.stdout)

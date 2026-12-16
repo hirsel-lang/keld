@@ -5,14 +5,14 @@ The interface it needs from the binding is in [API.md](API.md).
 
 ```js
 import { mount } from "./dev.js";
-const app = mount(element, client);   // element needs a definite height, e.g. 100dvh
+const app = mount(element, client, { agentsView });   // element needs a definite height, e.g. 100dvh
 ```
 
 | Path | Role |
 |---|---|
 | `dev.js` | `mount` provides the shell, panes, splitters, narrow switcher, dialogs, keys, status bar |
 | `workspace.js` | The model holds workspace state and requests repaints |
-| `views/` | Masthead, navigator, center (source, review, recovery), side (Lash, compiler), editor |
+| `views/` | Masthead, navigator, center (source, review, recovery), side (compiler), editor |
 | `lib/` | Text round-trip and byte offsets, tree digest, line diff and merge3, Hirsel tokenizer, DOM helpers |
 | `dev.css` | All styles, scoped under `.hd`, with light and dark themes |
 | `test/` | Tests and the test-only fixture client. Nothing outside `test/` imports from it. |

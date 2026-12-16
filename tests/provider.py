@@ -6,12 +6,13 @@ from pathlib import Path
 import time
 
 from agent import manager, NONE, birth
-from installed import workbench
+from installed import drive, owner, workbench
+import json
 
 SYSTEM = "Answer the arithmetic question with only the decimal integer. Do not call any tools."
 QUESTION = "What is 23 times 17?"
-IDENTITY = "check-provider"
-NAME = "synthetic"
+IDENTITY = "personal"
+NAME = "check-provider-" + sha256(QUESTION.encode()).hexdigest()[:16]
 KEY = sha256((SYSTEM + "\n" + QUESTION).encode()).hexdigest()[:32]
 
 
@@ -38,18 +39,28 @@ def exercise(state, submit):
     if submit:
         if record.exists():
             raise SystemExit("The one-turn intent already exists. Use --observe to check it.")
-        with manager(state, IDENTITY, ["create", "inspect", "status", "submit"]) as agent:
-            opened = agent.call("main/create", name=NAME, system={"tag": "Some", "value": SYSTEM})
+        services = json.loads((state / "dev.json").read_text())
+        token = owner.mcp_credential(owner.issuer(state, "accounts"), "accounts", "viewer")
+        with drive.bridge(workbench.wire(services["accounts"]), "TEST_ACCOUNTS_CREDENTIAL",
+                          ["main/status"], credential=token) as accounts:
+            allowance = accounts.call("main/status")
+        if allowance["state"]["tag"] != "Enabled" or allowance["used"] >= allowance["limit"]:
+            raise SystemExit("Enable a specific model and allowance in Accounts first")
+        offer = allowance["offer"]
+        with manager(state, IDENTITY, ["create", "inspect", "status", "submit", "sessions"]) as agent:
+            assert NAME not in agent.call("main/sessions")
+            opened = agent.call("main/create", name=NAME, system={"tag": "Some", "value": SYSTEM},
+                                model=offer["model"])
             observed = birth(agent, NAME)
             assert opened["place"] == observed["text"]
             session = {"name": NAME, "expected": observed}
             status = agent.call("main/status", **session)
             assert status["active"] == NONE and status["last"] == NONE
-            workbench.save(record, {"place": observed, "request": KEY})
-            result = agent.call("main/submit", session=session, client_key=KEY, text=QUESTION)
+            workbench.save(record, {"place": observed, "request": KEY, "offer": offer})
+            result = agent.call("main/submit", session=session, client_key=KEY, text=QUESTION,
+                                offer=offer, scope={"tag": "Chat"})
             assert result["run"] == 0
             print("Submitted one synthetic turn with no project attached", flush=True)
-    import json
     saved = json.loads(record.read_text())
     with manager(state, IDENTITY, ["inspect", "status", "transcript"]) as reader:
         assert birth(reader, NAME) == saved["place"] and saved["request"] == KEY
@@ -58,6 +69,8 @@ def exercise(state, submit):
         while status["active"] != NONE:
             time.sleep(1)
             status = reader.call("main/status", **session)
+        assert status["model"] == saved["offer"]["model"]
+        assert status["scope"] == {"tag": "Some", "value": {"tag": "Chat"}}
         page = reader.call("main/transcript", session=session, limit=64, **{"from": 0})
         usage = verify(status, page)
         print("Independent transcript read confirmed 391 and no tool calls. Usage", usage, flush=True)

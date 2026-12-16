@@ -1,6 +1,5 @@
 """Check the real delegated session class. No model request is made by this test."""
 import argparse
-from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -10,8 +9,9 @@ import sys
 from installed import as_owner, drive, owner, workbench
 from receipts import confirm_reply, lose_reply
 
-OPERATIONS = ["create", "inspect", "fork", "remove", "sessions", "status", "transcript", "attach", "cancel"]
+OPERATIONS = ["create", "inspect", "fork", "remove", "sessions", "status", "transcript", "submit", "cancel"]
 NONE = {"tag": "None"}
+MODEL = "test/offline"
 
 
 def manager(state, subject, operations):
@@ -37,7 +37,7 @@ def birth(client, name):
 
 
 def start(client, name):
-    opened = client.call("main/create", name=name, system=NONE)
+    opened = client.call("main/create", name=name, system=NONE, model=MODEL)
     identity = birth(client, name)
     assert opened == {"name": name, "place": identity["text"]}
     return identity
@@ -59,9 +59,11 @@ def begin_fork(state):
 
         source = {"name": "work", "expected": original}
         status = first.call("main/status", **source)
-        assert status["active"] == NONE
+        assert status["active"] == NONE and status["model"] == MODEL
         branch = {"from": "work", "name": "branch", "expected_source": original,
-                  "version": status["version"], "request_id": secrets.token_hex(16)}
+                  "version": status["version"], "request_id": secrets.token_hex(16), "model": MODEL}
+        denied(first, {"Invalid"}, "fork", **dict(branch, model="test/different"))
+        assert first.call("main/sessions") == ["work"]
         denied(first, {"Invalid"}, "fork", **dict(branch, request_id="00"))
         lost = lose_reply(first, "main/fork", **branch)
         with manager(state, "first-" + run, ["inspect", "sessions"]) as observer:
@@ -95,6 +97,7 @@ def recover_fork(state, proof, *, restarted=False):
             replay(first, proof)
         copy = first.call("main/status", name="branch", expected=child)
         assert copy["active"] == NONE and copy["next_pos"] == proof["next_pos"]
+        assert copy["model"] == MODEL and copy["scope"] == NONE
         first.call("main/remove", name="work", expected=original)
         first.call("main/remove", name="work", expected=original)
         assert first.call("main/sessions") == ["branch"]
@@ -111,8 +114,9 @@ def recover_fork(state, proof, *, restarted=False):
         denied(first, {"Conflict"}, "status", **source)
         denied(first, {"Conflict"}, "transcript", session=source, limit=1, **{"from": 0})
         denied(first, {"Conflict"}, "cancel", session=source, run=0)
-        denied(first, {"Conflict"}, "attach", session=source,
-               access={"url": "ws://localhost:9000/hirsel", "token": "00", "compiler": NONE})
+        denied(first, {"Unauthorized"}, "submit", session=source,
+               offer={"model": MODEL, "generation": 0}, scope={"tag": "Chat"},
+               client_key="denied", text="Must never run")
         assert first.call("main/status", name="work", expected=replacement)["last"] == NONE
         assert birth(first, "work") == replacement
         assert birth(first, "branch") == child and birth(other, "work") == neighbor
@@ -134,19 +138,15 @@ def browser(state, path):
 
     work = private_dir(path)
     places = json.loads((state / "dev.json").read_text())
-    change = "session-check-" + secrets.token_hex(4)
-    profile = workbench.sign_in(state, places)
-    pair = json.dumps([profile["codebase"]["url"], change], separators=(",", ":")).encode()
-    prefix = "dev_" + sha256(pair).hexdigest()[:24] + "_"
-    name = prefix + secrets.token_hex(16)
-    with access(state, places, "owner", ["open_change"]) as project:
+    name = "check-" + secrets.token_hex(6)
+    profile = workbench.sign_in(state, places, view="agents")
+    with access(state, places, "reader:dev", []) as project:
         head = read(project, "head", "main")
-        assert project.call("codebase/open_change", name=change, target="main") == head
-    with manager(state, "dev", ["sessions", "create", "inspect"]) as user:
+    with manager(state, "personal", ["sessions", "create", "inspect"]) as user:
         prior = set(user.call("main/sessions"))
-        assert not any(n.startswith(prefix) for n in prior)
+        assert name not in prior
         original = start(user, name)
-    workbench.save(work / "session.json", dict(change=change, name=name, birth=original["text"]))
+    workbench.save(work / "session.json", dict(name=name, birth=original["text"], model=MODEL))
     login = work / "profile.json"
     workbench.save(login, profile)
     try:
@@ -155,7 +155,7 @@ def browser(state, path):
             raise RuntimeError("The session check did not complete")
     finally:
         login.unlink(missing_ok=True)
-    with manager(state, "dev", ["sessions", "inspect", "status", "remove"]) as user:
+    with manager(state, "personal", ["sessions", "inspect", "status", "remove"]) as user:
         assert set(user.call("main/sessions")) == prior | {name}
         assert birth(user, name) == original
         status = user.call("main/status", name=name, expected=original)
@@ -164,7 +164,6 @@ def browser(state, path):
         assert set(user.call("main/sessions")) == prior
     with access(state, places, "owner", []) as project:
         assert read(project, "head", "main") == head
-        assert read(project, "change", change)["tip"] == head
     print("MCP confirmed the surviving parent, original project and no model turn", flush=True)
 
 

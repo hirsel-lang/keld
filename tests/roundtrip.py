@@ -60,7 +60,7 @@ def main():
         if not args.installed or args.source:
             options.error("The delegated session test needs --installed and no --source")
         native = prefix + [ROOT / "tests/agent.py", "--browser", args.work, "--installed", args.installed]
-        chrome = [args.browser_runner, ROOT / "tests/selfhost.mjs", args.work / "profile.json", output, args.action]
+        chrome = [args.browser_runner, ROOT / "tests/agents-live.mjs", args.work / "profile.json", output]
     elif args.installed:
         if not args.source:
             options.error("An installed run requires a clean source snapshot")

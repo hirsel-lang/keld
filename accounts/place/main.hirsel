@@ -139,6 +139,24 @@ fn serve_disconnected(
     service(data, clock, random, tasks, args, entry, take origin, None)
 }
 
+// A pinned installation receives its two reviewed origins from the Hub.
+pub fn offline(
+    data: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args, browser: places.Seed,
+) -> Result[(), Exit] waits {
+    let Some(_) = runner.launch_factory(
+        clock, code.describe(place), code.describe(schema), code.describe(serve_offline),
+    )? else { return Ok(()) }
+    let none: Option[runner.Grants[inference.main.Grant, (), ()]] = None
+    runner.store_hosted(config(data, clock, random, tasks, args, std.http_origin.native_origin(), take none)?)
+}
+
+fn serve_offline(
+    data: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args, browser: places.Seed,
+    entry: places.ServingEntry,
+) -> Result[(), Exit] waits {
+    service(data, clock, random, tasks, args, entry, trust.browser_origin(browser)?, None)
+}
+
 fn service(
     data: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args, entry: places.ServingEntry,
     take origin: std.http_origin.OriginPolicy, take provider: Option[Provider],

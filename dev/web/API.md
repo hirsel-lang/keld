@@ -5,13 +5,13 @@ helper modules beside it. It exports one function:
 
 ```js
 import { mount } from "./dev.js";
-const app = mount(element, client);   // renders into element, loads ./dev.css once
+const app = mount(element, client, { agentsView });  // agentsView is optional, see Asking an agent
 app.unmount();                         // removes listeners and aborts in-flight calls
 ```
 
 `client` is supplied by the sibling binding module in `dev/bindings/`. The binding owns the
 transport, credentials, bootstrap page and the mapping onto the Codebase Place
-(`dev/codebase/API.md`), the Compiler service and Lash. The UI never imports the binding or any
+(`dev/codebase/API.md`) and the Compiler service. The UI never imports the binding or any
 data. It only calls the methods below and listens to the events below.
 
 The shapes follow the Codebase entries closely so the binding is a thin translation. One mounted
@@ -44,13 +44,13 @@ be readable and free of secrets.
 |---|---|---|
 | `forbidden` | `Forbidden` | Shown inline. Not retried. |
 | `invalid` | `Invalid(s)` | Shown inline with `message`. Not retried. |
-| `missing` | `Missing(s)` | The change, revision, file or thread no longer resolves. |
+| `missing` | `Missing(s)` | The change, revision or file no longer resolves. |
 | `exists` | `Exists` | A change with that name already exists. |
 | `moved` | `Moved(Ref)` | The guarded ref moved. `current` is the new `Ref`. |
 | `stale` | `Stale` | The change already landed. The UI re-reads it. |
 | `too_large` | `TooLarge` | Shown with the paths involved when known. |
 | `unavailable` | `Store`, transport, service not wired | Shown with a retry. |
-| `unknown_outcome` | lost reply | Only effectful calls (`openChange`, `write`, `propose`, `land`, `startThread`, `send`). The UI retries the frozen request with the same `requestId`. |
+| `unknown_outcome` | lost reply | Only effectful calls (`openChange`, `write`, `propose`, `land`). The UI retries the frozen request with the same `requestId`. |
 | `cancelled` | UI abort | Not shown. |
 
 Any other rejection, such as a `TypeError` from the transport, counts as `unknown_outcome` for
@@ -75,10 +75,6 @@ and an agent role sees no land control.
 | `codebase.land` | `land` |
 | `compiler.check` | `check` |
 | `compiler.query` | `query` |
-| `lash.read` | `threads`, `thread` |
-| `lash.send` | `startThread`, `send`, `interrupt` |
-| `lash.fork` | `forkThread` |
-| `lash.remove` | `removeThread` |
 
 ## Codebase
 
@@ -188,45 +184,31 @@ The UI applies the following rules to a report.
 - It draws a diagnostic range, or applies a fix, only on a buffer that is byte-identical to that
   file at `report.rev`.
 - It checks saved revisions only and says how many unsaved files a check leaves out.
-- If `compiler.check` is not in `operations`, the panel says the compiler service is not
-  connected. It never invents a result.
+- If `compiler.check` is not in `operations`, Dev shows no compiler panel and no CHECK. It never
+  invents a result.
 
-## Lash
+## Asking an agent
 
-```ts
-type Thread = {
-  id: string, change: string, title: string, state: "idle" | "working" | "failed",
-  updatedAt: string, birth: string, version?: string
-}
-type Message = {
-  id: string, thread: string, role: "user" | "agent" | "tool",
-  state: "pending" | "streaming" | "done" | "failed", text: string, at: string,
-  tool?: { name: string, summary: string, outcome?: "ok" | "error", ref?: Ref, path?: string },
-  error?: string,
-}
-type Context = { change: string, tip: Ref, sentAt: string, selections: { path: string, start: number, end: number }[] }
+Dev has no agent client and holds no agent credential. When the operator's connection file
+names an Agents page, the binding passes it as `mount(element, client, { agentsView })`. Dev
+then offers ASK AN AGENT (the saved tip) and ASK ABOUT SELECTION (one byte range in a clean
+saved file). Each opens `agentsView` in a new tab with `noopener,noreferrer` and this fragment,
+the contract of `agents/web/model.js` `parseContext`:
 
-client.threads(change: string)                          → Thread[]
-client.thread(id: string)                               → { thread: Thread, messages: Message[] }
-client.startThread({ change, text, context, requestId }) → { thread: Thread, messages: Message[] }
-client.send({ thread, birth, text, context, requestId })        → Message       // the accepted user message
-client.interrupt({ thread, birth })                            → void
-client.forkThread({ thread, birth, version, requestId }) → { thread: Thread, messages: Message[] }
-client.removeThread({ thread, birth })                  → void
+```
+#context=encodeURIComponent(JSON.stringify({
+  change: string,
+  tip: { rev: string, generation: string },          // the pinned saved tip, generation in decimal
+  selections: { path: string, start: number, end: number }[],   // UTF-8 byte offsets at that tip
+}))
 ```
 
-`context.tip` is always a saved tip, the one the UI shows. Selections are byte ranges at that tip.
-The UI only attaches selections from clean saved files. A tip change blocks sending until
-the author removes the old ranges. A retry preserves the original ranges, tip, session birth,
-timestamp, text and request identity. When the agent writes, it uses
-the same Codebase `write`, so its work arrives as a `change` event.
-
-An open managed thread has a birth and an exact decimal Store version. The version
-shown for a fork stays fixed across retries, even if the source advances. A retry sends
-the same two session names, birth and 16-byte request identity. A fork receives fresh
-project access on its first explicit message. Removal always names the reviewed birth.
-The manager requires the same birth for status, access grants, turns, stops and
-transcript reads. A reused name cannot supply pages for the previous conversation.
+The link carries no source text, unsaved edits, credential or request. Agents signs in on
+its own and sends nothing until the person writes there. The actions are disabled while a
+save is unconfirmed, during a rebase or recovery, and before the saved tip has loaded. A
+selection in a file with unsaved edits cannot be sent. Unsaved edits in other files bring up
+a warning first, because the agent reads only the saved tip. Without `agentsView` neither
+action appears.
 
 ## Events
 
@@ -240,14 +222,11 @@ const unsubscribe = client.subscribe((event) => { ... });
 | `{ type: "target", target: Target }` | A target head or its proposal changed. |
 | `{ type: "change", change: Change }` | A change was opened or its tip, base, state or proposal moved, whoever moved it. |
 | `{ type: "proposal", proposal: Proposal }` / `{ type: "conflict", conflict: Conflict }` | New or updated rows. |
-| `{ type: "thread", thread: Thread }` | A thread was created or changed state. |
-| `{ type: "threadError", id: string, birth: string, error }` | The session could not be refreshed. |
-| `{ type: "message", birth: string, message: Message }` | A message was added or replaced. A message with the same `id` replaces the old one. While streaming, `text` holds the full text so far. |
 
 Events are hints, not proof. When the UI opens a change, it resolves the tip once and pins it.
 If an event names a newer tip, it shows a "moved" notice. It follows the new tip automatically
 only when there are no unsaved edits and no write in flight. After a reconnect it re-reads
-targets, changes and the open thread. A binding that cannot push may poll the queries and emit
+targets and changes. A binding that cannot push may poll the queries and emit
 the differences.
 
 ## What the UI keeps locally

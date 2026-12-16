@@ -1,0 +1,36 @@
+// Only public verification material and operator-selected routes belong here.
+pub const ISSUER_JWKS: String = "{\"keys\":[]}"
+pub const STANDALONE: String = ""
+
+pub type Services: codec + send {
+    origin: String,
+    accounts: String,
+    project: Option[session.agent.Project],
+}
+
+pub fn services(take raw: Bytes) -> Result[Services, Exit] {
+    let bad = Exit(status: 2u8)
+    let format: std.json.Format[Services] = std.json.interop(RejectUnknown) ?=> |_| bad
+    let links = std.json.decode_typed(format, take raw, 4096) ?=> |_| bad
+    if !session.agent.local(links.accounts) {
+        return Error(bad)
+    }
+    if let Some(p) = view links.project {
+        if !session.agent.local(p.url) || p.url == links.accounts {
+            return Error(bad)
+        }
+        if let Some(url) = view p.compiler {
+            if !session.agent.local(url) || url == links.accounts || url == p.url {
+                return Error(bad)
+            }
+        }
+    }
+    Ok(take links)
+}
+
+pub fn browser_origin(links: Services) -> Result[std.http_origin.OriginPolicy, Exit] {
+    if links.origin == "" {
+        return Ok(std.http_origin.native_origin())
+    }
+    Ok(std.http_origin.origin_policy([clone(links.origin)], false) ?=> |_| Exit(status: 2u8))
+}

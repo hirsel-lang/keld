@@ -33,11 +33,11 @@ class CompilerInputs(unittest.TestCase):
                     self.assertEqual(base64.b64decode(item["content"]), files[name])
 
     def test_pins_do_not_include_libraries_reached_only_via_the_installed_toolchain(self):
-        agent = (ROOT / "dev/agent/hirsel.lock").read_bytes()
+        agent = (ROOT / "agents/hirsel.lock").read_bytes()
         members, roots = analysis.layout(agent)
         self.assertEqual(members, ["manager", "session"])
-        self.assertEqual(len(roots), 12)
-        self.assertIn("3d928039511bae6279ec6811255465305a926708176f284732717b3696ef5f8d", roots)
+        self.assertEqual(len(roots), 13)
+        self.assertIn("c8a1354841aa1170e40040e4b0a913a1bdb32376905c3e09edebef773fc5df72", roots)
         self.assertEqual(len(analysis.layout((ROOT / "dev/desktop/hirsel.lock").read_bytes())[1]), 1)
         with self.assertRaises(ValueError):
             analysis.layout(agent.replace(b'dir: "manager"', b'dir: "../other"'))
@@ -85,6 +85,16 @@ class CompilerInputs(unittest.TestCase):
                         dict(row, revision="different"), dict(row, compiler_id="different"),
                         dict(row, include_tests=False)]:
             self.assertFalse(analysis.complete(body, [row, changed], expected))
+
+    def test_direct_compiler_budget_matches_the_pinned_app(self):
+        with patch("analysis.subprocess.run") as run:
+            run.return_value.stdout = b'{"ok":[]}'
+            analysis.invoke({"queries": ["Diagnostics"]})
+        command = run.call_args.args[0]
+        self.assertEqual(command[1:4], ["run", str(ROOT / "dev/analysis/cli"), "--frozen"])
+        self.assertEqual(command[4:], ["--set", "host.registry.check.cpu_seconds=20",
+                                       "--set", "host.registry.check.wall_ms=20000",
+                                       "--set", "host.registry.check.memory_bytes=536870912"])
 
     def test_installed_queries_pin_the_mcp_timeout(self):
         import analysis_wire

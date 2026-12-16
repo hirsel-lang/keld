@@ -46,7 +46,7 @@ test("invalid UTF-8 and NUL bytes open as binary, never as lossy text", () => {
   assert.equal(decode(bytes(0x61, 0x00, 0x62)).kind, "binary");
 });
 
-// ── byte offsets: compiler ranges and Lash selections are byte offsets ───────
+// ── byte offsets: compiler ranges and Agents selections are byte offsets ─────
 
 test("mixed line endings stay aligned to the saved bytes in read-only selections", () => {
   const doc = decode(u8("é\r\na\nb\rc\r\nd"));

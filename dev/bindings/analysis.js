@@ -1,29 +1,4 @@
-import {checkAbort, count, decoder, digest, encoder, optional, principal, problem, word} from "./wire.js";
-
-// Bind each inventory to the immutable lock file in the saved revision.
-// The agent can query its own later edits while that lock still matches.
-export async function compilerAttachment(client, service, rev, options) {
-  if (principal(service.token, "compiler") !== "agent:dev") {
-    throw problem("forbidden", "Compiler access must belong to the development agent.");
-  }
-  const workspaces = [];
-  for (const entry of await client.revision(rev, options)) {
-    if (entry.kind === "symlink" || !/(^|\/)hirsel\.lock$/.test(entry.path)) continue;
-    checkAbort(options);
-    const contents = await client.file(entry.file, options);
-    let inventory;
-    try {
-      const {dirs, roots} = await client.inspectLock(contents, options);
-      inventory = {dirs, roots};
-    } catch (error) {
-      if (error.code !== "invalid") throw error;
-      continue;
-    }
-    const directory = entry.path === "hirsel.lock" ? "." : entry.path.slice(0, -"/hirsel.lock".length);
-    workspaces.push({directory, lock: digest(entry.file), ...inventory});
-  }
-  return {url: service.url, token: encoder.encode(service.token), workspaces};
-}
+import {checkAbort, count, decoder, encoder, optional, problem, word} from "./wire.js";
 
 // Span columns count Unicode scalars, starting at one. Keep original bytes,
 // including a leading BOM and the CR of a CRLF line ending.

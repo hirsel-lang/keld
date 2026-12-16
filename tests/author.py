@@ -1,69 +1,79 @@
 """Run a deterministic Lash turn against independent Codebase and compiler Places."""
 import argparse
-import base64
-import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import stat
 import subprocess
 import tempfile
 
 from installed import ROOT, owner, workbench
 from places import access, codebase
 from selfhost import read
-import analysis
 
-SELECTOR = "local/dev_agent_session@1/dev/test_codebase_tool_round"
+SELECTOR = "local/agent_session@1/agent/test_codebase_tool_round"
 CHANGE = "agent-laws"
+# The session names itself by its Store identity; only the writer form may author.
+SESSION_AUTHOR = re.compile(rb"agent:[0-9a-f]{40}")
+RUN = b"TestRun(\n            place_seed:"
 
 # Independent byte oracle for the two files written by the tools.
 ADDITIONS = {
     "os/hub/laws.hirsel": b'''
 @test
-fn rejects_empty_override_path() {
-    let mut fates = places.Fates(all: Some(Release), entries: [])
-    assert(explicit(fates))
-    list.push(mut fates.entries, places.EntryFate(path: b"", fate: Cancel))
+fn rejects_overrides_without_a_default() {
+    let mut fates = places.Fates(all: None, entries: [])
+    list.push(mut fates.entries, places.EntryFate(path: b"app/edit", fate: Release))
     assert(!explicit(fates))
+    fates.all = Some(Cancel)
+    assert(explicit(fates))
 }
 ''',
     "dev/desktop/tests.hirsel": b'''
 @test
-fn desktop_entry_routes_match() {
-    for path in [b"/", b"/index.html"] {
-        let entry = option.unwrap(asset(path))
-        assert(entry.name == "index.html")
-        assert(entry.content_type == "text/html; charset=utf-8")
+fn private_profiles_are_never_static_files() {
+    for path in [b"/profile.json", b"/session.json", b"/bindings/profile.json"] {
+        let None = asset(path) else {
+            fail("a connection file is not a public asset")
+        }
     }
 }
 ''',
 }
 
 
-def stage(directory):
-    """Run the integration scenario with the ordinary session driver and test grants."""
-    shutil.copytree(ROOT / "dev/agent", directory, ignore=shutil.ignore_patterns(".*"))
+def stage(directory, key):
+    """Stage the session package with this test as its suite, its read-only links and the installed seed as a file Secret."""
+    shutil.copytree(ROOT / "agents", directory, ignore=shutil.ignore_patterns(".*"))
     package = directory / "session"
     shutil.copyfile(ROOT / "tests/author.hirsel", package / "tests.hirsel")
+    manifest = package / "hirsel.hcfg"
+    body = manifest.read_bytes()
+    path = str(key).encode()
+    if body.count(RUN) != 1 or not key.is_absolute() or any(c in path for c in b'"\\\n'):
+        raise ValueError("Expected one session test run and a plain key path")
+    grant = (b'grant_change: Some(Add([ReadOnlyDir("links"), Secret(parameter: "session_key", source: File("' + path
+             + b'"), policy: "seed(ed25519)")])),\n            ')
+    manifest.write_bytes(body.replace(RUN, RUN.replace(b"place_seed:", grant + b"place_seed:")))
     return package
 
 
-def encoded(body):
-    return base64.b64encode(body).decode("ascii")
+def session_key(state):
+    """The installed seed stays in place; the launcher reads it straight into a Secret."""
+    key = state / "session.key"
+    owner.private_path(state, stat.S_ISDIR)
+    owner.private_path(key, stat.S_ISREG)
+    return key.absolute()
 
 
-def attachment(state, places, source):
-    def token(name):
-        return encoded(owner.issue(owner.issuer(state, name), "hirsel-os", name, "agent:dev").encode())
+def links(places):
+    return dict(codebase=workbench.wire(places["codebase"]), compiler=workbench.wire(places["compiler"]))
 
-    workspaces = []
-    for path in ("os", "dev/desktop"):
-        lock = (source / path / "hirsel.lock").read_bytes()
-        dirs, roots = analysis.layout(lock)
-        workspaces.append(dict(directory=path, lock=encoded(hashlib.sha256(lock).digest()), dirs=dirs, roots=roots))
-    compiler = dict(url=workbench.wire(places["compiler"]), token=token("compiler"), workspaces=workspaces)
-    return dict(url=workbench.wire(places["codebase"]), token=token("codebase"), analyzer=compiler)
+
+def authored(change):
+    return SESSION_AUTHOR.fullmatch(bytes.fromhex(change["author"])) is not None
 
 
 def expected_tree(original):
@@ -83,18 +93,18 @@ def exercise(state, places, source, output):
         assert client.read("codebase/read_change", CHANGE)["tag"] == "Absent"
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
-        package = stage(root / "agent")
-        credentials = root / "input"
-        credentials.mkdir(mode=0o700)
-        workbench.save(credentials / "attachment.json", attachment(state, places, source))
+        package = stage(root / "agents", session_key(state))
+        fixture = root / "input"
+        fixture.mkdir(mode=0o700)
+        workbench.save(fixture / "links.json", links(places))
         command = [os.environ.get("HIRSEL", "hirsel"), "test", str(package), "--frozen",
-                   "--exact", SELECTOR, "--fixture", f"credentials={credentials}",
+                   "--exact", SELECTOR, "--test-timeout", "300", "--fixture", f"links={fixture}",
                    "--test-cache", str(root / "test-cache")]
         subprocess.run(command, check=True)
     with access(state, places, "owner", []) as client:
         change = read(client, "change", CHANGE)
         assert change["base"] == before and change["state"]["tag"] == "Proposed"
-        assert bytes.fromhex(change["author"]) == b"agent:dev"
+        assert authored(change), change["author"]
         assert read(client, "head", "main") == before
         expected = expected_tree(original)
         rev = change["tip"]["rev"]
@@ -116,12 +126,14 @@ def review(state, places, source, work):
         assert before["rev"] == codebase.local_digest(original)
         change = read(client, "change", CHANGE)
         assert change["base"] == before and change["state"]["tag"] == "Proposed"
-        assert bytes.fromhex(change["author"]) == b"agent:dev"
+        assert authored(change), change["author"]
         tip, offer = change["tip"], change["state"]["value"]
         assert tip["rev"] == codebase.local_digest(expected)
         proposed = read(client, "proposal", offer)
         assert proposed["tip"] == tip and proposed["state"]["tag"] == "Pending"
-    workbench.save(work / "review.json", dict(tip=tip, head=before, proposal=offer), replace=True)
+        assert proposed["proposer"] == change["author"]
+        author = bytes.fromhex(change["author"]).decode("ascii")
+    workbench.save(work / "review.json", dict(tip=tip, head=before, proposal=offer, author=author), replace=True)
     profile = work / "profile.json"
     minimal = {k: places[k] for k in ("project", "desktop", "codebase")}
     workbench.save(profile, workbench.sign_in(state, minimal))

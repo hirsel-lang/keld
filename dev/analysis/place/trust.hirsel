@@ -2,6 +2,8 @@
 // origin in the service birth seed. Empty seeds permit native callers only.
 pub const ISSUER_JWKS: String = "{\"keys\":[]}"
 
+pub const SESSION_JWKS: String = ""
+
 pub fn browser_origin(seed: places.Seed) -> Result[std.http_origin.OriginPolicy, Exit] {
     let source = places.seed_bytes(seed)
     if list.len(source) == 0u64 {

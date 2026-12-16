@@ -83,6 +83,14 @@ def release(client, state, url, key):
     return record, present, birth, address
 
 
+def inventory(client, *observations):
+    observed = hub.catalog(client)
+    assert observed["services"] == []
+    expected = [dict(row["child"]["value"], activation=str(hub.activation_of(row))) for row in observations]
+    assert sorted(observed["apps"], key=lambda app: app["key"]) == expected
+    return observed
+
+
 def check(client, state, url, step, store):
     if step == "first":
         install(client, state, url, "copper", store)
@@ -93,12 +101,15 @@ def check(client, state, url, step, store):
     _, second, other, b = release(client, state, url, "indigo")
     assert a != b and old != other and first["template"] != second["template"]
     content(a, "copper")
+    listed = inventory(client, first, second)
     if step == "second":
         workbench.save(state / "origins.json", {"copper": a, "indigo": b})
+        workbench.save(state / "catalog.json", listed)
         print("Two origins serving distinct content after republication", flush=True)
         return
     pair = json.loads((state / "origins.json").read_text())
     assert pair == {"copper": a, "indigo": b}
+    assert json.loads((state / "catalog.json").read_text()) == listed
     if step == "restored":
         print("The same two births and asset generations survived restart", flush=True)
         return
@@ -115,9 +126,11 @@ def check(client, state, url, step, store):
     replayed = operate(*change)
     assert replayed["upgrade"]["request_id"] == moved["upgrade"]["request_id"]
     assert replayed["upgrade"]["outcome"] == "Current" and replayed["activation"] == moved["activation"]
+    inventory(client, moved, second)
     content(a, "indigo")
     content(b, "indigo")
     assert operate("remove", "copper", "--observation", record)["child"] == hub.NONE
+    inventory(client, second)
     withdrawn(a)
     born = operate("install", "copper", "--template", first["template"]["hash"])
     replacement = workbench.require_origin(born)
@@ -132,6 +145,7 @@ def check(client, state, url, step, store):
     withdrawn(a)
     content(replacement, "copper")
     content(b, "indigo")
+    inventory(client, born, second)
     workbench.save(state / "copper-reborn.json", born)
     print("Guarded site upgrade, identical retry, withdrawal and isolated rebirth passed", flush=True)
 

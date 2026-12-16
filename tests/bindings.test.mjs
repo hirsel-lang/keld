@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {Codebase} from "../dev/bindings/codebase.js";
+import {profile} from "../dev/bindings/profile.js";
 import {Wire, count, digest, endpoint, hex, option, principal, result} from "../dev/bindings/wire.js";
 
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -147,4 +148,39 @@ test("a recovered symbolic link reaches Codebase with its original kind and targ
   }});
   const result = await base.write({change: "c", expected, onto: null, writes: [{path: "alias", kind: "symlink", bytes}]});
   assert.equal(result.outcome, "saved");
+});
+
+test("a connection file grants Dev no agent authority and opens Agents only at a plain secure address", () => {
+  const credential = (aud, sub) => "e30." + Buffer.from(JSON.stringify({
+    iss: "hirsel-os", aud, sub, exp: Math.floor(Date.now() / 1000) + 60,
+  })).toString("base64url") + ".signed";
+  const browser = "https://desk.test";
+  const base = {
+    version: 1, project: "OS", browser,
+    codebase: {url: "wss://source.test/hirsel", token: credential("codebase", "reader:user")},
+  };
+  const read = file => profile(JSON.stringify(file), browser);
+  const agentsView = "https://agents.test/";
+  assert.equal(read({...base, agentsView}).agentsView, agentsView);
+  assert.equal(read({...base, agentsView: "http://agents.localhost:4000/"}).agentsView, "http://agents.localhost:4000/");
+  assert.equal(read(base).agentsView, undefined);
+  for (const view of ["http://agents.test/", "https://u:p@agents.test/", "https://agents.test/#context=x",
+    "javascript:alert(1)", "https://agents.test/ x", "https://agents.test/?project=OS", "https://agents.test/path",
+    "https://agents.test:0/", "https://source.test/", browser, 7]) {
+    assert.throws(() => read({...base, agentsView: view}), {code: "invalid"}, String(view));
+  }
+  const owner = {...base, codebase: {...base.codebase, token: credential("codebase", "owner")}};
+  const compiler = {url: "wss://compiler.test/hirsel", token: credential("compiler", "dev")};
+  assert.ok(read({...owner, compiler}).compiler);
+  for (const file of [
+    {...owner, agent: {url: "wss://agents.test/hirsel", token: credential("agent", "dev")}},
+    {...owner, agent: null},
+    {...owner, compiler, agentsView: "https://compiler.test/"},
+    {...owner, compiler: {...compiler, access: credential("compiler", "agent:dev")}},
+    {...owner, codebase: {...owner.codebase, access: credential("codebase", "agent:dev")}},
+    {...owner, version: 2},
+  ]) {
+    assert.throws(() => read(file), {code: "invalid"});
+  }
+  assert.throws(() => profile(JSON.stringify(owner), "https://other.test"), {code: "invalid"});
 });

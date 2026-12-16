@@ -1,18 +1,15 @@
-import {execFileSync} from "node:child_process";
-import {fileURLToPath} from "node:url";
+import {spawnSync} from "node:child_process";
 import {readInventory} from "../dev/bindings/locks.js";
 import {problem} from "../dev/bindings/wire.js";
 
-const path = fileURLToPath(new URL("../dev/analysis/inputs", import.meta.url));
-const cache = new Map();
-
 export function inspectLock(bytes) {
-  const key = Buffer.from(bytes).toString("base64");
-  if (!cache.has(key)) {
-    const output = execFileSync(process.env.HIRSEL || "hirsel", ["run", path, "--frozen"], {input: bytes});
-    cache.set(key, JSON.parse(output));
-  }
-  const answer = cache.get(key);
-  if (answer.error) throw problem("invalid", answer.error);
-  return readInventory(answer.ok);
+  const result = spawnSync(process.env.HIRSEL || "hirsel", ["lock", "inspect", "--stdin", "--json"], {input: bytes});
+  if (result.error) throw result.error;
+  const reply = JSON.parse(result.stdout);
+  if (result.status !== 0) throw problem("invalid", reply.error.message);
+  const {locals, pins} = reply.result.inventory;
+  return readInventory({
+    members: locals.filter(row => row.identity !== null).map(row => [row.directory, row.identity]),
+    pins: pins.map(row => [row.root, row.identity]),
+  });
 }

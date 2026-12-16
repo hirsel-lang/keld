@@ -208,12 +208,14 @@ function renderFileHead(ws, ui, head, note, empty) {
   }
   const sel = ui.selection && ui.selection.path === buf.path ? ui.selection : null;
   const actions = [];
-  if (buf.status === "ready" && ws.can("lash.send") && isTextDoc(buf.doc) && !buf.deleted) {
-    const blocked = dirty || Boolean(o.onto);
-    actions.push(cmd("ASK LASH", () => ui.askLash(), {
-      disabled: !sel || sel.start === sel.end || blocked,
-      title: blocked ? "Save first: Lash reads saved revisions" : "Attach the selected range to the Lash composer",
-      key: "ask-lash",
+  if (ui.agentsView && buf.status === "ready" && isTextDoc(buf.doc) && !buf.deleted) {
+    const saved = ws.canLocate(buf.path, o.pinned.rev);
+    actions.push(cmd("ASK ABOUT SELECTION", () => ui.askAgent(true), {
+      disabled: !sel || sel.start === sel.end || !saved,
+      hint: "↗",
+      title: !saved ? "Save first: agents read saved revisions"
+        : "Open Agents in a new tab with this saved range. Nothing is sent until you write there.",
+      key: "ask-selection",
     }));
   }
   if (canWrite && buf.status === "ready") {
@@ -266,7 +268,7 @@ function renderSourceEmpty(ws, ui, el) {
           [
             ...(ws.can("codebase.write") ? [[`${modKey()}S`, "save the open change"]] : []),
             [`${modKey()}K`, "filter files"],
-            ws.readerOnly ? ["Alt+1 2", "files · source"] : ["Alt+1 2 3", "files · editor · side pane"],
+            ws.can("compiler.check") ? ["Alt+1 2 3", "files · editor · compiler"] : ["Alt+1 2", "files · source"],
             ["?", "all keys"],
           ].map(([k, v]) => [h("dt", null, h("kbd", null, k)), h("dd", null, v)]),
         ),

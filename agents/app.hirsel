@@ -1,0 +1,30 @@
+// The single-user installation hosts the same manager and session packages
+// as the Hub. Its one class owns no externally reachable origins.
+pub fn compose() -> app.App {
+    let manager = app.place("manager", "manager")
+    let session = app.template("session", "session")
+    app.new(
+        "agents",
+        [
+            app.host(manager),
+            http.publish(http.site("agents.os.test", manager)),
+            app.limits(manager, 1073741824u64),
+            app.class(
+                manager,
+                "sessions",
+                app.pinned(session),
+                app.ClassPolicy(
+                    children: 8u64,
+                    memory: 536870912u64,
+                    retire: app.Keep,
+                    room: app.Process,
+                    fork: true,
+                    origin: None,
+                    asset_bytes: 0u64,
+                    net_allowances: None,
+                    delegation: None,
+                ),
+            ),
+        ],
+    )
+}

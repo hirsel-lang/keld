@@ -51,7 +51,6 @@ async function navigateInventory() {
   const reference = code.lastIndexOf("inventory(m,");
   const definition = code.indexOf("fn inventory(") + 3;
   assert.ok(reference > definition && definition > 2);
-  await page.locator("#hd-tab-compiler").click();
   await page.getByLabel("Symbol name", {exact: true}).fill("inventory");
   await btn("REFERENCES").click();
   const result = page.locator(".symbol-result");
@@ -82,7 +81,6 @@ async function navigateInventory() {
 }
 
 async function coverage(count, roots) {
-  await page.locator("#hd-tab-compiler").click();
   const report = page.locator("#hd-view-compiler");
   await btn("CHECK SAVED TIP").click();
   for (const [i, root] of roots.entries()) {
@@ -100,20 +98,21 @@ async function reviewAgent() {
   const receipt = JSON.parse(await readFile(resolve(dirname(file), "review.json"), "utf8"));
   const label = ref => ref.rev + " · generation " + ref.generation;
   await page.locator(".deck-title .state-proposed").waitFor();
-  assert.equal(await page.locator(".deck-by").innerText(), "by agent:dev → main");
+  assert.match(receipt.author, /^agent:[0-9a-f]{40}$/);
+  assert.equal(await page.locator(".deck-by").innerText(), "by " + receipt.author + " → main");
   const rail = page.locator(".rail .rev");
   assert.deepEqual(await rail.evaluateAll(elements => elements.map(el => el.title)),
     [label(receipt.head), label(receipt.tip), label(receipt.head)]);
   await page.getByRole("tab", {name: /REVIEW/}).click();
   const review = page.locator(".view-review");
-  await review.getByText("fn rejects_empty_override_path()", {exact: false}).last().waitFor();
-  await review.getByText("fn desktop_entry_routes_match()", {exact: false}).last().waitFor();
+  await review.getByText("fn rejects_overrides_without_a_default()", {exact: false}).last().waitFor();
+  await review.getByText("fn private_profiles_are_never_static_files()", {exact: false}).last().waitFor();
   assert.deepEqual(await review.locator(".diff-path").allTextContents(),
     ["dev/desktop/tests.hirsel", "os/hub/laws.hirsel"]);
   await screen("agent-proposal");
   await page.locator(".mast-deck").getByRole("button", {name: "LAND → MAIN", exact: true}).click();
   const dialog = page.locator("dialog.dlg");
-  await dialog.getByText("Proposal #" + receipt.proposal + " by agent:dev.", {exact: true}).waitFor();
+  await dialog.getByText("Proposal #" + receipt.proposal + " by " + receipt.author + ".", {exact: true}).waitFor();
   await dialog.getByRole("button", {name: "LAND → MAIN", exact: true}).click();
   await page.locator(".deck-title .state-landed").waitFor();
   await screen("agent-landed");
@@ -125,7 +124,7 @@ async function contested(receipt) {
   await page.getByRole("tab", {name: /REVIEW/}).click();
   await page.locator(".view-review").getByText("A reviewed first draft.", {exact: false}).first().waitFor();
   await page.locator(".mast-deck").getByRole("button", {name: "LAND → MAIN", exact: true}).click();
-  const old = "Proposal #" + receipt.proposal + " by agent:dev.";
+  const old = "Proposal #" + receipt.proposal + " by " + receipt.author + ".";
   await confirm.getByText(old, {exact: true}).waitFor();
   const editorPage = await browser.newPage({viewport: {width: 1360, height: 900}});
   editorPage.setDefaultTimeout(15000);
@@ -160,59 +159,17 @@ async function contested(receipt) {
   console.log("The earlier owner confirmation could not land the replacement proposal");
 }
 
-async function sessions(parent) {
-  await page.locator("#hd-tab-lash").click();
-  const identity = page.locator(".thread-version");
-  const select = page.locator("#hd-thread-select");
-  const dialog = page.locator("dialog.dlg");
-  await identity.waitFor();
-  assert.equal(await identity.getAttribute("title"), parent.birth);
-  assert.equal(await select.inputValue(), parent.name);
-  await btn("FORK").click();
-  assert.ok((await dialog.innerText()).includes(parent.birth));
-  await dialog.getByRole("button", {name: "FORK SESSION", exact: true}).click();
-  await page.waitForFunction(old => {
-    const current = document.querySelector(".thread-version");
-    return current && current.title !== old;
-  }, parent.birth);
-  const fork = await select.inputValue();
-  const birth = await identity.getAttribute("title");
-  assert.ok(fork !== parent.name && fork.startsWith(parent.name.slice(0, -32)));
-  assert.ok(birth && birth !== parent.birth);
-  await screen("session-fork");
-  await page.reload();
-  await page.locator("#profile").setInputFiles(file);
-  await btn("CONNECT").click();
-  await page.locator(".conn-ok").waitFor();
-  await page.locator(".change-row").filter({hasText: parent.change}).click();
-  await page.locator("#hd-tab-lash").click();
-  await select.selectOption({value: fork});
-  await page.waitForFunction(id => document.querySelector(".thread-version")?.title === id, birth);
-  await btn("REMOVE").click();
-  assert.ok((await dialog.innerText()).includes(birth));
-  await screen("confirm-removal");
-  await dialog.getByRole("button", {name: "REMOVE SESSION", exact: true}).click();
-  await page.waitForFunction(id => ![...document.querySelectorAll(".thread-select option")].some(o => o.value === id), fork);
-  await select.selectOption({value: parent.name});
-  await page.waitForFunction(id => document.querySelector(".thread-version")?.title === id, parent.birth);
-  assert.deepEqual(await select.locator("option").evaluateAll(opts => opts.map(o => o.value)), [parent.name, ""]);
-  console.log("The browser forked an installed session, reopened it and removed just that fork");
-}
-
 try {
-  assert.ok(["navigate", "edit", "resume", "verify", "reopen", "review", "contested", "sessions"].includes(action));
+  assert.ok(["navigate", "edit", "resume", "verify", "reopen", "review", "contested"].includes(action));
   await page.goto(config.browser + "/");
   await page.locator("#profile").setInputFiles(file);
   await btn("CONNECT").click();
   await page.locator(".conn-ok").waitFor();
-  const parent = action === "sessions" ? JSON.parse(await readFile(resolve(dirname(file), "session.json"), "utf8")) : null;
   const race = action === "contested" ? JSON.parse(await readFile(resolve(dirname(file), "race.json"), "utf8")) : null;
-  const changeName = race?.change ?? parent?.change ?? (["review", "reopen"].includes(action) ? "agent-laws" : "improve-discovery");
+  const changeName = race?.change ?? (["review", "reopen"].includes(action) ? "agent-laws" : "improve-discovery");
   await page.locator(".change-row").filter({hasText: changeName}).click();
   if (race) {
     await contested(race);
-  } else if (parent) {
-    await sessions(parent);
   } else if (action === "review") {
     await reviewAgent();
   } else if (action === "navigate") {
@@ -230,42 +187,33 @@ try {
     console.log("The focused Hub and desktop project returned all four coverage rows");
   } else if (action === "verify" || action === "reopen") {
     await page.locator(".deck-title .state-landed").waitFor();
-    await search.fill("LIFECYCLE   hub");
+    await search.fill("LIFECYCLE   os\\hub");
     await pathList("os/hub/lifecycle.hirsel").click();
-    await page.waitForFunction(() => document.querySelector(".ed-input")?.value.includes("services: take names"));
-    await search.fill("views nav.js");
+    await page.waitForFunction(() => document.querySelector(".ed-input")?.value.includes("places.list(apps, after, PAGE_LIMIT)"));
+    await search.fill("web\\views nav.js");
     assert.equal(await page.locator('[role="treeitem"]').count(), 1);
     await pathList("dev/web/views/nav.js").click();
-    await page.waitForFunction(() => document.querySelector(".ed-input")?.value.includes("terms.every(term"));
+    await page.waitForFunction(() => document.querySelector(".ed-input")?.value.includes('ui.filter.trim().replaceAll("\\\\", "/")'));
     await screen("rebuilt");
     if (action === "reopen") {
       assert.equal(await btn("NEW FILE").count(), 0);
-      await select("os/hub/laws.hirsel", "fn rejects_empty_override_path()");
+      await select("os/hub/laws.hirsel", "fn rejects_overrides_without_a_default()");
       assert.ok(await editor.evaluate(input => input.readOnly));
-      await select("dev/desktop/tests.hirsel", "fn desktop_entry_routes_match()");
+      await select("dev/desktop/tests.hirsel", "fn private_profiles_are_never_static_files()");
       assert.ok(await editor.evaluate(input => input.readOnly));
       await screen("authored-laws");
       console.log("The rebuilt reader opened both accepted agent edits at the new head");
     }
-    console.log("Rebuilt Dev searched its own new source using multiple path terms");
+    console.log("Rebuilt Dev searched its own new source using mixed path separators");
   } else if (action !== "resume" || !(await page.locator(".deck-title .state-landed").count())) {
     const proposed = action === "resume" && await page.locator(".deck-title .state-proposed").count();
     if (!proposed) {
       await change("os/hub/lifecycle.hirsel", "fn inventory(", text => text
-        .replace("children: List[places.Child]\n", "children: List[places.Child],\n    services: List[String]\n")
-        .replace("inventory(apps: places.Places, revision:", "inventory(m: Manager, revision:")
-        .replace("let children = places.list(apps, page.after, page.limit)", [
-          "let mut names: List[String] = list.new()",
-          "    for item in m.services {",
-          "        list.push(mut names, clone(item.name))",
-          "    }",
-          "    let children = places.list(m.apps, page.after, page.limit)",
-        ].join("\n"))
-        .replace("), children: take children))", "), children: take children, services: take names))")
-        .replace("inventory(m.apps, revision, p)", "inventory(m, revision, p)"));
+        .replace("type Page: codec + send {", "const PAGE_LIMIT: u32 = 64u32\n\ntype Page: codec + send {")
+        .replace("page.limit > 64u32", "page.limit > PAGE_LIMIT")
+        .replace("places.list(apps, after, 64u32)", "places.list(apps, after, PAGE_LIMIT)"));
       await change("dev/web/views/nav.js", "function fileTree(", text => text
-        .replace("rows = paths.filter((p) => p.toLowerCase().includes(q)).sort()",
-                 "const terms = q.split(/\\s+/);\n    rows = paths.filter((p) => terms.every(term => p.toLowerCase().includes(term))).sort()"));
+        .replace("ui.filter.trim().toLowerCase()", 'ui.filter.trim().replaceAll("\\\\", "/").toLowerCase()'));
       await btn("PROPOSE").click();
       await page.locator(".deck-title .state-proposed").waitFor();
     }
@@ -278,11 +226,11 @@ try {
     await screen("landed");
     console.log("Reviewed and landed both source edits through Dev");
   }
-  if (config.compiler && action !== "navigate" && !parent) {
+  if (config.compiler && action !== "navigate") {
     if (action !== "verify") await navigateInventory();
-    // The exported snapshot has 14 local rows and 12 non-toolchain libraries.
-    await coverage(26, ["dev/agent", "dev/analysis", "dev/codebase", "dev/desktop", "os"]);
-    console.log("The installed Compiler returned complete coverage for all five source roots");
+    // Count each checked member and pin in its own workspace, including shared libraries.
+    await coverage(45, ["accounts", "agents", "dev/analysis", "dev/codebase", "dev/desktop", "mosaic", "os"]);
+    console.log("The installed Compiler returned complete coverage for all seven source roots");
   }
   assert.deepEqual(errors, []);
 } catch (error) {

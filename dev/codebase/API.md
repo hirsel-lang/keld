@@ -78,14 +78,13 @@ workspace and child. The subject decides the role:
 Any other subject, issuer or audience is refused at bind, before any entry runs.
 Agents never land. Each entry checks the role again, so a refusal commits nothing.
 
-An owner connection includes a short-lived `agent:dev` credential for the session
-tools. The browser sends that credential separately from the owner's access.
-The session stores it with the identity of the Store in which it was attached.
-A fork can copy this private row, but the session checks the Store identity
-before dialing a service. A fork or a new birth needs its own attachment.
-Credentials do not belong in prompts or transcripts. The project groups changes
-by the signed agent subject, so sessions attached as `agent:dev` share that
-subject's change permissions.
+The session issuer `hirsel-agents` has its own public verifier. Session subjects
+are `agent:` or `reader:` followed by 40 lowercase hex digits derived from the
+session Store. Codebase reserves both forms for this issuer and rejects them
+under the operator issuer. Each agent can write only changes it opened.
+A fork has a different Store and receives a new subject. The session signs a
+60-second project ticket for each permitted connection. Dev passes no bearer
+credential to Agents.
 
 `--credential-env VAR` takes the token as hex:
 `printf %s "$TOKEN" | xxd -p | tr -d '\n'`.
@@ -196,7 +195,7 @@ is public.
 A `Path` binding needs `lib/` to be a member of the consumer's workspace. From
 another workspace, `hirsel pack` the library (its name is scoped for this) and bind
 the archive with `Published(package: "hirsel.ai/codebase", major: 1, root: "sha256:…",
-locator: Archive("vendor/…"), authority: [])`, as `dev/agent` does for Lash.
+locator: Archive("vendor/…"), authority: [])`, as `agents` does for Lash.
 
 Writes are `runner.client.transact_entry` (recovered) callees, used with
 `runner.client.call(mut c, codebase.write_entry(), arg, deadline_ms)`:

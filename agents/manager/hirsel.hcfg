@@ -1,0 +1,38 @@
+pkg_v1.Package(
+    name: "local/agent_manager",
+    version: "1.0.0",
+    min_hirsel: "0.6.0",
+    description: Some("Creates, forks, removes and relays to one caller's agents."),
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main"), ("auth.hirsel", "auth"), ("trust.hirsel", "trust")],
+    dependencies: [
+        ("session", Path(package: "local/agent_session", major: 1, path: "../session", authority: [Args, Stderr, Dir, Net, Clock, Random, Tasks, Telemetry, Secret, Cred, Seed])),
+        ("lash", Inherit),
+        ("inference", Inherit),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("store", Toolchain(package: "store", major: 1, authority: [])),
+        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+        ("jwtbind", Toolchain(package: "jwtbind", major: 1, authority: [])),
+    ],
+    build: Some(Build(root_limit: Some(1073741824))),
+    program: Some(Program(
+        module: Some("main"),
+        function: Some("standalone"),
+        grants: Some([
+            Dir("."),
+            Clock,
+            Random,
+            Tasks,
+            Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+            Net(Connect(cidr: "127.0.0.0/8", first_port: 1, last_port: 65535)),
+            Secret(parameter: "manager_key", source: Sealed("agents_manager_key"), policy: "mac"),
+        ]),
+    )),
+    place: Some(Place(n_place: Some(1048576))),
+    tests: Some(Tests(
+        sources: [("tests.hirsel", "main")],
+        root_limit: Some(67108864),
+        grants: [],
+        runs: [],
+    )),
+)

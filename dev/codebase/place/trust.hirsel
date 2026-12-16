@@ -3,6 +3,8 @@
 // the exact origin the Dev UI is served from.
 pub const ISSUER_JWKS: String = "{\"keys\":[]}"
 
+pub const SESSION_JWKS: String = ""
+
 pub fn trusted_origins() -> List[String] {
     list.new()
 }

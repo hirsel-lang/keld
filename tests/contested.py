@@ -17,7 +17,7 @@ def review(state, places, source, work):
     name = "review-check-" + secrets.token_hex(4)
     tree = codebase.scan(source, set())
     assert PATH not in tree
-    author = "agent:dev"
+    author = "agent:reviewer"
     with access(state, places, author, ["open_change", "put_parts", "put_file", "write"]) as s:
         base = read(s, "head", "main")
         assert base["rev"] == codebase.local_digest(tree)
@@ -50,7 +50,7 @@ def review(state, places, source, work):
     agent["codebase"]["token"] = issue(issuer(state, "codebase"), "hirsel-os", "codebase", author)
     profile = work / "profile.json"
     writer = work / "editor.json"
-    workbench.save(work / "race.json", {"change": name, "proposal": proposal}, replace=True)
+    workbench.save(work / "race.json", {"change": name, "proposal": proposal, "author": author}, replace=True)
     workbench.save(profile, login)
     try:
         workbench.save(writer, agent)

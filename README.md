@@ -4,30 +4,34 @@ HirselOS starts as one headless Hub. An owner uses Hirsel's MCP bridge to publis
 Place, create an instance, inspect it, upgrade it or remove it. Each web application
 gets a separate origin. The Hub has no desktop dependency.
 
-Hirsel Dev is an optional installation. The workbench edits projects held by Codebase,
-asks a separate compiler service about saved revisions and sends work to Lash sessions.
-A session can open and propose a change. The project owner decides what lands.
+Home opens independent apps. Canvas lays the same apps out spatially. Open Agents to
+create a conversation, name it or fork it. Accounts controls permission to use a model.
+Hirsel Dev edits projects held by Codebase and checks saved revisions with the compiler.
+It can send a saved revision and selection to Agents for review. The project owner
+decides what lands. Loops and Mosaic demonstrate branching and shared editing.
 
 | Component | Source and contract |
 | --- | --- |
 | Hub and application lifecycle | [Hosted Hub](os/hub), [MCP operations](os/API.md) |
-| Home | [Read-only application browser](home) |
-| Installation policy | [Base classes](os/app.hirsel), [Dev composition](dev/distribution/app.hirsel) |
+| Home and Canvas | [App catalog](home), [spatial view](home/canvas) |
+| Accounts | [Model access and request limits](accounts/README.md) |
+| Demos | [Loops](loops/web), [Mosaic](mosaic/web) |
+| Installation policy | [Base classes](os/app.hirsel), [Dev composition](distribution/app.hirsel) |
 | Project storage and review | [Codebase](dev/codebase/API.md) |
 | Compiler queries | [Analysis](dev/analysis/API.md) |
-| Manager, sessions and tools | [Lash integration](dev/agent/API.md) |
+| Manager, sessions and tools | [Lash integration](agents/API.md) |
 | Workbench | [Browser UI](dev/web/README.md), [client API](dev/web/API.md) |
 | Design history | [Decisions](docs/decisions.md) |
 
 ## Local prerequisites
 
-The pinned Linux kit for these checks is `8893a4a1b18b4d04e0f04ed1d830dfa5b9fecbba`.
 Use a matched Hirsel installation with the CLI, platform host, compiler worker,
 standard library, checked toolchain packages and images. The Hub needs typed
 class policy and guarded lifecycle operations. Dev also requires workspace
-queries, `std.lock.inventory`, `hirsel dev --prepare-class` and
-`hirsel secret init --app`.
-The Hub, Codebase, compiler and Lash sessions run in Hirsel. The local operator
+queries, `std.lock.inventory`, `hirsel lock inspect --stdin --json`,
+`hirsel dev --prepare-class`, worker limits for pinned children and Compiler
+tests, and `hirsel secret init --app`.
+The Hub, Codebase, compiler, Accounts, Mosaic and Lash sessions run in Hirsel. The local operator
 and its end-to-end harness use Python 3.10 or later with `cryptography`.
 The [native checks](#native-checks) only need Hirsel and the fetched packages.
 The browser tests use Node.
@@ -99,7 +103,8 @@ to visit a view on its own origin. Press `/` to search by name, address or key.
 **Refresh** reads the Hub again. An unavailable Hub leaves a warning and hides
 old instances. Independently configured links can still be opened.
 
-The headless Hub has no web root for Home. Serve the six files in `home/` on a
+Home and Canvas refresh the catalog every 30 seconds while visible and when you
+return to the tab. Serve the full `home/` directory, including `canvas/`, on a
 private origin separate from all children. The operator on that origin handles
 `GET /catalog.json` using this fixed command with a trusted state and Hub URL.
 
@@ -172,19 +177,19 @@ building the Dev applications.
 if [ ! -d "$STORE" ]; then
   "$HIRSEL" vendor import dev/desktop --archive dev/desktop/vendor/desktop.hpkg-set --package-store "$STORE" || exit 1
 fi
-"$HIRSEL" fetch dev/agent --locked --package-store "$STORE" || exit 1
-for project in os dev/desktop dev/agent dev/analysis dev/codebase
+"$HIRSEL" fetch agents --locked --package-store "$STORE" || exit 1
+for project in os dev/desktop agents accounts mosaic dev/analysis dev/codebase
 do
   "$HIRSEL" fetch "$project" --frozen --package-store "$STORE" || exit 1
 done
 ~~~
 
-The first fetch reads the [local agent archives](dev/agent/vendor/ORIGIN.md).
+The first fetch reads the [local agent archives](agents/vendor/ORIGIN.md).
 The [desktop package set](dev/desktop/vendor/ORIGIN.md) supplies the frozen
 libraries used by the application class. Preserve the package store between runs.
 
 Use a separate state directory and port for the Dev composition. It contains
-the same application class plus a pinned manager, session class and compiler.
+the same application class plus four pinned programs for Agents, sessions, compiler and Accounts.
 The preparation command writes public verification keys into a private
 deployment copy. The checked-in keys authorize nobody.
 
@@ -196,45 +201,54 @@ DEV_APP=$(./run --state "$DEV" prepare --dev)
 Initialize the local seal once, before the first launch. Keep a random 32-byte recovery key in private
 storage separate from the deployment. Set `RECOVERY_KEY` to that file's path.
 Record the public recipient printed by the initialization command. The manager
-key is random. The provider command prompts for a value with terminal echo off.
+requires a fresh 32-byte MAC key. The session seed must match the public verifier
+written into Accounts and the compiler at preparation and Codebase at installation. These commands
+keep the bytes out of arguments and the source tree.
 
 ~~~sh
 recipient=$("$HIRSEL" secret recovery-public < "$RECOVERY_KEY")
 "$HIRSEL" secret init --app "$DEV_APP" --recovery-recipient "$recipient"
-python3 -c 'import secrets,sys; sys.stdout.buffer.write(secrets.token_bytes(32))' |
-  "$HIRSEL" secret set dev_agent_manager_key --app "$DEV_APP"
-"$HIRSEL" secret set dev_agent_openrouter_key --app "$DEV_APP"
+head -c 32 /dev/urandom | "$HIRSEL" secret set agents_manager_key --app "$DEV_APP"
+"$HIRSEL" secret set agents_session_seed --app "$DEV_APP" < "$DEV/session.key"
 "$HIRSEL" secret status --app "$DEV_APP" --manifest "$DEV_APP"
 ~~~
+
+By default Accounts has no external network access or provider key. For a paid
+OpenRouter installation, explicitly select `prepare --dev --openrouter` before building
+the recipes. Set the key through `hirsel secret set accounts_openrouter --app "$DEV_APP"`
+and review a model and request limit in Accounts before sending. Use
+`prepare --dev --no-openrouter` to remove those grants in a new build.
+[ChatGPT plan sign-in](accounts/README.md#chatgpt) requires a supported, registered
+client. The personal network login grants no model allowance.
 
 Stop the App before inspecting or rotating its secrets. Reuse the same deployment
 directory. `hirsel dev --fresh` discards its Catalog, including sealed values.
 
 Build each pinned template in the prepared workspace. Keep the same installed
-compiler, cache and state for the three builds, class review and launch.
+compiler, cache and state for the four builds, class review and launch.
 Each build prints its recipe hash. After changing the deployment sources,
-public verifiers, locked libraries or toolchain, rebuild all three.
+public verifiers, locked libraries or toolchain, rebuild all four.
 
 ~~~sh
-for template in agent session analysis
+for template in agent session analysis accounts
 do
   ./run --state "$DEV" recipe "$template" --store "$STORE" || exit 1
 done
 ./run --state "$DEV" start --dev --port 31247 --json </dev/null
 ~~~
 
-On the first run the command stops for class approval. Check the three recipe
-hashes against the build output. Review all four classes
+On the first run the command stops for class approval. Check the four recipe
+hashes against the build output. Review all five classes
 and their grants. The manager can ensure, list, fork and remove sessions.
-Only a session has the provider binding. The compiler receives its own process.
+Only Accounts can have a provider binding. The compiler receives its own process.
 Set `DEV_DIGEST` to the digest from the reviewed `class-approval` event.
 
 On a cold installation, prepare one pinned class per invocation. Each command
-uses the full review and all three recipes, then exits without starting the Hub.
+uses the full review and all four recipes, then exits without starting the Hub.
 Use the same state and port throughout. The final command runs the Hub.
 
 ~~~sh
-for class in hub/agents hub/compilers hub/sessions
+for class in hub/agents hub/compilers hub/sessions hub/accounts
 do
   ./run --state "$DEV" start --dev --port 31247 --approve-classes "$DEV_DIGEST" \
     --prepare-class "$class" || exit 1
@@ -250,15 +264,22 @@ setup stage.
 
 ~~~sh
 export HUB_URL=ws://127.0.0.1:31247/hirsel
-for client in codebase agent compiler
+for client in codebase agent compiler accounts
 do
   ./run sdk "$client" --out "$DEV/clients" --store "$STORE" || exit 1
 done
 ./run bundle --dev --sdk "$DEV/clients" --out "$DEV/release"
+./run bundle --view accounts --sdk "$DEV/clients" --out "$DEV/accounts"
+./run bundle --view agents --sdk "$DEV/clients" --out "$DEV/agents"
+# Review the three digests and set BUNDLE_SHA, ACCOUNTS_SHA and AGENTS_SHA.
 ./run --state "$DEV" setup --dev --bundle "$DEV/release" "$BUNDLE_SHA" --through desktop
 ./run --state "$DEV" setup --dev --through codebase
+./run --state "$DEV" setup --dev --accounts-bundle "$DEV/accounts" "$ACCOUNTS_SHA" --through accounts
+./run --state "$DEV" setup --dev --agents-bundle "$DEV/agents" "$AGENTS_SHA" --through agents
 ./run --state "$DEV" setup --dev
-./run --state "$DEV" connect
+./run --state "$DEV" connect --view dev
+./run --state "$DEV" connect --view agents
+./run --state "$DEV" connect --view accounts
 ~~~
 
 Each completed stage saves an installation receipt. Continue with the next
@@ -267,9 +288,13 @@ needs explicit review, even when the template matches. The final setup provision
 the services, loads the compiler's library inputs and creates the project target
 `main`.
 
-Open the URL printed by `connect` and select the generated file. It expires
-after 15 minutes. Keep the file private and delete it when done. Use
-`connect --reader` for a read-only session without agent or compiler access.
+Each connection file is for one view and expires 15 minutes after issue. Open its
+printed URL and choose that file. Keep it private and delete it when done.
+`connect --reader` grants read-only project access. `connect --view accounts --reader`
+grants status access. Agents has its own personal identity and read-only access
+to account status. Dev credentials never pass to Agents. **Ask an agent** opens
+a draft with the saved revision. Check the context and select Chat, Read project
+or Propose changes before sending.
 Sending a Lash message uses the configured provider and can incur charges.
 On an idle thread, **Fork** copies the conversation at the displayed version.
 **Remove** retires only that instance. Neither command sends a model request.
@@ -320,10 +345,16 @@ over the service and compiler suites. These tests run without Python, Node or a 
 ~~~
 
 ~~~sh
+check_compiler() {
+  "$HIRSEL" test "$@" --frozen --package-store "$STORE" \
+    --set host.registry.check.cpu_seconds=20 \
+    --set host.registry.check.wall_ms=20000 \
+    --set host.registry.check.memory_bytes=536870912
+}
 for package in os/hub dev/desktop dev/codebase/lib dev/codebase/place \
-               dev/codebase/served dev/analysis/place dev/analysis/cli dev/agent/session
+               dev/codebase/served dev/analysis/place dev/analysis/cli agents/manager agents/session accounts/place mosaic/place
 do
-  "$HIRSEL" test "$package" --frozen --package-store "$STORE" || exit 1
+  check_compiler "$package" || exit 1
 done
 ~~~
 
@@ -332,14 +363,14 @@ in the installed worker. The [project test](dev/analysis/reader/inputs_test.hirs
 each member and library identity, coverage, diagnostics and omitted rows.
 
 ~~~sh
-"$HIRSEL" test dev/analysis/reader --frozen --package-store "$STORE" \
+check_compiler dev/analysis/reader \
   --exact local/inventory@1/inventory/frozen_workspaces \
   --rebind-dir "source=$PWD" --rebind-dir "packages=$STORE"
 ~~~
 
 The [served Codebase test](dev/codebase/served/laws.hirsel) starts a loopback
 Place and checks what an owner, an agent and a reader can do. The [session
-tests](dev/agent/session/tests.hirsel) exercise real project tools with a scripted
+tests](agents/session/tests.hirsel) exercise real project tools with a scripted
 model. The separate [authoring test](tests/author.hirsel) runs as part of the
 self-hosting exercise against already running services.
 
@@ -354,8 +385,9 @@ npm test
 python3 -B tools/analysis.py os --references inventory --store "$STORE"
 ~~~
 
-The browser tests use the same [lock reader](dev/analysis/reader/inventory.hirsel)
-as the compiler service. They call it locally through the [input command](dev/analysis/inputs/main.hirsel).
+Offline tests read the frozen project with `hirsel lock inspect --stdin --json`.
+The browser sends the same bytes to the [compiler service](dev/analysis/reader/inventory.hirsel)
+through `main/inspect_lock`. Neither path follows a package locator.
 
 The [installed tests](tests/installed.py) run against local private state.
 [The self-hosting test](tests/roundtrip.py) uses a clean source export, a

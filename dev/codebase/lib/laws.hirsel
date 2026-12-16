@@ -121,8 +121,13 @@ fn a_change_keeps_exact_bytes_and_lands_only_through_the_owner(
         tables,
         fn(mut tx, h) -> Result[(), store.Error] {
             let owner = who(b"owner")
-            let agent = who(b"agent:a")
-            let other = who(b"agent:b")
+            let agent = store.Caller(issuer: 3u8, subject: b"agent:0011223344556677889900112233445566778899")
+            let other = store.Caller(issuer: 3u8, subject: b"agent:0011223344556677889900112233445566778898")
+            assert(!auth.can_read(store.Caller(issuer: 3u8, subject: b"owner")))
+            assert(!auth.can_write(store.Caller(issuer: 3u8, subject: b"reader:0011223344556677889900112233445566778899")))
+            assert(!auth.can_read(who(clone(agent.subject))))
+            assert(!auth.can_read(who(b"reader:0011223344556677889900112233445566778899")))
+            assert(auth.can_write(who(b"agent:external")))
             let reader = who(b"reader:r")
             let blob: Bytes = [0u8, 255u8, 128u8, 10u8]
             let bad: Bytes = [102u8, 110u8, 32u8, 40u8, 255u8, 10u8]
@@ -241,7 +246,7 @@ fn a_change_keeps_exact_bytes_and_lands_only_through_the_owner(
             let Ok(Some(kept)) = store.seq_fetch(tx, h.conflicts, lost.id) else {
                 fail("the competing write was not retained")
             }
-            assert(kept.tree == lost.tree && kept.expected == start && kept.writer == b"agent:a")
+            assert(kept.tree == lost.tree && kept.expected == start && kept.writer == agent.subject)
             let losing = listed(tx, h, reader, kept.tree)
             assert(list.len(losing) == 1u64 && losing[0u64].path == "other")
             let Ok(Saved(again)) = write(mut tx, h, agent, Write(change: "a1", expected: clone(start), onto: None, edits: clone(first))) else {

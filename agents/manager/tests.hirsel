@@ -1,0 +1,19 @@
+@test
+fn local_front_keeps_the_issued_birth_and_authority() {
+    let Some(peer) = local_front("child", "http://child.localhost:31248/hirsel") else {
+        fail("missing loopback child")
+    }
+    assert(peer.port == 31248u16)
+    assert(peer.authority == "child.localhost:31248")
+    assert(peer.target == "/hirsel")
+    for base in [
+        "http://other.localhost:31248/hirsel",
+        "http://child.localhost.example:31248/hirsel",
+        "https://child.localhost:31248/hirsel",
+        "http://child.localhost:31248/other",
+        "http://child.localhost:31248/hirsel?x",
+        "http://127.0.0.1:31248/place/child/hirsel",
+    ] {
+        assert(option.is_none(local_front("child", base)))
+    }
+}

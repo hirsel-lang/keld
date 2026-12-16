@@ -29,6 +29,13 @@ PUBLICATION_LIMITS = ("--set", "host.places.image_bytes=67108864",
                       "--set", "host.places.publish.memory_bytes=1073741824")
 
 
+def launch_limits(dev):
+    if dev:
+        from analysis import WORKER_LIMITS
+        return (*PUBLICATION_LIMITS, *WORKER_LIMITS)
+    return PUBLICATION_LIMITS
+
+
 def b64(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
@@ -78,16 +85,17 @@ def mcp_credential(key, audience, subject):
     return issue(key, "hirsel-os", audience, subject).encode("ascii").hex()
 
 
-def prepare(state, *, dev=False):
+def prepare(state, *, dev=False, openrouter=None):
     if state.resolve().is_relative_to(ROOT):
         raise ValueError("Choose a private state directory outside the source tree")
     root = state / ("dev" if dev else "os")
     existing = (state / "dev").exists() or (state / "os").exists()
     key = issuer(state, "hub", create=not existing)
     if dev:
-        from distribution import distribution, public_keys
-        files = distribution()
-        for service in ("agent", "compiler"):
+        from distribution import distribution, provider_enabled, public_keys
+        enabled = provider_enabled(root) if openrouter is None else openrouter
+        files = distribution(openrouter=enabled)
+        for service in ("agent", "compiler", "accounts", "session"):
             signing = issuer(state, service, create=not root.exists())
             public_keys(files, service, encoded(jwks(signing)))
     else:
@@ -112,6 +120,9 @@ def prepare(state, *, dev=False):
         with open(tmp, "xb") as stream:
             stream.write(data)
         tmp.replace(dest)
+    if dev and openrouter is not None:
+        from workbench import save
+        save(state / "accounts-provider.json", {"provider": "openrouter" if openrouter else None}, replace=True)
     return root
 
 
@@ -125,6 +136,8 @@ def operator():
     start.add_argument("--json", action="store_true")
     start.add_argument("--approve-classes", metavar="DIGEST")
     prepare = commands.add_parser("prepare", help="prepare a pinned Hub tree for hirsel deploy and print its path")
+    prepare.add_argument("--openrouter", action=argparse.BooleanOptionalAction, default=None,
+                         help="include the sealed provider grant for Accounts in the reviewed composition")
     mcp = commands.add_parser("mcp", help="serve the Hub catalog over stdio with a fresh owner credential")
     mcp.add_argument("--url", default=os.environ.get("HUB_URL"))
     mcp.add_argument("--allow", action="append", default=[], metavar="main/OPERATION")
@@ -134,7 +147,7 @@ def operator():
 
     from distribution import TEMPLATES
     from workbench import CLIENTS
-    start.add_argument("--prepare-class", choices=("hub/agents", "hub/sessions", "hub/compilers"),
+    start.add_argument("--prepare-class", choices=("hub/agents", "hub/sessions", "hub/compilers", "hub/accounts"),
                        help="prepare one approved Dev class and exit without starting the Hub")
     for command in (start, prepare):
         command.add_argument("--dev", action="store_true", help="include the pinned Dev services and sessions")
@@ -148,25 +161,30 @@ def operator():
     setup = commands.add_parser("setup", help="install the Hirsel Dev applications through the Hub")
     setup.add_argument("--url", default=os.environ.get("HUB_URL"))
     setup.add_argument("--project", default="Hirsel")
-    setup.add_argument("--dev", action="store_true", help="provision the pinned compiler and Lash manager")
+    setup.add_argument("--dev", action="store_true", help="provision the compiler, Accounts and Agents")
     cache = Path(os.environ.get("HIRSEL_CACHE_DIR", Path.home() / ".cache/hirsel"))
-    setup.add_argument("--through", choices=["desktop", "codebase"],
+    setup.add_argument("--through", choices=["desktop", "codebase", "accounts", "agents"],
                        help="stop after installing the named app and saving its receipt")
     setup.add_argument("--bundle", nargs=2, metavar=("DIRECTORY", "SHA256"),
                        help="use the reviewed browser files from the bundle command")
+    for name in ("agents", "accounts"):
+        setup.add_argument(f"--{name}-bundle", nargs=2, metavar=("DIRECTORY", "SHA256"),
+                           help=f"use the reviewed {name} view")
     desktop = commands.add_parser("bundle", help="assemble the browser files and generated clients for publication")
     desktop.add_argument("--out", type=Path, required=True, help="a new directory outside the source checkout")
-    desktop.add_argument("--dev", action="store_true", help="include the pinned manager and compiler clients")
+    desktop.add_argument("--dev", action="store_true", help="include the compiler in the Dev workbench")
+    desktop.add_argument("--view", choices=["dev", "accounts", "agents", "mosaic", "loops"], default="dev")
     sdk = commands.add_parser("sdk", help="generate one browser client for a later bundle")
     sdk.add_argument("component", choices=CLIENTS)
-    sdk.add_argument("--out", type=Path, required=True, help="directory for the three generated clients")
+    sdk.add_argument("--out", type=Path, required=True, help="directory for generated clients")
     source = desktop.add_mutually_exclusive_group()
     source.add_argument("--sdk", type=Path, help="use fully generated clients from this private directory")
     for command in (setup, source, recipe, sdk):
         command.add_argument("--store", default=cache / "packages", type=Path)
     connect = commands.add_parser("connect", help="issue a short-lived sign-in file for this workspace")
     connect.add_argument("--out", type=Path, help="a new file outside the source tree")
-    connect.add_argument("--reader", action="store_true", help="read-only access without agent credentials")
+    connect.add_argument("--reader", action="store_true", help="issue a read-only Dev or Accounts profile")
+    connect.add_argument("--view", choices=["dev", "accounts", "agents"], default="dev")
     return cli
 
 
@@ -192,12 +210,12 @@ def main():
                 print(encoded(workbench.prepare_client(args.component, args.out, args.store)))
                 return
             if args.action == "bundle":
-                workbench.desktop(args.out, args.store, args.dev, sdk=args.sdk)
+                workbench.desktop(args.out, args.store, args.dev, sdk=args.sdk, view=args.view)
                 print(encoded({"directory": str(args.out), "sha256": workbench.desktop_digest(args.out)}))
                 return
             if args.action == "connect":
-                target = args.out or state / f"dev-{time.time_ns()}.json"
-                return workbench.connection(state, target, args.reader)
+                target = args.out or state / f"{args.view}-{time.time_ns()}.json"
+                return workbench.connection(state, target, args.reader, view=args.view)
             if not args.url:
                 cli.error("Supply --url or export HUB_URL")
             return workbench.setup(state, args)
@@ -212,7 +230,9 @@ def main():
             for entry in args.allow:
                 cmd.extend(["--allow", entry])
         else:
-            root = prepare(state, dev=args.dev)
+            if args.action == "prepare" and args.openrouter is not None and not args.dev:
+                cli.error("A provider selection requires --dev")
+            root = prepare(state, dev=args.dev, openrouter=getattr(args, "openrouter", None))
             if args.action == "prepare":
                 print(root)
                 return
@@ -221,7 +241,7 @@ def main():
                 cmd = [tool, "dev", *dev_args(state), "--no-reload"]
             else:
                 cmd = [tool, "dev", "."]
-            cmd.extend(PUBLICATION_LIMITS)
+            cmd.extend(launch_limits(args.dev))
             if args.action == "start":
                 if args.port is not None:
                     cmd.extend(["--port", str(args.port)])

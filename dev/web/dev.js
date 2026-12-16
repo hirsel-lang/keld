@@ -1,14 +1,14 @@
 // Hirsel Dev web workbench. See API.md for the client interface.
 //
 //   import { mount } from "./dev.js";
-//   const app = mount(element, client);
+//   const app = mount(element, client, { agentsView });
 //   app.unmount();
 
 import { h, cmd, swap, modKey } from "./lib/dom.js";
 import { ByteMap } from "./lib/text.js";
 import { sigil, emptyTreeDigest, hasDigest } from "./lib/digest.js";
-import { Workspace, isTextDoc } from "./workspace.js";
-import { renderMast } from "./views/masthead.js";
+import { Workspace, isTextDoc, agentsLink } from "./workspace.js";
+import { renderMast, revChip } from "./views/masthead.js";
 import { renderNav } from "./views/nav.js";
 import { createCenter } from "./views/center.js";
 import { createSide } from "./views/side.js";
@@ -30,7 +30,7 @@ function safeStorage() {
   try { return globalThis.localStorage || null; } catch { return null; }
 }
 
-export function mount(element, client) {
+export function mount(element, client, { agentsView = null } = {}) {
   if (!element || !client) throw new TypeError("mount(element, client) needs both arguments");
   ensureStyle(element.ownerDocument);
   const storage = safeStorage();
@@ -41,7 +41,7 @@ export function mount(element, client) {
   const mast = h("header", { class: "mast", role: "banner" });
   const nav = h("nav", { class: "pane pane-nav", id: "hd-pane-nav", "aria-label": "Changes and files", tabindex: "-1" });
   const main = h("main", { class: "pane pane-center", id: "hd-pane-center", "aria-label": "Editor", tabindex: "-1" });
-  const side = h("aside", { class: "pane pane-side", id: "hd-pane-side", "aria-label": "Lash and compiler", tabindex: "-1" });
+  const side = h("aside", { class: "pane pane-side", id: "hd-pane-side", "aria-label": "Compiler", tabindex: "-1" });
   const splitA = h("div", { class: "split", role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-label": "Resize navigator", "aria-controls": "hd-pane-nav" });
   const splitB = h("div", { class: "split", role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-label": "Resize side pane", "aria-controls": "hd-pane-side" });
   const work = h("div", { class: "work" }, nav, splitA, main, splitB, side);
@@ -56,7 +56,6 @@ export function mount(element, client) {
   const ui = {
     root,
     theme: THEMES.includes(read("theme")) ? read("theme") : "auto",
-    sideTab: "lash",
     activePane: "code",
     filter: "",
     selection: null,
@@ -74,9 +73,8 @@ export function mount(element, client) {
     },
     showKeys,
     confirmLand,
-    confirmSession,
     confirmDiscard,
-    side(tab) { ui.sideTab = tab; if (narrow()) ui.pane("side"); paint(new Set(["side", "check", "lash"])); },
+    side() { if (narrow() && !side.hidden) ui.pane("side"); },
     pane(name) {
       if (!narrow()) return;
       ui.activePane = name;
@@ -85,7 +83,8 @@ export function mount(element, client) {
     },
     focusLater(key) { queueMicrotask(() => { const t = root.querySelector(`[data-focus-key="${CSS.escape(key)}"]`); if (t) t.focus(); }); },
     focusEditorLater() { setTimeout(() => center.editor.focus(), 0); },
-    askLash,
+    agentsView,
+    askAgent,
     jumpTo,
   };
 
@@ -165,7 +164,7 @@ export function mount(element, client) {
     const o = ws.state.open;
     const dirty = o ? ws.dirtyPaths().length : 0;
     const items = [["nav", "FILES"], ["code", dirty ? `CODE ●${dirty}` : "CODE"]];
-    if (!ws.readerOnly) items.push(["side", ui.sideTab === "compiler" ? "CHECK" : "LASH"]);
+    if (!side.hidden) items.push(["side", "CHECK"]);
     swap(
       switcher,
       ...items.map(([id, label]) =>
@@ -236,9 +235,9 @@ export function mount(element, client) {
   function paint(regions) {
     const all = regions.has("all");
     if (all) {
-      side.hidden = splitB.hidden = ws.readerOnly;
-      work.classList.toggle("reader", ws.readerOnly);
-      if (ws.readerOnly && ui.activePane === "side") ui.activePane = "code";
+      side.hidden = splitB.hidden = !ws.can("compiler.check");
+      work.classList.toggle("no-side", side.hidden);
+      if (side.hidden && ui.activePane === "side") ui.activePane = "code";
       paintBoot();
       applyNarrow();
     }
@@ -274,11 +273,10 @@ export function mount(element, client) {
     const rows = [
       ...(ws.can("codebase.write") ? [[`${modKey()}S`, "Save unsaved edits as a guarded write"]] : []),
       [`${modKey()}K`, "Filter files"],
-      ws.readerOnly ? ["Alt+1 / 2", "Focus navigator or source"] : ["Alt+1 / 2 / 3", "Focus navigator, editor, side pane"],
+      side.hidden ? ["Alt+1 / 2", "Focus navigator or source"] : ["Alt+1 / 2 / 3", "Focus navigator, editor, compiler"],
       ["↑ ↓ ← → Home End", "Move in the file tree; open and close folders"],
       ...(ws.can("codebase.write") ? [["Tab · Shift+Tab", "Indent or outdent in the editor"]] : []),
       ["Esc then Tab", "Leave the editor with the keyboard"],
-      ...(ws.can("lash.send") ? [["Enter · Shift+Enter", "Send to Lash · new line"]] : []),
       ["← → on a divider", "Resize panes (Shift for larger steps)"],
       ["?", "This list"],
     ];
@@ -300,28 +298,6 @@ export function mount(element, client) {
       (close) => [
         cmd(`LAND → ${t.name.toUpperCase()}`, () => { close(); ws.land(review); }, { tone: "primary", key: "dlg-land" }),
         cmd("CANCEL", close, { key: "dlg-cancel" }),
-      ],
-    );
-  }
-
-  function confirmSession(kind) {
-    const intent = ws.sessionIntent(kind);
-    if (!intent) return;
-    const fork = kind === "fork";
-    const title = ws.state.open.lash.convo.thread.title;
-    openDialog(
-      fork ? "Fork this session?" : "Remove this session?",
-      [
-        h("p", null, title),
-        h("p", { class: "quiet-note" }, "Session ", intent.thread.slice(-8), " · Instance ", intent.birth),
-        h("p", null, fork
-          ? `Start a separate conversation at version ${intent.version}. The original stays open. The fork gets project access when you send its first message.`
-          : "This removes the conversation from Lash. Project changes and other sessions are kept."),
-      ],
-      (close) => [
-        cmd("CANCEL", close, { key: "dlg-cancel" }),
-        cmd(fork ? "FORK SESSION" : "REMOVE SESSION", () => { close(); ws.manageSession(intent); },
-          { tone: fork ? "primary" : "danger", key: "dlg-session" }),
       ],
     );
   }
@@ -365,16 +341,39 @@ export function mount(element, client) {
   }
 
   // ── cross-pane actions ──
-  function askLash() {
+  /** Open Agents in a separate browsing context with the saved context only. Never sends a message. */
+  function askAgent(withSelection) {
+    if (!ui.agentsView) return;
     const o = ws.state.open;
-    const buf = o && o.active ? o.buffers.get(o.active) : null;
-    if (!buf) return;
-    const sel = center.editor.selection();
-    const map = new ByteMap(buf.doc, buf.text);
-    const problem = ws.attachSelection(buf.path, map.byte(sel.start), map.byte(sel.end));
-    if (problem) { ws.notify("warn", problem); return; }
-    ui.side("lash");
-    ui.focusLater("composer");
+    let selection = null;
+    if (withSelection) {
+      const buf = o && o.active ? o.buffers.get(o.active) : null;
+      if (!buf || buf.status !== "ready" || !isTextDoc(buf.doc)) return;
+      const sel = center.editor.selection();
+      const map = new ByteMap(buf.doc, buf.text);
+      selection = { path: buf.path, start: map.byte(Math.min(sel.start, sel.end)), end: map.byte(Math.max(sel.start, sel.end)) };
+    }
+    const found = ws.agentContext(selection);
+    if (found.problem) { ws.notify("warn", found.problem); return; }
+    const { context, unsaved } = found;
+    if (!unsaved) { openAgents(context); return; }
+    openDialog(
+      "Ask about the saved tip?",
+      [
+        h("p", null, `${unsaved} unsaved file${unsaved === 1 ? " is" : "s are"} not included. The agent reads ${context.change} at the saved tip `, revChip(o.pinned), "."),
+        h("p", { class: "quiet-note" }, "Save first if the agent should see your edits."),
+      ],
+      (close) => [
+        cmd("OPEN AGENTS", () => { close(); openAgents(context); }, { tone: "primary", hint: "↗", key: "dlg-agents" }),
+        cmd("KEEP EDITING", close, { key: "dlg-keep" }),
+      ],
+    );
+  }
+
+  function openAgents(context) {
+    const n = context.selections.length;
+    element.ownerDocument.defaultView.open(agentsLink(ui.agentsView, context), "_blank", "noopener,noreferrer");
+    ws.say(`Opened Agents in a new tab with ${context.change} at ${context.tip.rev.slice(0, 8)}${n ? " and the selected range" : ""}. Nothing was sent.`);
   }
 
   async function jumpTo(d, rev = ws.state.open?.check.rev) {
@@ -413,7 +412,7 @@ export function mount(element, client) {
       e.preventDefault();
       if (e.key === "1") { ui.pane("nav"); (nav.querySelector(".tree [tabindex='0']") || nav.querySelector("button, input") || nav).focus(); }
       if (e.key === "2") { ui.pane("code"); if (!center.editor.el.hidden && ws.state.open && ws.state.open.view === "source") center.editor.focus(); else main.focus(); }
-      if (e.key === "3") { ui.pane("side"); (side.querySelector("#hd-composer:not([hidden])") || side.querySelector("[role=tab][aria-selected=true]") || side).focus(); }
+      if (e.key === "3") { ui.pane("side"); (side.querySelector("[data-focus-key=run-check]") || side).focus(); }
       return;
     }
     if (e.key === "?" && !typing && !mod) { e.preventDefault(); showKeys(); }

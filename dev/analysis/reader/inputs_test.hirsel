@@ -109,9 +109,11 @@ fn frozen_workspaces(source: Dir, packages: Dir, c: Compiler, out: Stdout) waits
     ) in [
         ("os", 2u64),
         ("dev/codebase", 4u64),
-        ("dev/analysis", 7u64),
+        ("dev/analysis", 6u64),
         ("dev/desktop", 2u64),
-        ("dev/agent", 15u64),
+        ("agents", 16u64),
+        ("accounts", 13u64),
+        ("mosaic", 2u64),
     ] {
         let Ok(take root) = std.dir.narrow(source, name) else {
             fail("rebind source to the project root and packages to the frozen package store")

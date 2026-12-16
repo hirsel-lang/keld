@@ -1,0 +1,257 @@
+// Pure rules shared by the Agents view. Nothing here touches the network,
+// the DOM or browser storage.
+
+export const DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1214";
+export const CONTEXT_PREFIX = "Hirsel Dev saved context ";
+export const SCOPES = ["Chat", "ReadProject", "Propose"];
+export const SCOPE_LABEL = {Chat: "Chat", ReadProject: "Read project", Propose: "Propose changes"};
+export const TEXT_MAX = 16384;
+const SELECTIONS_MAX = 32;
+const PATH_MAX = 512;
+const FRAGMENT_MAX = 16384;
+const encoder = new TextEncoder();
+
+export function fault(code, message) {
+  return Object.assign(new Error(message), {code});
+}
+
+export const bytes = s => encoder.encode(s).length;
+
+export function hex(data) {
+  return Array.from(data, b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Mirrors accounts/lib/inference.hirsel `valid_model`: one slash, neither end,
+// ASCII letters, digits, '.', '-' and '_' otherwise, at most 160 bytes.
+export function validModel(model) {
+  if (typeof model !== "string" || bytes(model) > 160 || model.startsWith("/") || model.endsWith("/")) return false;
+  let slashes = 0;
+  for (const c of model) {
+    if (c === "/") slashes++;
+    else if (!/^[A-Za-z0-9._-]$/.test(c)) return false;
+  }
+  return slashes === 1;
+}
+
+// A session name is 1–64 bytes of [a-z0-9_-].
+export const validName = name => typeof name === "string" && /^[a-z0-9_-]{1,64}$/.test(name);
+
+// A manager name is a friendly base plus a generated suffix, so two agents
+// given the same friendly name still get distinct names.
+const SUFFIX_BYTES = 10;
+const BASE_MAX = 64 - 1 - 2 * SUFFIX_BYTES;
+
+export function newName(base, random) {
+  return base + "-" + hex(random(SUFFIX_BYTES));
+}
+
+// Friendly text → a name base of [a-z0-9-], or "" when nothing usable is left.
+export function slug(text) {
+  return String(text ?? "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, BASE_MAX).replace(/-+$/, "");
+}
+
+const SUFFIX = /^(.+)-([0-9a-f]{16,})$/;
+export const baseOf = name => SUFFIX.exec(name)?.[1] ?? name;
+
+export function displayName(name) {
+  const words = baseOf(name).replace(/[-_]+/g, " ").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : name;
+}
+
+// Session names → labels. Names that read the same get a short tag each.
+export function labels(names) {
+  const groups = new Map();
+  for (const name of names) {
+    const label = displayName(name);
+    groups.set(label, [...(groups.get(label) ?? []), name]);
+  }
+  const out = new Map();
+  for (const [label, group] of groups) {
+    for (const name of group) out.set(name, group.length === 1 ? label : label + " · " + (SUFFIX.exec(name)?.[2] ?? name).slice(0, 6));
+  }
+  return out;
+}
+
+// A base no listed agent uses yet: "agent", "agent-2", … A trailing number is
+// replaced rather than stacked, so a copy of "menu-2" suggests "menu-3".
+export function suggest(text, names) {
+  const root = slug(text) || "agent";
+  const taken = new Set([...names].map(baseOf));
+  if (!taken.has(root)) return root;
+  const stem = root.replace(/-[0-9]+$/, "") || root;
+  for (let i = 2; ; i++) {
+    const tail = "-" + i;
+    const candidate = stem.slice(0, BASE_MAX - tail.length).replace(/-+$/, "") + tail;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+// Optional links to sibling views. Each must be an http(s) URL without
+// credentials. A bad link is dropped rather than shown.
+export function viewLink(value) {
+  if (typeof value !== "string" || /[\s\\]/.test(value)) return null;
+  let url;
+  try { url = new URL(value); } catch { return null; }
+  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return null;
+  return url.href;
+}
+
+// `keys` is sorted. The value must have exactly those own keys.
+function plainObject(value, keys) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const own = Object.keys(value).sort();
+  return own.length === keys.length && own.every((k, i) => k === keys[i]);
+}
+
+const exact = n => Number.isSafeInteger(n) && n >= 0;
+
+function relativePath(path) {
+  if (typeof path !== "string" || !path || bytes(path) > PATH_MAX || /[\u0000-\u001f\u007f\\]/.test(path)) return false;
+  return path.split("/").every(part => part && part !== "." && part !== "..");
+}
+
+// Dev passes a saved revision and UTF-8 ranges in the URL fragment as
+// #context=<encodeURIComponent(JSON)>. Only those public fields are accepted.
+// Anything else (including a credential-shaped extra field) rejects the hint.
+export function parseContext(hash) {
+  if (typeof hash !== "string" || !hash || hash === "#") return null;
+  const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (!raw.startsWith("context=")) return null;
+  if (raw.length > FRAGMENT_MAX) throw fault("invalid", "The project context from Dev is too large.");
+  let value;
+  try { value = JSON.parse(decodeURIComponent(raw.slice(8))); }
+  catch { throw fault("invalid", "The project context from Dev could not be read."); }
+  const bad = () => fault("invalid", "The project context from Dev is not a saved revision.");
+  if (!plainObject(value, ["change", "selections", "tip"])) throw bad();
+  const {change, tip, selections} = value;
+  if (typeof change !== "string" || !change || bytes(change) > 128 || /[\s\u0000-\u001f\u007f\\]/.test(change)) throw bad();
+  if (!plainObject(tip, ["generation", "rev"]) || typeof tip.rev !== "string" || !/^[0-9a-f]{64}$/.test(tip.rev)) throw bad();
+  const word = typeof tip.generation === "string" && /^(0|[1-9][0-9]{0,19})$/.test(tip.generation)
+    && BigInt(tip.generation) <= 0xffffffffffffffffn;
+  if (!word && !exact(tip.generation)) throw bad();
+  const generation = String(tip.generation);
+  if (!Array.isArray(selections) || selections.length > SELECTIONS_MAX) throw bad();
+  const ranges = selections.map(s => {
+    if (!plainObject(s, ["end", "path", "start"]) || !relativePath(s.path)
+        || !exact(s.start) || !exact(s.end) || s.start > s.end) throw bad();
+    return {path: s.path, start: s.start, end: s.end};
+  });
+  return {change, tip: {rev: tip.rev, generation}, selections: ranges};
+}
+
+export function contextLabel(context) {
+  const n = context.selections.length;
+  return context.change + " @ " + context.tip.rev.slice(0, 8)
+    + (n ? " · " + n + (n === 1 ? " selection" : " selections") : "");
+}
+
+// The context is part of the exact text, so a retried send repeats it.
+export function compose(text, context) {
+  if (!context) return text;
+  const saved = {change: context.change, tip: context.tip.rev + ":" + context.tip.generation, selections: context.selections};
+  return CONTEXT_PREFIX + JSON.stringify(saved) + "\n" + text;
+}
+
+export function decompose(text) {
+  const end = text.indexOf("\n");
+  if (text.startsWith(CONTEXT_PREFIX) && end > 0) {
+    try {
+      const saved = JSON.parse(text.slice(CONTEXT_PREFIX.length, end));
+      if (typeof saved?.change === "string" && typeof saved.tip === "string" && Array.isArray(saved.selections)) {
+        const [rev, generation] = saved.tip.split(":");
+        return {text: text.slice(end + 1), context: {change: saved.change, tip: {rev, generation}, selections: saved.selections}};
+      }
+    } catch { /* A handwritten first line stays visible. */ }
+  }
+  return {text, context: null};
+}
+
+export const tagOf = value => value?.tag;
+export const some = value => value?.tag === "Some" ? value.value : null;
+
+// Accounts status → what the composer may do. Amounts stay BigInt.
+export function allowance(account) {
+  if (!account || account.error) return {ready: false, kind: "offline", text: "Can't reach Accounts. Sending is off until it answers."};
+  const s = account.status;
+  if (!s) return {ready: false, kind: "loading", text: "Checking your allowance…"};
+  const state = tagOf(s.state);
+  const left = s.limit > s.used ? s.limit - s.used : 0n;
+  const base = {model: s.offer.model, generation: s.offer.generation, left, limit: s.limit, used: s.used};
+  if (state === "Disconnected") return {...base, ready: false, kind: "disconnected", text: "No model account is connected. Connect one in Accounts."};
+  if (state === "Paused") return {...base, ready: false, kind: "paused", text: "Your allowance is paused in Accounts."};
+  if (state !== "Enabled") return {...base, ready: false, kind: "offline", text: "Accounts reported an unknown state."};
+  if (left === 0n) return {...base, ready: false, kind: "spent", text: "This allowance is used up. Raise it in Accounts."};
+  return {...base, ready: true, kind: "enabled", text: left + " of " + s.limit + (s.limit === 1n ? " call" : " calls") + " left"};
+}
+
+// Why the composer is off, or null when a send is allowed.
+export function blocked({account, row, text, scope, projectScopes}) {
+  if (!row) return "Open an agent first.";
+  if (row.pendingSend) return "Retry or discard the unconfirmed message first.";
+  if (row.status && some(row.status.active) != null) return "Wait for the reply, or stop it.";
+  const a = allowance(account);
+  if (!a.ready) return a.text;
+  if (row.model && row.model !== a.model) {
+    return "This agent uses " + row.model + ". Your allowance covers " + a.model + ". Start a new agent to use that model.";
+  }
+  if (!SCOPES.includes(scope) || (scope !== "Chat" && !projectScopes)) return "Choose Chat. No project is linked.";
+  if (!text.trim()) return "Write a message.";
+  if (bytes(text) > TEXT_MAX) return "This message is too long.";
+  return null;
+}
+
+export function phase(status) {
+  if (!status) return {kind: "unknown", label: "…"};
+  if (some(status.active) != null) return {kind: "working", label: "Working"};
+  const last = some(status.last);
+  if (!last) return {kind: "new", label: "New"};
+  const p = last[1];
+  if (p?.tag !== "Finished") return {kind: "working", label: "Working"};
+  switch (p.value?.tag) {
+    case "Answered": return {kind: "done", label: "Answered"};
+    case "Cancelled": return {kind: "stopped", label: "Stopped"};
+    case "OutOfRounds": return {kind: "failed", label: "Ran out of steps"};
+    case "Stopped": return {kind: "failed", label: "Failed", detail: typeof p.value.value === "string" ? p.value.value : ""};
+    default: return {kind: "failed", label: "Ended"};
+  }
+}
+
+// One Lash transcript entry → a visible row, or null for bookkeeping.
+export function project(position, entry, tools) {
+  const base = {pos: position};
+  switch (entry?.tag) {
+    case "User": {
+      const {text, context} = decompose(entry.value);
+      return {...base, role: "user", text, context};
+    }
+    case "Assistant": {
+      for (const call of entry.value?.calls ?? []) tools.set(call.id, call.name);
+      return entry.value?.text ? {...base, role: "agent", text: entry.value.text} : null;
+    }
+    case "Inform": return {...base, role: "agent", text: entry.value};
+    case "ToolResult": {
+      const [call, outcome, shown] = entry.values ?? [];
+      return {...base, role: "tool", name: tools.get(call) ?? String(call ?? "tool"),
+        text: shown?.text ?? "", ok: outcome?.tag === "Returned" && !shown?.error};
+    }
+    case "Note": case "System": return null;
+    default: return {...base, role: "note", text: "This entry type isn't supported here."};
+  }
+}
+
+const COPY = {
+  forbidden: "This sign-in isn't allowed to do that. Open Agents again from Home.",
+  missing: "That agent no longer exists.",
+  stale: "The agent changed meanwhile. Refresh and try again.",
+  too_large: "That's larger than the agent accepts.",
+  unavailable: "The agent service didn't answer. Try again.",
+  unknown_outcome: "The reply was lost. The request may have gone through.",
+};
+
+export function explain(error) {
+  if (error?.code === "invalid" && error.message) return error.message;
+  return COPY[error?.code] ?? (error?.message || "Something went wrong.");
+}
+
+export const inDoubt = error => error?.code === "unknown_outcome";

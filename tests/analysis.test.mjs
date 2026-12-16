@@ -51,13 +51,13 @@ test("cancelled and oversized locks cannot start a call or deliver late answers"
 
 test("workspace roots stop at toolchain edges and include the actual Lash closure", async () => {
   assert.deepEqual(layout(await locked("os")), {dirs: ["hub"], roots: []});
-  const agent = layout(await locked("dev/agent"));
+  const agent = layout(await locked("agents"));
   assert.deepEqual(agent.dirs, ["manager", "session"]);
-  assert.equal(agent.roots.length, 12);
-  assert.ok(agent.roots.includes("3d928039511bae6279ec6811255465305a926708176f284732717b3696ef5f8d"));
+  assert.equal(agent.roots.length, 13);
+  assert.ok(agent.roots.includes("c8a1354841aa1170e40040e4b0a913a1bdb32376905c3e09edebef773fc5df72"));
   assert.ok(agent.roots.includes("afc2171d0228705d2dcffc9c8da41808f6aad88606bb0c442985a3d18b749370"));
   assert.deepEqual(layout(await locked("dev/desktop")).dirs, ["."]);
-  assert.throws(() => layout(bytes("// unfinished")), /complete/);
+  assert.throws(() => layout(bytes("// unfinished")), {code: "invalid"});
 });
 
 test("a lock's layout survives formatting and rejects malformed graph edges", async () => {
@@ -186,21 +186,21 @@ test("a missing member, a failed workspace or a malformed file cannot produce a 
 
 test("a worker refusal retains every declared agent entry and the successful sibling results", async () => {
   const {client, data} = await fixture();
-  data.set("dev/agent/hirsel.lock", await locked("dev/agent"));
+  data.set("agents/hirsel.lock", await locked("agents"));
   const compiler = {async call(name, request) {
     if (request.roots.length) throw new Error("Compiler limit reached (wall).");
     return answer([member("ws"), member("ws/hub", "local/hub@1")]);
   }};
   const report = await checkRevision(client, compiler, "saved");
   const unavailable = report.members.filter(row => row.coverage === "unavailable");
-  assert.equal(report.members.length, 17);
+  assert.equal(report.members.length, 18);
   assert.equal(report.members.filter(row => row.coverage === "complete").length, 2);
-  assert.equal(unavailable.length, 15);
+  assert.equal(unavailable.length, 16);
   assert.ok(unavailable.every(row => row.reason === "Compiler limit reached (wall)."));
   const names = new Set(unavailable.map(row => row.package));
-  assert.equal(names.size, 15);
-  for (const id of ["dev/agent/ (workspace)", "local/dev_agent_manager@1", "local/dev_agent_session@1",
-                    "hirsel.ai/lash@1", "hirsel.ai/codebase@1", "hirsel.ai/analysis@1"]) assert.ok(names.has(id), id);
+  assert.equal(names.size, 16);
+  for (const id of ["agents/ (workspace)", "local/agent_manager@1", "local/agent_session@1",
+                    "hirsel.ai/lash@1", "hirsel.ai/inference@1", "hirsel.ai/codebase@1", "hirsel.ai/analysis@1"]) assert.ok(names.has(id), id);
   assert.ok(!names.has("std@1") && !names.has("hirsel.ai/analytics@1"));
 });
 
@@ -310,7 +310,7 @@ test("the browser cannot use an installer token, read-only account or shared ori
 
 test("a failed agent workspace leaves all sibling inventories complete", async () => {
   const {data, client} = await fixture();
-  for (const root of ["dev/agent", "dev/analysis", "dev/codebase", "dev/desktop"]) {
+  for (const root of ["agents", "dev/analysis", "dev/codebase", "dev/desktop"]) {
     data.set(root + "/hirsel.lock", await locked(root));
   }
   const responses = [
@@ -318,7 +318,7 @@ test("a failed agent workspace leaves all sibling inventories complete", async (
     null,
     [member("ws"), member("ws/lib", "hirsel.ai/analysis@1"),
      member("ws/engine", "hirsel.ai/analysis_engine@1"), member("ws/cli", "local/analysis_cli@1"),
-     member("ws/reader", "local/inventory@1"), member("ws/inputs", "local/project_inputs@1"),
+     member("ws/reader", "local/inventory@1"),
      member("ws/place", "local/analysis_place@1")],
     [member("ws"), member("ws/lib", "hirsel.ai/codebase@1"),
      member("ws/place", "local/codebase_place@1"), member("ws/served", "local/codebase_served@1")],
@@ -327,13 +327,13 @@ test("a failed agent workspace leaves all sibling inventories complete", async (
   ];
   const compiler = {async call(method, request) {
     const rows = responses.shift();
-    if (request.roots.length === 12) throw new Error("Compiler limit reached (wall).");
+    if (request.roots.length === 13) throw new Error("Compiler limit reached (wall).");
     return answer(rows);
   }};
   const {members} = await checkRevision(client, compiler, "saved");
   assert.equal(members.length, 30);
-  assert.deepEqual(Object.fromEntries(["dev/agent", "dev/analysis", "dev/codebase", "dev/desktop", "os"].map(workspace =>
+  assert.deepEqual(Object.fromEntries(["agents", "dev/analysis", "dev/codebase", "dev/desktop", "os"].map(workspace =>
     [workspace, members.filter(m => m.workspace === workspace && m.coverage === "complete").length])),
-    {"dev/agent": 0, "dev/analysis": 7, "dev/codebase": 4, "dev/desktop": 2, os: 2});
-  assert.equal(members.filter(m => m.workspace === "dev/agent" && m.coverage === "unavailable").length, 15);
+    {"agents": 0, "dev/analysis": 6, "dev/codebase": 4, "dev/desktop": 2, os: 2});
+  assert.equal(members.filter(m => m.workspace === "agents" && m.coverage === "unavailable").length, 16);
 });

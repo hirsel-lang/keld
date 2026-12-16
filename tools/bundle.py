@@ -72,15 +72,18 @@ def inventory(lock):
     """Use the installed toolchain's lock schema without following any locator."""
     if len(lock) > 1024 * 1024:
         raise ValueError("The frozen workspace lock exceeds the 1 MiB input limit")
-    package = Path(__file__).resolve().parents[1] / "dev/analysis/inputs"
     tool = os.environ.get("HIRSEL", "hirsel")
-    process = subprocess.run([tool, "run", str(package), "--frozen"], input=lock,
-                             stdout=subprocess.PIPE, check=True)
-    reply = json.loads(process.stdout)
-    if "error" in reply:
-        raise ValueError(reply["error"])
-    scope = reply["ok"]
-    return tuple(map(tuple, scope["members"])), tuple(map(tuple, scope["pins"]))
+    result = subprocess.run([tool, "lock", "inspect", "--stdin", "--json"], input=lock,
+                            stdout=subprocess.PIPE)
+    reply = json.loads(result.stdout)
+    if result.returncode:
+        raise ValueError(reply["error"]["message"])
+    scope = reply["result"]["inventory"]
+    members = tuple((row["directory"], row["identity"]) for row in scope["locals"]
+                    if row["identity"] is not None)
+    if not members:
+        raise ValueError("The lock contains no workspace members")
+    return members, tuple((row["root"], row["identity"]) for row in scope["pins"])
 
 
 def locked_packages(files, store):

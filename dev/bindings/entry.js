@@ -1,7 +1,7 @@
 import {mount} from "../web/dev.js";
 import {profile} from "./profile.js";
 import {connect, problem} from "./wire.js";
-import {Dev} from "./lash.js";
+import {Dev} from "./dev.js";
 
 const login = document.getElementById("login");
 const workbench = document.getElementById("workbench");
@@ -15,14 +15,12 @@ let app;
 let active;
 
 async function open(data) {
-  const {codebase, agent, compiler, project} = data;
+  const {codebase, compiler, project} = data;
   const wire = await connect(await import("../sdk/codebase/entries.js"), "codebase", codebase.url, codebase.token);
-  let dev, manager, engine;
+  let dev, engine;
   try {
-    manager = agent && await connect(await import("../sdk/agent/entries.js"), "main", agent.url, agent.token);
     engine = compiler && await connect(await import("../sdk/compiler/entries.js"), "main", compiler.url, compiler.token);
-    const service = compiler?.access && {url: compiler.url, token: compiler.access};
-    dev = new Dev(wire, codebase.sub, project, manager, codebase.url, agent?.access, engine, service);
+    dev = new Dev(wire, codebase.sub, project, engine);
     let timer;
     try {
       await Promise.race([
@@ -37,7 +35,7 @@ async function open(data) {
     }
   } catch (error) {
     if (dev) await dev.close();
-    else await Promise.allSettled([engine?.close(), manager?.close(), wire.close()]);
+    else await Promise.allSettled([engine?.close(), wire.close()]);
     throw error;
   }
 }
@@ -54,7 +52,7 @@ form.addEventListener("submit", async event => {
     const data = profile(await file.text(), location.origin);
     active = await open(data);
     workbench.hidden = false;
-    app = mount(workbench, active);
+    app = mount(workbench, active, {agentsView: data.agentsView});
     login.hidden = true;
     document.title = data.project + " · Hirsel Dev";
   } catch (error) {

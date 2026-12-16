@@ -799,7 +799,7 @@ fn conflicts_table(t: Tables) -> store.SeqTable[Conflict] {
     clone(t.conflicts)
 }
 
-pub fn register(mut r: runner.Registry[jwtbind.PublicGrant, Tables]) -> Result[(), runner.RegisterError] {
+pub fn register(mut r: runner.Registry[auth.Keys, Tables]) -> Result[(), runner.RegisterError] {
     runner.transact_recovered(mut r, code.describe(put_parts), WRITE_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut r, code.describe(put_file), WRITE_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut r, code.describe(create_target), WRITE_BYTES, runner.DEFAULT_STEPS)?
@@ -842,7 +842,7 @@ pub fn register(mut r: runner.Registry[jwtbind.PublicGrant, Tables]) -> Result[(
     runner.with_reply_max(mut r, CONTENT_REPLY, content)
 }
 
-fn content(mut r: runner.Registry[jwtbind.PublicGrant, Tables]) -> Result[(), runner.RegisterError] {
+fn content(mut r: runner.Registry[auth.Keys, Tables]) -> Result[(), runner.RegisterError] {
     runner.query_as(mut r, code.describe(read_tree), runner.slots(), TREE_READ_BYTES, runner.DEFAULT_STEPS)?
     runner.query_as(mut r, code.describe(read_file), runner.slots(), READ_BYTES, runner.DEFAULT_STEPS)?
     runner.query_as(mut r, code.describe(read_part), runner.slots(), READ_BYTES, runner.DEFAULT_STEPS)

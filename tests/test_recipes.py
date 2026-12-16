@@ -31,7 +31,7 @@ class Recipes(unittest.TestCase):
         pins = []
         expected = ["app.hirsel", "--backend", "cranelift", "--code-store", str(self.state / "code")]
         for i, (name, path) in enumerate([("agent", "manager"), ("session", "session"),
-                                         ("analysis", "analysis/place")]):
+                                         ("analysis", "analysis/place"), ("accounts", "accounts/place")]):
             with self.assertRaisesRegex(ValueError, "Build the " + name):
                 distribution.dev_args(self.state)
             digest = str(i + 1) * 64
@@ -51,7 +51,8 @@ class Recipes(unittest.TestCase):
         self.assertEqual(owner.prepare(self.state, dev=True), self.root)
         self.assertEqual(distribution.dev_args(self.state), expected)
         self.assertEqual((private / "state").read_bytes(), b"private host data")
-        for file in ("manager/trust.hirsel", "session/dev.hirsel", "hirsel.lock", "vendor/codebase.hpkg"):
+        for file in ("manager/trust.hirsel", "session/agent.hirsel", "accounts/place/trust.hirsel",
+                     "hirsel.lock", "vendor/codebase.hpkg"):
             with self.subTest(path=file):
                 source = self.root / file
                 original = source.read_bytes()
@@ -62,6 +63,30 @@ class Recipes(unittest.TestCase):
         (self.state / "session.recipe.json").write_text(json.dumps(pins[0]))
         with self.assertRaisesRegex(ValueError, "Rebuild the session"):
             distribution.dev_args(self.state)
+
+    def test_only_the_hosted_manager_reaches_the_delegated_sessions(self):
+        standalone = (distribution.ROOT / "agents/manager/hirsel.hcfg").read_text()
+        hosted = (self.root / "manager/hirsel.hcfg").read_text()
+        grant = 'Places(parameter: "sessions", class: "sessions")'
+        self.assertNotIn("Places(", standalone)
+        self.assertEqual(hosted.count("Places("), 1)
+        self.assertIn(grant, hosted)
+        self.assertIn('function: Some("main")', hosted)
+        self.assertEqual(hosted.replace('function: Some("main")', 'function: Some("standalone")')
+                         .replace("            " + grant + ",\n", ""), standalone)
+        with self.assertRaisesRegex(ValueError, "standalone agent manager"):
+            distribution.hosted_manager(hosted.encode())
+
+    def test_one_session_key_reaches_every_session_verifier(self):
+        files = distribution.distribution()
+        before = dict(files)
+        distribution.public_keys(files, "session", '"session-key"')
+        distribution.public_keys(files, "accounts", '"owner-key"')
+        for path in ("accounts/place/trust.hirsel", "analysis/place/trust.hirsel"):
+            self.assertIn(b'pub const SESSION_JWKS: String = "session-key"\n', files[path])
+        self.assertIn(b'pub const ISSUER_JWKS: String = "owner-key"\n', files["accounts/place/trust.hirsel"])
+        self.assertEqual({k for k in files if files[k] != before[k]},
+                         {"accounts/place/trust.hirsel", "analysis/place/trust.hirsel"})
 
     def test_one_prepared_class_matches_the_reviewed_recipe_without_starting_any_place(self):
         from installed import prepared
@@ -101,7 +126,7 @@ class Recipes(unittest.TestCase):
         self.assertEqual(pin.read_bytes(), saved)
         self.assertEqual(pin.stat().st_mode & 0o777, 0o600)
 
-    def test_only_dev_gets_the_three_pins_and_approval_is_always_explicit(self):
+    def test_only_dev_gets_the_four_pins_and_approval_is_always_explicit(self):
         for i, key in enumerate(distribution.TEMPLATES):
             self.build(key, lambda cmd, **kw: self.report(cmd, str(i) * 64))
 
@@ -115,12 +140,14 @@ class Recipes(unittest.TestCase):
                 return launch.call_args.args[1]
 
         limits = ["--set", "host.places.image_bytes=67108864", "--set", "host.places.publish.memory_bytes=1073741824"]
-        args = ["/local/hirsel", "dev", *distribution.dev_args(self.state), "--no-reload", *limits]
+        compiler = ["--set", "host.registry.check.cpu_seconds=20", "--set", "host.registry.check.wall_ms=20000",
+                    "--set", "host.registry.check.memory_bytes=536870912"]
+        args = ["/local/hirsel", "dev", *distribution.dev_args(self.state), "--no-reload", *limits, *compiler]
         self.assertEqual(command("--dev"), args)
         self.assertEqual(command("--dev", "--approve-classes", "a" * 64), args + ["--approve-classes", "a" * 64])
         self.assertEqual(command(), ["/local/hirsel", "dev", ".", *limits])
         review = ["--json", "--approve-classes", "a" * 64]
-        for name in ("hub/agents", "hub/compilers", "hub/sessions"):
+        for name in ("hub/agents", "hub/compilers", "hub/sessions", "hub/accounts"):
             with self.subTest(name=name):
                 stage = [*review, "--prepare-class", name]
                 self.assertEqual(command("--dev", *stage), args + stage)

@@ -4,7 +4,7 @@ The [engine](engine/engine.hirsel) takes a Compiler capability and explicit work
 
 ## Run locally
 
-Use a matching installation with its registered compiler worker, standard library, toolchain packages and checked images. Fetch pinned dependencies into the selected package store first. Both the local helper and the browser use [the same Hirsel reader](reader/inventory.hirsel) for `hirsel.lock`. It validates the dependency graph without resolving locators. A query takes the published roots reachable without crossing a toolchain edge. For source publication the operator runs `hirsel vendor` on a copy of the captured workspace to collect all published roots, including dependencies of the installed toolchain. The local [input command](inputs/main.hirsel) reads up to 1 MiB from standard input. The browser sends the saved lock bytes to the attached compiler, with a 240 KiB limit per lock.
+Use a matching installation with its registered compiler worker, standard library, toolchain packages and checked images. Fetch pinned dependencies into the selected package store first. The local operator sends up to 1 MiB of saved lock bytes to `hirsel lock inspect --stdin --json`. The browser sends up to 240 KiB to the attached compiler's [Hirsel reader](reader/inventory.hirsel). Both paths validate the dependency graph without resolving locators. A query takes the published roots reachable without crossing a toolchain edge. For source publication the operator runs `hirsel vendor` on a copy of the captured workspace to collect all published roots, including dependencies of the installed toolchain.
 
 The program itself reads one typed JSON request on stdin. The helper supplies original source files, workspace declarations, tests and verified non-toolchain package contents from the frozen lock.
 
@@ -12,7 +12,7 @@ The program itself reads one typed JSON request on stdin. The helper supplies or
 python3 tools/analysis.py os --references administrator --dependents administrator --transitive
 python3 tools/analysis.py dev/codebase --authority read_tree
 python3 tools/analysis.py dev/analysis --definition lib/analysis.hirsel 100
-python3 tools/analysis.py dev/agent --emit | hirsel run dev/analysis/cli --frozen
+python3 tools/analysis.py agents --emit | hirsel run dev/analysis/cli --frozen
 ```
 
 The Python command exits 0 for complete coverage without diagnostics, 1 for an incomplete or diagnostic result and 2 for a refusal or a bad request. The raw program returns a typed result. Inspect the result even when the process exits successfully. The command accepts no more than 32 MiB of JSON. An unset target resolves to the current host triple.
@@ -46,30 +46,32 @@ report cannot establish that the saved revision has no diagnostics.
 
 ## Installed service
 
-The Hub pins the [analysis Place](place/main.hirsel) in its own process. It accepts an issuer key specific to that service. The browser origin comes from the creation seed. All roles authenticate with issuer `hirsel-os` and audience `compiler`.
+The Hub pins the [analysis Place](place/main.hirsel) in its own process. It accepts an issuer key specific to that service. The browser origin comes from the creation seed. The operator issuer is `hirsel-os`. The session issuer is `hirsel-agents` with a separate verifier. Both use the audience `compiler`.
 
 - The `installer` role can only deposit canonical library contents. `main/deposit` takes the lowercase root without a prefix, a byte offset, the total length and a 64 KiB part. Only the final part may be shorter. The returned boolean confirms whether the whole package has been verified and atomically stored. The package limit is 8 MiB.
-- The browser role `dev` and the session role `agent:dev` can inspect frozen locks and query workspaces. `main/inspect_lock` takes the lock bytes as `content` and returns the member directory and library root paired with each package identity. It neither compiles nor fetches dependencies. For `main/analyze`, each caller submits the library request with `roots` replacing `pins`. The service loads at most 16 MiB of verified dependencies. A single worker owns the compiler and serializes access. Sessions have no authority to name files on the machine. A missing root refuses the request.
+- The browser role `dev` and a session with a 60-second `agent:` ticket naming its Store can inspect frozen locks and query workspaces. `main/inspect_lock` takes the lock bytes as `content` and returns the member directory and library root paired with each package identity. It neither compiles nor fetches dependencies. For `main/analyze`, each caller submits the library request with `roots` replacing `pins`. The service loads at most 16 MiB of verified dependencies. A single worker owns the compiler and serializes access. Sessions have no authority to name files on the machine. A missing root refuses the request.
 - The browser checks each frozen workspace found at a saved Codebase revision. The check covers the members in each lock, including test sources. The App composition and undeclared files require their own gates. The browser reports unavailable workspaces when a request or result exceeds a wire limit. Use the local program for a larger report.
 
-Run `hirsel test dev/analysis/cli --frozen` for direct calls against two packages. The [native test](cli/tests.hirsel) checks semantic edits, exact ranges, diagnostics, fresh results after repair, refusals and row limits. Run `hirsel test dev/analysis/place --frozen` for registration and package integrity. The [project test](../../README.md#native-checks) supplies the frozen inputs of all five local workspaces to the installed worker.
+Run `hirsel test dev/analysis/cli --frozen` for direct calls against two packages. The [native test](cli/tests.hirsel) checks semantic edits, exact ranges, diagnostics, fresh results after repair, refusals and row limits. Run `hirsel test dev/analysis/place --frozen` for registration and package integrity. The [project test](../../README.md#native-checks) supplies the frozen inputs of all seven local workspaces to the installed worker.
 
 The [wire check](../../tests/analysis_wire.py) runs after Dev setup with
 `OS_STATE` set to the private deployment directory and `HIRSEL_CACHE_DIR` set to
-the installation cache. It submits the Hub, desktop, analysis, Codebase and agent
-workspaces including tests. Each request records elapsed time and the returned
+the installation cache. It submits the Hub, Dev desktop, analysis, Codebase,
+Agents, Accounts and Mosaic workspaces including tests. Each request records elapsed time and the returned
 snapshot or refusal. The test sets the MCP deadline to 10 seconds and checks
 the elapsed time independently. The CPU measurement, when available, covers the
 client cgroup. The test verifies complete coverage, checks the Hub symbol's byte
 ranges and confirms that query subjects cannot deposit libraries and the
 installer cannot query.
 
-On the selected kit `8893a4a1`, each worker gets 20 CPU seconds, 20 seconds
-of wall time and 512 MiB by default. From Hirsel `1c162132` the default CPU
-and wall limits are 30 and 45 seconds. A direct `hirsel run` or `hirsel dev`
-on that newer CLI can take the original limits explicitly with
+The local analysis command and Dev launcher limit each worker to 20 CPU seconds,
+20 seconds of wall time and 512 MiB. To run a direct `hirsel run`, `hirsel test` or `hirsel dev`
+with these same limits, pass
 `--set host.registry.check.cpu_seconds=20 --set host.registry.check.wall_ms=20000 --set host.registry.check.memory_bytes=536870912`.
-For an App with a pinned Compiler child, require `171c8458` or later for
-these settings to reach the child. These overrides are absent from the selected kit.
+The Dev launcher needs support for passing these settings through to a pinned
+Compiler child. Hirsel added this in `171c8458` and extended the same settings to tests
+with a Compiler grant in `21b55e92`. The platform defaults are
+30 CPU seconds, 45 seconds of wall time and 512 MiB.
+
 The browser's self-hosting check follows the same Hub symbol from its use to its
 definition and then opens one of the callers in another source file.

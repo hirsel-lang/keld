@@ -55,8 +55,10 @@ def wire(base):
     return endpoint(urlunsplit((scheme, url.netloc, url.path.rstrip("/") + "/hirsel", "", "")))
 
 
-def trust(key, origin):
+def trust(key, origin, sessions=None):
+    session_keys = jwks(sessions) if sessions else ""
     return (f'pub const ISSUER_JWKS: String = {encoded(jwks(key))}\n\n'
+            f'pub const SESSION_JWKS: String = {encoded(session_keys)}\n\n'
             'pub fn trusted_origins() -> List[String] {\n'
             f'    [{encoded(browser_origin(origin))}]\n'
             '}\n').encode()
@@ -74,7 +76,15 @@ def generate(component, package, scratch, store):
     return output / "sdk"
 
 
-CLIENTS = {"codebase": "codebase/place", "agent": "agent/manager", "compiler": "analysis/place"}
+CLIENTS = {"codebase": "dev/codebase/place", "compiler": "dev/analysis/place",
+           "agent": "agents/manager", "accounts": "accounts/place", "mosaic": "mosaic/place"}
+VIEW_CLIENTS = {"agents": ("agent", "accounts"), "accounts": ("accounts",), "mosaic": ("mosaic",), "loops": ()}
+
+
+def components_for(view, dev):
+    if view == "dev":
+        return ("codebase", "compiler") if dev else ("codebase",)
+    return VIEW_CLIENTS[view]
 
 
 def client_files(component, sdk):
@@ -113,8 +123,8 @@ def compiler_digest():
 
 
 def client_input(name):
-    workspace, member = CLIENTS[name].split("/")
-    return fingerprint(bundle.capture(ROOT / "dev" / workspace, member))
+    workspace, member = CLIENTS[name].rsplit("/", 1)
+    return fingerprint(bundle.capture(ROOT / workspace, member))
 
 
 def prepare_client(component, directory, store):
@@ -128,7 +138,7 @@ def prepare_client(component, directory, store):
     compiler = compiler_digest()
     before = client_input(component)
     with tempfile.TemporaryDirectory(dir=directory) as work:
-        sdk = generate(component, ROOT / "dev" / CLIENTS[component], Path(work), store)
+        sdk = generate(component, ROOT / CLIENTS[component], Path(work), store)
         if before != client_input(component) or compiler != compiler_digest():
             raise ValueError("The compiler or the workspace changed during SDK generation")
         record = {"component": component, "compiler": compiler, "source": before,
@@ -138,16 +148,34 @@ def prepare_client(component, directory, store):
         return record
 
 
-def public_files(bindings, *, prepared=False):
-    """Emit the reviewed sources and the generated SDK inventories only."""
+def view_files(view):
+    """Ship the selected app's assets and no other app's startup code."""
     public = {}
-    for folder in ("web", "bindings"):
-        root = ROOT / "dev" / folder
-        for path, data in bundle.files_below(root).items():
-            if folder == "bindings" and path == "index.html":
-                public["index.html"] = data
-            elif not path.startswith("test/") and path.endswith((".js", ".css")):
-                public[folder + "/" + path] = data
+    if view == "dev":
+        for folder in ("web", "bindings"):
+            for path, data in bundle.files_below(ROOT / "dev" / folder).items():
+                if folder == "bindings" and path == "index.html":
+                    public["index.html"] = data
+                elif not path.startswith("test/") and path != "start.js" and path.endswith((".js", ".css")):
+                    public[folder + "/" + path] = data
+    elif view in VIEW_CLIENTS:
+        for path, data in bundle.files_below(ROOT / view / "web").items():
+            if "/" not in path and (path == "index.html" or path.endswith((".js", ".css", ".svg"))):
+                public[path] = data
+        if VIEW_CLIENTS[view]:
+            for path in ("wire.js", "start.js"):
+                public["bindings/" + path] = (ROOT / "dev/bindings" / path).read_bytes()
+    else:
+        raise ValueError(f"No browser view called {view}")
+    return public
+
+
+def public_files(bindings, *, prepared=False, view="dev"):
+    """Emit the reviewed sources and the generated SDK inventories only."""
+    public = view_files(view)
+    expected_clients = components_for(view, "compiler" in bindings)
+    if set(expected_clients) != set(bindings):
+        raise ValueError(f"The client inventory does not belong to {view}")
     compiler = compiler_digest() if prepared else None
     for component, sdk in bindings.items():
         if prepared:
@@ -163,14 +191,17 @@ def public_files(bindings, *, prepared=False):
         for key, body in files.items():
             if public.setdefault(key, body) != body:
                 raise ValueError(f"The SDK generators did not agree on {key}")
-    for required in ("index.html", "web/dev.js", "bindings/entry.js", "sdk/codebase/entries.js"):
+    required_files = ["index.html", *("sdk/" + name + "/entries.js" for name in expected_clients)]
+    required_files.extend(["web/dev.js", "bindings/entry.js"] if view == "dev" else
+                          ["app.js" if view == "loops" else "entry.js"])
+    for required in required_files:
         if required not in public:
             raise ValueError(f"Missing workbench module {required}")
     return public
 
 
-def assemble(dest, bindings, *, prepared=False):
-    public = public_files(bindings, prepared=prepared)
+def assemble(dest, bindings, *, prepared=False, view="dev"):
+    public = public_files(bindings, prepared=prepared, view=view)
     dest.mkdir()
     for path, body in public.items():
         file = dest / path
@@ -178,22 +209,22 @@ def assemble(dest, bindings, *, prepared=False):
         file.write_bytes(body)
 
 
-def desktop(dest, store, dev, *, sdk=None):
+def desktop(dest, store, dev, *, sdk=None, view="dev"):
     """Assemble a publishable directory. No key or running service is required."""
     if dest.resolve().is_relative_to(ROOT):
         raise ValueError("Choose a bundle destination outside the project")
     if dest.exists() or dest.is_symlink():
         raise FileExistsError(f"Choose a new bundle directory. {dest} exists.")
-    components = CLIENTS if dev else ["codebase"]
+    components = components_for(view, dev)
     with tempfile.TemporaryDirectory(dir=dest.parent) as work:
         root = Path(work)
         if sdk is None:
-            bindings = {name: generate(name, ROOT / "dev" / CLIENTS[name], root, store)
+            bindings = {name: generate(name, ROOT / CLIENTS[name], root, store)
                         for name in components}
         else:
             private_path(sdk, stat.S_ISDIR)
             bindings = {name: sdk / name / "sdk" for name in components}
-        assemble(root / "web", bindings, prepared=sdk is not None)
+        assemble(root / "web", bindings, prepared=sdk is not None, view=view)
         (root / "web").rename(dest)
 
 
@@ -202,12 +233,12 @@ def desktop_digest(path):
     return sha256(encoded(manifest).encode()).hexdigest()
 
 
-def reviewed_desktop(dest, source, digest, dev):
+def reviewed_desktop(dest, source, digest, dev, *, view="dev"):
     """Freeze exactly the reviewed SDK inventory and local UI before publishing."""
     files = bundle.files_below(source)
-    components = CLIENTS if dev else ["codebase"]
+    components = components_for(view, dev)
     bindings = {name: source / "sdk" for name in components}
-    assemble(dest, bindings)
+    assemble(dest, bindings, view=view)
     if files != bundle.files_below(dest):
         raise ValueError("The bundle does not match the application sources and SDK inventory")
     if desktop_digest(dest) != digest:
@@ -232,43 +263,53 @@ def save(path, data, *, replace=False):
             temp.unlink(missing_ok=True)
 
 
-def sign_in(state, places, *, reader=False):
-    ui = browser_origin(places["desktop"])
-    base = browser_origin(places["codebase"])
-    if ui == base:
-        raise ValueError("The desktop and Codebase need separate origins")
-    source = issuer(state, "codebase")
-    account = "reader:dev" if reader else "owner"
-    data = {
-        "version": 1, "project": places["project"], "browser": ui,
-        "codebase": {"url": wire(base), "token": issue(source, "hirsel-os", "codebase", account)},
-    }
-    if "agent" in places and not reader:
-        agent = browser_origin(places["agent"])
-        if agent in (ui, base):
-            raise ValueError("The manager needs a dedicated origin")
-        data["agent"] = {
-            "url": wire(agent), "token": issue(issuer(state, "agent"), "hirsel-os", "agent", "dev"),
-            "access": issue(source, "hirsel-os", "codebase", "agent:dev"),
-        }
-    if "compiler" in places and not reader:
-        compiler = browser_origin(places["compiler"])
-        if compiler in (ui, base, places.get("agent")):
-            raise ValueError("The compiler needs a dedicated origin")
-        signing = issuer(state, "compiler")
-        data["compiler"] = {
-            "url": wire(compiler),
-            "token": issue(signing, "hirsel-os", "compiler", "dev"),
-        }
-        if "agent" in data:
-            data["compiler"]["access"] = issue(signing, "hirsel-os", "compiler", "agent:dev")
-    return data
+def sign_in(state, places, *, reader=False, view="dev"):
+    """Issue only the audiences used by this view. The project never gives a token to Agents."""
+    def address(label):
+        if not places.get(label):
+            raise ValueError(f"The installation does not include {label}")
+        return browser_origin(places[label])
+
+    def service(name, subject):
+        return {"url": wire(address(name)),
+                "token": issue(issuer(state, name), "hirsel-os", name, subject)}
+
+    seen = set()
+    for name in ("desktop", "agent", "codebase", "compiler", "accounts", "accountsView", "agentsView"):
+        if name in places:
+            origin = urlsplit(address(name)).netloc.lower()
+            if origin in seen:
+                raise ValueError(f"{name} needs a dedicated origin")
+            seen.add(origin)
+
+    if view == "dev":
+        data = {"version": 1, "project": places["project"], "browser": address("desktop"),
+                "codebase": service("codebase", "reader:dev" if reader else "owner")}
+        if "compiler" in places and not reader:
+            data["compiler"] = service("compiler", "dev")
+        if "agentsView" in places:
+            data["agentsView"] = address("agentsView") + "/"
+        return data
+    if view == "agents":
+        if reader:
+            raise ValueError("An Agents session requires its own personal connection")
+        data = {"version": 1, "app": view, "browser": address("agentsView"),
+                "agent": service("agent", "personal"), "accounts": service("accounts", "viewer"),
+                "accountsView": address("accountsView") + "/"}
+        if places.get("project") and "codebase" in places:
+            data.update(project=places["project"], devView=address("desktop") + "/")
+        return data
+    if view == "accounts":
+        return {"version": 1, "app": view, "browser": address("accountsView"),
+                "accounts": service("accounts", "viewer" if reader else "owner"),
+                "providerReady": places.get("providerReady") is True, "agentsView": address("agentsView") + "/"}
+    raise ValueError(f"Unknown view {view}")
 
 
-def connection(state, path, reader):
+def connection(state, path, reader, *, view="dev"):
     install = state / "dev.json"
     private_path(install, stat.S_ISREG)
-    data = sign_in(state, json.loads(install.read_text()), reader=reader)
+    data = sign_in(state, json.loads(install.read_text()), reader=reader, view=view)
     save(path, data)
     print(f'Open {data["browser"]}/ and select {path}. This file expires in 15 minutes.')
 
@@ -305,22 +346,25 @@ def install(session, state, url, key, workspace, package, directories, store):
     return origin
 
 
-def provision(session, state, url, name, ui):
-    """Bind the singleton to the exact desktop which will open it."""
+def provision(session, state, url, name, ui, *, links=None):
+    """Bind the singleton to its reviewed browser and service addresses."""
     origin = browser_origin(ui)
+    seed = origin if links is None else encoded(links)
+    if len(seed.encode()) > 1024:
+        raise ValueError("Service addresses exceed the Hub seed limit")
     record = state / ("service-" + name + ".json")
     current = session.call("main/service", name=name)
     if record.exists():
         private_path(record, stat.S_ISREG)
         prior = json.loads(record.read_text())
-        if prior["hub"] != url or prior["service"] != name or prior["browser"] != origin:
+        if prior["hub"] != url or prior["service"] != name or prior["browser"] != origin or prior.get("links") != links:
             raise ValueError(f"Review the changed {name} service binding before continuing")
         if current == hub.NONE or prior["reach"] != current["value"]["reach"]:
             raise ValueError(f"The {name} service has moved. Review its birth before continuing.")
         return reach_origin(prior["reach"])
     if current != hub.NONE:
         raise ValueError(f"Inspect the existing {name} service before provisioning")
-    created = session.call("main/provision", name=name, seed=origin.encode("utf-8").hex())
+    created = session.call("main/provision", name=name, seed=seed.encode("utf-8").hex())
     if created["tag"] != "Created":
         raise Unconfirmed(f"The {name} service appeared concurrently")
     observed = session.call("main/service", name=name)
@@ -330,7 +374,7 @@ def provision(session, state, url, name, ui):
     address = reach_origin(reach)
     if address == origin:
         raise ValueError("The service needs a separate origin")
-    save(record, {"hub": url, "service": name, "browser": origin, "reach": reach})
+    save(record, {"hub": url, "service": name, "browser": origin, "links": links, "reach": reach})
     return address
 
 
@@ -355,7 +399,30 @@ def install_libraries(state, compiler, store, workspaces):
             deposit(session, root, analysis.library(store, root))
 
 
+def install_view(session, state, url, key, view, root, store, dev, reviewed):
+    web = root / view
+    if (state / (key + ".json")).exists():
+        if reviewed:
+            raise ValueError(f"{key} is already installed. Inspect it before changing the release.")
+    elif reviewed:
+        directory, digest = reviewed
+        reviewed_desktop(web, Path(directory), digest, dev, view=view)
+    else:
+        desktop(web, store, dev, view=view)
+    program = ROOT / "dev/desktop"
+    if view != "dev":
+        title = {"agents": "Agents", "accounts": "Accounts"}[view]
+        source = (program / "main.hirsel").read_bytes()
+        if source.count(b'value: "Hirsel Dev"') != 1:
+            raise ValueError("Missing view title")
+        program = stage(program, root / (view + "-program"),
+                        {"main.hirsel": source.replace(b'value: "Hirsel Dev"', b'value: "' + title.encode() + b'"')})
+    return install(session, state, url, key, program, ".", [("web", web)], store)
+
+
 def setup(state, args):
+    if not args.dev and (args.through in ("agents", "accounts") or args.agents_bundle or args.accounts_bundle):
+        raise ValueError("Independent service views require the mixed composition")
     url = endpoint(args.url)
     admin = issuer(state, "hub")
     codebase = issuer(state, "codebase", create=not (state / "dev-codebase.json").exists())
@@ -365,46 +432,53 @@ def setup(state, args):
     with tempfile.TemporaryDirectory(dir=state) as work:
         root = Path(work)
         services = {}
+        sessions = None
         if args.dev:
-            for name in ("agent", "compiler"):
+            for name in ("agent", "compiler", "accounts"):
                 issuer(state, name)
+            sessions = issuer(state, "session")
             actions += ("provision", "service")
-        web = root / "web"
-        if (state / "dev-desktop.json").exists():
-            if args.bundle:
-                raise ValueError("The desktop is already installed. Inspect it before changing the release.")
-        elif args.bundle:
-            source, digest = args.bundle
-            reviewed_desktop(web, Path(source), digest, args.dev)
-        else:
-            desktop(web, store, args.dev)
+        if args.bundle and (state / "dev-desktop.json").exists():
+            raise ValueError("The desktop is already installed. Inspect it before changing the release.")
         with bridge(url, "HUB_JWT_HEX", ["main/" + op for op in actions],
                     credential=mcp_credential(admin, "hub", "admin")) as s:
             services_here = s.call("main/list_apps", after=hub.NONE, limit=1)["services"]
-            if args.dev and set(services_here) != {"agent", "compiler"}:
+            if args.dev and set(services_here) != {"agent", "compiler", "accounts"}:
                 raise ValueError("This Hub does not have the Dev services")
             if not args.dev and services_here:
                 raise ValueError("Use setup --dev with the Dev composition")
-            ui = install(s, state, url, "dev-desktop", ROOT / "dev/desktop", ".",
-                         [("web", web)], store)
+            ui = install_view(s, state, url, "dev-desktop", "dev", root, store, args.dev, args.bundle)
             if args.through == "desktop":
                 print(f"Installed the desktop at {ui}")
                 return
             repo = stage(ROOT / "dev/codebase", root / "project",
-                         {"place/trust.hirsel": trust(codebase, ui)})
+                         {"place/trust.hirsel": trust(codebase, ui, sessions)})
             source = install(s, state, url, "dev-codebase", repo, "place", [], store)
             if args.through == "codebase":
                 print(f"Installed Codebase at {source}")
                 return
             if args.dev:
-                for name in ("agent", "compiler"):
-                    services[name] = provision(s, state, url, name, ui)
+                for name in ("accounts", "agents"):
+                    address = install_view(s, state, url, name, name, root, store, True,
+                                           getattr(args, name + "_bundle"))
+                    services[name + "View"] = address
+                    if args.through == name:
+                        print(f"Installed the {name} view at {address}")
+                        return
+                services["compiler"] = provision(s, state, url, "compiler", ui)
+                services["accounts"] = provision(s, state, url, "accounts", services["accountsView"],
+                                                links=[services["accountsView"], services["agentsView"]])
+                routes = {"origin": services["agentsView"], "accounts": wire(services["accounts"]),
+                          "project": {"url": wire(source), "compiler": wire(services["compiler"])}}
+                services["agent"] = provision(s, state, url, "agent", services["agentsView"], links=routes)
+                from distribution import provider_enabled
+                services["providerReady"] = provider_enabled(state / "dev")
     places = {"project": args.project, "desktop": ui, "codebase": source}
     places.update(services)
     if args.dev:
         install_libraries(state, services["compiler"], store,
-                          [ROOT / "dev/agent", ROOT / "dev/desktop", ROOT / "dev/codebase",
-                           ROOT / "dev/analysis", ROOT / "os"])
+                          [ROOT / name for name in ("agents", "accounts", "mosaic", "dev/desktop", "dev/codebase",
+                                                     "dev/analysis", "os")])
     with bridge(wire(source), "CODEBASE_CREDENTIAL", ["codebase/create_target"],
                 credential=mcp_credential(codebase, "codebase", "owner")) as s:
         main = s.read("codebase/read_head", "main")
@@ -412,6 +486,7 @@ def setup(state, args):
             s.call("codebase/create_target", name="main")
         elif main["tag"] != "Found":
             raise Unconfirmed("Could not confirm the current main target")
-    sign_in(state, places)
+    for view in (["dev", "accounts", "agents"] if args.dev else ["dev"]):
+        sign_in(state, places, view=view)
     save(state / "dev.json", places, replace=True)
     print(json.dumps(places, indent=2))

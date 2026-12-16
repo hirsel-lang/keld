@@ -110,11 +110,7 @@ export function makeClient({ files = {}, operations, principal = "owner", kinds 
   }
 
   const clone = (x) => (x ? structuredClone(x) : x);
-  const ops = operations || ["codebase.read", "codebase.open_change", "codebase.write", "codebase.propose", "codebase.land", "compiler.check", "lash.read", "lash.send"];
-
-  const threads = new Map();
-  const messages = new Map();
-  let seq = 0;
+  const ops = operations || ["codebase.read", "codebase.open_change", "codebase.write", "codebase.propose", "codebase.land", "compiler.check"];
 
   const client = {
     async session() { await gate("session"); return { principal, project: "hirsel-os", operations: ops.slice() }; },
@@ -203,35 +199,6 @@ export function makeClient({ files = {}, operations, principal = "owner", kinds 
       if (!r) throw err("unavailable", "No report configured.");
       return clone({ ...r, rev });
     },
-    async threads(change) { await gate("threads", change); return [...threads.values()].filter((t) => t.change === change).map(clone); },
-    async thread(id) {
-      await gate("thread", id);
-      if (!threads.has(id)) throw err("missing", "No thread.");
-      return { thread: clone(threads.get(id)), messages: messages.get(id).map(clone) };
-    },
-    async startThread({ change, text, context, requestId }) {
-      await gate("startThread", { change, text, context, requestId });
-      if (seen.has(requestId)) return clone(seen.get(requestId));
-      const id = `t${++seq}`;
-      const thread = { id, birth: "birth-" + id, change, title: text.slice(0, 40), state: "working", updatedAt: new Date().toISOString() };
-      const msg = { id: `m${++seq}`, thread: id, role: "user", state: "done", text, at: new Date().toISOString() };
-      threads.set(id, thread);
-      messages.set(id, [msg]);
-      const out = { thread, messages: [msg] };
-      seen.set(requestId, out);
-      return clone(out);
-    },
-    async send({ thread, birth, text, context, requestId }) {
-      const f = await gate("send", { thread, birth, text, context, requestId });
-      if (threads.get(thread)?.birth !== birth) throw err("stale", "That session was replaced.");
-      if (seen.has(requestId)) return clone(seen.get(requestId));
-      const msg = { id: `m${++seq}`, thread, role: "user", state: "done", text, at: new Date().toISOString() };
-      messages.get(thread).push(msg);
-      seen.set(requestId, msg);
-      if (f === "apply-then-lose") throw new TypeError("network connection lost");
-      return clone(msg);
-    },
-    async interrupt({ thread, birth }) { await gate("interrupt", { thread, birth }); const t = threads.get(thread); if (t?.birth === birth) t.state = "idle"; },
     subscribe(fn) {
       listeners.add(fn);
       fn({ type: "connection", state: "open" });

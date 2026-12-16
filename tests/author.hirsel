@@ -1,14 +1,18 @@
 // An opt-in integration law. The local model only chooses which tools to call.
-// The real session reads, changes, checks and proposes through two other Places.
-type FixtureAccess: codec {
-    url: String,
-    token: Bytes,
-    analyzer: Analyzer
+// The real session reads, changes, checks and proposes through two other Places,
+// each admitting the short-lived tickets this session signs with its own seed.
+type Links: codec {
+    codebase: String,
+    compiler: String
 }
 
+// The scripted backend never asks Accounts for a model, so the turn's
+// Accounts route is a closed local placeholder.
+const ACCOUNTS: String = "ws://accounts.localhost:1/hirsel"
+
 fn proposed_tests(opened: String, hub: String, desktop: String) -> Result[String, String] {
-    let extra_hub = "\n@test\nfn rejects_empty_override_path() {\n    let mut fates = places.Fates(all: Some(Release), entries: [])\n    assert(explicit(fates))\n    list.push(mut fates.entries, places.EntryFate(path: b\"\", fate: Cancel))\n    assert(!explicit(fates))\n}\n"
-    let extra_desktop = "\n@test\nfn desktop_entry_routes_match() {\n    for path in [b\"/\", b\"/index.html\"] {\n        let entry = option.unwrap(asset(path))\n        assert(entry.name == \"index.html\")\n        assert(entry.content_type == \"text/html; charset=utf-8\")\n    }\n}\n"
+    let extra_hub = "\n@test\nfn rejects_overrides_without_a_default() {\n    let mut fates = places.Fates(all: None, entries: [])\n    list.push(mut fates.entries, places.EntryFate(path: b\"app/edit\", fate: Release))\n    assert(!explicit(fates))\n    fates.all = Some(Cancel)\n    assert(explicit(fates))\n}\n"
+    let extra_desktop = "\n@test\nfn private_profiles_are_never_static_files() {\n    for path in [b\"/profile.json\", b\"/session.json\", b\"/bindings/profile.json\"] {\n        let None = asset(path) else {\n            fail(\"a connection file is not a public asset\")\n        }\n    }\n}\n"
     let input = WriteArgs(
         change: "agent-laws",
         expected: clone(opened),
@@ -107,15 +111,24 @@ fn test_codebase_tool_round(
     net: Net,
     telemetry: Telemetry,
     seed: places.Seed,
-    credentials: Dir,
+    links: Dir,
+    session_key: Secret,
 ) -> Result[(), String] waits {
     let mut value: Bytes = list.new()
-    std.file.read_bounded(credentials, mut value, "attachment.json", 1048576u64) ?=> |_| "fixture input"
-    let format: std.json.Format[FixtureAccess] = std.json.typed() ?=> |_| "fixture format"
-    let FixtureAccess(url: take url, token: take token, analyzer: take analyzer) =
-        std.json.decode_typed(format, take value, 1048576u64) ?=> |_| "fixture attachment"
-    let access = Access(url: take url, token: take token, compiler: Some(take analyzer))
+    std.file.read_bounded(links, mut value, "links.json", 65536u64) ?=> |_| "fixture input"
+    let format: std.json.Format[Links] = std.json.typed() ?=> |_| "fixture format"
+    let Links(codebase: take url, compiler: take compiler) =
+        std.json.decode_typed(format, take value, 65536u64) ?=> |_| "fixture links"
+    let mut public: Bytes = list.with_capacity(32u64)
+    let key = secret.sign_key_from_seed(Ed25519, session_key, "sign(ed25519)", mut public)
+        ?=> |_| "session seed key"
     let child = lash.class_session(seed) ?=> |_| "session seed"
+    let access = Access(
+        accounts: ACCOUNTS,
+        offer: inference.main.Offer(generation: 1u64, model: lash.class_model(child)),
+        scope: Propose,
+        project: Some(Project(url: take url, compiler: Some(take compiler))),
+    )
     let reader = lash.class_reader(child)
     let mut name = string.with_capacity(32u64)
     let dir = host.mkdtemp(parent, mut name) ?=> |_| "session directory"
@@ -128,20 +141,23 @@ fn test_codebase_tool_round(
         (clone(child), store.copy_env(h), take w, store.copy_env(reader), take access),
         fn(mut tx: store.Tx, e: (lash.ClassSession, Handles, lash.Wiring, store.Caller, Access)) -> Result[Turn, lash.Refused] {
             lash.start_class_session(mut tx, e.1.harness, e.0)?
-            attach(mut tx, e.1, e.3, clone(e.4))?
-            let ask = lash.Submit(client_key: "two-laws", text: "Test empty override paths and both desktop entry routes. Check and propose the change.")
+            let ask = Message(
+                client_key: "two-laws",
+                text: "Test overrides without a default and exclusion of private connection files. Check and propose the change.",
+                access: clone(e.4),
+            )
             submit(mut tx, e.1, test_agent(e.1.tables), e.2, e.3, take ask)
         },
     ) ?=> |_| "session transaction"
     let Committed(saved) = take admitted else { return Error("session refused") }
     store.durable(mut db, saved.ticket) ?=> |_| "durable"
     store.close(take db) ?=> |_| "close"
-    run_place(dir, clock, random, tasks, net, telemetry, child)?
+    run_place(dir, clock, random, tasks, net, telemetry, child, take key)?
     let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options()) ?=> |_| "reopen"
     let h = store.bind_declaration(mut db, Open, schema) ?=> |_| "reopen schema"
     let snap = store.snapshot(db)
     let r = store.reader(db) ?=> |_| "reader"
-    let run = store.get(r, snap, h.harness.runs, 0u64) ?=> |_| "run row"
+    let run = store.get(r, snap, h.harness.runs, saved.value.run) ?=> |_| "run row"
     let _ = take snap
     let _ = take r
     store.close(take db) ?=> |_| "close after read"

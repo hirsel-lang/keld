@@ -13,8 +13,12 @@ import bundle
 CALL_MS = 10_000
 
 
-def connection(state, url, subject):
-    token = owner.mcp_credential(owner.issuer(state, "compiler"), "compiler", subject)
+def connection(state, url, subject, *, session=False):
+    if session:
+        token = owner.issue(owner.issuer(state, "session"), "hirsel-agents", "compiler",
+                            subject, lifetime=60).encode("ascii").hex()
+    else:
+        token = owner.mcp_credential(owner.issuer(state, "compiler"), "compiler", subject)
     return drive.bridge(workbench.wire(url), "TEST_ANALYSIS_CREDENTIAL", ["main/analyze", "main/deposit", "main/inspect_lock"],
                         credential=token, timeout_ms=CALL_MS)
 
@@ -102,7 +106,7 @@ def inspect_locks(state, url):
     with connection(state, url, "installer") as installer:
         refused(installer, "inspect_lock", "Not authorized", content=(ROOT / "os/hirsel.lock").read_bytes().hex())
     with connection(state, url, "dev") as browser:
-        for directory in ("os", "dev/analysis", "dev/agent", "dev/desktop", "dev/codebase"):
+        for directory in ("os", "dev/analysis", "agents", "accounts", "mosaic", "dev/desktop", "dev/codebase"):
             lock = (ROOT / directory / "hirsel.lock").read_bytes()
             members, pins = bundle.inventory(lock)
             value = browser.call("main/inspect_lock", content=lock.hex())
@@ -133,7 +137,7 @@ def exercise(state, url):
     body = request(ROOT / "os", queries)
     with connection(state, url, "installer") as installer:
         refused(installer, "analyze", "Not authorized", **body)
-    with connection(state, url, "agent:dev") as agent:
+    with connection(state, url, "agent:" + "ab"*20, session=True) as agent:
         refused(agent, "deposit", "Not authorized", root="0"*64, total=1, offset=0, part="00")
         answers = analyze(agent, "os", body)
         _, definition, references, dependents, authority = answers
@@ -154,10 +158,9 @@ def exercise(state, url):
         reply = analyze(browser, "dev/desktop", desktop)
         assert len(reply[0]["sites"]) == 2, reply[0]["sites"]
         print("Browser role resolved both desktop references using the installed package", flush=True)
-        for directory in ("dev/analysis", "dev/codebase", "dev/agent"):
+        for directory in ("dev/analysis", "dev/codebase", "mosaic", "accounts", "agents"):
             query = request(ROOT / directory, [{"tag": "Diagnostics"}])
-            if directory == "dev/agent":
-                assert len(query["roots"]) == 12
+            assert len(query["roots"]) == {"agents": 13, "accounts": 10}.get(directory, 0)
             analyze(browser, directory, query)
 
 

@@ -10,7 +10,15 @@ fn asset(path: Bytes) -> Option[assets.SiteAsset] {
         return None
     }
     if !string.starts_with(route, "/web/") && !string.starts_with(route, "/bindings/") {
-        return None
+        match route {
+            "/entry.js" | "/app.js" | "/accounts.js" | "/model.js" | "/client.js" | "/library.js"
+            | "/sound.js" | "/agents.css" | "/app.css" | "/loops.css" => (),
+            "/mark.svg" | "/icon.svg" => return Some(assets.SiteAsset(
+                name: string.from(string.slice(route, 1u64, list.len(path))),
+                content_type: "image/svg+xml",
+            )),
+            _ => return None,
+        }
     }
     let name = string.slice(route, 1u64, list.len(path))
     if !std.path.is_valid(name) {

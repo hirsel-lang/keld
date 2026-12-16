@@ -1,0 +1,198 @@
+type TestSeed: send {
+    child: lash.ClassSession,
+    clock: Clock,
+    link: Link
+}
+
+type Life: send {
+    config: runner.PlaceConfig[Grants, Handles, TestSeed, ()],
+    stop: Receiver[()],
+    status: Latest[runner.Status]
+}
+
+fn scripted_usage() -> lash.Usage {
+    lash.Usage(
+        input: 10u64,
+        output: 5u64,
+        cache_read: 0u64,
+        cache_write: 0u64,
+        reasoning: 0u64,
+        input_excludes_cache: false,
+        known: true,
+    )
+}
+
+fn returned(r: lash.Request, id: String) -> Option[String] {
+    for e in r.messages {
+        if let ToolResult(at, Returned(Inline(b)), _) = e {
+            if at == id {
+                return match string.from_utf8(clone(b)) {
+                    Ok(take t) => Some(take t),
+                    Error(_) => None,
+                }
+            }
+        }
+    }
+    None
+}
+
+fn hex_of(reference: String) -> String {
+    string.from(string.slice(reference, 0u64, 64u64))
+}
+
+fn ask(id: String, name: String, take args: String) -> lash.Call {
+    lash.Call(id: string.from(id), name: string.from(name), args: Inline(string.into_bytes(take args)))
+}
+
+fn scripted(
+    _g: Grants,
+    take r: lash.Request,
+    mut _draft: Option[lash.preview.Source],
+) -> Result[lash.Answer, lash.ModelFault] waits {
+    let (calls, text) = script(r) ?=> |why| Rejected(why)
+    let stop = if list.len(calls) == 0u64 { "end" } else { "tool_use" }
+    let (reply, replied): (Sender[lash.Answer], Receiver[lash.Answer]) = channel.new(1u64)
+    let _ = channel.send(
+        reply,
+        lash.Answer(text: take text, calls: take calls, stop: string.from(stop), usage: scripted_usage(), layout: [], prefix: b""),
+    )
+    match channel.receive(replied) {
+        Ok(take a) => Ok(take a),
+        Error(_) => Error(Rejected("scripted model unavailable")),
+    }
+}
+
+fn test_agent(t: Tables) -> lash.Agent[Grants, Tables] {
+    build(t, lash.custom("dev", code.describe(scripted)))
+}
+
+fn test_wired() -> Result[lash.Wiring, lash.Refused] {
+    lash.wiring(code.describe(test_advance), code.describe(test_effect))
+}
+
+fn test_advance(
+    mut tx: store.Tx,
+    h: Handles,
+    _caller: store.Caller,
+    take wake: runner.park.ParkId,
+) -> Result[(), lash.Refused] {
+    lash.advance_park(mut tx, h.harness, test_agent(h.tables), test_wired()?, take wake)
+}
+
+fn test_effect(
+    g: Grants,
+    _caller: store.Caller,
+    take key: lash.EffectKey,
+) -> Result[lash.Worked, Capacity] waits {
+    let Some(ctx) = view g.context else {
+        fail("only an attempt's G reaches an effect")
+    }
+    lash.effect(ctx, g.handles.harness, for_run(g, ctx, key.run), take key, test_agent(g.handles.tables), code.describe(test_settle), None)
+}
+
+fn test_settle(
+    mut tx: store.Tx,
+    h: Handles,
+    a: runner.triggers.Attempt,
+    take m: lash.Settle,
+) -> Result[lash.Filed, store.Error] {
+    let Ok(w) = test_wired() else {
+        return Error(Missing("harness: wiring"))
+    }
+    lash.settle(mut tx, h.harness, test_agent(h.tables), w, a, take m)
+}
+
+fn test_place(mut r: runner.Registry[Grants, Handles]) -> Result[(), runner.RegisterError] {
+    lash.register_standard(
+        mut r,
+        code.describe(test_advance),
+        code.describe(test_effect),
+        code.describe(test_settle),
+        harness_handles,
+        8388608u64,
+        16777216u64,
+    )
+}
+
+fn test_mint(s: TestSeed, h: Handles, ctx: runner.TriggerContext) -> Result[Grants, Capacity] {
+    Ok(Grants(
+        handles: clone(h),
+        class_session: Some(clone(s.child)),
+        context: Some(runner.share_trigger_context(ctx)),
+        clock: s.clock,
+        run: None,
+        link: Some(Link(net: s.link.net, tasks: s.link.tasks, random: s.link.random, key: secret.share(s.link.key))),
+    ))
+}
+
+fn live(take life: Life) -> Result[runner.Ended, runner.StartError] waits {
+    let Life(config: take config, stop: take stop, status: take status) = take life
+    runner.operate(take config, take stop, status, None)
+}
+
+fn run_place(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    telemetry: Telemetry,
+    child: lash.ClassSession,
+    take key: Secret,
+) -> Result[(), String] waits {
+    let grants: runner.Grants[Grants, Handles, TestSeed] = runner.Grants(
+        attempt: Some(runner.Mint(
+            seed: TestSeed(child: clone(child), clock, link: Link(net, tasks, random, key: take key)),
+            mint: test_mint,
+            mint_bytes: 65536u64,
+            mint_steps: runner.DEFAULT_STEPS,
+        )),
+        call: None,
+        claim: None,
+        bind: None,
+    )
+    let config: runner.PlaceConfig[Grants, Handles, TestSeed, ()] = runner.PlaceConfig(
+        backing: runner.disk_backing(dir),
+        sizes: runner.triggers.law_options().settings,
+        selection: Reopen,
+        place: code.describe(test_place),
+        n_place: 1048576u64,
+        schema: code.describe(schema),
+        session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
+        max_sessions: 1u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)),
+        net,
+        tasks,
+        clock,
+        random,
+        telemetry,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 200u64),
+        wire: None,
+        grants: Some(take grants),
+        triggers: Some(runner.TriggerConfig(
+            entries: lash.entries(test_wired() ?=> |_| "wiring"),
+            author: store.Caller(issuer: 0u8, subject: list.new()),
+        )),
+        idle: Some(200u64),
+        http: None,
+        members: None,
+    )
+    let plan = store.planned(Directory, 18446744073709551615u64, config.sizes) ?=> |_| "store plan"
+    let allowance = (runner.operate_bytes(config) ?=> |_| "operate bytes")
+        + (runner.front_bytes(config) ?=> |_| "front bytes")
+        + 2 * 1048576u64
+        + store.planned_bytes(plan)
+    let (stop_to, stop_from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let status = runner.status_root() ?=> |_| "status"
+    let life = Life(config: take config, stop: take stop_from, status: latest.handle(status))
+    let running = task.spawn(tasks, bytes allowance, take life, live)
+    let ended = task.join(take running)
+    let _ = take stop_to
+    match ended {
+        Ok(Ok(Stopped(_))) => Ok(()),
+        Ok(Error(problem)) => Error(runner.start_text(problem)),
+        _ => Error("Runner did not stop cleanly"),
+    }
+}

@@ -18,14 +18,14 @@ async function settle(n = 25) {
   for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
 }
 
-async function boot(opts, { change = "fix-parser", setup } = {}) {
+async function boot(opts, { change = "fix-parser", setup, agentsView } = {}) {
   win.localStorage.clear(); // A previous test must not reopen its change before setup.
   const { client, cb } = makeClient(opts);
   if (change) cb.openChange(change);
   if (setup) setup(cb);
   const el = document.createElement("div");
   document.body.replaceChildren(el);
-  const app = mount(el, client);
+  const app = mount(el, client, { agentsView });
   await settle();
   return { el, app, client, cb };
 }
@@ -195,7 +195,6 @@ test("a delayed tree cannot replace a newer tip or expose stale text as editable
   const { el, cb } = await boot({ files: FILES, operations: ["codebase.read", "codebase.write", "compiler.check", "compiler.query"] });
   await openChange(el, "fix-parser");
   await openFile(el, "src/lex.hirsel");
-  el.querySelector("#hd-tab-compiler").click();
   let release;
   cb.faults.revision = [() => new Promise(resolve => { release = resolve; })];
   const change = value => cb.foreignWrite("fix-parser", [{path: "src/lex.hirsel", bytes: "fn lex() { " + value + " }\n"}]);
@@ -238,10 +237,10 @@ test("a Codebase-only reader has room for source and only relevant keyboard hint
   assert.equal(el.querySelector("#hd-pane-side").hidden, true);
   assert.equal(el.querySelector('[aria-controls="hd-pane-side"]').hidden, true);
   assert.doesNotMatch(el.querySelector(".deck-lede").textContent, /open a new/i);
-  assert.doesNotMatch(el.querySelector(".keys-inline").textContent, /save|side pane/i);
-  assert.doesNotMatch(el.querySelector(".switcher").textContent, /LASH|CHECK/);
+  assert.doesNotMatch(el.querySelector(".keys-inline").textContent, /save|compiler/i);
+  assert.doesNotMatch(el.querySelector(".switcher").textContent, /CHECK/);
   button(el, "KEYS").click();
-  assert.doesNotMatch(el.querySelector(".keys").textContent, /save|Lash|side pane|indent/i);
+  assert.doesNotMatch(el.querySelector(".keys").textContent, /save|compiler|indent/i);
   button(el, "CLOSE").click();
   await openChange(el, "fix-parser");
   await openFile(el, "src/lex.hirsel");
@@ -254,8 +253,7 @@ test("a Codebase-only reader has room for source and only relevant keyboard hint
 });
 
 test("a reader sees no write, propose or land controls and cannot edit", async () => {
-  const { el } = await boot({ files: FILES, operations: ["codebase.read", "lash.read"] });
-  assert.equal(el.querySelector("#hd-pane-side").hidden, false);
+  const { el } = await boot({ files: FILES, operations: ["codebase.read"] });
   await openChange(el, "fix-parser");
   await openFile(el, "src/lex.hirsel");
   for (const label of ["NO EDITS", "PROPOSE", "NEW FILE", "DELETE"]) assert.ok(!hasButton(el, label), label);
@@ -395,14 +393,14 @@ test("compiler progress can be stopped and a late verdict cannot replace a fresh
   let release, signal;
   client.check = (rev, options) => {
     signal = options.signal;
-    options.progress({index: 2, total: 5, workspace: "dev/agent"});
+    options.progress({index: 2, total: 5, workspace: "agents"});
     return new Promise(resolve => {
       release = () => resolve({rev, diagnostics: [], truncated: false, members: [{package: "ok", coverage: "complete"}]});
     });
   };
   button(el, "CHECK").click();
   await settle();
-  assert.match(el.querySelector(".check-progress").textContent, /2 of 5 · dev\/agent/);
+  assert.match(el.querySelector(".check-progress").textContent, /2 of 5 · agents/);
   button(el, "STOP CHECK").click();
   await settle();
   assert.equal(signal.aborted, true);
@@ -420,9 +418,8 @@ test("compiler progress can be stopped and a late verdict cannot replace a fresh
 test("the compiler panel never claims clean without complete coverage", async () => {
   const none = await boot({ files: FILES, operations: ["codebase.read", "codebase.write"] });
   await openChange(none.el, "fix-parser");
-  [...none.el.querySelectorAll("[role=tab]")].find((x) => x.textContent.startsWith("COMPILER")).click();
-  await settle();
-  assert.match(none.el.querySelector(".view-compiler").textContent, /not connected/i);
+  assert.equal(none.el.querySelector("#hd-pane-side").hidden, true);
+  assert.ok(!hasButton(none.el, "CHECK"));
   none.app.unmount();
 
   const { el, cb } = await boot({ files: FILES });
@@ -464,7 +461,6 @@ const symbolOps = ["codebase.read", "codebase.write", "compiler.check", "compile
 test("definition follows a saved CRLF selection and cannot jump into a changed buffer", async () => {
   const { el, client, cb } = await boot({ files: FILES, operations: symbolOps });
   await openChange(el, "fix-parser");
-  el.querySelector("#hd-tab-compiler").click();
   await openFile(el, "src/parse.hirsel");
   const input = el.querySelector(".ed-input");
   input.focus();
@@ -504,7 +500,6 @@ test("incomplete coverage cannot prove absence and authority reports its witness
   const { el, client } = await boot({ files: FILES, operations: symbolOps });
   await openChange(el, "fix-parser");
   await openFile(el, "src/parse.hirsel");
-  el.querySelector("#hd-tab-compiler").click();
   await settle();
   const symbol = el.querySelector("[aria-label='Symbol name']");
   symbol.value = " parse ";
@@ -535,169 +530,71 @@ test("incomplete coverage cannot prove absence and authority reports its witness
   assert.match(el.querySelector(".symbols [role=alert]").textContent, /another revision/);
 });
 
-// ── Lash ─────────────────────────────────────────────────────────────────
+// ── Agents handoff ───────────────────────────────────────────────────────
 
-test("a Lash message with a lost reply stays in the outbox and retries with the same requestId", async () => {
-  const { el, cb } = await boot({ files: FILES });
+const AGENTS = "https://agents.example.test/view?project=hirsel";
+
+test("asking an agent opens a separate tab with only the saved tip and exact UTF-8 ranges", async () => {
+  const { el, cb } = await boot({ files: { ...FILES, "src/lex.hirsel": "// é✓\nfn lex() {}\n" } }, { agentsView: AGENTS });
+  const opened = [];
+  win.open = (...args) => { opened.push(args); return null; };
+  const { parseContext } = await import("../../../agents/web/model.js");
+  const handed = () => {
+    const [href, target, features] = opened.at(-1);
+    assert.equal(target, "_blank");
+    assert.equal(features, "noopener,noreferrer");
+    const url = new URL(href);
+    assert.equal(url.origin + url.pathname + url.search, AGENTS);
+    return parseContext(url.hash);
+  };
+  const saved = () => ({ rev: cb.changes.get("fix-parser").tip.rev, generation: String(cb.changes.get("fix-parser").tip.generation) });
   await openChange(el, "fix-parser");
-  const composer = el.querySelector("#hd-composer");
-  composer.value = "Why does parse return 1?";
-  composer.dispatchEvent(new Event("input", { bubbles: true }));
-  composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  await settle();
-  const start = cb.calls.find(([m]) => m === "startThread")[1];
-  assert.equal(start.context.tip.rev, cb.changes.get("fix-parser").tip.rev, "context pins the saved tip");
-
-  composer.value = "And lex?";
-  composer.dispatchEvent(new Event("input", { bubbles: true }));
-  cb.faults.send = ["apply-then-lose"];
-  composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  await settle();
-  cb.foreignWrite("fix-parser", [{path: "README", bytes: "different line"}]);
-  await settle();
-  button(el, "RETRY SAME MESSAGE").click();
-  await settle();
-  const sends = cb.calls.filter(([m]) => m === "send").map(([, a]) => a);
-  assert.equal(sends.length, 2);
-  assert.deepEqual(sends[1], sends[0]);
-  assert.equal(sends[0].birth, "birth-" + sends[0].thread);
-  assert.deepEqual(sends[0].context.tip, start.context.tip);
-  assert.notDeepEqual(sends[0].context.tip, cb.changes.get("fix-parser").tip);
-  button(el, "STOP").click();
-  await settle();
-  assert.deepEqual(cb.calls.find(([m]) => m === "interrupt")[1], {thread: sends[0].thread, birth: sends[0].birth});
-  assert.ok(!hasButton(el, "RETRY SAME MESSAGE"));
-  assert.ok([...el.querySelectorAll(".msg-user .msg-body")].some((b) => b.textContent.includes("And lex?")));
-});
-
-test("Lash preserves the draft but will not send an old byte range on a new tip", async () => {
-  const {el, cb} = await boot({files: FILES}, {setup(cb) { cb.openChange("other"); }});
-  await openChange(el, "fix-parser");
-  await openFile(el, "src/parse.hirsel");
+  await openFile(el, "src/lex.hirsel");
   const input = el.querySelector(".ed-input");
   input.focus();
-  input.setSelectionRange(17, 18);
+  input.setSelectionRange(9, 12); // "lex" after a two-byte é and a three-byte ✓
   input.dispatchEvent(new Event("select"));
   await settle();
-  button(el, "ASK LASH").click();
+  button(el, "ASK ABOUT SELECTION").click();
+  assert.deepEqual(handed(), { change: "fix-parser", tip: saved(), selections: [{ path: "src/lex.hirsel", start: 12, end: 15 }] });
+  button(el, "ASK AN AGENT").click();
+  assert.deepEqual(handed(), { change: "fix-parser", tip: saved(), selections: [] });
+
+  // Unsaved text never travels, and an edit elsewhere is only ever a warning about the saved tip.
+  await openFile(el, "README");
+  type(el, "one\nchanged\n");
+  await openFile(el, "src/lex.hirsel");
+  el.querySelector(".ed-input").setSelectionRange(9, 12);
+  el.querySelector(".ed-input").dispatchEvent(new Event("select"));
   await settle();
-  const draft = el.querySelector("#hd-composer");
-  draft.value = "Explain this number";
-  draft.dispatchEvent(new Event("input", {bubbles: true}));
-  cb.foreignWrite("fix-parser", [{path: "src/parse.hirsel", bytes: "fn main() {}"}]);
+  type(el, "// é✓\nfn lex() { draft }\n");
   await settle();
-  assert.match(el.querySelector(".ctx").textContent, /bytes 18–19/);
-  assert.match(el.querySelector("#hd-composer-hint").textContent, /previous tip/);
-  assert.equal(button(el, "SEND").disabled, true);
-  draft.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}));
-  await settle();
-  assert.equal(draft.value, "Explain this number");
-  assert.equal(cb.calls.some(([m]) => m === "startThread"), false);
-  el.querySelector(".ctx-x").click();
-  await settle();
-  await openChange(el, "other");
+  assert.equal(button(el, "ASK ABOUT SELECTION").disabled, true);
+  const count = opened.length;
+  button(el, "ASK AN AGENT").click();
   const dialog = el.querySelector("dialog.dlg");
-  assert.match(dialog.textContent, /unsent Lash draft/);
-  button(dialog, "STAY").click();
-  await settle();
-  button(el, "SEND").click();
-  await settle();
-  const call = cb.calls.find(([m]) => m === "startThread")[1];
-  assert.deepEqual(call.context.selections, []);
-  assert.deepEqual(call.context.tip, cb.changes.get("fix-parser").tip);
-  assert.equal(call.text, "Explain this number");
+  assert.match(dialog.textContent, /2 unsaved files are not included/);
+  button(dialog, "KEEP EDITING").click();
+  assert.equal(opened.length, count);
+  button(el, "ASK AN AGENT").click();
+  button(dialog, "OPEN AGENTS").click();
+  assert.deepEqual(handed(), { change: "fix-parser", tip: saved(), selections: [] });
+  assert.doesNotMatch(opened.map(([href]) => decodeURIComponent(href)).join(" "), /draft|changed/);
+  assert.deepEqual(cb.calls.filter(([m]) => ["openChange", "write", "propose", "land"].includes(m)), []);
 });
 
-test("a delayed accepted turn and old session events cannot enter a different conversation", async () => {
-  const {el, cb, client} = await boot({files: FILES}, {setup(cb) { cb.openChange("other"); }});
-  const thread = change => ({id: change, change, title: change, birth: change + "-new", state: "idle"});
-  client.threads = async change => [thread(change)];
-  client.thread = async change => ({thread: thread(change), messages: []});
-  let answer;
-  client.send = () => new Promise(resolve => { answer = resolve; });
+test("an agent cannot be handed a tip whose save is still unconfirmed", async () => {
+  const { el, cb } = await boot({ files: FILES }, { agentsView: AGENTS });
+  const opened = [];
+  win.open = (...args) => { opened.push(args); return null; };
   await openChange(el, "fix-parser");
-  const draft = el.querySelector("#hd-composer");
-  draft.value = "For the parser";
-  draft.dispatchEvent(new Event("input", {bubbles: true}));
-  button(el, "SEND").click();
-  await settle();
-  await openChange(el, "other");
-  button(el.querySelector("dialog.dlg"), "LEAVE AND DROP").click();
-  await settle();
-  const message = {id: "late", thread: "fix-parser", role: "user", state: "done", text: "For the parser", at: ""};
-  answer(message);
-  cb.emit({type: "message", birth: "other-old", message: {...message, thread: "other"}});
-  await settle();
-  assert.doesNotMatch(el.querySelector(".log").textContent, /For the parser/);
-  cb.emit({type: "message", birth: "other-new", message: {...message, thread: "other", text: "Correct session"}});
-  await settle();
-  assert.match(el.querySelector(".log").textContent, /Correct session/);
-});
-
-test("Lash forks and removes only the reviewed session, including after a lost reply", async () => {
-  const {el, client, cb} = await boot({files: FILES, operations: ["codebase.read", "lash.read", "lash.send", "lash.fork", "lash.remove"]});
-  const parent = {id: "parent", birth: "birth-A", version: "18446744073709551614",
-    state: "idle", change: "fix-parser", title: "Plan", updatedAt: ""};
-  const branch = {...parent, id: "child", birth: "birth-B", version: "42"};
-  const forks = [], removed = [];
-  client.threads = async () => [parent];
-  client.thread = async () => ({thread: parent, messages: []});
-  client.forkThread = async request => {
-    forks.push(structuredClone(request));
-    if (forks.length === 1) throw new TypeError("receipt lost");
-    return {thread: branch, messages: []};
-  };
-  client.removeThread = async request => { removed.push(request); };
-  await openChange(el, "fix-parser");
-  const dialog = el.querySelector("dialog.dlg");
-  button(el, "FORK").click();
-  assert.match(dialog.textContent, /18446744073709551614/);
-  button(dialog, "FORK SESSION").click();
-  await settle();
-  assert.equal(forks.length, 1);
-  assert.equal(forks[0].birth, parent.birth);
-  assert.ok(forks[0].requestId);
-  cb.emit({type: "thread", thread: {...parent, version: "18446744073709551615"}});
-  await settle();
-  button(el, "RETRY SAME FORK").click();
-  await settle();
-  assert.deepEqual(forks[0], forks[1]);
-  assert.match(el.querySelector(".thread-version").textContent, /child.*42/);
-  assert.equal(el.querySelectorAll(".thread-select option").length, 3);
-  button(el, "REMOVE").click();
-  assert.match(dialog.textContent, /birth-B/);
-  button(dialog, "CANCEL").click();
-  assert.deepEqual(removed, []);
-  button(el, "REMOVE").click();
-  button(dialog, "REMOVE SESSION").click();
-  await settle();
-  assert.deepEqual(removed, [{kind: "remove", thread: "child", birth: "birth-B"}]);
-  const options = [...el.querySelectorAll(".thread-select option")].map(opt => opt.value);
-  assert.deepEqual(options, ["parent", ""]);
-  assert.ok(!hasButton(el, "REMOVE"));
-  assert.equal(cb.calls.filter(([name]) => ["send", "startThread"].includes(name)).length, 0);
-});
-
-test("Lash hides ungranted operations and never asks to remove a replacement instance", async () => {
-  const {el, client, cb} = await boot({files: FILES, operations: ["codebase.read", "lash.read", "lash.remove"]});
-  const parent = {id: "test", birth: "initial", version: "1", state: "working",
-    change: "fix-parser", title: "Draft", updatedAt: ""};
-  const removed = [];
-  client.threads = async () => [parent];
-  client.thread = async () => ({thread: parent, messages: []});
-  client.removeThread = async request => removed.push(request);
-  await openChange(el, "fix-parser");
-  assert.ok(!hasButton(el, "FORK"));
-  assert.ok(button(el, "REMOVE").disabled);
-  cb.emit({type: "thread", thread: {...parent, state: "idle"}});
-  await settle();
-  button(el, "REMOVE").click();
-  cb.emit({type: "thread", thread: {...parent, state: "idle", birth: "replacement"}});
-  await settle();
-  button(el.querySelector("dialog.dlg"), "REMOVE SESSION").click();
-  await settle();
-  assert.deepEqual(removed, []);
-  assert.match(el.textContent, /selected session changed/);
+  await openFile(el, "src/lex.hirsel");
+  type(el, "fn lex() { saved }\n");
+  cb.faults.write = ["apply-then-lose"];
+  await save(el);
+  assert.equal(button(el, "ASK AN AGENT").disabled, true);
+  button(el, "ASK AN AGENT").click();
+  assert.deepEqual(opened, []);
 });
 
 // ── keyboard ─────────────────────────────────────────────────────────────
@@ -830,7 +727,7 @@ test("a large review is visibly summarized and a mixed-ending link stays read-on
 test("the compiler groups refusals by workspace and shows the shared reason once", async () => {
   const { el, cb } = await boot({ files: FILES });
   const missing = ["manager", "session", "lash"].map(name => ({
-    package: name, workspace: "dev/agent", coverage: "unavailable", reason: "Compiler limit reached (wall).",
+    package: name, workspace: "agents", coverage: "unavailable", reason: "Compiler limit reached (wall).",
   }));
   cb.report = {
     members: [...missing, {package: "hub", workspace: "os", coverage: "complete"}],
@@ -843,7 +740,7 @@ test("the compiler groups refusals by workspace and shows the shared reason once
   assert.match(panel.textContent, /1 of 4 complete/);
   const groups = panel.querySelectorAll(".coverage tbody");
   assert.equal(groups.length, 2);
-  assert.match(groups[0].textContent, /dev\/agent/);
+  assert.match(groups[0].textContent, /agents/);
   assert.equal(groups[0].querySelectorAll(".cov-unavailable").length, 3);
   assert.equal(groups[0].textContent.match(/Compiler limit reached/g).length, 1);
   assert.match(groups[1].textContent, /os/);

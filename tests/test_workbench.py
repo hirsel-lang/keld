@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import owner
+import bundle
 import workbench
 
 
@@ -24,11 +25,13 @@ class Workbench(unittest.TestCase):
         self.root = Path(temp.name)
         self.places = {"project": "Hirsel", "desktop": "http://ui.localhost:4000",
                        "codebase": "http://project.localhost:4000", "agent": "https://agent.example.org"}
-        for label in ("codebase", "agent"):
+        self.places.update(accounts="https://accounts.example.org", accountsView="https://balance.example.org",
+                           agentsView="https://inbox.example.org")
+        for label in ("codebase", "agent", "accounts"):
             owner.issuer(self.root, label, create=True)
 
     def test_shipped_verifiers_have_no_issuers(self):
-        for path in ["dev/codebase/place/trust.hirsel", "dev/agent/manager/trust.hirsel",
+        for path in ["dev/codebase/place/trust.hirsel", "agents/manager/trust.hirsel", "accounts/place/trust.hirsel",
                      "dev/analysis/place/trust.hirsel", "os/hub/trust.hirsel"]:
             with self.subTest(path=path):
                 data = (owner.ROOT / path).read_text()
@@ -55,12 +58,25 @@ class Workbench(unittest.TestCase):
 
     def test_private_export_and_specific_audiences(self):
         info = workbench.sign_in(self.root, self.places)
-        token = info["agent"]["token"]
-        access = info["agent"]["access"]
-        self.assertEqual((claims(token)["aud"], claims(token)["sub"]), ("agent", "dev"))
-        self.assertEqual((claims(access)["aud"], claims(access)["sub"]), ("codebase", "agent:dev"))
+        self.assertNotIn("agent", info)
+        self.assertNotIn("accounts", info)
         self.assertEqual(claims(info["codebase"]["token"])["sub"], "owner")
-        self.assertNotEqual(info["codebase"]["token"], access)
+        agents = workbench.sign_in(self.root, self.places, view="agents")
+        self.assertEqual((claims(agents["agent"]["token"])["aud"], claims(agents["agent"]["token"])["sub"]),
+                         ("agent", "personal"))
+        self.assertEqual(claims(agents["accounts"]["token"])["sub"], "viewer")
+        self.assertNotIn("codebase", agents)
+        self.assertNotIn("compiler", agents)
+        self.assertNotIn("access", agents["agent"])
+        self.assertEqual(agents["browser"], self.places["agentsView"])
+        self.assertEqual(info["agentsView"], agents["browser"] + "/")
+        with self.assertRaises(ValueError):
+            workbench.sign_in(self.root, self.places, reader=True, view="agents")
+        for viewer, role in [(False, "owner"), (True, "viewer")]:
+            result = workbench.sign_in(self.root, self.places, reader=viewer, view="accounts")
+            self.assertEqual(claims(result["accounts"]["token"])["sub"], role)
+            self.assertNotIn("agent", result)
+            self.assertFalse(result["providerReady"])
         path = self.root / "profile.json"
         workbench.save(path, info)
         self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
@@ -106,14 +122,14 @@ class Workbench(unittest.TestCase):
                 (directory / module).write_bytes(b"// original")
             (directory / "modules.json").write_text(json.dumps(modules + ["modules.json"]))
         public = self.root / "release"
-        workbench.assemble(public, {key: sdk for key in ("codebase", "agent", "compiler")})
+        workbench.assemble(public, {key: sdk for key in ("codebase", "compiler")})
         digest = workbench.desktop_digest(public)
         frozen = self.root / "staged"
         workbench.reviewed_desktop(frozen, public, digest, True)
         with self.assertRaisesRegex(ValueError, "inventory"):
             workbench.reviewed_desktop(self.root / "wrong-mode", public, digest, False)
-        (public / "sdk/agent/entries.js").write_bytes(b"// changed")
-        self.assertEqual((frozen / "sdk/agent/entries.js").read_bytes(), b"// original")
+        (public / "sdk/compiler/entries.js").write_bytes(b"// changed")
+        self.assertEqual((frozen / "sdk/compiler/entries.js").read_bytes(), b"// original")
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             workbench.reviewed_desktop(self.root / "changed", public, digest, True)
         for filename in ("extra.js", "web/dev.js"):
@@ -141,8 +157,17 @@ class Workbench(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 workbench.prepare_client("agent", clients, self.root)
             workbench.desktop(dest, None, True, sdk=clients)
-            self.assertEqual(build.call_count, 3)
-            self.assertEqual((dest / "sdk/agent/entries.js").read_bytes(), b"// original entries.js")
+            self.assertEqual(build.call_count, len(workbench.CLIENTS))
+            self.assertFalse((dest / "sdk/agent").exists())
+            self.assertNotIn("bindings/start.js", bundle.files_below(dest))
+            for view in workbench.VIEW_CLIENTS:
+                release = self.root / view
+                workbench.desktop(release, None, False, sdk=clients, view=view)
+                self.assertEqual(set(p.name for p in (release / "sdk").iterdir()) if (release / "sdk").exists() else set(),
+                                 (set(workbench.VIEW_CLIENTS[view]) | {"client"}) if view != "loops" else set())
+                self.assertNotIn("bindings/codebase.js", bundle.files_below(release))
+                workbench.reviewed_desktop(self.root / ("check-" + view), release,
+                                           workbench.desktop_digest(release), False, view=view)
             self.assertFalse(any(dest.rglob("receipt.json")))
             other = self.root / "different"
             compiler.return_value = "other"
@@ -154,13 +179,13 @@ class Workbench(unittest.TestCase):
                 workbench.desktop(other, None, True, sdk=clients)
             (clients / "agent/sdk/agent/entries.js").write_bytes(b"// changed")
             with self.assertRaisesRegex(ValueError, "Rebuild the agent"):
-                workbench.desktop(other, None, True, sdk=clients)
+                workbench.desktop(other, None, False, sdk=clients, view="agents")
             self.assertFalse(other.exists())
-            self.assertEqual(build.call_count, 3)
+            self.assertEqual(build.call_count, len(workbench.CLIENTS))
 
     def test_clients_disagreeing_on_shared_code_or_missing_entry_are_refused(self):
         sdk = self.root / "clients"
-        bindings = {"codebase": sdk / "one", "agent": sdk / "two"}
+        bindings = {"codebase": sdk / "one", "compiler": sdk / "two"}
         for component, path in bindings.items():
             for name in (component, "client"):
                 directory = path / name
@@ -171,7 +196,7 @@ class Workbench(unittest.TestCase):
                 (directory / "modules.json").write_text(json.dumps(modules + ["modules.json"]))
         with self.assertRaisesRegex(ValueError, "did not agree"):
             workbench.public_files(bindings)
-        (sdk / "two/agent/modules.json").write_text(json.dumps(["modules.json"]))
+        (sdk / "two/compiler/modules.json").write_text(json.dumps(["modules.json"]))
         with self.assertRaisesRegex(ValueError, "inventory"):
             workbench.public_files(bindings)
 
@@ -195,7 +220,7 @@ class Workbench(unittest.TestCase):
         live = {"tag": "Some", "value": {"key": name, "reach": reach}}
         current = {"active": True, "child": live, "activation": workbench.hub.some(17)}
         workbench.save(state / "dev-desktop.json", dict(current, url=args.url, key=name, template=source))
-        services = {"services": ["agent", "compiler"]}
+        services = {"services": ["agent", "compiler", "accounts"]}
         client.call.side_effect = [services, current, services, dict(current, active=False), {"services": []}]
         with (patch.object(workbench, "bridge", return_value=nullcontext(client)),
               patch.object(workbench, "desktop") as build, patch("builtins.print")):
@@ -224,13 +249,34 @@ class Workbench(unittest.TestCase):
         self.assertNotIn('Service(name: "sessions"', (deployed / "hub/boot.hirsel").read_text())
         self.assertEqual((deployed / "hirsel.lock").read_bytes(),
                          (distribution.DIST / "workspace.lock").read_bytes())
-        for label, place in [("agent", "manager"), ("compiler", "analysis/place")]:
+        for label, place in [("agent", "manager"), ("compiler", "analysis/place"), ("accounts", "accounts/place")]:
             keys = owner.encoded(owner.jwks(owner.issuer(state, label)))
             trust = (deployed / place / "trust.hirsel").read_text()
             self.assertIn(keys, trust)
-            self.assertIn("places.seed_bytes(seed)", trust)
+            if label == "agent":
+                self.assertIn("places.seed_bytes(browser)", (deployed / "manager/main.hirsel").read_text())
+                self.assertIn("trust.services", (deployed / "manager/main.hirsel").read_text())
+            else:
+                self.assertIn("places.seed_bytes(seed)", trust)
+                self.assertIn(owner.encoded(owner.jwks(owner.issuer(state, "session"))), trust)
             self.assertNotIn((state / f"{label}.key").read_bytes(), trust.encode())
         self.assertEqual(owner.prepare(state, dev=True), deployed)
+        with_viewer = (deployed / "accounts/place/hirsel.hcfg").read_text()
+        self.assertIn('function: Some("offline")', with_viewer)
+        self.assertNotIn("Secret(", with_viewer)
+        self.assertNotIn("Net(", with_viewer)
+        self.assertFalse(distribution.provider_enabled(deployed))
+        manifest = deployed / "accounts/place/hirsel.hcfg"
+        manifest.write_bytes((owner.ROOT / "accounts/place/hirsel.hcfg").read_bytes())
+        with self.assertRaisesRegex(ValueError, "Review Accounts"):
+            owner.prepare(state, dev=True)
+        owner.prepare(state, dev=True, openrouter=True)
+        self.assertTrue(distribution.provider_enabled(deployed))
+        self.assertIn('Sealed("accounts_openrouter")', (deployed / "accounts/place/hirsel.hcfg").read_text())
+        self.assertEqual(owner.prepare(state, dev=True), deployed)
+        self.assertTrue(distribution.provider_enabled(deployed))
+        owner.prepare(state, dev=True, openrouter=False)
+        self.assertFalse(distribution.provider_enabled(deployed))
         with self.assertRaises(ValueError):
             (deployed / "extra.hirsel").write_text("extra")
             owner.prepare(state, dev=True)
@@ -244,8 +290,8 @@ class Workbench(unittest.TestCase):
         profile = workbench.sign_in(self.root, places)
         self.assertEqual(claims(profile["compiler"]["token"])["aud"], "compiler")
         self.assertEqual(claims(profile["compiler"]["token"])["sub"], "dev")
-        self.assertEqual(claims(profile["compiler"]["access"])["sub"], "agent:dev")
-        self.assertNotEqual(profile["compiler"]["access"], profile["agent"]["access"])
+        self.assertNotIn("access", profile["compiler"])
+        self.assertNotIn("agent", profile)
         alone = dict(places)
         del alone["agent"]
         self.assertNotIn("access", workbench.sign_in(self.root, alone)["compiler"])

@@ -4,7 +4,7 @@ fn setup(
     clock: Clock,
     random: Random,
     trace_sink: Telemetry,
-) -> runner.PlaceSetup[jwtbind.PublicGrant, codebase.Tables, ()] {
+) -> runner.PlaceSetup[codebase.auth.Keys, codebase.Tables, ()] {
     runner.PlaceSetup(
         backing: runner.memory_backing(),
         sizes: store.default_settings(),
@@ -70,7 +70,7 @@ fn the_served_place_binds_roles_and_lands_through_the_owner(
     let (keys, signer) = test_keys(random)
     let verifier = result.unwrap(place.main.verifier(keys, clock))
     let wire = runner.wire(code.describe(place.main.bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS)
-    let Ok(config) = runner.place_config(setup(net, tasks, clock, random, trace_sink), Some(wire), Some(place.main.grants(verifier)), None) else {
+    let Ok(config) = runner.place_config(setup(net, tasks, clock, random, trace_sink), Some(wire), Some(place.main.grants(verifier, None)), None) else {
         fail("the service configuration was refused")
     }
     let served = match runner.fixture.start(take config, 5000u64) {
