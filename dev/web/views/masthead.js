@@ -130,7 +130,7 @@ export function renderMast(ws, el, ui) {
     }
     if (ws.can("codebase.land") && frozen) {
       if (moved) cmds.append(cmd(`REBASE ONTO ${c.target.toUpperCase()}`, () => ws.rebaseOntoTarget(), { disabled: dirty.length > 0 || Boolean(o.recovery), key: "rebase" }));
-      else cmds.append(cmd(busy && o.action.kind === "land" ? "LANDING" : `LAND → ${c.target.toUpperCase()}`, () => ui.confirmLand(), { tone: "primary", disabled: busy, key: "land" }));
+      else cmds.append(cmd(busy && o.action.kind === "land" ? "LANDING" : `LAND → ${c.target.toUpperCase()}`, () => ui.confirmLand(), { tone: "primary", disabled: !ws.canLand(), title: dirty.length ? "Save or discard your edits before landing" : undefined, key: "land" }));
     }
     deck = h("div", { class: "mast-deck" }, title, rail, cmds);
   }

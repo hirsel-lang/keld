@@ -281,7 +281,8 @@ export function mount(element, client) {
     const o = ws.state.open;
     const p = ws.proposal();
     const t = o && ws.state.targets.get(o.change.target);
-    if (!p || !t) return;
+    const review = ws.reviewLanding();
+    if (!review) return;
     openDialog(
       `Land ${o.change.name} on ${t.name}?`,
       [
@@ -289,7 +290,7 @@ export function mount(element, client) {
         h("p", { class: "quiet-note" }, `Proposal #${p.id} by ${p.proposer}.`),
       ],
       (close) => [
-        cmd(`LAND → ${t.name.toUpperCase()}`, () => { close(); ws.land(); }, { tone: "primary", key: "dlg-land" }),
+        cmd(`LAND → ${t.name.toUpperCase()}`, () => { close(); ws.land(review); }, { tone: "primary", key: "dlg-land" }),
         cmd("CANCEL", close, { key: "dlg-cancel" }),
       ],
     );

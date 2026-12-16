@@ -260,6 +260,7 @@ test("propose then land moves the target to the saved tip", async () => {
   assert.equal(cb.targets.get("main").head.rev, tip.rev);
   assert.equal(cb.changes.get("fix-parser").state, "landed");
   assert.ok(!buttonStarting(el, "SAVE"), "a landed change offers no save");
+  assert.equal(el.querySelector(".ed-input").readOnly, true);
 });
 
 test("when the target head moves after proposing, land is replaced by rebase and the head is untouched", async () => {
@@ -275,6 +276,93 @@ test("when the target head moves after proposing, land is replaced by rebase and
   assert.ok(!buttonStarting(el, "LAND"), "no land offer against a moved head");
   assert.ok(hasButton(el, "REBASE ONTO MAIN"));
   assert.deepEqual(cb.targets.get("main").head, head);
+});
+
+test("landing cannot discard new local edits and freezes the editor until the result", async () => {
+  const {el, cb} = await boot({files: FILES});
+  await openChange(el, "fix-parser");
+  await openFile(el, "src/lex.hirsel");
+  button(el, "PROPOSE").click();
+  await settle();
+  const prior = el.querySelector(".ed-input").value;
+  type(el, "fn lex() { new_draft }\n");
+  await settle();
+  assert.ok(buttonStarting(el, "LAND").disabled);
+  type(el, prior);
+  await settle();
+  let release;
+  cb.faults.land = [() => new Promise(resolve => { release = resolve; })];
+  buttonStarting(el, "LAND").click();
+  button(el.querySelector("dialog.dlg"), "LAND → MAIN").click();
+  await settle();
+  assert.equal(el.querySelector(".ed-input").readOnly, true);
+  assert.ok(!hasButton(el, "NEW FILE"));
+  release();
+  await settle();
+  assert.equal(cb.changes.get("fix-parser").state, "landed");
+});
+
+test("an open landing dialog cannot silently approve a new proposal", async () => {
+  const {el, cb, client} = await boot({files: FILES});
+  await openChange(el, "fix-parser");
+  button(el, "PROPOSE").click();
+  await settle();
+  buttonStarting(el, "LAND").click();
+  const dialog = el.querySelector("dialog.dlg");
+  assert.match(dialog.textContent, /Proposal #1/);
+  const old = cb.targets.get("main").head;
+  const tip = cb.foreignWrite("fix-parser", [{path: "NEWS", bytes: "different work"}]);
+  await client.propose({change: "fix-parser", expected: tip, requestId: "another-writer"});
+  await settle();
+  assert.equal(cb.changes.get("fix-parser").proposal, 2);
+  button(dialog, "LAND → MAIN").click();
+  await settle();
+  assert.deepEqual(cb.targets.get("main").head, old);
+  assert.equal(cb.calls.filter(([name]) => name === "land").length, 0);
+  assert.match(el.textContent, /Review the current proposal/);
+  buttonStarting(el, "LAND").click();
+  assert.match(dialog.textContent, /Proposal #2/);
+  button(dialog, "LAND → MAIN").click();
+  await settle();
+  assert.equal(cb.targets.get("main").head.rev, tip.rev);
+});
+
+test("a landing retry cannot send a different head generation under the original request", async () => {
+  const {el, cb} = await boot({files: FILES});
+  await openChange(el, "fix-parser");
+  button(el, "PROPOSE").click();
+  await settle();
+  cb.faults.land = [new TypeError("offline")];
+  buttonStarting(el, "LAND").click();
+  button(el.querySelector("dialog.dlg"), "LAND → MAIN").click();
+  await settle();
+  const before = cb.targets.get("main").head;
+  const moved = cb.advanceTarget("main", []);
+  assert.equal(moved.rev, before.rev);
+  assert.notEqual(moved.generation, before.generation);
+  await settle();
+  button(el, "RETRY SAME REQUEST").click();
+  await settle();
+  const attempts = cb.calls.filter(([name]) => name === "land");
+  assert.equal(attempts.length, 1);
+  assert.deepEqual(cb.targets.get("main").head, moved);
+});
+
+test("an unchanged landing retry keeps the original operation and request", async () => {
+  const {el, cb} = await boot({files: FILES});
+  await openChange(el, "fix-parser");
+  button(el, "PROPOSE").click();
+  await settle();
+  cb.faults.land = [new TypeError("offline")];
+  buttonStarting(el, "LAND").click();
+  button(el.querySelector("dialog.dlg"), "LAND → MAIN").click();
+  await settle();
+  button(el, "RETRY SAME REQUEST").click();
+  await settle();
+  const attempts = cb.calls.filter(([name]) => name === "land");
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[0], attempts[1]);
+  assert.equal(cb.changes.get("fix-parser").state, "landed");
 });
 
 // ── compiler ─────────────────────────────────────────────────────────────

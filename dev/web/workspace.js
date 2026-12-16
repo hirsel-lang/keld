@@ -450,7 +450,7 @@ export class Workspace {
   edit(path, text) {
     const o = this.state.open;
     const buf = o && o.buffers.get(path);
-    if (!buf || buf.status !== "ready") return;
+    if (!this.canEdit() || !buf || buf.status !== "ready" || !buf.doc?.editable) return;
     const before = this.isDirty(buf);
     buf.text = text;
     if (before !== this.isDirty(buf)) this.emit("nav", "mast", "status", "center-head");
@@ -527,10 +527,15 @@ export class Workspace {
   }
 
   // ── save ───────────────────────────────────────────────────────────────
+  canEdit() {
+    const o = this.state.open;
+    return Boolean(o && this.can("codebase.write") && o.tree.status === "ready" && !o.recovery
+      && o.change.state !== "landed" && !(o.action?.kind === "land" && o.action.status === "pending"));
+  }
+
   canSave() {
     const o = this.state.open;
-    if (!o || !this.can("codebase.write") || o.change.state === "landed") return false;
-    if (o.tree.status !== "ready" || o.recovery) return false;
+    if (!this.canEdit()) return false;
     if (o.write && (o.write.status === "pending" || o.write.status === "unknown")) return false;
     return this.dirtyPaths().length > 0 || Boolean(o.onto);
   }
@@ -863,38 +868,80 @@ export class Workspace {
     return this.state.proposals.get(o.change.proposal) || null;
   }
 
-  async propose() {
+  async propose(retry) {
     const o = this.state.open;
-    if (this.dirtyPaths().length || o.onto || o.write) return;
-    o.action = { kind: "propose", status: "pending", requestId: o.action?.kind === "propose" && o.action.status === "unknown" ? o.action.requestId : uuid() };
+    if (!o || !this.can("codebase.propose") || o.action?.status === "pending") return;
+    if (this.dirtyPaths().length || o.onto || o.write || o.recovery) return;
+    const request = retry ?? { change: o.name, expected: { ...o.pinned }, requestId: uuid() };
+    if (request.change !== o.name || !sameRef(request.expected, o.pinned)) {
+      o.action = null;
+      this.emit("center");
+      this.notify("bad", "The saved tip changed. Review it before proposing again.");
+      return;
+    }
+    o.action = { kind: "propose", status: "pending", request };
     this.emit("mast", "center", "status");
     try {
-      await this.call("propose", { change: o.name, expected: o.pinned, requestId: o.action.requestId });
+      await this.call("propose", request);
       o.action = null;
       await this.refreshLists();
       this.say("Proposed. The frozen tip is ready for landing.");
     } catch (e) {
       if (e.code === "cancelled") return;
       o.action = { ...o.action, status: e.code === "unknown_outcome" ? "unknown" : "failed", error: e };
-      if (e.code === "unknown_outcome") await this.refreshLists();
-      if (e.code === "unknown_outcome" && this.proposal() && sameRef(this.proposal().tip, o.pinned) && this.proposal().state === "pending") {
-        o.action = null;
-        this.say("Proposal confirmed after reconnecting.");
+      if (e.code === "unknown_outcome") {
+        await this.refreshLists();
+        const p = this.state.proposals.get(this.state.changes.get(o.name)?.proposal);
+        if (p?.state === "pending" && sameRef(p.tip, request.expected)) {
+          o.action = null;
+          this.say("Proposal confirmed after reconnecting.");
+        }
       }
     }
     this.emit("mast", "center", "status");
   }
 
-  async land() {
+  canLand() {
     const o = this.state.open;
     const p = this.proposal();
-    const target = this.state.targets.get(o.change.target);
-    if (!p || !target || p.state !== "pending") return;
-    o.action = { kind: "land", status: "pending", requestId: o.action?.kind === "land" && o.action.status === "unknown" ? o.action.requestId : uuid() };
-    this.emit("mast", "center", "status");
+    const target = o && this.state.targets.get(o.change.target);
+    return Boolean(this.can("codebase.land") && p && target && p.change === o.name && p.target === target.name
+      && o.tree.status === "ready" && o.change.state === "proposed" && sameRef(o.change.tip, p.tip)
+      && p.state === "pending" && sameRef(p.tip, o.pinned) && sameRef(p.base, target.head)
+      && !this.dirtyPaths().length && !o.onto && !o.write && !o.recovery && o.action?.status !== "pending");
+  }
+
+  // Snapshot the operation when the dialog opens. Subscription updates can
+  // replace both the proposal and the target before the owner confirms.
+  reviewLanding() {
+    if (!this.canLand()) return null;
+    const p = this.proposal();
+    const request = { target: p.target, expected: { ...p.base }, proposal: p.id, requestId: uuid() };
+    return { change: p.change, tip: { ...p.tip }, request };
+  }
+
+  async land(review) {
+    const o = this.state.open;
+    if (!o || !review || o.action?.status === "pending") return;
+    const { request } = review;
+    const p = this.proposal();
+    const target = this.state.targets.get(request.target);
+    if (!this.canLand() || o.name !== review.change || p.id !== request.proposal || p.target !== request.target
+        || !sameRef(target?.head, request.expected) || !sameRef(p.tip, review.tip)) {
+      if (o.action?.review === review) o.action = null;
+      this.emit("center");
+      this.notify("bad", "The review changed. Review the current proposal and target before landing.");
+      return;
+    }
+    o.action = { kind: "land", status: "pending", review };
+    this.emit("nav", "mast", "center", "status");
     try {
-      const head = await this.call("land", { target: target.name, expected: target.head, proposal: p.id, requestId: o.action.requestId });
-      this.state.targets.set(target.name, { ...target, head });
+      const head = await this.call("land", request);
+      if (head.rev !== review.tip.rev || head.generation !== request.expected.generation + 1) {
+        throw { code: "unknown_outcome", message: "The reply did not confirm the reviewed revision." };
+      }
+      const current = this.state.targets.get(target.name);
+      if (sameRef(current?.head, request.expected)) this.state.targets.set(target.name, { ...current, head });
       o.action = null;
       await this.refreshLists();
       this.say(`Landed on ${target.name} at ${head.rev.slice(0, 8)}.`);
@@ -903,7 +950,9 @@ export class Workspace {
       if (e.code === "moved" && e.current) this.state.targets.set(target.name, { ...target, head: e.current });
       o.action = { ...o.action, status: e.code === "unknown_outcome" ? "unknown" : "failed", error: e };
       await this.refreshLists();
-      if (e.code === "unknown_outcome" && this.state.changes.get(o.name)?.state === "landed") {
+      const landed = this.state.changes.get(o.name);
+      if (e.code === "unknown_outcome" && landed?.state === "landed"
+          && landed.proposal === request.proposal && sameRef(landed.tip, review.tip)) {
         o.action = null;
         this.say("Landing confirmed after reconnecting.");
       }

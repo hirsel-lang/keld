@@ -41,9 +41,10 @@ export function createCenter(ws, ui) {
     const showEditor = Boolean(buf && buf.status === "ready" && isTextDoc(buf.doc) && !buf.deleted);
     editor.el.hidden = !showEditor;
     if (!showEditor) { state.path = null; state.buf = null; return; }
-    if (force || state.buf !== buf || state.doc !== buf.doc || editor.value() !== buf.text) {
+    const readOnly = !buf.doc.editable || !ws.canEdit();
+    if (force || state.buf !== buf || state.doc !== buf.doc || state.readOnly !== readOnly || editor.value() !== buf.text) {
       const samePath = state.path === buf.path;
-      const readOnly = o.tree.status !== "ready" || !buf.doc.editable || !ws.can("codebase.write") || o.change.state === "landed" || Boolean(o.recovery);
+      state.readOnly = readOnly;
       state.path = buf.path; state.buf = buf; state.doc = buf.doc;
       editor.setDoc({ text: buf.text, readOnly, language: languageOf(buf.path), label: `Source of ${buf.path}${readOnly ? ", read only" : ""}`, keepScroll: samePath });
     }
@@ -170,7 +171,7 @@ function renderBar(ws, ui, el) {
         ? `${o.change.target} moved to ${o.action.error.current ? o.action.error.current.rev.slice(0, 8) : "a new head"}. Rebase onto it, propose again, then land.`
         : o.action.error.message;
       out.push(banner(o.action.status === "unknown" ? "warn" : "bad", o.action.status === "unknown" ? `${what} outcome unknown.` : `${what} refused.`, msg,
-        o.action.status === "unknown" ? cmd("RETRY SAME REQUEST", () => (o.action.kind === "land" ? ws.land() : ws.propose()), { tone: "primary", key: "action-retry" }) : null,
+        o.action.status === "unknown" ? cmd("RETRY SAME REQUEST", () => (o.action.kind === "land" ? ws.land(o.action.review) : ws.propose(o.action.request)), { tone: "primary", key: "action-retry" }) : null,
         cmd("DISMISS", () => { o.action = null; ui.repaint("center", "mast"); }, { key: "action-dismiss" })));
     }
     if (o.change.state === "landed") out.push(banner("info", "Landed.", `This change is part of ${o.change.target}. It no longer accepts writes.`));
@@ -196,7 +197,7 @@ function renderFileHead(ws, ui, head, note, empty) {
   }
   head.hidden = false;
   const dirty = ws.isDirty(buf);
-  const canWrite = o.tree.status === "ready" && ws.can("codebase.write") && o.change.state !== "landed" && !o.recovery;
+  const canWrite = ws.canEdit();
   const badges = [];
   if (buf.status === "ready" && buf.doc) {
     if (isTextDoc(buf.doc)) badges.push(`UTF-8${buf.doc.bom ? "+BOM" : ""}`, buf.doc.eol.toUpperCase());
@@ -370,7 +371,7 @@ function landingPanel(ws, ui) {
     if (target) {
       lines.push(h("p", null, `${target.name} head `, revChip(target.head), moved ? " has moved since this change's base." : " equals this change's base."));
       if (moved && ws.can("codebase.write")) lines.push(cmd(`REBASE ONTO ${target.name.toUpperCase()}`, () => ws.rebaseOntoTarget(), { disabled: dirty > 0 || Boolean(o.recovery), title: dirty ? "Save or revert your edits first" : undefined, key: "rv-rebase" }));
-      if (!moved && p && p.state === "pending" && sameRef(p.tip, o.pinned) && ws.can("codebase.land")) lines.push(cmd(`LAND → ${target.name.toUpperCase()}`, () => ui.confirmLand(), { tone: "primary", disabled: o.action && o.action.status === "pending", key: "rv-land" }));
+      if (!moved && p && p.state === "pending" && sameRef(p.tip, o.pinned) && ws.can("codebase.land")) lines.push(cmd(`LAND → ${target.name.toUpperCase()}`, () => ui.confirmLand(), { tone: "primary", disabled: !ws.canLand(), key: "rv-land" }));
       if (!moved && p && p.state === "pending" && !ws.can("codebase.land")) lines.push(h("p", { class: "quiet-note" }, "Only the Codebase owner can land."));
     }
   }

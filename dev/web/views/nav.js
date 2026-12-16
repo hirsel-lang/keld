@@ -128,7 +128,7 @@ export function renderNav(ws, el, ui) {
       const all = [...new Set([...ws.paths(), ...[...marks.entries()].filter(([, m]) => m.ghost).map(([p]) => p)])];
       if (!all.length) parts.push(h("p", { class: "empty" }, "This revision has no files."));
       else parts.push(fileTree(ws, ui, all, marks));
-      if (ws.can("codebase.write") && o.change.state !== "landed") parts.push(newFileForm(ws, ui));
+      if (ws.canEdit()) parts.push(newFileForm(ws, ui));
     }
 
     // ── retained trees

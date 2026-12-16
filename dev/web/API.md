@@ -126,6 +126,11 @@ when they match. A mismatch is shown as a failed save with both digests, and the
 unsaved. A `competing` result opens conflict recovery. The edits stay in the UI, and the retained
 tree is named by its conflict id.
 
+**Review stays pinned.** The landing dialog keeps the change, target, proposal id, exact
+tip and target generation it displayed. A changed proposal or target needs fresh review.
+Retries preserve the original operation. Codebase itself guards the target and proposal.
+While a landing is in flight, the editor is read only.
+
 ## Compiler
 
 ```ts
