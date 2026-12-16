@@ -58,8 +58,7 @@ pub fn attach(
     take a: Access,
 ) -> Result[(), lash.Refused] {
     let _ = admit(tx, h, caller)?
-    let scheme_ok = string.strip_prefix(a.url, "ws://") != None || string.strip_prefix(a.url, "wss://") != None
-    if !scheme_ok || string.byte_len(a.url) > REPO_URL_MAX {
+    if string.byte_len(a.url) > REPO_URL_MAX || option.is_none(codebase_endpoint(a.url)) {
         return Error(Malformed("url"))
     }
     if list.len(a.token) == 0u64 || list.len(a.token) > REPO_TOKEN_MAX {
@@ -184,14 +183,36 @@ type Repo {
     tasks: Tasks
 }
 
+// Dev installs Codebase on a loopback birth origin. Dial loopback directly
+// and preserve the original HTTP authority so Front can select that birth.
+// No DNS grant, private host override or shared browser origin is required.
+fn codebase_endpoint(url: String) -> Option[std.websocket.Endpoint] {
+    let Ok(take peer) = std.websocket.endpoint(url) else {
+        return None
+    }
+    if peer.secure || peer.target != "/hirsel" {
+        return None
+    }
+    if peer.host == "127.0.0.1" || peer.host == "localhost" || string.ends_with(peer.host, ".localhost") {
+        return Some(take peer)
+    }
+    None
+}
+
 fn connect(g: Grants) -> Result[Repo, lash.Fault] waits {
     let Some(link) = view g.link else {
         return Error(Unavailable)
     }
     let a = access(g)?
-    let until = At(g.clock, std.clock.deadline_after_ms(host.mono_ns(g.clock), REPO_MS))
-    let route = runner.wire_client.route(link.net, a.url, System, until)
-        ?=> |_| Refused("the attached codebase address does not resolve")
+    let Some(peer) = codebase_endpoint(a.url) else {
+        return Error(Refused("the attached Codebase is outside this installation"))
+    }
+    let route: runner.wire_client.Route = Tcp(
+        link.net,
+        std.net.localhost(peer.port),
+        clone(string.as_bytes(peer.authority)),
+        clone(peer.target),
+    )
     let keys = runner.client.entry_keys(code.describe(codebase.register)) ?=> |_| Unavailable
     let source = runner.credential.fixed(clone(a.token))
     let socket = runner.wire_defaults(SOCKET_BYTES, std.http_origin.native_origin()).socket

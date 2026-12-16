@@ -61,6 +61,10 @@ if (process.argv.includes("--agent")) {
   const agent = await load("agent");
   exercise(agent, {
     sessions: undefined, create: {name: "dev", system: option("Task")}, status: "dev",
+    inspect: "dev",
+    fork: {from: "dev", name: "next", version: 3n, expected_source: {text: "c" + "a".repeat(40)},
+           request_id: new Uint8Array(16)},
+    remove: {name: "next", expected: {text: "c" + "b".repeat(40)}},
     transcript: {session: "dev", from: 0n, limit: 64n},
     attach: {session: "dev", access: {url: "ws://localhost:9000/hirsel", token: digest("f".repeat(64))}},
     submit: {session: "dev", client_key: "a", text: "hello"},
@@ -68,4 +72,21 @@ if (process.argv.includes("--agent")) {
   });
   assert.equal(new Wire(client, agent.bind(client), "main").state(), "open");
   console.log("Agent passed generated call codecs");
+}
+if (process.argv.includes("--compiler")) {
+  const compiler = await load("compiler");
+  const file = {path: "main.hirsel", content: Uint8Array.of(0, 0xff, 0x0a)};
+  exercise(compiler, {
+    deposit: {root: "a".repeat(64), offset: 0n, total: 3n, part: file.content},
+    analyze: {
+      members: [{directory: "ws", files: [file]}], roots: [], include_tests: true,
+      changes: [{tag: "Put", values: ["ws", file]}, {tag: "Delete", values: ["ws", "old.hirsel"]}],
+      queries: [{tag: "Diagnostics"}, {tag: "Definition", values: ["ws/main.hirsel", 1n]},
+                {tag: "References", value: "symbol"}, {tag: "Dependents", values: ["symbol", true]},
+                {tag: "Authority", value: "symbol"}],
+      max_rows: 300n,
+    },
+  });
+  assert.equal(new Wire(client, compiler.bind(client), "main").state(), "open");
+  console.log("Compiler passed generated call codecs");
 }

@@ -78,6 +78,9 @@ function refusal(reason) {
     case "Conflict": return problem("stale", "Another operation changed this session.");
     case "Stale": return problem("stale", "The reviewed change is no longer current.");
     case "Moved": return problem("moved", "The revision moved.", ref(reason.value));
+    case "Unavailable": case "Unsupported": return problem("unavailable", reason.value);
+    case "Limited": return problem("too_large", "Compiler limit reached (" + reason.value + ").");
+    case "Cancelled": return problem("cancelled", "The compiler cancelled the request.");
     case "TooLarge": return problem("too_large", "This request exceeds the Place's size limit.");
     case "InDoubt": case "LocallyUnknown":
       return problem("unknown_outcome", "Confirmation was lost. Check the current state before retrying.");

@@ -1,9 +1,5 @@
 const CALL_MS: u64 = 10000u64
 
-const FORK_MS: u64 = 10000u64
-
-const FORK_RETRY_MS: u64 = 50u64
-
 const CALL_BYTES: u64 = 8388608u64
 
 // Runner starts a 4 KiB watcher around each granted wire call.
@@ -28,7 +24,20 @@ pub type Create: codec + send {
 pub type Fork: codec + send {
     from: String,
     name: String,
-    version: u64
+    expected_source: places.PlaceKey,
+    version: u64,
+    request_id: Bytes
+}
+
+pub type Remove: codec + send {
+    name: String,
+    expected: places.PlaceKey
+}
+
+pub type Branch: codec + send {
+    name: String,
+    place: String,
+    cut: Bytes
 }
 
 pub type Say: codec + send {
@@ -64,6 +73,7 @@ pub type Failure: codec + send =
     | Conflict
     | Busy
     | TooLarge
+    | InDoubt
     | Invalid(String)
     | Unavailable(String)
 
@@ -135,14 +145,11 @@ fn seed_for(cred: Bytes) -> Result[lash.ClassSessionSeed, Failure] {
     ))
 }
 
-fn deadline(clock: Clock, ms: u64) -> u64 {
-    std.clock.deadline_after_ms(host.mono_ns(clock), ms)
-}
-
 fn refused(e: places.Refused) -> Failure {
     match e {
         Busy => Busy,
         Conflict => Conflict,
+        InDoubt => InDoubt,
         Gone => NotFound,
         Denied => Unauthorized,
         RequestTooLarge => TooLarge,
@@ -155,6 +162,7 @@ fn fork_refused(e: places.ForkRefused) -> Failure {
     match e {
         Busy => Busy,
         Conflict | CutMismatch => Conflict,
+        InDoubt => InDoubt,
         Gone | SourceMissing => NotFound,
         Denied => Unauthorized,
         NoHistory | CutExpired => Invalid("the version is not a retained cut"),
@@ -213,25 +221,31 @@ fn find(g: Grants, tenant: Bytes, name: String) -> Result[places.Reach, Failure]
     Error(NotFound)
 }
 
-fn connect(g: Grants, reach: places.Reach, take token: Bytes) -> Result[runner.client.Client, Failure] waits {
+fn connect(
+    g: Grants,
+    reach: places.Reach,
+    take token: Bytes,
+) -> Result[runner.client.Client, Failure] waits {
     let source = runner.credential.fixed(take token)
     let keys = runner.client.entry_keys(code.describe(session.main.place))
         ?=> |_| Unavailable("session entries")
     let route = runner.wire_client.place_route(g.sessions, g.net, reach, System, places.wire)
-    Ok(runner.client.open(
-        g.tasks,
-        runner.client.client_cost(source),
-        take route,
-        1u32,
-        g.clock,
-        g.random,
-        keys,
-        session.main.wire().socket,
-        take source,
-        None,
-        CALL_MS,
+    Ok(
+        runner.client.open(
+            g.tasks,
+            runner.client.client_cost(source),
+            take route,
+            1u32,
+            g.clock,
+            g.random,
+            keys,
+            session.main.wire().socket,
+            take source,
+            None,
+            CALL_MS,
+        )
+            ?=> |_| Unavailable("session unreachable"),
     )
-        ?=> |_| Unavailable("session unreachable"))
 }
 
 // Opens a new session with the init credential, which admits only the opening of the
@@ -245,12 +259,17 @@ fn open(
     let mut init: Bytes = b"init."
     list.append(mut init, lash.gateway.bearer_token(cred))
     let mut c = connect(g, reach, take init)?
-    let reply = runner.client.call(mut c, session.main.open_entry(), take opening, int.truncate(CALL_MS))
+    let reply = runner.client.call(
+        mut c,
+        session.main.open_entry(),
+        take opening,
+        int.truncate(CALL_MS),
+    )
     runner.client.close(take c)
     match take reply {
         Ok(runner.client.Replied(answer: Returned(Ok(())), ..)) => Ok(()),
         Ok(runner.client.Replied(answer: Returned(Error(e)), ..)) => Error(lash_refused(e)),
-        _ => Error(Unavailable("the session did not open")),
+        _ => Error(InDoubt),
     }
 }
 
@@ -271,7 +290,7 @@ fn relay[A: codec, R: codec](
     match take reply {
         Ok(runner.client.Replied(answer: Returned(Ok(take r)), ..)) => Ok(take r),
         Ok(runner.client.Replied(answer: Returned(Error(e)), ..)) => Error(lash_refused(e)),
-        _ => Error(Unavailable("the session did not answer")),
+        _ => Error(InDoubt),
     }
 }
 
@@ -294,53 +313,78 @@ fn created(g: Grants, caller: runner.Caller, take ask: Create) -> Result[Opened,
     let reach = match take ensured {
         Created(take r) | Exists(take r) => take r,
     }
-    open(g, reach, cred, lash.ClassOpening(identity: take id, seed: take seed, context: take context))?
+    open(
+        g,
+        reach,
+        cred,
+        lash.ClassOpening(identity: take id, seed: take seed, context: take context),
+    )?
     Ok(Opened(name: clone(ask.name), place: string.from(places.key_text(reach.place))))
 }
 
-// The child must start at the cut resolved for `version`; a child born at any other
-// boundary is removed before anyone can open it.
-fn forked(g: Grants, caller: runner.Caller, take ask: Fork) -> Result[Opened, Failure] waits {
+fn inspected(
+    g: Grants,
+    caller: runner.Caller,
+    name: String,
+) -> Result[places.Inspection, Failure] waits {
+    valid_name(name)?
+    let tenant = tenant_of(caller)?
+    Ok(lash.inspect_class_session(g.sessions, identity(tenant, name)) ?=> |e| refused(e))
+}
+
+// Resolve and create have separate receipt namespaces. Both receive the same stable ID,
+// including after a lost reply. The manager never substitutes the name's current occupant.
+fn forked(g: Grants, caller: runner.Caller, take ask: Fork) -> Result[Branch, Failure] waits {
     valid_name(ask.from)?
     valid_name(ask.name)?
-    if ask.from == ask.name {
-        return Error(Invalid("a fork needs a new name"))
+    if ask.from == ask.name || list.len(ask.request_id) != 16u64 {
+        return Error(Invalid("a fork needs a distinct name and a 16-byte request ID"))
     }
     let tenant = tenant_of(caller)?
     let cred = credential(g, tenant)?
     let seed = seed_for(cred)?
     let parent = identity(tenant, ask.from)
     let id = identity(tenant, ask.name)
-    let cut = lash.resolve_class_cut(g.sessions, parent, ask.version) ?=> |e| fork_refused(e)
-    let until = deadline(g.clock, FORK_MS)
-    let born = loop {
-        match lash.fork_class_session(g.sessions, id, seed, parent, ask.version) {
-            Ok(take f) => break take f,
-            Error(Busy) if host.mono_ns(g.clock) < until => {
-                host.sleep_until(g.clock, order.min(until, deadline(g.clock, FORK_RETRY_MS)))
-            },
-            Error(e) => return Error(fork_refused(e)),
-        }
-    }
-    if places.cut_id_bytes(born.cut) != places.cut_id_bytes(cut) {
-        if let Created(r) = born.ensured {
-            let _ = lash.remove_class_session(g.sessions, id, r.place)
-        }
-        return Error(Conflict)
-    }
+    let cut = lash.resolve_class_cut(
+        g.sessions,
+        parent,
+        ask.expected_source,
+        ask.version,
+        ask.request_id,
+    )
+        ?=> |e| fork_refused(e)
+    let born = lash.fork_class_session(
+        g.sessions,
+        id,
+        seed,
+        parent,
+        ask.expected_source,
+        cut,
+        ask.request_id,
+    )
+        ?=> |e| fork_refused(e)
     let reach = match born.ensured {
         Created(r) | Exists(r) => clone(r),
     }
     let context = lash.ClassContext(system: "", parent: Some(take parent))
-    open(g, reach, cred, lash.ClassOpening(identity: take id, seed: take seed, context: take context))?
-    Ok(Opened(name: clone(ask.name), place: string.from(places.key_text(reach.place))))
+    open(
+        g,
+        reach,
+        cred,
+        lash.ClassOpening(identity: take id, seed: take seed, context: take context),
+    )?
+    Ok(Branch(
+        name: clone(ask.name),
+        place: string.from(places.key_text(reach.place)),
+        cut: places.cut_id_bytes(born.cut),
+    ))
 }
 
-fn removed(g: Grants, caller: runner.Caller, take name: String) -> Result[(), Failure] waits {
-    valid_name(name)?
+fn removed(g: Grants, caller: runner.Caller, take ask: Remove) -> Result[(), Failure] waits {
+    valid_name(ask.name)?
     let tenant = tenant_of(caller)?
-    let reach = find(g, tenant, name)?
-    lash.remove_class_session(g.sessions, identity(tenant, name), reach.place) ?=> |e| refused(e)
+    lash.remove_class_session(g.sessions, identity(tenant, ask.name), ask.expected)
+        ?=> |e| refused(e)
     Ok(())
 }
 
@@ -355,48 +399,93 @@ fn listed(g: Grants, caller: runner.Caller) -> Result[List[String], Failure] wai
     Ok(take names)
 }
 
-fn create(g: Grants, caller: runner.Caller, take ask: Create) -> Result[Result[Opened, Failure], Capacity] waits {
+fn create(
+    g: Grants,
+    caller: runner.Caller,
+    take ask: Create,
+) -> Result[Result[Opened, Failure], Capacity] waits {
     Ok(created(g, caller, take ask))
 }
 
-fn fork(g: Grants, caller: runner.Caller, take ask: Fork) -> Result[Result[Opened, Failure], Capacity] waits {
+fn inspect(
+    g: Grants,
+    caller: runner.Caller,
+    take name: String,
+) -> Result[Result[places.Inspection, Failure], Capacity] waits {
+    Ok(inspected(g, caller, name))
+}
+
+fn fork(
+    g: Grants,
+    caller: runner.Caller,
+    take ask: Fork,
+) -> Result[Result[Branch, Failure], Capacity] waits {
     Ok(forked(g, caller, take ask))
 }
 
-fn remove(g: Grants, caller: runner.Caller, take name: String) -> Result[Result[(), Failure], Capacity] waits {
-    Ok(removed(g, caller, take name))
+fn remove(
+    g: Grants,
+    caller: runner.Caller,
+    take ask: Remove,
+) -> Result[Result[(), Failure], Capacity] waits {
+    Ok(removed(g, caller, take ask))
 }
 
-fn sessions(g: Grants, caller: runner.Caller, take _ask: ()) -> Result[Result[List[String], Failure], Capacity] waits {
+fn sessions(
+    g: Grants,
+    caller: runner.Caller,
+    take _ask: (),
+) -> Result[Result[List[String], Failure], Capacity] waits {
     Ok(listed(g, caller))
 }
 
-fn submit(g: Grants, caller: runner.Caller, take say: Say) -> Result[Result[session.dev.Turn, Failure], Capacity] waits {
+fn submit(
+    g: Grants,
+    caller: runner.Caller,
+    take say: Say,
+) -> Result[Result[session.dev.Turn, Failure], Capacity] waits {
     let Say(session: take name, client_key: take client_key, text: take text) = take say
     let m = lash.Submit(client_key: take client_key, text: take text)
     Ok(relay(g, caller, name, session.main.submit_entry(), take m))
 }
 
-fn attach(g: Grants, caller: runner.Caller, take ask: Attach) -> Result[Result[(), Failure], Capacity] waits {
+fn attach(
+    g: Grants,
+    caller: runner.Caller,
+    take ask: Attach,
+) -> Result[Result[(), Failure], Capacity] waits {
     let Attach(session: take name, access: take access) = take ask
     Ok(relay(g, caller, name, session.main.attach_entry(), take access))
 }
 
-fn status(g: Grants, caller: runner.Caller, take name: String) -> Result[Result[session.dev.Status, Failure], Capacity] waits {
+fn status(
+    g: Grants,
+    caller: runner.Caller,
+    take name: String,
+) -> Result[Result[session.dev.Status, Failure], Capacity] waits {
     Ok(relay(g, caller, name, session.main.status_entry(), ()))
 }
 
-fn transcript(g: Grants, caller: runner.Caller, take ask: Read) -> Result[Result[session.dev.Page, Failure], Capacity] waits {
+fn transcript(
+    g: Grants,
+    caller: runner.Caller,
+    take ask: Read,
+) -> Result[Result[session.dev.Page, Failure], Capacity] waits {
     let w = session.dev.Window(from: ask.from, limit: ask.limit)
     Ok(relay(g, caller, ask.session, session.main.transcript_entry(), take w))
 }
 
-fn cancel(g: Grants, caller: runner.Caller, take ask: Cancel) -> Result[Result[lash.Finish, Failure], Capacity] waits {
+fn cancel(
+    g: Grants,
+    caller: runner.Caller,
+    take ask: Cancel,
+) -> Result[Result[lash.Finish, Failure], Capacity] waits {
     Ok(relay(g, caller, ask.session, session.main.cancel_entry(), ask.run))
 }
 
 fn place(mut r: runner.Registry[Grants, ()]) -> Result[(), runner.RegisterError] {
     runner.granted(mut r, code.describe(create), CALL_BYTES, runner.DEFAULT_STEPS)?
+    runner.granted(mut r, code.describe(inspect), CALL_BYTES, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(fork), CALL_BYTES, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(remove), CALL_BYTES, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(sessions), CALL_BYTES, runner.DEFAULT_STEPS)?
@@ -409,15 +498,26 @@ fn place(mut r: runner.Registry[Grants, ()]) -> Result[(), runner.RegisterError]
 
 fn allowed() -> Result[runner.triggers.Entries, ()] {
     let mut calls = runner.triggers.empty_entries()
-    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(create)) ?=> |_| ()) ?=> |_| ()
-    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(fork)) ?=> |_| ()) ?=> |_| ()
-    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(remove)) ?=> |_| ()) ?=> |_| ()
-    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(sessions)) ?=> |_| ()) ?=> |_| ()
-    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(submit)) ?=> |_| ()) ?=> |_| ()
-    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(attach)) ?=> |_| ()) ?=> |_| ()
-    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(status)) ?=> |_| ()) ?=> |_| ()
-    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(transcript)) ?=> |_| ()) ?=> |_| ()
-    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(cancel)) ?=> |_| ()) ?=> |_| ()
+    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(create)) ?=> |_| ())
+        ?=> |_| ()
+    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(inspect)) ?=> |_| ())
+        ?=> |_| ()
+    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(fork)) ?=> |_| ())
+        ?=> |_| ()
+    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(remove)) ?=> |_| ())
+        ?=> |_| ()
+    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(sessions)) ?=> |_| ())
+        ?=> |_| ()
+    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(submit)) ?=> |_| ())
+        ?=> |_| ()
+    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(attach)) ?=> |_| ())
+        ?=> |_| ()
+    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(status)) ?=> |_| ())
+        ?=> |_| ()
+    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(transcript)) ?=> |_| ())
+        ?=> |_| ()
+    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(cancel)) ?=> |_| ())
+        ?=> |_| ()
     Ok(take calls)
 }
 
@@ -425,11 +525,15 @@ pub fn create_entry() -> runner.client.Callee[Create, Result[Opened, Failure]] {
     runner.client.granted_entry(code.describe(create))
 }
 
-pub fn fork_entry() -> runner.client.Callee[Fork, Result[Opened, Failure]] {
+pub fn inspect_entry() -> runner.client.Callee[String, Result[places.Inspection, Failure]] {
+    runner.client.granted_entry(code.describe(inspect))
+}
+
+pub fn fork_entry() -> runner.client.Callee[Fork, Result[Branch, Failure]] {
     runner.client.granted_entry(code.describe(fork))
 }
 
-pub fn remove_entry() -> runner.client.Callee[String, Result[(), Failure]] {
+pub fn remove_entry() -> runner.client.Callee[Remove, Result[(), Failure]] {
     runner.client.granted_entry(code.describe(remove))
 }
 
@@ -469,8 +573,11 @@ fn bind(
     g: Grants,
     credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, claims: _) =
-        jwtbind.verify_public(g.jwt, credential)?
+    let jwtbind.Verified(
+        caller: take caller,
+        expires_at_ms: expires,
+        claims: _,
+    ) = jwtbind.verify_public(g.jwt, credential)?
     if !auth.admitted(caller) {
         return Error(Rejected)
     }
@@ -487,7 +594,9 @@ fn hosted[S: send](
     take grants: Option[runner.Grants[Grants, (), S]],
 ) -> Result[runner.HostedConfig[Grants, (), S, ()], Exit] {
     let mut wire = runner.wire_defaults(65536u64, take origin)
-    wire.n_granted = option.unwrap(charge.task(bytes[runner.Outcome], CALL_BYTES + WIRE_WATCH_BYTES))
+    wire
+        .n_granted = option
+        .unwrap(charge.task(bytes[runner.Outcome], CALL_BYTES + WIRE_WATCH_BYTES))
     Ok(runner.HostedConfig(
         directory: data,
         sizes: store.default_settings(),
@@ -521,8 +630,11 @@ pub fn main(
     net: Net,
     manager_key: Secret,
     sessions: places.Places,
+    browser: places.Seed,
 ) -> Result[(), Exit] waits {
-    let Some(_) = runner.launch_factory(
+    let Some(
+        _,
+    ) = runner.launch_factory(
         clock,
         code.describe(place),
         code.describe(schema),
@@ -531,7 +643,9 @@ pub fn main(
         return Ok(())
     }
     let none: Option[runner.Grants[Grants, (), ()]] = None
-    runner.store_hosted(hosted(data, clock, random, tasks, args, std.http_origin.native_origin(), take none)?)
+    runner.store_hosted(
+        hosted(data, clock, random, tasks, args, std.http_origin.native_origin(), take none)?,
+    )
 }
 
 fn serve(
@@ -543,11 +657,12 @@ fn serve(
     net: Net,
     manager_key: Secret,
     sessions: places.Places,
+    browser: places.Seed,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
     let refused = Exit(status: 2u8)
     let verifier = auth.verifier(trust.ISSUER_JWKS, clock) ?=> |_| refused
-    let origin = std.http_origin.origin_policy(trust.trusted_origins(), false) ?=> |_| refused
+    let origin = trust.browser_origin(browser)?
     let calls = allowed() ?=> |_| refused
     let seed = Grants(
         jwt: jwtbind.public_grant(verifier),
@@ -558,14 +673,32 @@ fn serve(
         random,
         key: secret.share(manager_key),
     )
-    let grants: runner.Grants[Grants, (), Grants] = runner.Grants(
+    let grants: runner.Grants[
+        Grants,
+        (),
+        Grants,
+    ] = runner.Grants(
         attempt: None,
         call: Some(runner.CallMint(
-            mint: runner.Mint(seed: share_grants(seed), mint: mint, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS),
+            mint: runner.Mint(
+                seed: share_grants(seed),
+                mint: mint,
+                mint_bytes: 65536u64,
+                mint_steps: runner.DEFAULT_STEPS,
+            ),
             entries: take calls,
         )),
         claim: None,
-        bind: Some(runner.Mint(seed: take seed, mint: mint, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)),
+        bind: Some(runner.Mint(
+            seed: take seed,
+            mint: mint,
+            mint_bytes: 65536u64,
+            mint_steps: runner.DEFAULT_STEPS,
+        )),
     )
-    runner.serve_hosted(entry, args, hosted(data, clock, random, tasks, args, take origin, Some(take grants))?)
+    runner.serve_hosted(
+        entry,
+        args,
+        hosted(data, clock, random, tasks, args, take origin, Some(take grants))?,
+    )
 }

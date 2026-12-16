@@ -69,20 +69,39 @@ def issue(key, issuer, audience, subject, lifetime=900):
     return message.decode("ascii") + "." + b64(key.sign(message))
 
 
-def prepare(state):
+def prepare(state, *, dev=False):
     if state.resolve().is_relative_to(ROOT):
         raise ValueError("Choose a private state directory outside the source tree")
-    root = state / "os"
-    key = issuer(state, "hub", create=not root.exists())
-    files = bundle.capture(ROOT / "os", ".")
+    root = state / ("dev" if dev else "os")
+    existing = (state / "dev").exists() or (state / "os").exists()
+    key = issuer(state, "hub", create=not existing)
+    if dev:
+        from distribution import distribution, public_keys
+        files = distribution()
+        for service in ("agent", "compiler"):
+            signing = issuer(state, service, create=not root.exists())
+            public_keys(files, service, encoded(jwks(signing)))
+    else:
+        files = bundle.capture(ROOT / "os", ".")
     files["hub/trust.hirsel"] = f'const ADMIN_JWKS: String = {encoded(jwks(key))}\n'.encode()
+    if root.is_symlink():
+        raise ValueError(f"Invalid deployment directory {root}")
+    root.mkdir(exist_ok=True, mode=0o700)
+    private_path(root, stat.S_ISDIR)
+    if existing:
+        extra = bundle.files_below(root, sources=True).keys() - files.keys()
+        if extra:
+            raise ValueError(f"Unreviewed source files in deployment {sorted(extra)}")
     for name, data in files.items():
         dest = root / name
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not dest.resolve().is_relative_to(root) or dest.is_symlink():
+            raise ValueError(f"Invalid deployment path {dest}")
         if dest.exists() and dest.read_bytes() == data:
             continue
         tmp = dest.with_name("." + dest.name + ".new")
-        tmp.write_bytes(data)
+        with open(tmp, "xb") as stream:
+            stream.write(data)
         tmp.replace(dest)
     return root
 
@@ -95,7 +114,9 @@ def operator():
     start.add_argument("--port", type=int)
     start.add_argument("--json", action="store_true")
     start.add_argument("--approve-classes", metavar="DIGEST")
-    commands.add_parser("prepare", help="prepare a pinned Hub tree for hirsel deploy and print its path")
+    prepare = commands.add_parser("prepare", help="prepare a pinned Hub tree for hirsel deploy and print its path")
+    for command in (start, prepare):
+        command.add_argument("--dev", action="store_true", help="include the pinned Dev services and sessions")
     mcp = commands.add_parser("mcp", help="serve the Hub catalog over stdio with a fresh owner credential")
     mcp.add_argument("--url", default=os.environ.get("HUB_URL"))
     mcp.add_argument("--allow", action="append", default=[], metavar="main/OPERATION")
@@ -103,7 +124,7 @@ def operator():
     setup = commands.add_parser("setup", help="install the Hirsel Dev applications through the Hub")
     setup.add_argument("--url", default=os.environ.get("HUB_URL"))
     setup.add_argument("--project", default="Hirsel")
-    setup.add_argument("--agent", help="isolated browser origin of the installed agent manager")
+    setup.add_argument("--dev", action="store_true", help="provision the pinned compiler and Lash manager")
     cache = Path(os.environ.get("HIRSEL_CACHE_DIR", Path.home() / ".cache/hirsel"))
     setup.add_argument("--store", default=cache / "packages", type=Path)
     connect = commands.add_parser("connect", help="issue a short-lived sign-in file for this workspace")
@@ -138,7 +159,7 @@ def main():
             for entry in args.allow:
                 cmd.extend(["--allow", entry])
         else:
-            root = prepare(state)
+            root = prepare(state, dev=getattr(args, 'dev', False))
             if args.action == "prepare":
                 print(root)
                 return

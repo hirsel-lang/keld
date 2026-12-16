@@ -1,15 +1,11 @@
 # Dev agent
 
-A coding agent built on the Lash harness. Two packages, installed together by
-`app.hirsel` or separately:
+The [Dev composition](../distribution/app.hirsel) pins two packages built on Lash.
 
-- `manager/` (`local/dev-agent-manager`) is the Place callers talk to. It owns the
-  `sessions` Place class, scopes every session to the authenticated caller, and relays
-  turns, reads and cancellation to the session Places.
-- `session/` (`local/dev-agent-session`) is the class template. Each child Place is one
-  Lash session: its own Store holds the transcript, runs, effects and the agent's plan.
+- `manager/` (`local/dev_agent_manager`) serves authenticated callers. It receives a scoped grant from the Hub and relays turns, reads and cancellation to the tenant's session Places.
+- `session/` (`local/dev_agent_session`) runs one Lash session. Its own Store holds the transcript, runs, effects and plan.
 
-The harness is Hirsel's Lash library at revision `5ba0e7431107`, vendored as a pinned
+The harness is Hirsel's Lash library at revision `c413526fb07c`, vendored as a pinned
 package archive ([vendor/ORIGIN.md](vendor/ORIGIN.md)). The session's Codebase tools
 depend on the library packed from [Codebase](../codebase/lib). The [workspace](hirsel.hcfg)
 pins both archives. The manager and session build from this directory without
@@ -23,8 +19,9 @@ The manager serves typed Granted entries on its wire. A caller presents a bearer
 | Entry | Argument | Answer |
 | --- | --- | --- |
 | `main/create` | `Create{name: String, system: Option[String]}` | `Result[Opened, Failure]` |
-| `main/fork` | `Fork{from: String, name: String, version: u64}` | `Result[Opened, Failure]` |
-| `main/remove` | `String` (session name) | `Result[(), Failure]` |
+| `main/inspect` | `String` (session name) | `Result[places.Inspection, Failure]` |
+| `main/fork` | `Fork{from: String, name: String, expected_source: places.PlaceKey, version: u64, request_id: Bytes}` | `Result[Branch, Failure]` |
+| `main/remove` | `Remove{name: String, expected: places.PlaceKey}` | `Result[(), Failure]` |
 | `main/sessions` | `()` | `Result[List[String], Failure]` |
 | `main/submit` | `Say{session: String, client_key: String, text: String}` | `Result[dev.Turn, Failure]` |
 | `main/attach` | `Attach{session: String, access: dev.Access}` | `Result[(), Failure]` |
@@ -32,28 +29,25 @@ The manager serves typed Granted entries on its wire. A caller presents a bearer
 | `main/transcript` | `Read{session: String, from: u64, limit: u64}` | `Result[dev.Page, Failure]` |
 | `main/cancel` | `Cancel{session: String, run: u64}` | `Result[lash.Finish, Failure]` |
 
-`Failure` is `Unauthorized | NotFound | Conflict | Busy | TooLarge | Invalid(String) |
+`Failure` is `Unauthorized | NotFound | Conflict | Busy | TooLarge | InDoubt | Invalid(String) |
 Unavailable(String)`.
 
 - **Names.** A session name is 1–64 bytes of `[a-z0-9_-]`. Names are per caller: two
   callers may each own a session called `main`, and neither can see or reach the other's.
 - **create** births a session Place and opens it. Retrying the same create answers the
   same session. `system` replaces the default system prompt.
-- **fork** births `name` from session `from` at Store version `version`: the child starts
-  with the parent's transcript, plan and history up to that version. Take `version` from
-  `Status.version` (fork the session as it is now) or from `Turn.before` (fork from just
-  before that turn). The manager checks that the child's cut is the cut it resolved for
-  `version`; a child cut at any other boundary is removed and the fork answers `Conflict`.
-  A parent with a turn in progress answers `Busy` until it settles.
+- **inspect** returns the current birth and activation within the caller's grant.
+- **fork** takes the source birth from inspection and a Store version from `Status.version` or `Turn.before`. The latter selects the point before that turn. Supply a fresh 16-byte request ID. The manager resolves a retained cut and passes that exact cut into the fork. The receipt contains the new session name, birth and cut. On an uncertain reply keep the original ID, birth, version and both names. A replacement parent cannot satisfy the old request.
+- **remove** is guarded by birth. An absent session succeeds. A replacement with the same name is protected.
 - **sessions** answers the names of all of the caller's sessions.
 - **submit** starts a turn. `client_key` makes it idempotent: a retry with the same key
   and the same `text` answers the first `Turn{run, before, user_pos}` and starts nothing.
   The same key with different text answers `Conflict`. A second turn while one is
   running answers `Conflict`.
 - **attach** gives a session its Codebase access, `Access{url: String, token: Bytes}`:
-  the Codebase's `ws://` or `wss://` wire URL (at most 512 bytes) and the agent's
+  the Codebase's loopback `ws://HOST:PORT/hirsel` URL (at most 512 bytes) and the agent's
   Codebase JWT (1 to 8192 bytes). The session's network grants reach only loopback
-  addresses for the Codebase. Attaching again replaces it, so attach a fresh token
+  addresses for the Codebase. The session preserves the birth host in the HTTP upgrade. Attaching again replaces the credential, so attach a fresh token
   before the current one expires. The session records the access with the identity of
   its own Store. A fork and any later session born under a reused name open a new
   Store, so a copied access row never grants anything there. Attach to every session
@@ -67,7 +61,7 @@ Unavailable(String)`.
 
 From another Hirsel package, depend on `manager` by Path and call the entries with
 `runner.client.call(mut c, manager.main.create_entry(), …)` (callee functions
-`create_entry`, `fork_entry`, `remove_entry`, `sessions_entry`, `submit_entry`,
+`create_entry`, `inspect_entry`, `fork_entry`, `remove_entry`, `sessions_entry`, `submit_entry`,
 `attach_entry`, `status_entry`, `transcript_entry`, `cancel_entry`). From an MCP client, run
 `hirsel mcp --url ws://ADDR/hirsel --credential-env AGENT_JWT_HEX --allow main/create …`
 with one `--allow` per entry.
@@ -78,8 +72,8 @@ with one `--allow` per entry.
 lifetime at most 3600 s, signed by a key in `manager/trust.hirsel`'s `ISSUER_JWKS`. The
 checked-in key set is empty, so an undeployed manager refuses every caller; the operator
 writes the public JWK Set into the deployed copy. Native clients, which send no
-`Origin`, are admitted. A browser is admitted only from an exact origin listed in
-`trust.trusted_origins()`, which is empty in the checked-in copy. The caller is
+`Origin`, are admitted. A browser must match the exact desktop origin supplied in
+the service birth seed. An empty seed admits native callers only. The caller is
 `Caller(issuer: 2, subject: sub)`, and its `runner.caller_key` bytes are its tenant.
 `--credential-env` takes the token hex-encoded.
 
@@ -98,32 +92,16 @@ attaches. The session presents it as the bearer on its own Codebase wire connect
 the Codebase sees the token's subject as the author of every change. The token never
 enters the model's context or the transcript.
 
-**Manager as a child.** The manager's `sessions: places.Places` parameter is the
-`sessions` class grant. Installed under another app, it receives that grant from its
-parent's delegation. Installed by `app.hirsel`, it receives the class that file
-declares.
+**Manager as a child.** The Hub delegates Ensure, List, Fork and Remove at depth one. The manager can create up to eight sessions. It cannot publish a replacement session program, manage applications or pass the class on. Sessions have their own process and provider binding.
 
 **Model.** Every session asks OpenRouter for `deepseek/deepseek-v4.1-flash-1214` over TLS
 to `openrouter.ai:443`. The key is the sealed secret `dev_agent_openrouter_key`, policy
 `tls_send(openrouter.ai)`: the session can send it only inside a TLS connection to that
 host and never reads it.
 
-## Local launch
+## Installation
 
-Run from the workspace that holds the session, the manager and the Codebase library:
-
-```sh
-head -c 32 /dev/urandom | hirsel secret set dev_agent_manager_key
-hirsel secret set dev_agent_openrouter_key < "$OPENROUTER_KEY_FILE"
-hirsel secret status --manifest agent/manager/hirsel.hcfg
-hirsel secret status --manifest agent/session/hirsel.hcfg
-hirsel dev . --json                       # prints the class approval digest
-hirsel dev . --json --approve-classes DIGEST
-```
-
-Pass `--platform-host "$HIRSEL_PLACE_TEST_HOST/platform_main"` when running against the
-local Places host. `hirsel dev stop .` stops both. The session Places are started by the
-manager's class, never by hand.
+Use `./run --state PRIVATE prepare --dev` at the repository root. The private deployment includes the Hub, the manager, sessions and the analysis service. Only issuer public keys are written into the programs. Provision the manager MAC key and provider secret through the operator's secret store. Review each pinned class before startup. After the Hub is serving, `./run --state PRIVATE setup --dev --url HUB_URL` installs the desktop and Codebase, then provisions the two pinned services. A new desktop birth requires a new browser binding.
 
 ## Agent tools
 

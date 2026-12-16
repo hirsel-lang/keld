@@ -1,0 +1,67 @@
+from pathlib import Path
+import base64
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+
+import analysis
+import bundle
+import workbench
+from drive import Unconfirmed
+
+
+class CompilerInputs(unittest.TestCase):
+    def test_workspace_declarations_and_tests_are_original_bytes(self):
+        for name in ("os", "dev/codebase", "dev/analysis"):
+            workspace = ROOT / name
+            files = bundle.capture(workspace, ".")
+            body = analysis.request(files, None, ["Diagnostics"])
+            self.assertEqual(body["pins"], [])
+            dirs = [r["directory"] for r in body["members"]]
+            self.assertIn("ws", dirs)
+            self.assertTrue(body["include_tests"])
+            self.assertEqual(body["members"][0]["files"], [analysis.file("hirsel.hcfg", files["hirsel.hcfg"])])
+            for member in body["members"]:
+                for item in member["files"]:
+                    name = (member["directory"] + "/" + item["path"])[3:]
+                    self.assertEqual(base64.b64decode(item["content"]), files[name])
+
+    def test_pins_do_not_include_libraries_reached_only_via_the_installed_toolchain(self):
+        agent = (ROOT / "dev/agent/hirsel.lock").read_bytes()
+        members, roots = analysis.layout(agent)
+        self.assertEqual(members, ["manager", "session"])
+        self.assertEqual(len(roots), 11)
+        self.assertEqual(len(analysis.layout((ROOT / "dev/desktop/hirsel.lock").read_bytes())[1]), 1)
+        with self.assertRaises(ValueError):
+            analysis.layout(agent.replace(b'dir: "manager"', b'dir: "../other"'))
+        with self.assertRaises(ValueError):
+            analysis.layout(agent[:-100])
+
+    def test_canonical_chunk_sizes_and_confirmation(self):
+        contents = b"q" * 65536 + b"\x00tail"
+        digest = bundle.library_digest(contents)
+        self.assertEqual(digest, "19d885f34807b4b5b3665e6c7c053414af6b4bec5f49b107d8b7cc67b5872653")
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            path = store / digest[:2] / digest[2:]
+            path.parent.mkdir()
+            path.write_bytes(contents)
+            session = Mock()
+            session.call.side_effect = [False, True]
+            workbench.deposit(session, digest, analysis.library(store, digest))
+            one, two = session.call.call_args_list
+            self.assertEqual(one.args, ("main/deposit",))
+            self.assertEqual(one.kwargs["offset"], 0)
+            self.assertEqual(len(one.kwargs["part"]), 131072)
+            self.assertEqual(two.kwargs, {"root": digest, "total": len(contents), "offset": 65536,
+                                         "part": b"\x00tail".hex()})
+            session.call.side_effect = [True]
+            with self.assertRaises(Unconfirmed):
+                workbench.deposit(session, digest, contents)
+            path.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                analysis.library(store, digest)

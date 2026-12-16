@@ -29,5 +29,15 @@ export function profile(text, origin) {
     }
     agent = {url: endpoint(url), token, access};
   }
-  return {project: data.project, codebase, agent};
+  let compiler;
+  if (data.compiler) {
+    const {url, token} = data.compiler;
+    const host = new URL(endpoint(url)).host;
+    const used = [origin, codebase.url, agent?.url].filter(Boolean).map(u => new URL(u).host);
+    if (codebase.sub !== "owner" || principal(token, "compiler") !== "dev" || used.includes(host)) {
+      throw problem("forbidden", "Choose a separate compiler address and analysis credential.");
+    }
+    compiler = {url: endpoint(url), token};
+  }
+  return {project: data.project, codebase, agent, compiler};
 }

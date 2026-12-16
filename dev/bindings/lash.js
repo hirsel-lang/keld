@@ -1,4 +1,5 @@
 import {Codebase} from "./codebase.js";
+import {checkRevision} from "./analysis.js";
 import {checkAbort, count, encoder, endpoint, guard, option, optional, principal, problem, word} from "./wire.js";
 import {sha256} from "../web/lib/digest.js";
 
@@ -69,9 +70,10 @@ function projectEntry(id, position, entry, tools) {
 }
 
 export class Dev extends Codebase {
-  constructor(wire, user, project, manager, address, access) {
+  constructor(wire, user, project, manager, address, access, compiler) {
     super(wire, user, project);
     this.manager = manager;
+    this.compiler = compiler;
     this.address = endpoint(address);
     this.access = access;
     this.sessions = new Map();
@@ -81,7 +83,12 @@ export class Dev extends Codebase {
   async session() {
     const session = await super.session();
     if (this.manager) session.operations.push("lash.read", "lash.send");
+    if (this.compiler) session.operations.push("compiler.check");
     return session;
+  }
+
+  check(rev, options) {
+    return checkRevision(this, this.compiler, rev, options);
   }
 
   async close() {
@@ -89,7 +96,7 @@ export class Dev extends Codebase {
     for (const row of this.sessions.values()) clearTimeout(row.timer);
     this.sessions.clear();
     this.access = undefined;
-    await Promise.all([this.manager?.close(), super.close()]);
+    await Promise.all([this.manager?.close(), this.compiler?.close(), super.close()]);
   }
 
   row(id, change) {

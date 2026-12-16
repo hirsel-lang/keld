@@ -1,11 +1,11 @@
 # Vendored Lash harness
 
-`lash-5ba0e7431107.hpkg` is the packed `hirsel.ai/lash` 1.0 harness and its exact
+`lash-c413526fb07c.hpkg` is the packed `hirsel.ai/lash` 1.0 harness and its exact
 dependency closure, packed unchanged from the committed Lash revision
-`5ba0e7431107e8245537bc0c32965481b8c1bdc6`. Its package root is
-`sha256:231818ebef447a4d9b97cd69cc00ddb9801333171304f03cf6d9f33684b256e9` and the
-file's sha256 is `be0b04f15c8a45293a971bc072a45532e805683d564aeacb1cb934013a768557`.
-`update-lash.sh` with Hirsel toolchain `ab0912ce` reproduces it byte for byte from
+`c413526fb07cd1358f9d9d0fa4e300cd04f50c29`. Its package root is
+`sha256:3de1b4276426c00625093d52c0e86b66774e725644687e0bebb11f1d21e9e5f6` and the
+file's sha256 is `abdc7106b9081e9a496b0cb0be1fcb5f44724e5957f4b14fb444903140f96bd0`.
+`update-lash.sh` rebuilds the package with a matching toolchain from
 `git archive` of that revision. The workspace manifest pins the archive by its package
 root. The compiler refuses the archive if its contents differ from that root.
 

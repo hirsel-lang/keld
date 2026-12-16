@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 from urllib.parse import urlsplit, urlunsplit
 
+import analysis
 import bundle
 import hub
 from drive import Unconfirmed, bridge, endpoint
@@ -142,6 +143,14 @@ def sign_in(state, places, *, reader=False):
             "url": wire(agent), "token": issue(issuer(state, "agent"), "hirsel-os", "agent", "dev"),
             "access": issue(source, "hirsel-os", "codebase", "agent:dev"),
         }
+    if "compiler" in places and not reader:
+        compiler = browser_origin(places["compiler"])
+        if compiler in (ui, base, places.get("agent")):
+            raise ValueError("The compiler needs a dedicated origin")
+        data["compiler"] = {
+            "url": wire(compiler),
+            "token": issue(issuer(state, "compiler"), "hirsel-os", "compiler", "dev"),
+        }
     return data
 
 
@@ -179,6 +188,60 @@ def install(session, state, url, key, workspace, package, directories, store):
     return require_origin(receipt)
 
 
+def provision(session, state, url, name, ui):
+    """Bind the singleton to the exact desktop which will open it."""
+    origin = browser_origin(ui)
+    record = state / ("service-" + name + ".json")
+    current = session.call("main/service", name=name)
+    if record.exists():
+        private_path(record, stat.S_ISREG)
+        prior = json.loads(record.read_text())
+        if prior["hub"] != url or prior["service"] != name or prior["browser"] != origin:
+            raise ValueError(f"Review the changed {name} service binding before continuing")
+        if current == hub.NONE or prior["reach"] != current["value"]["reach"]:
+            raise ValueError(f"The {name} service has moved. Review its birth before continuing.")
+        return browser_origin(prior["reach"]["base"])
+    if current != hub.NONE:
+        raise ValueError(f"Inspect the existing {name} service before provisioning")
+    created = session.call("main/provision", name=name, seed=origin.encode("utf-8").hex())
+    if created["tag"] != "Created":
+        raise Unconfirmed(f"The {name} service appeared concurrently")
+    observed = session.call("main/service", name=name)
+    reach = created["value"]
+    if observed == hub.NONE or observed["value"]["reach"] != reach:
+        raise Unconfirmed(f"Could not confirm {name} after provisioning")
+    address = browser_origin(reach["base"])
+    if address == origin:
+        raise ValueError("The service needs a separate origin")
+    save(record, {"hub": url, "service": name, "browser": origin, "reach": reach})
+    return address
+
+
+def deposit(session, root, content):
+    if not content or bundle.library_digest(content) != root:
+        raise ValueError(f"Missing or changed compiler input {root}")
+    size = 65536
+    for offset in range(0, len(content), size):
+        part = content[offset:offset+size]
+        sealed = session.call("main/deposit", root=root, offset=offset, total=len(content), part=part.hex())
+        if sealed is not (offset + len(part) == len(content)):
+            raise Unconfirmed(f"The compiler did not confirm the expected package boundary for {root}")
+
+
+def install_libraries(state, compiler, store, workspaces):
+    roots = set()
+    for path in workspaces:
+        roots.update(analysis.layout((path / "hirsel.lock").read_bytes())[1])
+    keys = issuer(state, "compiler")
+    os.environ["COMPILER_CREDENTIAL"] = issue(keys, "hirsel-os", "compiler", "installer").encode().hex()
+    try:
+        with bridge(wire(compiler), "COMPILER_CREDENTIAL", ["main/deposit"]) as session:
+            for root in sorted(roots):
+                deposit(session, root, analysis.library(store, root))
+    finally:
+        del os.environ["COMPILER_CREDENTIAL"]
+
+
 def setup(state, args):
     url = endpoint(args.url)
     admin = issuer(state, "hub")
@@ -189,8 +252,13 @@ def setup(state, args):
     with tempfile.TemporaryDirectory(dir=state) as work:
         root = Path(work)
         bindings = {"codebase": generate("codebase", ROOT / "dev/codebase/place", root, store)}
-        if args.agent:
+        services = {}
+        if args.dev:
+            for name in ("agent", "compiler"):
+                issuer(state, name)
+            actions += ("provision", "service")
             bindings["agent"] = generate("agent", ROOT / "dev/agent/manager", root, store)
+            bindings["compiler"] = generate("compiler", ROOT / "dev/analysis/place", root, store)
         web = root / "web"
         assemble(web, bindings)
         os.environ["HUB_JWT_HEX"] = issue(admin, "hirsel-os", "hub", "admin").encode().hex()
@@ -201,11 +269,17 @@ def setup(state, args):
                 repo = stage(ROOT / "dev/codebase", root / "project",
                              {"place/trust.hirsel": trust(codebase, ui)})
                 source = install(s, state, url, "dev-codebase", repo, "place", [], store)
+                if args.dev:
+                    for name in ("agent", "compiler"):
+                        services[name] = provision(s, state, url, name, ui)
         finally:
             del os.environ["HUB_JWT_HEX"]
     places = {"project": args.project, "desktop": ui, "codebase": source}
-    if args.agent:
-        places["agent"] = browser_origin(args.agent)
+    places.update(services)
+    if args.dev:
+        install_libraries(state, services["compiler"], store,
+                          [ROOT / "dev/agent", ROOT / "dev/desktop", ROOT / "dev/codebase",
+                           ROOT / "dev/analysis", ROOT / "os"])
     os.environ["CODEBASE_CREDENTIAL"] = issue(codebase, "hirsel-os", "codebase", "owner").encode().hex()
     try:
         with bridge(wire(source), "CODEBASE_CREDENTIAL", ["codebase/create_target"]) as s:

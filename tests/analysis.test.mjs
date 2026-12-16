@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import test from "node:test";
+
+import {checkRevision, layout, offset} from "../dev/bindings/analysis.js";
+import {profile} from "../dev/bindings/profile.js";
+import {encoder, option} from "../dev/bindings/wire.js";
+
+const bytes = s => encoder.encode(s);
+const locked = async path => readFile(new URL("../" + path + "/hirsel.lock", import.meta.url));
+
+test("workspace roots stop at toolchain edges and include the actual Lash closure", async () => {
+  assert.deepEqual(layout(await locked("os")), {dirs: ["hub"], roots: []});
+  const agent = layout(await locked("dev/agent"));
+  assert.deepEqual(agent.dirs, ["manager", "session"]);
+  assert.equal(agent.roots.length, 11);
+  assert.ok(agent.roots.includes("3de1b4276426c00625093d52c0e86b66774e725644687e0bebb11f1d21e9e5f6"));
+  assert.deepEqual(layout(await locked("dev/desktop")).dirs, ["."]);
+  assert.throws(() => layout(bytes("// unfinished")), /complete/);
+});
+
+test("one-based Unicode scalar locations map to the original bytes", () => {
+  const b = bytes("\ufeffπ😀a\r\n\tz");
+  assert.equal(offset(b, 1n, 4n), 9);
+  assert.equal(offset(b, 2n, 1n), 12);
+  assert.equal(offset(b, 2n, 2n), 13);
+  assert.equal(offset(b, 2n, 3n), b.length);
+  assert.throws(() => offset(b, 1n, 7n), /outside/);
+  assert.throws(() => offset(b, 2n, 4n), /outside/);
+  assert.throws(() => offset(b, 3n, 1n), /outside/);
+});
+
+async function fixture() {
+  const data = new Map([
+    ["os/hirsel.lock", await locked("os")],
+    ["os/hirsel.hcfg", bytes("workspace")],
+    ["os/hub/hirsel.hcfg", bytes("package")],
+    ["os/hub/main.hirsel", bytes("fn π😀()")],
+    ["os/private.key", bytes("unrelated")],
+    ["os/ceiling/hirsel.hcfg", bytes("ceiling")],
+  ]);
+  const client = {
+    async revision(rev) {
+      assert.equal(rev, "saved");
+      return [...data.keys()].map(path => ({file: path, path, kind: "file"}));
+    },
+    async file(path) {
+      assert.ok(!path.endsWith("key") && !path.includes("ceiling"));
+      return data.get(path);
+    },
+  };
+  return {data, client};
+}
+
+const member = (directory, identity = "") => ({
+  directory, identity, diagnostics: [], dropped: 0n, coverage: {tag: "Complete"},
+});
+const answer = members => [{members, compiler_id: "id", revision: "snapshot", include_tests: true}];
+
+test("saved workspace check preserves inputs and maps diagnostics and safe fixes", async () => {
+  const {client, data} = await fixture();
+  const compiler = {async call(name, request) {
+    assert.equal(name, "analyze");
+    assert.deepEqual(request.members.map(m => m.directory), ["ws", "ws/hub"]);
+    assert.equal(request.members[0].files.length, 1);
+    assert.deepEqual(request.members[0].files[0].content, data.get("os/hirsel.hcfg"));
+    assert.deepEqual(request.members[1].files.map(f => f.path), ["hirsel.hcfg", "main.hirsel"]);
+    assert.deepEqual(request.queries, [{tag: "Diagnostics"}]);
+    const at = {file: "ws/hub/main.hirsel", line: 1n, column: 4n, end_line: 1n, end_column: 6n};
+    const edits = [{at, text: "name"}];
+    const d = {at, rule: "name", message: "Invalid name", declared: option(null), required: option("identifier"),
+               related: [{at, role: "use"}],
+               fixes: [{applicability: {tag: "Safe"}, edits}, {applicability: {tag: "Maybe"}, edits}]};
+    return answer([member("ws"), {...member("ws/hub", "local/hub@1"), diagnostics: [d], dropped: 1n}]);
+  }};
+  const result = await checkRevision(client, compiler, "saved");
+  assert.equal(result.rev, "saved");
+  assert.equal(result.truncated, true);
+  const [d] = result.diagnostics;
+  assert.equal(d.path, "os/hub/main.hirsel");
+  assert.equal(d.start, 3);
+  assert.equal(d.end, 9);
+  assert.equal(d.fixes.length, 1);
+  assert.equal(d.fixes[0].edits[0].replacement, "name");
+  assert.equal(d.notes[0].path, d.path);
+});
+
+test("a missing member, a failed workspace or a malformed file cannot produce a clean report", async () => {
+  const {client, data} = await fixture();
+  const report = await checkRevision(client, {call: async () => answer([member("ws")])}, "saved");
+  assert.equal(report.members.at(-1).coverage, "unavailable");
+  data.set("broken/hirsel.lock", bytes("truncated"));
+  const broken = await checkRevision(client, {async call() { throw new Error("Missing root"); }}, "saved");
+  assert.equal(broken.members.length, 2);
+  assert.ok(broken.members.every(m => m.coverage === "unavailable"));
+  assert.ok(broken.members.some(m => m.reason === "Missing root"));
+});
+
+test("the browser cannot use an installer token, read-only account or shared origin for analysis", () => {
+  const token = (aud, sub) => "x." + Buffer.from(JSON.stringify({
+    aud, sub, iss: "hirsel-os", exp: Math.floor(Date.now()/1000) + 60,
+  })).toString("base64url") + ".x";
+  const browser = "https://desk.test";
+  const make = (subject, host = "compiler.test", reader = false) => profile(JSON.stringify({
+    version: 1, project: "OS", browser,
+    codebase: {url: "wss://source.test/hirsel", token: token("codebase", reader ? "reader:user" : "owner")},
+    compiler: {url: "wss://" + host + "/hirsel", token: token("compiler", subject)},
+  }), browser);
+  assert.ok(make("dev").compiler);
+  assert.throws(() => make("installer"));
+  assert.throws(() => make("dev", "desk.test"));
+  assert.throws(() => make("dev", "source.test"));
+  assert.throws(() => make("dev", "compiler.test", true));
+});

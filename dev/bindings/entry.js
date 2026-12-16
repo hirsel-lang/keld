@@ -15,12 +15,13 @@ let app;
 let active;
 
 async function open(data) {
-  const {codebase, agent, project} = data;
+  const {codebase, agent, compiler, project} = data;
   const wire = await connect(await import("../sdk/codebase/entries.js"), "codebase", codebase.url, codebase.token);
-  let dev;
+  let dev, manager, engine;
   try {
-    const manager = agent && await connect(await import("../sdk/agent/entries.js"), "main", agent.url, agent.token);
-    dev = new Dev(wire, codebase.sub, project, manager, codebase.url, agent?.access);
+    manager = agent && await connect(await import("../sdk/agent/entries.js"), "main", agent.url, agent.token);
+    engine = compiler && await connect(await import("../sdk/compiler/entries.js"), "main", compiler.url, compiler.token);
+    dev = new Dev(wire, codebase.sub, project, manager, codebase.url, agent?.access, engine);
     let timer;
     try {
       await Promise.race([
@@ -34,7 +35,8 @@ async function open(data) {
       clearTimeout(timer);
     }
   } catch (error) {
-    await (dev || wire).close();
+    if (dev) await dev.close();
+    else await Promise.allSettled([engine?.close(), manager?.close(), wire.close()]);
     throw error;
   }
 }

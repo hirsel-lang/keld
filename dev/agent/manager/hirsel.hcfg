@@ -24,6 +24,7 @@ pkg_v1.Package(
             Tasks,
             Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
             Net(Connect(cidr: "127.0.0.0/8", first_port: 1, last_port: 65535)),
+            Places(parameter: "sessions", class: "sessions"),
             Secret(parameter: "manager_key", source: Sealed("dev_agent_manager_key"), policy: "mac"),
         ]),
     )),

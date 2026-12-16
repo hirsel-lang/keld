@@ -82,3 +82,58 @@ class Workbench(unittest.TestCase):
         (sdk / "client/modules.json").write_text(json.dumps(["modules.json", "../secret.js"]))
         with self.assertRaises(ValueError):
             workbench.public_files({"codebase": sdk})
+
+    def test_pinned_distribution(self):
+        import distribution
+        state = self.root / "host"
+        deployed = owner.prepare(state, dev=True)
+        self.assertEqual((deployed / "hub/lifecycle.hirsel").read_bytes(),
+                         (owner.ROOT / "os/hub/lifecycle.hirsel").read_bytes())
+        self.assertEqual((deployed / "ceiling/hirsel.hcfg").read_bytes(),
+                         (owner.ROOT / "os/ceiling/hirsel.hcfg").read_bytes())
+        self.assertIn('Service(name: "agent"', (deployed / "hub/boot.hirsel").read_text())
+        self.assertNotIn('Service(name: "sessions"', (deployed / "hub/boot.hirsel").read_text())
+        self.assertEqual((deployed / "hirsel.lock").read_bytes(),
+                         (distribution.DIST / "workspace.lock").read_bytes())
+        for label, place in [("agent", "manager"), ("compiler", "analysis/place")]:
+            keys = owner.encoded(owner.jwks(owner.issuer(state, label)))
+            trust = (deployed / place / "trust.hirsel").read_text()
+            self.assertIn(keys, trust)
+            self.assertIn("places.seed_bytes(seed)", trust)
+            self.assertNotIn((state / f"{label}.key").read_bytes(), trust.encode())
+        self.assertEqual(owner.prepare(state, dev=True), deployed)
+        with self.assertRaises(ValueError):
+            (deployed / "extra.hirsel").write_text("extra")
+            owner.prepare(state, dev=True)
+        ordinary = owner.prepare(state)
+        self.assertFalse((ordinary / "session").exists())
+        self.assertIn("list.new()", (ordinary / "hub/boot.hirsel").read_text())
+
+    def test_compiler_is_not_a_reader_operation(self):
+        owner.issuer(self.root, "compiler", create=True)
+        places = dict(self.places, compiler="http://compiler.localhost:4000")
+        profile = workbench.sign_in(self.root, places)
+        self.assertEqual(claims(profile["compiler"]["token"])["aud"], "compiler")
+        self.assertEqual(claims(profile["compiler"]["token"])["sub"], "dev")
+        self.assertNotIn("compiler", workbench.sign_in(self.root, places, reader=True))
+        with self.assertRaises(ValueError):
+            workbench.sign_in(self.root, dict(places, compiler=places["agent"]))
+
+    def test_service_receipt_rejects_rebirth_and_changed_desktop(self):
+        from unittest.mock import Mock
+        service = Mock()
+        url = "ws://localhost:3000/hirsel"
+        ui = "http://ui.localhost:3000"
+        reach = {"base": "http://agent.localhost:3000", "place": {"text": "first"}}
+        live = {"tag": "Some", "value": {"reach": reach}}
+        service.call.side_effect = [
+            {"tag": "None"}, {"tag": "Created", "value": reach}, live, live, live,
+            {"tag": "Some", "value": {"reach": dict(reach, place={"text": "second"})}},
+        ]
+        for _ in range(2):
+            self.assertEqual(workbench.provision(service, self.root, url, "agent", ui), reach["base"])
+        self.assertEqual(service.call.call_args_list[1].kwargs["seed"], ui.encode().hex())
+        for changed in ("http://other.localhost:3000", ui):
+            with self.assertRaises(ValueError):
+                workbench.provision(service, self.root, url, "agent", changed)
+        self.assertEqual(sum(call.args == ("main/provision",) for call in service.call.call_args_list), 1)
