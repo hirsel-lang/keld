@@ -65,6 +65,8 @@ try {
     await page.getByRole("button", {name: "PROPOSE", exact: true}).click();
     await page.locator(".deck-title .state-proposed").waitFor();
     await page.getByRole("tab", {name: /REVIEW/}).click();
+    await page.locator(".view-review .dl-add").first().waitFor();
+    assert.equal(await page.locator(".diff-counts").innerText(), "+1 −0");
     await snapshot("review");
     await page.emulateMedia({colorScheme: "dark"});
     await snapshot("dark");
@@ -82,6 +84,21 @@ try {
       });
       assert.deepEqual(overflows, [], "Controls must fit the " + width + "px viewport");
     }
+    await page.setViewportSize({width: 1440, height: 900});
+    await page.locator(".change-row").filter({hasText: "retain-modes"}).click();
+    await page.locator("#hd-tab-review").click();
+    await page.locator(".view-review").getByRole("button", {name: "REBASE ONTO TOOLS", exact: true}).click();
+    await page.getByRole("button", {name: "APPLY AS UNSAVED EDITS", exact: true}).click();
+    await page.waitForFunction(() => document.querySelector(".ed-input")?.value === "run");
+    assert.equal(await editor.evaluate(node => node.readOnly), true);
+    await page.locator("#hd-tab-review").click();
+    const diff = page.locator(".view-review .diff");
+    await diff.getByText("symlink", {exact: true}).waitFor();
+    await diff.getByText("executable", {exact: true}).waitFor();
+    assert.equal(await diff.locator(".dl-add").count(), 3);
+    await snapshot("file-kinds");
+    await page.getByRole("button", {name: "SAVE 2", exact: true}).click();
+    await page.getByRole("button", {name: "NO EDITS", exact: true}).waitFor();
     const retained = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage, location.href]));
     for (const token of [config.codebase.token, config.agent?.token, config.agent?.access]) {
       if (token) assert.ok(!retained.includes(token), "A credential persisted outside browser memory");

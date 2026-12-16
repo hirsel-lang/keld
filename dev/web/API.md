@@ -109,7 +109,7 @@ client.land({ target, expected, proposal, requestId })         → Ref         /
 `write` takes:
 
 ```ts
-type Write = { path: string, kind: "file" | "executable", bytes: Uint8Array }  // add or replace
+type Write = { path: string, kind: Entry["kind"], bytes: Uint8Array }  // add or replace
            | { path: string, delete: true }
 // expected: Ref (the tip the UI edited), onto: Ref | null (a target head, when rebasing)
 
@@ -117,6 +117,8 @@ type WriteResult = { outcome: "saved", tip: Ref }
                  | { outcome: "competing", conflict: number, tip: Ref }   // tip = the current tip
 ```
 
+A recovered symbolic link keeps its kind and exact target bytes. Its target stays read-only
+in the editor. A conflicting file kind or link target needs an explicit choice.
 The binding uploads chunks and files and sends one Codebase `write`. Codebase semantics apply.
 The tree is stored durably first. With `onto`, the writes apply to `onto.rev` and the change's
 base becomes `onto`. A guard mismatch keeps the tree as a Conflict and returns `competing`. A

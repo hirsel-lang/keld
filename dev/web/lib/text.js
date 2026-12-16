@@ -11,11 +11,13 @@ const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 export const EDIT_LIMIT = 4 * 1024 * 1024; // bytes; larger text opens read-only
 
 /**
+ * @param {Uint8Array} bytes
+ * @param {{preserveEndings?:boolean}} options Keep original line breaks for review.
  * @returns {{kind:"text", text:string, bom:boolean, eol:"lf"|"crlf", editable:boolean, reason?:string}
  *         | {kind:"mixed", text:string, bom:boolean, eol:"mixed", editable:false, reason:string}
  *         | {kind:"binary", size:number, editable:false, reason:string}}
  */
-export function decode(bytes) {
+export function decode(bytes, { preserveEndings = false } = {}) {
   if (bytes.indexOf(0) !== -1) return { kind: "binary", size: bytes.length, editable: false, reason: "Contains NUL bytes" };
   const bom = bytes.length >= 3 && bytes[0] === BOM[0] && bytes[1] === BOM[1] && bytes[2] === BOM[2];
   let raw;
@@ -33,10 +35,10 @@ export function decode(bytes) {
   }
   if (cr > 0 || (crlf > 0 && lf > 0)) {
     const why = cr > 0 ? "Contains bare CR line breaks" : "Mixes CRLF and LF line breaks";
-    return { kind: "mixed", text: raw.replace(/\r\n?/g, "\n"), bom, eol: "mixed", editable: false, reason: why };
+    return { kind: "mixed", text: preserveEndings ? raw : raw.replace(/\r\n?/g, "\n"), bom, eol: "mixed", editable: false, reason: why };
   }
   const eol = crlf > 0 ? "crlf" : "lf";
-  const text = eol === "crlf" ? raw.replace(/\r\n/g, "\n") : raw;
+  const text = !preserveEndings && eol === "crlf" ? raw.replace(/\r\n/g, "\n") : raw;
   const editable = bytes.length <= EDIT_LIMIT;
   const doc = { kind: "text", text, bom, eol, editable };
   if (!editable) doc.reason = "Larger than 4 MiB";

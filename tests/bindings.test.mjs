@@ -134,3 +134,17 @@ test("table subscriptions expose live moves and dispose on close", async () => {
   await base.close();
   assert.equal(watches.size, 0);
 });
+
+test("a recovered symbolic link reaches Codebase with its original kind and target bytes", async () => {
+  const bytes = new TextEncoder().encode("src/lex.hirsel");
+  const base = project({async call(name, args) {
+    if (name === "put_parts") assert.deepEqual(args.parts[0].chunk, bytes);
+    if (name === "put_file") return args.digest;
+    if (name === "write") {
+      assert.deepEqual(args.edits, [{tag: "Put", values: ["alias", {tag: "Symlink"}, digest(sha(bytes))]}]);
+      return {tag: "Saved", value: head};
+    }
+  }});
+  const result = await base.write({change: "c", expected, onto: null, writes: [{path: "alias", kind: "symlink", bytes}]});
+  assert.equal(result.outcome, "saved");
+});

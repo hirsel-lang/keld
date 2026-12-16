@@ -81,6 +81,34 @@ def access(state, places, user, operations):
         del os.environ["CODEBASE_CREDENTIAL"]
 
 
+LINKS = {"alias": ("Symlink", b"run"), "run": ("Executable", b"#!/bin/sh\nexit 0\n")}
+INDEPENDENT = {"notes": ("Regular", b"An independent edit.\r\n")}
+
+
+def prepare_rebase(client):
+    base = client.call("codebase/create_target", name="tools")
+    for name, tree in (("retain-modes", LINKS), ("add-notes", INDEPENDENT)):
+        assert client.call("codebase/open_change", name=name, target="tools") == base
+        digests = {path: codebase.upload(client, data) for path, (_, data) in tree.items()}
+        reply = client.call("codebase/write", change=name, expected=base, onto={"tag": "None"},
+                            edits=codebase.edits_for([], tree, digests))
+        assert reply["tag"] == "Saved" and reply["value"]["rev"] == codebase.local_digest(tree)
+    proposal = client.call("codebase/propose", change="add-notes", expected=reply["value"])
+    head = client.call("codebase/land", target="tools", proposal=proposal, expected=base)
+    assert head["rev"] == codebase.local_digest(INDEPENDENT)
+
+
+def check_rebase(client, state):
+    head = codebase.found(client.read("codebase/read_head", "tools"), "head")
+    change = codebase.found(client.read("codebase/read_change", "retain-modes"), "change")
+    assert change["base"] == head and head["rev"] == codebase.local_digest(INDEPENDENT)
+    assert change["tip"]["rev"] == codebase.local_digest(INDEPENDENT | LINKS)
+    assert change["tip"]["generation"] == 2
+    codebase.export(client, change["tip"]["rev"], state / "rebased")
+    assert codebase.scan(state / "rebased", set()) == INDEPENDENT | LINKS
+    print("Rebase preserved the link, executable, independent CRLF bytes and target", flush=True)
+
+
 def seed(state, places):
     """Populate real Codebase rows over MCP, with a binary, an executable and a deletion."""
     with access(state, places, "owner", ["create_target", "open_change", "put_parts", "put_file",
@@ -115,6 +143,7 @@ def seed(state, places):
         codebase.export(client, head["rev"], state / "export")
         assert codebase.scan(state / "export", set()) == tree
         client.call("codebase/open_change", name="application-policy", target="main")
+        prepare_rebase(client)
         print("Guarded write, binary readback, delete, proposal, landing and exact export passed", flush=True)
     with access(state, places, "agent:dev", ["land"]) as agent:
         try:
@@ -167,4 +196,5 @@ if __name__ == "__main__":
                 original["app.hirsel"] = ("Regular", b"// A reviewed application policy.\n" +
                                          original["app.hirsel"][1])
                 assert codebase.scan(state / "review", set()) == original
+                check_rebase(client, state)
                 print("Independent MCP readback of browser edit and unchanged head passed", flush=True)

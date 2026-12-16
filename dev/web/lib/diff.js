@@ -101,9 +101,9 @@ export function hunks(a, b, context = 3) {
   });
 }
 
-export function countChanges(a, b) {
+export function countChanges(groups) {
   let add = 0, del = 0;
-  for (const o of diffLines(a, b)) {
+  for (const group of groups) for (const o of group.lines) {
     if (o.op === "+") add++;
     else if (o.op === "-") del++;
   }

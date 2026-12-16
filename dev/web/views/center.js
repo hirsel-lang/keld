@@ -2,7 +2,7 @@
 
 import { h, cmd, swap, rule, modKey } from "../lib/dom.js";
 import { decode, ByteMap, formatBytes } from "../lib/text.js";
-import { hunks, splitLines, countChanges } from "../lib/diff.js";
+import { hunks, countChanges } from "../lib/diff.js";
 import { languageOf } from "../lib/hirsel.js";
 import { sameRef } from "../lib/digest.js";
 import { createEditor, highlightHTML } from "./editor.js";
@@ -233,7 +233,7 @@ function renderFileHead(ws, ui, head, note, empty) {
   else if (buf.status === "error") notes.push(banner("bad", "Could not read this file.", buf.error.message, cmd("RETRY", () => ws.retryFile(buf.path), { key: "file-retry" })));
   else if (buf.deleted) notes.push(h("div", { class: "deleted-note" }, h("p", null, "Marked for deletion. Saving removes it from the change."), canWrite ? cmd("RESTORE", () => ws.restoreFile(buf.path), { key: "restore-2" }) : null));
   else if (buf.doc.kind === "binary") notes.push(h("div", { class: "binary-note" }, h("p", { class: "binary-big" }, formatBytes(buf.doc.size ?? (buf.original ? buf.original.length : 0))), h("p", null, `${buf.doc.reason}. Shown as bytes only; it is kept exactly.`)));
-  else if (buf.doc.kind === "mixed") notes.push(banner("info", "Read only.", `${buf.doc.reason}. Editing would change bytes you did not touch.`, canWrite ? cmd("NORMALIZE TO LF", () => ws.normalize(buf.path), { key: "normalize" }) : null));
+  else if (buf.doc.kind === "mixed") notes.push(banner("info", "Read only.", `${buf.doc.reason}. Editing would change bytes you did not touch.`, canWrite && buf.kind !== "symlink" ? cmd("NORMALIZE TO LF", () => ws.normalize(buf.path), { key: "normalize" }) : null));
   else if (!buf.doc.editable) notes.push(banner("info", "Read only.", buf.doc.reason));
   else if (!ws.can("codebase.write")) notes.push(h("p", { class: "quiet-note" }, "Read only: this principal cannot write."));
 
@@ -409,19 +409,26 @@ function diffFile(ws, ui, f, index, mode) {
   if (open) {
     if (!diff || diff.status === "pending") body = h("p", { class: "pending" }, "Reading both sides");
     else if (diff.status === "error") body = h("p", { class: "fail" }, diff.error.message);
-    else if (diff.binary) body = h("p", { class: "quiet-note" }, diff.binary);
+    else if (diff.summary) body = h("p", { class: "quiet-note" }, diff.summary);
     else body = renderHunks(diff, f.path);
   }
-  return h("article", { class: "diff" }, head, open ? h("div", { class: "diff-body", id: bodyId }, body) : null);
+  const before = f.buf ? f.buf.entry?.kind : f.a?.kind;
+  const after = f.buf ? (f.buf.deleted ? null : f.buf.kind) : f.b?.kind;
+  const kind = before && after ? (before === after ? "" : before + " → " + after) : before || after;
+  const note = kind && kind !== "file" ? h("p", { class: "quiet-note" }, kind) : null;
+  return h("article", { class: "diff" }, head, open ? h("div", { class: "diff-body", id: bodyId }, note, body) : null);
 }
 
 function computeDiff(ws, ui, f, mode) {
   if (!ui.diffCache) ui.diffCache = new Map();
   if (mode === "unsaved") {
     const b = f.buf;
-    const aBytes = b.original || new Uint8Array(0);
-    const bBytes = b.deleted ? new Uint8Array(0) : ws.encoded(b);
-    return diffBytes(aBytes, bBytes);
+    if (!b.unloaded) {
+      const aBytes = b.original || new Uint8Array(0);
+      const bBytes = b.deleted ? new Uint8Array(0) : ws.encoded(b);
+      return diffBytes(aBytes, bBytes);
+    }
+    f = { a: b.entry, b: null };
   }
   const key = `${f.a ? f.a.file : "-"}:${f.b ? f.b.file : "-"}`;
   const hit = ui.diffCache.get(key);
@@ -435,14 +442,30 @@ function computeDiff(ws, ui, f, mode) {
   return entry;
 }
 
+function reviewLines(text, limit) {
+  const lines = [];
+  for (const [line] of text.matchAll(/[^\r\n]*(?:\r\n|[\r\n])|[^\r\n]+$/g)) {
+    if (lines.length === limit) return null;
+    lines.push(line);
+  }
+  return lines;
+}
+
 function diffBytes(a, b) {
-  const da = decode(a), db = decode(b);
-  if (!isTextDoc(da) || !isTextDoc(db)) return { status: "ready", binary: `Binary content: ${formatBytes(a.length)} → ${formatBytes(b.length)}.` };
-  const al = a.length ? splitLines(da.text) : [];
-  const bl = b.length ? splitLines(db.text) : [];
+  const size = formatBytes(a.length) + " → " + formatBytes(b.length) + ".";
+  const large = { status: "ready", summary: "Change too large for inline review. " + size };
+  if (a.length + b.length > 2 * 1024 * 1024) return large;
+  const da = decode(a, { preserveEndings: true }), db = decode(b, { preserveEndings: true });
+  if (!isTextDoc(da) || !isTextDoc(db)) return { status: "ready", summary: "Binary content. " + size };
+  const al = reviewLines(da.text, 40000);
+  const bl = al && reviewLines(db.text, 40000 - al.length);
+  if (!bl) return large;
   const hs = hunks(al, bl, 3);
-  const spelling = da.eol !== db.eol || da.bom !== db.bom ? `Encoding changed: ${da.eol}${da.bom ? "+BOM" : ""} → ${db.eol}${db.bom ? "+BOM" : ""}.` : null;
-  return { status: "ready", al, bl, hunks: hs, counts: countChanges(al, bl), spelling };
+  const counts = countChanges(hs);
+  if (hs.reduce((n, group) => n + group.lines.length, 0) > 4000) return { ...large, counts };
+  const spelling = da.bom !== db.bom ? (db.bom ? "Added UTF-8 BOM." : "Removed UTF-8 BOM.") : null;
+  const showEndings = da.eol !== db.eol || da.eol === "mixed";
+  return { status: "ready", al, bl, hunks: hs, counts, spelling, showEndings };
 }
 
 function renderHunks(d, path) {
@@ -454,9 +477,15 @@ function renderHunks(d, path) {
     out.push(h("div", { class: "hunk-head" }, `@@ −${hk.aStart},${hk.aLen} +${hk.bStart},${hk.bLen} @@`));
     const lines = h("div", { class: "hunk", role: "table", "aria-label": `Lines ${hk.bStart} to ${hk.bStart + Math.max(0, hk.bLen - 1)}` });
     for (const op of hk.lines) {
-      const text = op.op === "+" ? d.bl[op.b] : d.al[op.a];
+      const raw = op.op === "+" ? d.bl[op.b] : d.al[op.a];
+      const ending = raw.match(/(\r\n|[\n\r])$/)?.[0];
+      const text = ending ? raw.slice(0, -ending.length) : raw;
       const code = h("span", { class: "dl-text" });
       code.innerHTML = highlightHTML(text, lang) || " ";
+      if (!ending || d.showEndings) {
+        const label = ending === "\r\n" ? "CRLF" : ending === "\n" ? "LF" : ending === "\r" ? "CR" : "No final newline";
+        code.append(h("span", { class: "dl-ending" }, label));
+      }
       lines.append(
         h(
           "div",
@@ -541,7 +570,8 @@ function renderRecovery(ws, ui, el) {
 function describe(side) {
   if (side.deleted) return "deleted";
   const d = decode(side.bytes);
-  return isTextDoc(d) ? `${splitLines(d.text).length} lines · ${formatBytes(side.bytes.length)}` : `binary · ${formatBytes(side.bytes.length)}`;
+  const detail = isTextDoc(d) ? "text" : "binary";
+  return `${side.kind} · ${detail} · ${formatBytes(side.bytes.length)}`;
 }
 
 function recoveryDetail(ws, r, f, fi) {

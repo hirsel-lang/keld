@@ -7,6 +7,7 @@ const PART = 16384;
 const BATCH = 8;
 const FILE_LIMIT = 16777216;
 const kinds = {Regular: "file", Executable: "executable", Symlink: "symlink"};
+const writeKinds = new Map(Object.entries(kinds).map(([tag, kind]) => [kind, tag]));
 const changes = {Open: "open", Proposed: "proposed", Merged: "landed"};
 const proposals = {Pending: "pending", Superseded: "superseded", Accepted: "landed"};
 
@@ -197,7 +198,7 @@ export class Codebase {
       if (write.delete) {
         edits.push({tag: "Delete", value: write.path});
       } else {
-        const kind = {file: "Regular", executable: "Executable"}[write.kind];
+        const kind = writeKinds.get(write.kind);
         if (!kind) throw problem("invalid", "Cannot change the kind of this file.");
         const file = await this.upload(write.bytes, options);
         edits.push({tag: "Put", values: [write.path, {tag: kind}, file]});

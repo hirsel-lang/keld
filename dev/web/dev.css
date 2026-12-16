@@ -507,6 +507,7 @@
 .hd .diff-body > .pending, .hd .diff-body > .quiet-note, .hd .diff-body > .fail { padding: 10px 12px; }
 .hd .hunk-head { padding: 4px 12px; color: var(--ink-3); background: var(--paper-2); border-top: 1px dotted var(--rule-2); border-bottom: 1px dotted var(--rule-2); font-size: 11px; }
 .hd .hunk { min-width: max-content; }
+.hd .dl-ending { margin-inline-start: 1.5em; color: var(--ink-3); font-size: 11px; font-style: italic; }
 .hd .dl { display: grid; grid-template-columns: 5ch 5ch 2.5ch minmax(0, 1fr); }
 .hd .dl-n { padding-right: 1ch; text-align: right; color: var(--ink-4); user-select: none; }
 .hd .dl-sign { text-align: center; color: var(--ink-3); user-select: none; }

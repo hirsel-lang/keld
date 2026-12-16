@@ -641,3 +641,93 @@ test("treeRev in the fixture agrees with the spec's empty tree", () => {
   // Guards the fixture itself: its digest must be the Codebase formula.
   assert.equal(treeRev([]), "f2d713378755574141937f258ca83888196d54889ed12358a1f29c126c46bf53");
 });
+
+test("review counts real lines and reports final newlines, byte order marks and file kinds", async () => {
+  const {el, cb} = await boot({files: {script: "hello\n", endings: "a\r\nb\n", last: "x", empty: ""}});
+  cb.foreignWrite("fix-parser", [
+    {path: "script", bytes: "hello\n", kind: "executable"},
+    {path: "endings", bytes: "a\nb\r\n"},
+    {path: "last", bytes: "x\n"},
+    {path: "empty", bytes: "\ufeff"},
+    {path: "added", bytes: "first\n"},
+  ]);
+  await openChange(el, "fix-parser");
+  el.querySelector("#hd-tab-review").click();
+  await settle();
+  const diff = path => [...el.querySelectorAll(".diff")].find(d => d.querySelector(".diff-path").textContent === path);
+  assert.equal(diff("added").querySelector(".diff-counts").textContent, "+1 −0");
+  assert.equal(diff("added").querySelectorAll(".dl-add").length, 1);
+  assert.equal(diff("script").querySelector(".diff-counts").textContent, "+0 −0");
+  assert.match(diff("script").textContent, /file → executable/);
+  assert.equal(diff("last").querySelector(".diff-counts").textContent, "+1 −1");
+  assert.match(diff("last").querySelector(".dl-del").textContent, /No final newline/);
+  assert.equal(diff("empty").querySelector(".diff-counts").textContent, "+0 −0");
+  assert.match(diff("empty").textContent, /BOM/);
+  assert.equal(diff("endings").querySelector(".diff-counts").textContent, "+2 −2");
+  assert.match(diff("endings").querySelector(".dl-del").textContent, /CRLF/);
+});
+
+test("rebase preserves a symbolic link as a read-only link and retains executable mode", async () => {
+  const {el, cb} = await boot({files: FILES});
+  cb.foreignWrite("fix-parser", [
+    {path: "alias", kind: "symlink", bytes: "src/lex.hirsel"},
+    {path: "script", kind: "executable", bytes: "run\n"},
+  ]);
+  await openChange(el, "fix-parser");
+  el.querySelector("#hd-tab-review").click();
+  const head = cb.advanceTarget("main", [{path: "README", bytes: "new\n"}]);
+  await settle();
+  button(el, "REBASE ONTO MAIN").click();
+  await settle();
+  button(el, "APPLY AS UNSAVED EDITS").click();
+  await settle();
+  assert.equal(el.querySelector(".ed-input").value, "src/lex.hirsel");
+  assert.ok(el.querySelector(".ed-input").readOnly);
+  await save(el);
+  const [write] = writesOf(cb);
+  assert.deepEqual(write.onto, head);
+  assert.deepEqual(write.writes.map(w => [w.path, w.kind]), [["alias", "symlink"], ["script", "executable"]]);
+  const rev = cb.changes.get("fix-parser").tip.rev;
+  assert.equal(cb.text(rev, "alias"), "src/lex.hirsel");
+  assert.equal(cb.entries(rev).find(e => e.path === "alias").kind, "symlink");
+  assert.equal(cb.text(rev, "README"), "new\n");
+});
+
+test("recovery requires a decision for a file and a link added at the same path", async () => {
+  const {el, cb} = await boot({files: FILES});
+  cb.foreignWrite("fix-parser", [{path: "alias", kind: "symlink", bytes: "README"}]);
+  await openChange(el, "fix-parser");
+  el.querySelector("#hd-tab-review").click();
+  cb.advanceTarget("main", [{path: "alias", kind: "file", bytes: "README"}]);
+  await settle();
+  button(el, "REBASE ONTO MAIN").click();
+  await settle();
+  assert.ok(button(el, "APPLY AS UNSAVED EDITS").disabled);
+  const choices = [...el.querySelectorAll(".choice-desc")];
+  assert.match(choices[0].textContent, /symlink/);
+  assert.match(choices[1].textContent, /file/);
+  el.querySelector(".choice input").click();
+  assert.ok(!button(el, "APPLY AS UNSAVED EDITS").disabled);
+  button(el, "APPLY AS UNSAVED EDITS").click();
+  await settle();
+  await save(el);
+  assert.equal(writesOf(cb)[0].writes[0].kind, "symlink");
+});
+
+test("a large review is visibly summarized and a mixed-ending link stays read-only", async () => {
+  const {el, cb} = await boot({files: FILES});
+  cb.foreignWrite("fix-parser", [
+    {path: "many", bytes: "\n".repeat(40001)},
+    {path: "alias", kind: "symlink", bytes: "one\r\ntwo\n"},
+  ]);
+  await openChange(el, "fix-parser");
+  await openFile(el, "alias");
+  assert.ok(el.querySelector(".ed-input").readOnly);
+  assert.ok(!hasButton(el, "NORMALIZE TO LF"));
+  el.querySelector("#hd-tab-review").click();
+  await settle();
+  const diff = [...el.querySelectorAll(".diff")].find(d => d.querySelector(".diff-path").textContent === "many");
+  assert.match(diff.textContent, /too large for inline review/);
+  assert.doesNotMatch(diff.textContent, /No line changes/);
+  assert.ok(!diff.querySelector(".diff-counts"));
+});

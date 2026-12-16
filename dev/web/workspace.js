@@ -40,6 +40,12 @@ export function isTextDoc(doc) {
   return doc && (doc.kind === "text" || doc.kind === "mixed");
 }
 
+function fileDocument(kind, bytes) {
+  const doc = decode(bytes);
+  if (kind === "symlink") return { ...doc, editable: false, reason: "Symlink target" };
+  return doc;
+}
+
 export class Workspace {
   constructor(client, { storage } = {}) {
     this.client = client;
@@ -399,14 +405,8 @@ export class Workspace {
       const bytes = await this.fileBytes(entry.file);
       if (o.buffers.get(path) !== buf) return;
       buf.original = bytes;
-      if (entry.kind === "symlink") {
-        const d = decode(bytes);
-        buf.doc = { ...(d.kind === "binary" ? { kind: "binary", size: bytes.length } : d), editable: false, reason: "Symlink target" };
-        buf.text = d.text || "";
-      } else {
-        buf.doc = decode(bytes);
-        buf.text = buf.doc.text || "";
-      }
+      buf.doc = fileDocument(entry.kind, bytes);
+      buf.text = buf.doc.text || "";
       buf.status = "ready";
     } catch (e) {
       if (e.code === "cancelled") return;
@@ -506,7 +506,8 @@ export class Workspace {
 
   normalize(path) {
     const buf = this.state.open.buffers.get(path);
-    if (!buf || !buf.doc || buf.doc.kind !== "mixed") return;
+    if (!this.canEdit() || !buf || buf.kind === "symlink" || buf.doc?.kind !== "mixed") return;
+    buf.bytes = null;
     buf.doc = { kind: "text", text: buf.doc.text, bom: buf.doc.bom, eol: "lf", editable: true };
     buf.text = buf.doc.text;
     this.emit("nav", "mast", "status", "center", "editor");
@@ -548,7 +549,7 @@ export class Workspace {
     for (const path of this.dirtyPaths()) {
       const b = o.buffers.get(path);
       if (b.deleted) writes.push({ path, delete: true });
-      else writes.push({ path, kind: b.kind === "symlink" ? "file" : b.kind, bytes: this.encoded(b) });
+      else writes.push({ path, kind: b.kind, bytes: this.encoded(b) });
     }
     return writes;
   }
@@ -754,6 +755,11 @@ export class Workspace {
     }
     if (!t) return { path, mode: "file", why: "You changed it; the other side deleted it", mine: m, theirs: { deleted: true }, choice: null, theirsEntry: null };
     const tb = await this.fileBytes(t.file);
+    const link = [b?.kind, m.kind, t.kind].includes("symlink");
+    if ((m.kind !== t.kind && (!b || link)) || (link && !bytesEqual(tb, m.bytes))) {
+      return { path, mode: "file", why: "The file kinds or link targets differ", mine: m,
+        theirs: { kind: t.kind, bytes: tb }, choice: null, theirsEntry: t };
+    }
     const kind = b && m.kind !== b.kind ? m.kind : t.kind;
     if (bytesEqual(tb, m.bytes)) return { path, mode: "auto", why: "Both sides made the same change", result: { kind, bytes: m.bytes }, theirsEntry: t };
     const bb = b ? await this.fileBytes(b.file) : new Uint8Array(0);
@@ -826,7 +832,7 @@ export class Workspace {
       if (res.deleted) {
         if (!entry) continue;
         buf.deleted = true;
-        buf.doc = original ? decode(original) : blankDoc();
+        buf.doc = original ? fileDocument(buf.kind, original) : blankDoc();
         buf.text = buf.doc.text || "";
       } else if (res.text !== undefined) {
         buf.kind = res.kind;
@@ -834,9 +840,9 @@ export class Workspace {
         buf.text = res.text;
       } else {
         buf.kind = res.kind;
-        const d = decode(res.bytes);
-        if (d.kind === "text" && d.editable) { buf.doc = d; buf.text = d.text; }
-        else { buf.doc = d; buf.bytes = res.bytes; }
+        buf.doc = fileDocument(buf.kind, res.bytes);
+        buf.text = buf.doc.text || "";
+        if (!buf.doc.editable) buf.bytes = res.bytes;
       }
       o.buffers.set(f.path, buf);
     }
