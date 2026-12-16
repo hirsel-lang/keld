@@ -263,6 +263,12 @@ class Bridge(unittest.TestCase):
     def test_dropped_reply_can_only_match_the_exact_recovered_cut(self):
         from receipts import confirm_reply, lose_reply
 
+        busy = {"tag": "Returned", "value": {"tag": "Error", "value": {"tag": "Busy"}}}
+        pending = self.session(busy)
+        with self.assertRaises(drive.Refused) as refused:
+            lose_reply(pending, "main/fork", name="branch")
+        self.assertEqual(refused.exception.outcome, {"tag": "Busy"})
+        self.assertEqual(pending.serial, 1)
         receipt = {"name": "branch", "place": "child", "cut": "01" * 101}
         fate = {"tag": "Returned", "value": {"tag": "Ok", "value": receipt}}
         first = dict(fate, deliveryVersion=107)

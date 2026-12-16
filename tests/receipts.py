@@ -16,7 +16,7 @@ def confirm_reply(witness, value):
 
 
 def lose_reply(client, operation, **arguments):
-    """Send exactly once. Discard the matching envelope before the client decodes a fate."""
+    """Send once. Drop a successful receipt only, leaving refusals visible to the caller."""
     lost = None
     expected = client.serial + 1
 
@@ -25,7 +25,12 @@ def lose_reply(client, operation, **arguments):
         for line in client.proc.stdout:
             msg = json.loads(line)
             if msg.get("id") == expected:
-                outcome = msg["result"]["structuredContent"]
+                result = msg.get("result", {})
+                outcome = result.get("structuredContent", {})
+                if (result.get("isError") or outcome.get("tag") != "Returned"
+                        or outcome.get("value", {}).get("tag") != "Ok"):
+                    yield line
+                    return
                 lost = {"deliveryVersion": outcome["deliveryVersion"],
                         "digest": sha256(encoded(outcome).encode()).hexdigest()}
                 return
@@ -36,8 +41,11 @@ def lose_reply(client, operation, **arguments):
     try:
         fault.call(operation, **arguments)
     except Unconfirmed as error:
-        assert lost and isinstance(error.__cause__, EOFError)
+        if not lost:
+            raise
+        assert isinstance(error.__cause__, EOFError)
         assert fault.serial == expected
-        client.serial = expected
         return lost
+    finally:
+        client.serial = fault.serial
     raise AssertionError("The reply reached the caller")

@@ -1,8 +1,9 @@
 # Agents
 
 Agents is a top-level inbox. A named agent keeps a Lash transcript, a plan and a
-model in its own Store. Creating, reading, forking and removing agents work with
-a disconnected account. A model request needs a reviewed allowance in
+model in its own Store. Creating, reading and removing agents work with a
+disconnected account. Hosts that support forks can also branch a conversation
+without using a model. A model request needs a reviewed allowance in
 [Accounts](../accounts/README.md). A project is optional.
 
 [manager](manager/main.hirsel) owns a scoped session class. Use the
@@ -44,11 +45,25 @@ accepts a direct loopback connection only for the exact `<birth>.localhost`
 address returned by its session class. It keeps the HTTP authority for Front
 routing. Other addresses go through Runner's checked Place route.
 
+### Instructions and drafts
+
+**New agent** accepts an optional name and instructions. The Reviewer, Planner
+and Editor buttons fill editable text. Creating saves the reviewed instructions
+as `Some(text)` with a 65,536-byte UTF-8 limit. Blank input selects the default
+assistant. Instructions grant no tool permissions. The message field is a
+separate draft that stays in the current tab. Switching agents keeps each draft
+separate. Reloading discards them. **Start** sends only when both the message
+and its allowance are still the ones the user reviewed.
+
+### Forks
+
 A fork uses the parent's model, a retained Store version from `status.version` or
 `Turn.before` and a fresh 16-byte request ID. Preserve both names, model, original
 birth, version and ID if a reply is lost. A retry resolves the same retained cut,
 including after a parent was removed. The fork gets no permission to edit or spend
 from the copied transcript. Removing a conversation leaves proposals intact.
+
+### Project access
 
 Only the operator's `personal` subject can submit. Choose access for every message.
 
@@ -130,6 +145,20 @@ two-file change. An independent reader verifies the proposed bytes, unchanged
 head and Store-specific author. The owner reviews the same author and revision
 in a browser before landing.
 
+To offer **Fork**, the class must allow copying and the Catalog tenant must
+have a fork allocation. Check the tenant with `hirsel host quota get TENANT` on
+the selected operator context. In a development app the tenant is the root
+member name, such as `manager` in the standalone app. The allocation includes
+a worker count, capture and reseal byte limits and both per-job byte limits.
+An operator replacing a quota must preserve the tenant's other limits.
+A missing allocation can leave a request busy even with an approved class.
+
+Only set `forkReady` to `true` in the installation receipt or the personal
+Agents profile after a real branch has opened on that host. This controls the
+view. The manager and the host still check each request. When a fork is busy,
+keep its request ID, parent, version, destination and model for any retry.
+A busy response alone gives no evidence that the branch exists.
+
 The [installed lifecycle test](../tests/agent.py) uses a real session class without
 sending a model request. Set `OS_STATE` to the private Dev installation and
 `HUB_URL` to its loopback endpoint. Run each command against a separate boot
@@ -141,7 +170,8 @@ python3 -B tests/agent.py --park-fork "$OS_STATE/pending-fork.json"
 python3 -B tests/agent.py --recover-fork "$OS_STATE/pending-fork.json"
 ```
 
-The first invocation discards the fork response before the caller can read it.
+The first invocation discards a successful fork response before the caller can
+read it. Refusals stay visible and fail the exercise.
 A second connection confirms the new birth. The file records the request, an
 independent observation, the delivery version and a hash of the discarded result.
 After restart the test removes the parent before retrying. It checks the

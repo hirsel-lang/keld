@@ -2,7 +2,7 @@
 // `manager.call(name, argument)` and `accounts.call(name, argument)` follow
 // bindings/wire.js: they answer the Ok value or throw {code, message}.
 import {
-  allowance, blocked, compose, fault, hex, inDoubt, newName, project, slug, some, validModel, validName,
+  INSTRUCTIONS_MAX, allowance, blocked, bytes, compose, fault, hex, inDoubt, newName, project, slug, some, validModel, validName,
 } from "./model.js";
 
 const PAGE = 64;
@@ -218,11 +218,15 @@ export class Agents {
   // Creating costs nothing and needs no account, so it never waits on Accounts.
   // `base` is a slug; the name gets a generated suffix. An unconfirmed create
   // is retried exactly, whatever was typed since.
-  async create({model, base = "agent"}) {
+  async create({model, base = "agent", instructions = ""}) {
     let request = this.unconfirmed.find(u => u.kind === "create");
     if (!request) {
       if (!validModel(model)) throw fault("invalid", "Enter a model such as provider/model-name.");
-      request = {kind: "create", argument: {name: this.name(base), system: {tag: "None"}, model}};
+      if (typeof instructions !== "string" || bytes(instructions) > INSTRUCTIONS_MAX) {
+        throw fault("invalid", "Instructions must fit in 64 KiB of UTF-8 text.");
+      }
+      const system = instructions.trim() ? {tag: "Some", value: instructions} : {tag: "None"};
+      request = {kind: "create", argument: {name: this.name(base), system, model}};
     }
     return this.retryCreate(request);
   }

@@ -69,6 +69,8 @@ class Workbench(unittest.TestCase):
         self.assertNotIn("compiler", agents)
         self.assertNotIn("access", agents["agent"])
         self.assertEqual(agents["browser"], self.places["agentsView"])
+        self.assertFalse(agents["forkReady"])
+        self.assertTrue(workbench.sign_in(self.root, dict(self.places, forkReady=True), view="agents")["forkReady"])
         self.assertEqual(info["agentsView"], agents["browser"] + "/")
         with self.assertRaises(ValueError):
             workbench.sign_in(self.root, self.places, reader=True, view="agents")

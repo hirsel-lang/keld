@@ -181,7 +181,7 @@ export class Accounts {
     const access = h("section", {class: "card side", "aria-labelledby": "acct-access"},
       h("div", {class: "card-body"},
         h("p", {class: "eyebrow"}, "Hirsel OS sign-in"), this.signIn,
-        h("p", {class: "lede"}, "You can create agents, write drafts and fork conversations without a model. Sending a message needs an active allowance."),
+        h("p", {class: "lede"}, "You can create agents and write drafts without a model. Sending a message needs an active allowance."),
         who.agents && h("a", {class: "ghost", href: who.agents, target: "_blank", rel: "noopener noreferrer"},
           "Open Agents", h("span", {class: "arrow", "aria-hidden": "true"}, "↗"))));
 

@@ -34,7 +34,7 @@ export function start(mount) {
   const profile = {
     agent: {url: "wss://agent.example.test/hirsel", token: "test"}, accounts: {url: "wss://accounts.example.test/hirsel", token: "test"},
     home: "https://home.example.test/", devView: "https://dev.example.test/", accountsView: "https://accounts.example.test/",
-    project: q.get("project") || undefined,
+    project: q.get("project") || undefined, forkReady: q.get("fork") !== "off",
   };
   const connect = async bindings => bindings.kind === "agent" ? manager : accounts;
   return mount(document.getElementById("app"), profile, {agent: {kind: "agent"}, accounts: {kind: "accounts"}}, {connect});
@@ -78,12 +78,20 @@ try {
   // 1. Phone, nothing yet, no connected account: creating is free and sends nothing.
   {
     const p = await page({width: 390, height: 844});
-    await p.goto("http://agents.localhost/?account=Disconnected");
+    await p.goto("http://agents.localhost/?account=Disconnected&fork=off");
     await p.locator(".rail").getByText("No agents yet.").waitFor();
     assert.ok(await p.locator(".pane").isHidden());
-    await p.locator(".account").getByText("No account").waitFor();
+    await p.locator(".account").getByText("Model off").waitFor();
+    assert.doesNotMatch(await p.locator(".account").innerText(), /false|null|undefined|acme/);
     await shot(p, "phone-empty");
     await p.locator(".rail").getByRole("button", {name: "New agent"}).click();
+    assert.equal(await p.locator(".offer").count(), 0);
+    await p.getByRole("button", {name: "Planner", exact: true}).click();
+    const instructions = p.getByRole("textbox", {name: "Instructions"});
+    assert.match(await instructions.inputValue(), /^Turn my goal/);
+    assert.equal(await p.getByRole("textbox", {name: "Name"}).inputValue(), "Planner");
+    await instructions.fill("Separate must-reads from suggestions.");
+    assert.ok(await p.getByRole("button", {name: "Reviewer", exact: true}).isHidden());
     await p.getByRole("textbox", {name: "Message"}).fill("Plan a reading list");
     const create = p.getByRole("button", {name: "Create agent"});
     await create.waitFor();
@@ -92,6 +100,8 @@ try {
     await create.click();
     await p.locator(".facts").getByText("acme/large-1").waitFor();
     assert.equal((await calls(p, "create")).length, 1);
+    assert.deepEqual((await calls(p, "create"))[0].system, {tag: "Some", value: "Separate must-reads from suggestions."});
+    assert.equal(await p.getByRole("button", {name: "Fork", exact: true}).count(), 0);
     assert.equal((await calls(p, "submit")).length, 0);
     assert.equal(await p.getByRole("textbox", {name: "Message"}).inputValue(), "Plan a reading list");
     assert.ok(await p.getByRole("button", {name: "Send"}).isDisabled());
@@ -263,7 +273,7 @@ try {
 
     // Created while disconnected: the message waits and Accounts reviving sends nothing.
     await p.evaluate(() => { window.doubles.accounts.value.state = {tag: "Disconnected"}; window.dispatchEvent(new Event("focus")); });
-    await p.locator(".account").getByText("No account").waitFor();
+    await p.locator(".account").getByText("Model off").waitFor();
     await newAgent("Offline");
     await message.fill("Send when I say");
     await p.getByRole("button", {name: "Create agent"}).click();
@@ -298,18 +308,26 @@ try {
     const message = p.getByRole("textbox", {name: "Message"});
     const name = p.getByRole("textbox", {name: "Name"});
     await name.fill("Atlas");
+    const instructions = p.getByRole("textbox", {name: "Instructions"});
+    await instructions.fill("é".repeat(32769));
+    assert.ok(await p.locator(".send").isDisabled());
+    await p.locator(".reason").getByText(/64 KiB/).waitFor();
+    await instructions.fill("Check the claims against the source.");
+    await shot(p, "instructions-" + width);
     await message.fill("Keep this draft");
     await p.evaluate(() => window.doubles.manager.drop("create"));
     await p.getByRole("button", {name: "Start", exact: true}).click();
     const retry = p.locator(".composer").getByRole("button", {name: "Retry exactly"});
     await retry.waitFor();
     assert.ok(await name.isDisabled());
+    assert.ok(await instructions.isDisabled());
     await message.fill("Still a draft");
     await shot(p, "retry-create-" + width);
     await retry.click();
     await p.locator(".head h1").getByText("Atlas", {exact: true}).waitFor();
     const [first, second] = await calls(p, "create");
     assert.deepEqual(first, second);
+    assert.deepEqual(first.system, {tag: "Some", value: "Check the claims against the source."});
     assert.equal(await message.inputValue(), "Still a draft");
     assert.deepEqual(await calls(p, "submit"), []);
     await p.evaluate(() => window.doubles.manager.drop("fork"));
@@ -321,6 +339,14 @@ try {
     assert.equal(forks.length, 2);
     assert.deepEqual(forks[0], forks[1]);
     assert.equal(await message.inputValue(), "");
+    if (width === 390) await p.getByRole("button", {name: "All agents"}).click();
+    await p.locator(".rail").getByRole("button", {name: "New agent"}).click();
+    assert.equal(await instructions.inputValue(), "");
+    assert.equal(await name.inputValue(), "");
+    await name.fill("Proof");
+    await p.getByRole("button", {name: "Reviewer", exact: true}).click();
+    assert.equal(await name.inputValue(), "Proof");
+    assert.equal((await calls(p, "create")).length, 2);
     assert.deepEqual(await calls(p, "submit"), []);
     await p.context().close();
   }

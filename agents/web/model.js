@@ -6,6 +6,7 @@ export const CONTEXT_PREFIX = "Hirsel Dev saved context ";
 export const SCOPES = ["Chat", "ReadProject", "Propose"];
 export const SCOPE_LABEL = {Chat: "Chat", ReadProject: "Read project", Propose: "Propose changes"};
 export const TEXT_MAX = 16384;
+export const INSTRUCTIONS_MAX = 65536;
 const SELECTIONS_MAX = 32;
 const PATH_MAX = 512;
 const FRAGMENT_MAX = 16384;
@@ -178,7 +179,7 @@ export function allowance(account) {
   const state = tagOf(s.state);
   const left = s.limit > s.used ? s.limit - s.used : 0n;
   const base = {model: s.offer.model, generation: s.offer.generation, left, limit: s.limit, used: s.used};
-  if (state === "Disconnected") return {...base, ready: false, kind: "disconnected", text: "No model account is connected. Connect one in Accounts."};
+  if (state === "Disconnected") return {...base, ready: false, kind: "disconnected", text: "No model account is connected. Check access in Accounts."};
   if (state === "Paused") return {...base, ready: false, kind: "paused", text: "Your allowance is paused in Accounts."};
   if (state !== "Enabled") return {...base, ready: false, kind: "offline", text: "Accounts reported an unknown state."};
   if (left === 0n) return {...base, ready: false, kind: "spent", text: "This allowance is used up. Raise it in Accounts."};

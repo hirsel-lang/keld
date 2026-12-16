@@ -295,7 +295,7 @@ def sign_in(state, places, *, reader=False, view="dev"):
             raise ValueError("An Agents session requires its own personal connection")
         data = {"version": 1, "app": view, "browser": address("agentsView"),
                 "agent": service("agent", "personal"), "accounts": service("accounts", "viewer"),
-                "accountsView": address("accountsView") + "/"}
+                "accountsView": address("accountsView") + "/", "forkReady": places.get("forkReady") is True}
         if places.get("project") and "codebase" in places:
             data.update(project=places["project"], devView=address("desktop") + "/")
         return data

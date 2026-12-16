@@ -10,6 +10,7 @@ const [file, output] = process.argv.slice(2);
 const config = JSON.parse(await readFile(file, "utf8"));
 const parent = JSON.parse(await readFile(resolve(dirname(file), "session.json"), "utf8"));
 assert.equal(config.app, "agents");
+assert.equal(config.forkReady, true, "This installation has not confirmed that it can fork sessions.");
 assert.equal(config.codebase, undefined);
 assert.equal(config.compiler, undefined);
 assert.match(parent.name, /^check-[0-9a-f]{12}$/);

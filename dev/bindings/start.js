@@ -24,7 +24,7 @@ function view(raw) {
 export function connections(input, app, origin) {
   const wants = services.get(app);
   const allowed = ["app", "version", "browser", "home", ...(wants ?? []),
-    ...(app === "agents" ? ["project", "accountsView", "devView"] : []),
+    ...(app === "agents" ? ["project", "accountsView", "devView", "forkReady"] : []),
     ...(app === "accounts" ? ["providerReady", "agentsView"] : [])];
   if (!wants || !input || input.app !== app || input.browser !== origin || origin === "null" ||
       input.version !== 1 || Object.keys(input).some(field => !allowed.includes(field))) {
@@ -57,6 +57,12 @@ export function connections(input, app, origin) {
   }
   if (typeof input.project === "string" && input.project.trim() && app === "agents") {
     links.project = input.project;
+  }
+  if (app === "agents") {
+    if ("forkReady" in input && typeof input.forkReady !== "boolean") {
+      throw problem("forbidden", "Expected a confirmed fork setting for Agents.");
+    }
+    links.forkReady = input.forkReady === true;
   }
   return {...links, ...parts, providerReady: app === "accounts" && input.providerReady === true};
 }
@@ -92,6 +98,7 @@ export function renewable(profile, app, load) {
         }
       }
       if (profile.project !== next.project) throw problem("forbidden", "The project has changed.");
+      if (profile.forkReady !== next.forkReady) throw problem("forbidden", "Fork availability changed. Reopen Agents.");
       return next[name].token;
     }}];
   }));

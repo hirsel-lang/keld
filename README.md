@@ -5,7 +5,8 @@ Place, create an instance, inspect it, upgrade it or remove it. Each web applica
 gets a separate origin. The Hub has no desktop dependency.
 
 Home opens independent apps. Canvas lays the same apps out spatially. Open Agents to
-create a conversation, name it or fork it. Accounts controls permission to use a model.
+name an agent and give it instructions. A host with confirmed fork support can
+branch an existing conversation. Accounts controls permission to use a model.
 Hirsel Dev edits projects held by Codebase and checks saved revisions with the compiler.
 It can send a saved revision and selection to Agents for review. The project owner
 decides what lands. Loops and Mosaic demonstrate branching and shared editing.

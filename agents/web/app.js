@@ -3,13 +3,20 @@
 // Credentials stay in memory; nothing is written to browser storage.
 import {Agents} from "./client.js";
 import {
-  DEFAULT_MODEL, SCOPE_LABEL, SCOPES, baseOf, contextLabel, displayName, explain, inDoubt, labels, parseContext, phase, slug,
+  DEFAULT_MODEL, INSTRUCTIONS_MAX, SCOPE_LABEL, SCOPES, baseOf, bytes, contextLabel, displayName, explain, inDoubt, labels, parseContext, phase, slug,
   some, suggest, validModel, viewLink,
 } from "./model.js";
 
 const emptyDraft = () => ({text: "", context: null, scope: "Chat"});
 
 const NARROW = "(max-width: 759px)";
+
+// These are editable starting points. Only the text the user reviews is saved.
+const STARTERS = [
+  ["Reviewer", "Review the work I share. Start with the most important problem, cite the evidence and suggest a way to verify each fix."],
+  ["Planner", "Turn my goal into a short plan. Identify dependencies, call out decisions I need to make and finish with the first concrete step."],
+  ["Editor", "Edit for clarity while keeping my voice. Show a revised draft, then explain the most important change."],
+];
 
 function h(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -63,7 +70,7 @@ class View {
     // Each open agent keeps its own unsent text, Dev context and access, in
     // memory only. A fork or a reused name is a new row with an empty draft.
     this.drafts = new WeakMap();
-    this.fresh = {...emptyDraft(), name: "", model: ""};
+    this.fresh = {...emptyDraft(), name: "", model: "", instructions: ""};
     this.labels = new Map();
     this.loose = null;        // Dev context not yet claimed by an agent
     this.notices = [];
@@ -119,12 +126,31 @@ class View {
       onkeydown: e => { if (e.key === "Enter") e.preventDefault(); }});
     this.draftHead = h("div", {class: "head"}, this.back(), h("div", {class: "head-text"},
       h("p", {class: "kicker"}, "New agent"),
-      h("h1", {}, "What should it work on?"),
+      h("h1", {}, "Set up an agent"),
       this.draftSub = h("p", {class: "sub"}),
       h("label", {class: "name-row"}, h("span", {}, "Name"), this.nameInput,
         h("span", {class: "muted"}, "optional"))));
+    this.instructions = h("textarea", {class: "instructions", rows: 4, autocomplete: "off", spellcheck: true,
+      "aria-label": "Instructions", "aria-describedby": "instruction-note",
+      placeholder: "How should this agent work? Leave blank for the default assistant.",
+      oninput: () => { this.fresh.instructions = this.instructions.value; this.refreshComposer(); }});
+    this.starters = h("div", {class: "starters", role: "group", "aria-label": "Instruction ideas"},
+      ...STARTERS.map(([name, text]) => button(name, {class: "secondary", onclick: () => {
+        if (this.instructions.value.trim() || this.instructions.disabled) return;
+        this.fresh.instructions = this.instructions.value = text;
+        if (!this.nameInput.value.trim()) this.fresh.name = this.nameInput.value = name;
+        this.refreshComposer();
+        this.instructions.focus();
+      }})));
     this.draftHint = h("p", {class: "sub hint"});
-    this.draftLog = h("div", {class: "log draft"}, this.draftHint);
+    this.draftLog = h("div", {class: "log draft"},
+      h("div", {class: "setup"},
+        h("div", {class: "instruction-title"}, h("strong", {}, "Instructions"), h("span", {class: "muted"}, "optional")),
+        this.starters, this.instructions,
+        h("p", {id: "instruction-note", class: "sub"},
+          this.project ? "Saved with the agent. Choose project access separately for each message."
+            : "Saved with the agent. You can change the text here before you create it.")),
+      this.draftHint);
     this.chip = h("div", {class: "chips"});
     this.reason = h("p", {class: "reason"});
     this.send = h("button", {type: "submit", class: "primary send"});
@@ -186,6 +212,7 @@ class View {
     this.input.value = draft?.text ?? "";
     this.model.value = this.fresh.model;
     this.nameInput.value = this.fresh.name;
+    this.instructions.value = this.fresh.instructions;
     this.refreshComposer();
   }
 
@@ -277,7 +304,7 @@ class View {
   adopt(row) {
     const moved = {text: this.fresh.text, context: this.fresh.context, scope: this.fresh.scope};
     this.drafts.set(row, moved);
-    Object.assign(this.fresh, emptyDraft(), {name: ""});
+    Object.assign(this.fresh, emptyDraft(), {name: "", instructions: ""});
     this.loose = null;
     this.select(row.name);
     return moved;
@@ -306,13 +333,14 @@ class View {
     const draft = this.fresh;
     const model = draft.model.trim();
     const base = this.baseFor(draft.name, "agent");
-    if (!base) return;
+    const instructions = draft.instructions;
+    if (!base || bytes(instructions) > INSTRUCTIONS_MAX) return;
     const message = {text: draft.text, context: draft.context, scope: draft.scope};
     const trial = {name: "new", model, status: null, pendingSend: null};
     const sending = Boolean(message.text.trim()) && !this.agents.blocked(trial, message.text, message.scope);
     const reviewed = this.reviewed();
     return this.act("create", async () => {
-      const row = await this.agents.create({model, base});
+      const row = await this.agents.create({model, base, instructions});
       const moved = this.adopt(row);
       if (!sending) return;
       const same = moved.text === message.text && moved.context === message.context && moved.scope === message.scope;
@@ -338,16 +366,16 @@ class View {
 
   renderAccount() {
     const a = this.agents.allowance();
-    const manage = this.links.accounts && h("a", {href: this.links.accounts, target: "_blank", rel: "noopener noreferrer", class: "manage"}, "Manage");
+    const manage = this.links.accounts && h("a", {href: this.links.accounts, target: "_blank", rel: "noopener noreferrer", class: "manage"}, "View access");
     const refresh = h("button", {type: "button", class: "icon", title: "Check allowance", "aria-label": "Check allowance",
       onclick: () => this.act("account", () => this.agents.refreshAccount())}, glyph("refresh"));
-    const short = a.ready ? a.text : {offline: "Accounts unavailable", loading: "Checking…", disconnected: "No account",
+    const short = a.ready ? a.text : {offline: "Accounts unavailable", loading: "Checking…", disconnected: "Model off",
       paused: "Paused", spent: "Allowance used"}[a.kind];
     this.account.replaceChildren(
       h("i", {class: "dot " + a.kind, "aria-hidden": "true"}),
       h("span", {class: "allow", title: a.text}, short),
-      a.model && h("code", {class: "offer", title: "Model covered by your allowance"}, a.model),
-      refresh, manage);
+      ...(a.ready && a.model ? [h("code", {class: "offer", title: "Model covered by your allowance"}, a.model)] : []),
+      refresh, ...(manage ? [manage] : []));
   }
 
   renderList() {
@@ -375,7 +403,7 @@ class View {
     if (!agents.listed && !agents.listError) items.push(h("p", {class: "sub pad"}, "Loading agents…"));
     if (agents.listed && !rows.length && !agents.listError) {
       items.push(h("div", {class: "rail-empty"}, h("p", {}, "No agents yet."),
-        h("p", {class: "sub"}, "Start one to ask a question or work on a project. Starting is free.")));
+        h("p", {class: "sub"}, "Create a named agent with its own instructions. Drafts stay in this tab.")));
     }
     const groups = [["Working", r => phase(r.status).kind === "working" || r.pendingSend],
       ["Agents", () => true]];
@@ -416,25 +444,31 @@ class View {
     this.pane.replaceChildren(h("div", {class: "empty"},
       h("p", {class: "kicker"}, "Agents"),
       h("h1", {}, listed && !this.agents.rows.size ? "Start your first agent" : "Choose an agent"),
-      h("p", {class: "sub"}, "An agent keeps its own conversation and plan. Starting one is free; each message uses your allowance."),
-      button("New agent", {class: "primary", onclick: () => this.select("new")}, "plus")));
+      h("p", {class: "sub"}, "Give an agent a name and instructions. Each agent keeps its own conversation and plan."),
+      h("div", {class: "row-actions"},
+        button("New agent", {class: "primary", onclick: () => this.select("new")}, "plus"),
+        this.links.accounts && h("a", {class: "secondary", href: this.links.accounts, target: "_blank", rel: "noopener noreferrer"}, "Open Accounts")),
+      h("p", {class: "sub hint"}, this.agents.allowance().ready
+        ? "Creating an agent is free. Sending a message uses your allowance."
+        : "You can create agents and write drafts now. Sending needs a model allowance.")));
   }
 
   // The draft's nodes are kept, so a re-render never drops focus from the name.
   renderDraft() {
     this.draftSub.textContent = this.project
       ? "Chat by default. You can let it read " + this.project + " or propose changes for each message."
-      : "It answers in chat. No project is linked to Agents.";
+      : "Chat only. No project is linked to Agents.";
     this.nameInput.placeholder = displayName(suggest("agent", this.agents.rows.keys()));
     const request = this.pendingCreate;
-    this.nameInput.disabled = this.model.disabled = Boolean(request) || this.busy.has("create");
+    this.instructions.disabled = this.nameInput.disabled = this.model.disabled = Boolean(request) || this.busy.has("create");
     if (request) {
       this.draftHint.replaceChildren("We couldn't confirm “" + displayName(request.argument.name)
-        + "”. Retry uses the same name and model. Your message stays in the draft. ",
+        + "”. Retry uses the same name, instructions and model. Your message stays in the draft. ",
         button("Dismiss request", {class: "link", disabled: this.busy.has("retry"), onclick: () => this.agents.release(request)}));
     } else {
       this.draftHint.textContent = this.busy.has("create") ? "Creating…"
-        : "Creating an agent is free. One message can use several model calls.";
+        : this.agents.allowance().ready ? "Create for free, or add a message to start using your model allowance."
+        : "Creating an agent is free. Your draft stays in this tab until you send it or reload.";
     }
     if (this.pane.firstChild !== this.draftHead) this.pane.replaceChildren(this.draftHead, this.draftLog, this.composer);
   }
@@ -448,7 +482,7 @@ class View {
     const actions = h("div", {class: "actions"},
       working && button("Stop", {class: "secondary", disabled: this.busy.has("stop"),
         onclick: () => this.act("stop", () => this.agents.stop(row))}, "stop"),
-      pending
+      !this.profile.forkReady ? null : pending
         ? button("Retry fork", {class: "secondary", disabled: this.busy.has("retry"), onclick: () => this.retry(pending)}, "fork")
         : button("Fork", {class: "ghost", disabled: !row.status || this.busy.has("fork") || this.busy.has("retry"),
           onclick: () => this.forkDialog(row)}, "fork"),
@@ -566,12 +600,16 @@ class View {
       const named = !this.fresh.name.trim() || Boolean(slug(this.fresh.name));
       const fake = {name: "new", model, status: null, pendingSend: null};
       const sendReason = this.agents.blocked(fake, text, scope);
+      const tooLong = bytes(this.fresh.instructions) > INSTRUCTIONS_MAX;
+      this.instructions.setAttribute("aria-invalid", String(tooLong));
+      this.starters.hidden = Boolean(this.fresh.instructions.trim()) || this.instructions.disabled;
       reason = !named ? "Use letters or numbers in the name."
+        : tooLong ? "Instructions must fit in 64 KiB of UTF-8 text."
         : !validModel(model) ? "Enter a model such as provider/model-name."
         : busy ? "Creating…"
         : sendReason && text.trim() ? sendReason + " You can still create an agent and keep your draft." : null;
       label = !sendReason ? "Start" : "Create agent";
-      this.send.disabled = busy || !named || !validModel(model);
+      this.send.disabled = busy || !named || tooLong || !validModel(model);
     } else {
       const sending = row && this.busy.has("send:" + row.name);
       reason = row ? (sending ? "Sending…" : this.agents.blocked(row, text, scope)) : "Open an agent first.";

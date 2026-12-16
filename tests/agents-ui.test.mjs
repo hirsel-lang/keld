@@ -153,13 +153,26 @@ test("A new agent is created without an account and nothing is sent", async () =
   assert.match(agents.blocked(row, "hello", "Chat"), /No model account/);
 });
 
-test("An unconfirmed create retries the same name", async () => {
+test("Only explicit agent instructions are saved and the limit applies to UTF-8 bytes", async () => {
+  const {manager, agents} = await setup({account: {state: "Disconnected"}});
+  const instructions = "é".repeat(32768);
+  const model = "acme/large-1";
+  await assert.rejects(agents.create({model, instructions: instructions + "x"}), {code: "invalid"});
+  assert.deepEqual(ops(manager, "create"), []);
+  await agents.create({model, instructions});
+  await agents.create({model, instructions: "  \n "});
+  assert.deepEqual(ops(manager, "create").map(c => c.system), [{tag: "Some", value: instructions}, {tag: "None"}]);
+  assert.deepEqual(ops(manager, "submit"), []);
+});
+
+test("An unconfirmed create retries the same name and instructions", async () => {
   const {manager, agents} = await setup();
   manager.drop("create");
-  await assert.rejects(agents.create({model: "acme/large-1", base: "alpha"}), {code: "unknown_outcome"});
+  await assert.rejects(agents.create({model: "acme/large-1", base: "alpha", instructions: "Keep it brief."}), {code: "unknown_outcome"});
   const row = await agents.create({model: "acme/other-2", base: "beta"});
   const [first, second] = ops(manager, "create");
   assert.deepEqual(second, first);
+  assert.deepEqual(first.system, {tag: "Some", value: "Keep it brief."});
   assert.match(row.name, /^alpha-[0-9a-f]{20}$/);
   assert.equal(row.model, "acme/large-1");
   assert.equal(manager.places.size, 1);

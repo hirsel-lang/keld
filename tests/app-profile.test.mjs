@@ -22,10 +22,13 @@ test("Agents can see the allowance, never administer it or receive a project tok
   assert.equal(valid.agent.sub, "personal");
   assert.equal(valid.accounts.sub, "viewer");
   assert.equal(valid.providerReady, false);
+  assert.equal(valid.forkReady, false);
+  assert.equal(parse({...input(), forkReady: true}).forkReady, true);
   for (const edit of [
     p => {p.accounts.token = issue("accounts", "owner");},
     p => {p.agent.token = issue("accounts", "viewer");},
     p => {p.agent.access = "legacy";},
+    p => {p.forkReady = "true";},
     p => {p.codebase = p.agent;},
     p => {p.agent.url = p.accounts.url;},
     p => {p.agent.url = "wss://agents.test/hirsel";},
@@ -70,6 +73,7 @@ test("renewal refuses changes to either service, role or project without sending
     p => {p.accounts.url = "wss://other.test/hirsel";},
     p => {p.agent.sub = "other";},
     p => {p.project = "another project";},
+    p => {p.forkReady = true;},
   ]) {
     const next = parse(input("changed"));
     edit(next);

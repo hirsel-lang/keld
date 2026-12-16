@@ -112,7 +112,16 @@ a { color: inherit; }
 .banner { font-size: 13px; padding: 8px 12px; border-radius: 6px; background: var(--surface); }
 .banner.warn { background: var(--warm); }
 .log { overflow: auto; padding: 18px 20px 24px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
-.log.draft { justify-content: flex-end; }
+.log.draft { gap: 18px; }
+.setup { display: grid; width: min(100%, 68ch); gap: 10px; }
+.instruction-title, .starters { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.instruction-title .muted, .setup .sub { font-size: 12px; }
+.starters .secondary { font-size: 12px; padding: 6px 10px; }
+.instructions { width: 100%; min-height: 7em; max-height: 38vh; resize: vertical; padding: 10px 12px;
+  border: 1px solid var(--line); background: var(--fill); border-radius: var(--k); line-height: 1.5; }
+.instructions:focus { border-color: var(--orange); outline: none; }
+.instructions[aria-invalid=true] { border-color: var(--danger); }
+.draft .hint { margin-top: auto; }
 
 .msg { max-width: min(68ch, 100%); overflow-wrap: anywhere; }
 .msg .text { white-space: pre-wrap; }
@@ -192,9 +201,9 @@ a { color: inherit; }
   .account .offer { display: none; }
 }
 @media (max-width: 759px) {
-  .top { gap: 12px; padding: 0 12px; flex-wrap: wrap; }
-  .links { gap: 12px; }
-    .shell { grid-template-columns: minmax(0, 1fr); }
+  .top { gap: 5px 12px; padding: 7px 12px; flex-wrap: wrap; }
+  .links { min-height: 28px; gap: 12px; }
+  .shell { grid-template-columns: minmax(0, 1fr); }
   .rail { border-right: 0; }
   .agents[data-view=detail] .rail, .agents[data-view=list] .pane { display: none; }
   .back { display: inline-grid; }
