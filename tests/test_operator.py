@@ -65,6 +65,20 @@ class Workspace(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match"):
             hub.publish(None, self.workspace, ".", [], [], self.root)
 
+    def test_dev_host_state_is_private_and_never_follows_a_redirect(self):
+        state = self.root / "private"
+        with self.assertRaises(FileNotFoundError):
+            owner.catalog(state)
+        owner.prepare(state, dev=True)
+        host = owner.catalog(state)
+        self.assertEqual(host, state / "dev/.hirsel-dev/apps" / sha256(b"dev").hexdigest()[:32] / "catalog")
+        self.assertEqual(owner.catalog(state), host)
+        self.assertEqual(host.stat().st_mode & 0o777, 0o700)
+        host.rmdir()
+        host.symlink_to(self.root, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            owner.catalog(state)
+
     def test_verifier_and_persistence(self):
         private = self.root / "private"
         with patch.object(owner, "ROOT", self.workspace):

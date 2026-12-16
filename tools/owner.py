@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -106,6 +107,21 @@ def prepare(state, *, dev=False):
     return root
 
 
+def catalog(state):
+    """Return the host state of the local Dev App for Hirsel's secret commands."""
+    private_path(state, stat.S_ISDIR)
+    root = state / "dev"
+    private_path(root, stat.S_ISDIR)
+    if not (root / "app.hirsel").is_file():
+        raise ValueError("Prepare the Dev workspace before provisioning its secrets")
+    # Hirsel AppHome keys the directory by the first 16 bytes of the App name's SHA-256.
+    for name in (".hirsel-dev", "apps", hashlib.sha256(b"dev").hexdigest()[:32], "catalog"):
+        root = root / name
+        root.mkdir(mode=0o700, exist_ok=True)
+        private_path(root, stat.S_ISDIR)
+    return root
+
+
 def operator():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--state", default=STATE, type=Path, help="directory for keys and the local deployment")
@@ -117,6 +133,7 @@ def operator():
     prepare = commands.add_parser("prepare", help="prepare a pinned Hub tree for hirsel deploy and print its path")
     for command in (start, prepare):
         command.add_argument("--dev", action="store_true", help="include the pinned Dev services and sessions")
+    commands.add_parser("catalog", help="print the prepared Dev host state for hirsel secret --state")
     mcp = commands.add_parser("mcp", help="serve the Hub catalog over stdio with a fresh owner credential")
     mcp.add_argument("--url", default=os.environ.get("HUB_URL"))
     mcp.add_argument("--allow", action="append", default=[], metavar="main/OPERATION")
@@ -140,6 +157,9 @@ def main():
     tool = os.environ.get("HIRSEL", "hirsel")
     state = args.state.absolute()
     try:
+        if args.action == "catalog":
+            print(catalog(state))
+            return
         if args.action in ("setup", "connect"):
             import workbench
             if args.action == "connect":

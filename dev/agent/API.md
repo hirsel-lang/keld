@@ -97,11 +97,11 @@ enters the model's context or the transcript.
 **Model.** Every session asks OpenRouter for `deepseek/deepseek-v4.1-flash-1214` over TLS
 to `openrouter.ai:443`. The key is the sealed secret `dev_agent_openrouter_key`, policy
 `tls_send(openrouter.ai)`: the session can send it only inside a TLS connection to that
-host and never reads it.
+host and never reads it. A session resolves the provider address only when sending a model request. Creating or forking a session needs no provider traffic.
 
 ## Installation
 
-Use `./run --state PRIVATE prepare --dev` at the repository root. The private deployment includes the Hub, the manager, sessions and the analysis service. Only issuer public keys are written into the programs. Provision the manager MAC key and provider secret through the operator's secret store. Review each pinned class before startup. After the Hub is serving, `./run --state PRIVATE setup --dev --url HUB_URL` installs the desktop and Codebase, then provisions the two pinned services. A new desktop birth requires a new browser binding.
+Use `./run --state PRIVATE prepare --dev` at the repository root. The private deployment includes the Hub, the manager, sessions and the analysis service. Only issuer public keys are written into the programs. Use `./run --state PRIVATE catalog` as the `--state` argument to `hirsel secret` for local Dev. Provision the manager MAC key and provider secret through the operator’s secret store. Review each pinned class before startup. After the Hub is serving, `./run --state PRIVATE setup --dev --url HUB_URL` installs the desktop and Codebase, then provisions the two pinned services. A new desktop birth requires a new browser binding.
 
 ## Agent tools
 

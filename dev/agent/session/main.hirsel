@@ -242,18 +242,6 @@ pub fn main(
     runner.store_hosted(config(data, clock, random, tasks, args, take none)?)
 }
 
-fn resolve(net: Net, clock: Clock) -> Result[Addr, Exit] waits {
-    let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64))
-    let mut ips: List[Ip] = list.new()
-    std.net.lookup(net, mut ips, dev.OPENROUTER, until) ?=> |_| Exit(status: 1u8)
-    for ip in ips {
-        if let V4(..) = ip {
-            return Ok(Addr(ip: ip, port: 443u16))
-        }
-    }
-    Error(Exit(status: 1u8))
-}
-
 fn serve(
     data: Dir,
     clock: Clock,
@@ -269,8 +257,7 @@ fn serve(
     if lash.class_profile(child) != dev.PROFILE || lash.class_model(child) != dev.MODEL {
         return Error(Exit(status: 1u8))
     }
-    let address = resolve(net, clock)?
-    let live = dev.Live(net, address, key: secret.share(api_key))
+    let live = dev.Live(net, key: secret.share(api_key))
     let bind_seed = Seed(child: clone(child), clock, live: None, link: None)
     let link = dev.Link(net, tasks, random)
     let grants = runner.Grants(

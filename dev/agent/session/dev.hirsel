@@ -117,7 +117,6 @@ fn plan_section(tx: store.Tx, _h: lash.Handles, t: Tables) -> Result[Option[Stri
 
 pub type Live: cross {
     net: Net,
-    address: Addr,
     key: Secret
 }
 
@@ -132,7 +131,7 @@ pub type Grants: send {
 
 pub fn copy_live(l: Option[Live]) -> Option[Live] {
     match l {
-        Some(v) => Some(Live(net: v.net, address: v.address, key: secret.share(v.key))),
+        Some(v) => Some(Live(net: v.net, key: secret.share(v.key))),
         None => None,
     }
 }
@@ -180,6 +179,19 @@ fn live_model(g: Grants) -> Option[lash.provider.Model] {
     }
 }
 
+// Opening, inspecting and forking a session require no contact with the provider.
+fn provider_address(net: Net, clock: Clock) -> Result[Addr, lash.ModelFault] waits {
+    let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64))
+    let mut ips: List[Ip] = list.new()
+    std.net.lookup(net, mut ips, OPENROUTER, until) ?=> |_| Rejected("provider lookup failed")
+    for ip in ips {
+        if let V4(..) = ip {
+            return Ok(Addr(ip: ip, port: 443u16))
+        }
+    }
+    Error(Rejected("no IPv4 route to the provider"))
+}
+
 fn live_send(
     g: Grants,
     take body: lash.provider.Prepared,
@@ -191,7 +203,7 @@ fn live_send(
     let p = lash.provider.Provider(
         model: openrouter(),
         endpoint: lash.provider.Endpoint(
-            address: live.address,
+            address: provider_address(live.net, g.clock)?,
             authority: OPENROUTER,
             prefix: "/api",
             security: Https(OPENROUTER, System),
