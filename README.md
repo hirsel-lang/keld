@@ -26,8 +26,10 @@ typed class policy, guarded lifecycle operations and workspace queries. The full
 composition also needs local support for preparing attested pinned classes
 alongside published classes. Check that `hirsel dev` supports `--prepare-class`
 and `hirsel secret init` supports `--app`.
-The examples use a private loopback host and Python 3.10 or later with
-`cryptography`. Node is needed only for the browser tests.
+The Hub, Codebase, compiler and Lash sessions run in Hirsel. The local operator
+and its end-to-end harness use Python 3.10 or later with `cryptography`.
+The [native checks](#native-checks) only need Hirsel and the fetched packages.
+The browser tests use Node.
 
 Run the commands from this repository. Put the installed CLI on `PATH`, or set
 `HIRSEL` to its absolute path. If the matching `platform_main` is separate, set
@@ -243,7 +245,32 @@ member or a truncated answer stays visible. To use the compiler directly, run
 python3 tools/analysis.py os --references inventory --dependents inventory --transitive
 ~~~
 
-## Local checks
+## Native checks
+
+After fetching the frozen packages above, run a single suite directly or loop
+over all seven. These tests run without Python, Node or a provider key.
+
+~~~sh
+"$HIRSEL" test dev/codebase/served --frozen --package-store "$STORE"
+~~~
+
+~~~sh
+for package in os/hub dev/desktop dev/codebase/lib dev/codebase/place \
+               dev/codebase/served dev/analysis/place dev/agent/session
+do
+  "$HIRSEL" test "$package" --frozen --package-store "$STORE" || exit 1
+done
+~~~
+
+The [served Codebase test](dev/codebase/served/laws.hirsel) starts a loopback
+Place and checks what an owner, an agent and a reader can do. The [session
+tests](dev/agent/session/tests.hirsel) exercise real project tools with a scripted
+model. The separate [authoring test](tests/author.hirsel) runs as part of the
+self-hosting exercise against already running services.
+
+## Operator and browser checks
+
+These cover the operator CLI, the compiler adapter and browser interactions.
 
 ~~~sh
 python3 -B -m unittest discover -s tests -p 'test_*.py'
