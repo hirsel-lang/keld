@@ -397,6 +397,27 @@ function symbolLookup(ws, ui, o) {
   return box;
 }
 
+function coverageTable(members) {
+  const table = h("table", { class: "ledger coverage" },
+    h("thead", null, h("tr", null, h("th", { scope: "col" }, "entry"), h("th", { scope: "col" }, "coverage"))));
+  for (const [workspace, rows] of Map.groupBy(members, m => m.workspace)) {
+    const body = h("tbody");
+    const shared = workspace && rows.length > 1 && rows[0].reason &&
+      rows.every(m => m.coverage === "unavailable" && m.reason === rows[0].reason);
+    if (workspace) {
+      body.append(h("tr", null, h("th", {scope: "rowgroup", colspan: 2},
+        workspace, shared ? h("span", { class: "cov-reason" }, " · " + rows[0].reason) : null)));
+    }
+    for (const m of rows) {
+      body.append(h("tr", null, h("td", null, m.package),
+        h("td", { class: "cov cov-" + m.coverage }, m.coverage,
+          !shared && m.reason ? h("span", { class: "cov-reason" }, " · " + m.reason) : null)));
+    }
+    table.append(body);
+  }
+  return table;
+}
+
 function reportView(ws, ui, c) {
   const o = ws.state.open;
   const r = c.report;
@@ -407,27 +428,17 @@ function reportView(ws, ui, c) {
   for (const d of r.diagnostics) counts[d.severity] = (counts[d.severity] || 0) + 1;
   let verdict;
   if (!r.diagnostics.length && complete) verdict = h("p", { class: "verdict verdict-ok" }, "✓ No diagnostics. Every member was fully covered.");
-  else if (!r.diagnostics.length) verdict = h("p", { class: "verdict verdict-warn" }, "No diagnostics reported, but coverage is incomplete, so this is not a clean result.");
+  else if (!r.diagnostics.length) verdict = h("p", { class: "verdict verdict-warn" }, r.truncated
+    ? "The report is incomplete. Some diagnostics were omitted."
+    : "Coverage is incomplete. See the affected entries below.");
   else verdict = h("p", { class: `verdict ${counts.error ? "verdict-bad" : "verdict-warn"}` }, `${counts.error} error${counts.error === 1 ? "" : "s"} · ${counts.warning} warning${counts.warning === 1 ? "" : "s"} · ${counts.note} note${counts.note === 1 ? "" : "s"}`);
   out.push(verdict);
-  if (r.truncated) out.push(h("p", { class: "quiet-note warn" }, "The report was truncated at its output bound. More diagnostics exist."));
+  if (r.truncated && r.diagnostics.length) out.push(h("p", { class: "quiet-note warn" }, "The report was truncated. More diagnostics exist."));
 
-  out.push(rule("COVERAGE", String(r.members.length)));
+  const covered = r.members.filter(m => m.coverage === "complete").length;
+  out.push(rule("COVERAGE", covered + " of " + r.members.length + " complete"));
   if (!r.members.length) out.push(h("p", { class: "quiet-note warn" }, "The report names no members."));
-  else {
-    out.push(
-      h(
-        "table",
-        { class: "ledger coverage" },
-        h("thead", null, h("tr", null, h("th", { scope: "col" }, "package"), h("th", { scope: "col" }, "coverage"))),
-        h(
-          "tbody",
-          null,
-          r.members.map((m) => h("tr", null, h("td", null, m.package), h("td", { class: `cov cov-${m.coverage}` }, m.coverage, m.reason ? h("span", { class: "cov-reason" }, ` · ${m.reason}`) : null))),
-        ),
-      ),
-    );
-  }
+  else out.push(coverageTable(r.members));
 
   if (r.diagnostics.length) {
     out.push(rule("DIAGNOSTICS", String(r.diagnostics.length)));

@@ -433,6 +433,8 @@ test("the compiler panel never claims clean without complete coverage", async ()
   const text = el.querySelector(".view-compiler").textContent;
   assert.match(text, /lexer/);
   assert.match(text, /lockfile missing/);
+  assert.match(text, /1 of 2 complete/);
+  assert.match(el.querySelector(".verdict").textContent, /coverage is incomplete/i);
   assert.doesNotMatch(el.querySelector(".verdict").textContent, /^\s*clean/i);
   assert.ok(!el.querySelector(".verdict-ok"));
 });
@@ -823,4 +825,40 @@ test("a large review is visibly summarized and a mixed-ending link stays read-on
   assert.match(diff.textContent, /too large for inline review/);
   assert.doesNotMatch(diff.textContent, /No line changes/);
   assert.ok(!diff.querySelector(".diff-counts"));
+});
+
+test("the compiler groups refusals by workspace and shows the shared reason once", async () => {
+  const { el, cb } = await boot({ files: FILES });
+  const missing = ["manager", "session", "lash"].map(name => ({
+    package: name, workspace: "dev/agent", coverage: "unavailable", reason: "Compiler limit reached (wall).",
+  }));
+  cb.report = {
+    members: [...missing, {package: "hub", workspace: "os", coverage: "complete"}],
+    diagnostics: [], truncated: false,
+  };
+  await openChange(el, "fix-parser");
+  button(el, "CHECK").click();
+  await settle();
+  const panel = el.querySelector(".view-compiler");
+  assert.match(panel.textContent, /1 of 4 complete/);
+  const groups = panel.querySelectorAll(".coverage tbody");
+  assert.equal(groups.length, 2);
+  assert.match(groups[0].textContent, /dev\/agent/);
+  assert.equal(groups[0].querySelectorAll(".cov-unavailable").length, 3);
+  assert.equal(groups[0].textContent.match(/Compiler limit reached/g).length, 1);
+  assert.match(groups[1].textContent, /os/);
+  assert.equal(groups[1].querySelectorAll(".cov-complete").length, 1);
+  assert.doesNotMatch(statusText(el), /CLEAN/);
+});
+
+test("dropped diagnostics keep a fully covered result inconclusive", async () => {
+  const { el, cb } = await boot({ files: FILES });
+  cb.report = {members: [{package: "parser", coverage: "complete"}], diagnostics: [], truncated: true};
+  await openChange(el, "fix-parser");
+  button(el, "CHECK").click();
+  await settle();
+  const verdict = el.querySelector(".verdict-warn");
+  assert.match(verdict.textContent, /truncated|omitted/i);
+  assert.doesNotMatch(verdict.textContent, /unavailable/);
+  assert.ok(!el.querySelector(".verdict-ok"));
 });

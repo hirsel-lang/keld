@@ -37,7 +37,10 @@ ambiguous, enter its full name. External library references cannot open an unrel
 
 **Check saved tip** reads every frozen workspace on the revision. An unsaved buffer is excluded.
 Save the buffer before navigating to a byte range in it. The compiler panel keeps partial results
-visible and lists members whose coverage prevents a definitive answer.
+visible and groups entries by workspace. If a check fails after reading the lock,
+the report keeps the full inventory for that workspace and shows why it was unavailable.
+If the lock itself is unreadable, a single warning identifies the workspace. A truncated
+report cannot establish that the saved revision has no diagnostics.
 
 ## Installed service
 

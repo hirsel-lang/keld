@@ -128,9 +128,50 @@ test("a missing member, a failed workspace or a malformed file cannot produce a 
   assert.equal(report.members.at(-1).coverage, "unavailable");
   data.set("broken/hirsel.lock", bytes("truncated"));
   const broken = await checkRevision(client, {async call() { throw new Error("Missing root"); }}, "saved");
-  assert.equal(broken.members.length, 2);
+  assert.deepEqual(broken.members.map(m => m.package), ["os/ (workspace)", "local/hub@1", "broken/"]);
   assert.ok(broken.members.every(m => m.coverage === "unavailable"));
   assert.ok(broken.members.some(m => m.reason === "Missing root"));
+});
+
+test("a worker refusal retains every declared agent entry and the successful sibling results", async () => {
+  const {client, data} = await fixture();
+  data.set("dev/agent/hirsel.lock", await locked("dev/agent"));
+  const compiler = {async call(name, request) {
+    if (request.roots.length) throw new Error("Compiler limit reached (wall).");
+    return answer([member("ws"), member("ws/hub", "local/hub@1")]);
+  }};
+  const report = await checkRevision(client, compiler, "saved");
+  const unavailable = report.members.filter(row => row.coverage === "unavailable");
+  assert.equal(report.members.length, 17);
+  assert.equal(report.members.filter(row => row.coverage === "complete").length, 2);
+  assert.equal(unavailable.length, 15);
+  assert.ok(unavailable.every(row => row.reason === "Compiler limit reached (wall)."));
+  const names = new Set(unavailable.map(row => row.package));
+  assert.equal(names.size, 15);
+  for (const id of ["dev/agent/ (workspace)", "local/dev_agent_manager@1", "local/dev_agent_session@1",
+                    "hirsel.ai/lash@1", "hirsel.ai/codebase@1", "hirsel.ai/analysis@1"]) assert.ok(names.has(id), id);
+  assert.ok(!names.has("std@1") && !names.has("hirsel.ai/analytics@1"));
+});
+
+test("input refusal after reading the lock cannot silently erase a member", async () => {
+  const {client, data} = await fixture();
+  data.set("os/hub/main.hirsel", new Uint8Array(245761));
+  let attempts = 0;
+  const report = await checkRevision(client, {async call() { attempts++; }}, "saved");
+  assert.equal(attempts, 0);
+  assert.equal(report.members.length, 2);
+  assert.ok(report.members.every(m => m.coverage === "unavailable" && /call limit/.test(m.reason)));
+});
+
+test("unexpected and duplicate coverage rows cannot yield a clean verdict", async () => {
+  const {client} = await fixture();
+  for (const extra of ["ws/outside", "ws/hub"]) {
+    const report = await checkRevision(client, {call: async () => answer([
+      member("ws"), member("ws/hub"), member(extra),
+    ])}, "saved");
+    assert.equal(report.members.length, 2);
+    assert.ok(report.members.every(row => row.coverage === "unavailable"));
+  }
 });
 
 test("symbol queries use the nearest saved lock and preserve native site byte offsets", async () => {
@@ -206,4 +247,22 @@ test("the browser cannot use an installer token, read-only account or shared ori
   assert.throws(() => make("dev", "desk.test"));
   assert.throws(() => make("dev", "source.test"));
   assert.throws(() => make("dev", "compiler.test", true));
+});
+
+test("a failed agent workspace leaves the other four inventories complete", async () => {
+  const {data, client} = await fixture();
+  for (const root of ["dev/agent", "dev/analysis", "dev/codebase", "dev/desktop"]) {
+    data.set(root + "/hirsel.lock", await locked(root));
+  }
+  const compiler = {async call(method, request) {
+    if (request.roots.length === 12) throw new Error("Compiler limit reached (wall).");
+    return answer([...request.members.map(m => member(m.directory)),
+                   ...request.roots.map(root => member("@" + root))]);
+  }};
+  const {members} = await checkRevision(client, compiler, "saved");
+  assert.equal(members.length, 28);
+  assert.deepEqual(Object.fromEntries(["dev/agent", "dev/analysis", "dev/codebase", "dev/desktop", "os"].map(workspace =>
+    [workspace, members.filter(m => m.workspace === workspace && m.coverage === "complete").length])),
+    {"dev/agent": 0, "dev/analysis": 5, "dev/codebase": 4, "dev/desktop": 2, os: 2});
+  assert.equal(members.filter(m => m.workspace === "dev/agent" && m.coverage === "unavailable").length, 15);
 });

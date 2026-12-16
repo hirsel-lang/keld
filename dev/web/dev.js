@@ -189,7 +189,7 @@ export function mount(element, client) {
       else if (dirty) left.push(h("span", { class: "st st-dirty" }, `● ${dirty} UNSAVED`));
       else if (o.lastSave) {
         left.push(h("span", { class: "st st-ok" }, `✓ SAVED ${o.lastSave.at.toTimeString().slice(0, 8)} · ${o.lastSave.tip.rev.slice(0, 8)}`), h("span", { class: "st-sub" }, "DIGEST VERIFIED"));
-      } else left.push(h("span", { class: "st" }, `CLEAN · ${o.pinned.rev.slice(0, 8)}`));
+      } else left.push(h("span", { class: "st" }, `NO EDITS · ${o.pinned.rev.slice(0, 8)}`));
       if (o.check.status === "pending") left.push(h("span", { class: "st st-busy" }, "◌ CHECKING"));
     } else if (s.boot.status === "ready") left.push(h("span", { class: "st" }, "NO CHANGE OPEN"));
     if (s.notice) left.push(h("span", { class: `st st-${s.notice.tone}` }, s.notice.text));

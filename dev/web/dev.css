@@ -619,7 +619,11 @@
 .hd .verdict-ok { border-left-color: var(--ok); background: var(--ok-wash); }
 .hd .verdict-warn { border-left-color: var(--warn); background: var(--warn-wash); }
 .hd .verdict-bad { border-left-color: var(--bad); background: var(--bad-wash); }
-.hd .coverage td { padding-right: 8px; overflow-wrap: anywhere; }
+.hd .coverage td, .hd .coverage th { padding-right: 8px; overflow-wrap: anywhere; }
+.hd .coverage th[scope="rowgroup"] { color: var(--ink); background: var(--paper-2); padding: 6px; }
+.hd .coverage th:first-child { width: auto; }
+.hd .coverage th:nth-child(2) { width: 15ch; }
+.hd .coverage td.cov { padding-right: 0; }
 .hd .cov-complete { color: var(--ok); }
 .hd .cov-partial { color: var(--warn); }
 .hd .cov-unavailable { color: var(--bad); }

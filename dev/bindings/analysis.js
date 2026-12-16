@@ -2,7 +2,7 @@ import {checkAbort, count, decoder, digest, encoder, optional, principal, proble
 
 // The lock inventories members and published roots. Only the compiler reads
 // declarations, checks authority, resolves dependencies and answers queries.
-export function layout(bytes) {
+function inventory(bytes) {
   const lock = decoder.decode(bytes);
   const rows = [...lock.matchAll(/^        \("([^"\n]+)", LockRow\(\n([\s\S]*?)^        \)\),$/gm)];
   if (!rows.length || rows.length !== lock.split("LockRow(").length - 1) {
@@ -23,7 +23,7 @@ export function layout(bytes) {
     }
   }
   if (!members.size) throw problem("invalid", "The lock has no workspace members.");
-  const queue = [...members.values()], seen = new Set(), roots = new Set();
+  const queue = [...members.values()], seen = new Set(), pins = new Map();
   while (queue.length) {
     const id = queue.pop();
     if (seen.has(id)) continue;
@@ -35,10 +35,20 @@ export function layout(bytes) {
     if (spec.kind === "Published") {
       const digest = spec.body.match(/\broot: "sha256:([a-f0-9]{64})"/)?.[1];
       if (!digest) throw problem("invalid", "Missing root for " + id);
-      roots.add(digest);
+      if (pins.has(digest)) throw problem("invalid", "Duplicate library root for " + id);
+      pins.set(digest, id);
     }
   }
-  return {dirs: [...members.keys()].sort(), roots: [...roots].sort()};
+  const dirs = [...members.keys()].sort(), roots = [...pins.keys()].sort();
+  const names = new Map([["ws", members.get(".")]]);
+  for (const dir of dirs) if (dir !== ".") names.set("ws/" + dir, members.get(dir));
+  for (const root of roots) names.set("@" + root, pins.get(root));
+  return {dirs, roots, names};
+}
+
+export function layout(bytes) {
+  const {dirs, roots} = inventory(bytes);
+  return {dirs, roots};
 }
 
 // Bind each inventory to the immutable lock file in the saved revision.
@@ -114,13 +124,14 @@ function diagnostic(files, member, d) {
           ...primary, notes, fixes};
 }
 
-async function workspace(client, compiler, entries, base, lock, options, question) {
-  const read = async entry => {
-    if (entry.kind === "symlink") throw problem("invalid", "A compiler input is a symbolic link.");
-    checkAbort(options);
-    return client.file(entry.file, options);
-  };
-  const {dirs, roots} = layout(await read(lock));
+async function input(client, entry, options) {
+  if (entry.kind === "symlink") throw problem("invalid", "A compiler input is a symbolic link.");
+  checkAbort(options);
+  return client.file(entry.file, options);
+}
+
+async function workspace(client, compiler, entries, base, scope, options, question) {
+  const {dirs, roots, names} = scope;
   const parts = new Map(dirs.map(dir => [dir, []]));
   const files = new Map();
   if (!parts.has(".")) parts.set(".", []);
@@ -134,7 +145,7 @@ async function workspace(client, compiler, entries, base, lock, options, questio
     const owner = prefixes.find(d => name.startsWith(d + "/")) ?? ".";
     if (owner === "." && !dirs.includes(".") && name !== "hirsel.hcfg") continue;
     const path = owner === "." ? name : name.slice(owner.length + 1);
-    const content = await read(entry);
+    const content = await input(client, entry, options);
     size += content.byteLength + encoder.encode(name).length + 16;
     if (size > 245760) throw problem("too_large", "Workspace sources exceed the browser call limit. Run tools/analysis.py.");
     parts.get(owner).push({path, content});
@@ -152,12 +163,9 @@ async function workspace(client, compiler, entries, base, lock, options, questio
     throw problem("invalid", "Incomplete workspace reply.");
   }
   const report = {members: [], diagnostics: [], truncated: false};
-  const missing = new Set([...members.map(m => m.directory), ...roots.map(root => "@" + root)]);
-  const seen = new Set();
+  const missing = new Set(names.keys());
   for (const member of answer.members) {
-    if (seen.has(member.directory)) throw problem("invalid", "Duplicate compiler coverage row.");
-    seen.add(member.directory);
-    missing.delete(member.directory);
+    if (!missing.delete(member.directory)) throw problem("invalid", "Unexpected or duplicate compiler coverage row.");
     const coverage = {Complete: "complete", Partial: "partial", UnavailableMember: "unavailable"}[member.coverage.tag];
     if (!coverage) throw problem("invalid", "Unknown compiler coverage.");
     report.members.push({package: member.identity || (base || ".") + " (workspace)", coverage,
@@ -215,7 +223,8 @@ export async function queryRevision(client, compiler, rev, question, options) {
     .filter(({base}) => question.path.startsWith(base)).sort((a, b) => b.base.length - a.base.length);
   if (!locks.length) throw problem("missing", "There is no frozen workspace for this file.");
   const {base, lock} = locks[0];
-  return {rev, ...await workspace(client, compiler, tree, base, lock, options, question)};
+  const scope = inventory(await input(client, lock, options));
+  return {rev, ...await workspace(client, compiler, tree, base, scope, options, question)};
 }
 
 export async function checkRevision(client, compiler, rev, options) {
@@ -227,16 +236,23 @@ export async function checkRevision(client, compiler, rev, options) {
   for (const [index, lock] of locks.entries()) {
     checkAbort(options);
     const base = lock.path.slice(0, -"hirsel.lock".length);
-    options?.progress?.({index: index + 1, total: locks.length, workspace: base.slice(0, -1) || "."});
+    const label = base.slice(0, -1) || ".";
+    options?.progress?.({index: index + 1, total: locks.length, workspace: label});
+    let scope;
     try {
-      const report = await workspace(client, compiler, tree, base, lock, options);
-      result.members.push(...report.members);
+      scope = inventory(await input(client, lock, options));
+      const report = await workspace(client, compiler, tree, base, scope, options);
+      result.members.push(...report.members.map(row => ({...row, workspace: label})));
       result.diagnostics.push(...report.diagnostics);
       result.truncated ||= report.truncated;
     } catch (error) {
       checkAbort(options);
       if (error.code === "cancelled") throw error;
-      result.members.push({package: base || ".", coverage: "unavailable", reason: error.message});
+      const names = scope ? scope.names.values() : [base || "."];
+      for (const name of names) {
+        result.members.push({workspace: label, package: name || (base || ".") + " (workspace)",
+                             coverage: "unavailable", reason: error.message});
+      }
     }
   }
   return result;

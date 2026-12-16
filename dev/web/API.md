@@ -142,7 +142,7 @@ While a landing is in flight, the editor is read only.
 ```ts
 type CheckReport = {
   rev: Digest,
-  members: { package: string, coverage: "complete" | "partial" | "unavailable", reason?: string }[],
+  members: { workspace?: string, package: string, coverage: "complete" | "partial" | "unavailable", reason?: string }[],
   diagnostics: Diagnostic[],
   truncated: boolean,
 }
@@ -181,7 +181,10 @@ The UI applies the following rules to a report.
 
 - It shows "no diagnostics" as clean only when every member is `complete` and `truncated` is
   false. Otherwise it names the members that were not covered and why.
-- A member that could not be read must be listed as `unavailable`. It is never omitted.
+- The check groups entries by workspace. It counts every member, the workspace declaration
+  and each supplied library. A workspace refusal keeps each known entry visible as
+  `unavailable`. If the lock itself cannot be read, a single unavailable row names the
+  workspace. Other workspaces retain their results.
 - It draws a diagnostic range, or applies a fix, only on a buffer that is byte-identical to that
   file at `report.rev`.
 - It checks saved revisions only and says how many unsaved files a check leaves out.
