@@ -130,6 +130,7 @@ export class Codebase {
 
   async targets(options) { return this.list("heads", options); }
   async changes(options) { return this.list("changes", options); }
+  async change(name, options) { return change(name, await this.wire.read("read_change", name, options)); }
   async proposals(options) { return this.list("proposals", options); }
   async conflicts(options) { return this.list("conflicts", options); }
 

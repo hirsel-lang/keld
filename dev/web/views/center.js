@@ -156,7 +156,7 @@ function renderBar(ws, ui, el) {
         cmd("MERGE WITH REPORTED TIP", () => { o.write = null; ws.startRecovery({ kind: "tip", theirs: w.got }); }, { tone: "primary", key: "mismatch-merge" }),
         cmd("SET ASIDE", () => ws.setAsideWrite(), { key: "set-aside" })));
     }
-    if (o.moved && !o.recovery) {
+    if (o.moved && !o.recovery && w?.status !== "pending" && w?.status !== "unknown") {
       out.push(banner("warn", "The draft moved.", `Someone saved ${o.moved.rev.slice(0, 8)} (g${o.moved.generation}) while you edited ${o.pinned.rev.slice(0, 8)}.`,
         ws.can("codebase.write") ? cmd("MERGE INTO MY EDITS", () => ws.startRecovery({ kind: "tip", theirs: o.moved }), { tone: "primary", key: "moved-merge" }) : null,
         cmd("DISCARD MY EDITS", () => ui.confirmDiscard(), { tone: "danger", key: "moved-discard" })));
@@ -197,7 +197,7 @@ function renderFileHead(ws, ui, head, note, empty) {
   }
   head.hidden = false;
   const dirty = ws.isDirty(buf);
-  const canWrite = ws.canEdit();
+  const canWrite = ws.canChangeFiles();
   const badges = [];
   if (buf.status === "ready" && buf.doc) {
     if (isTextDoc(buf.doc)) badges.push(`UTF-8${buf.doc.bom ? "+BOM" : ""}`, buf.doc.eol.toUpperCase());
@@ -524,9 +524,13 @@ function renderRecovery(ws, ui, el) {
     ),
   ];
   if (r.status === "loading") parts.push(h("p", { class: "pending" }, "Reading the three trees"));
-  else if (r.status === "error") {
+  else if (r.status === "applying") {
+    parts.push(h("p", { class: "pending" }, "Reading the saved files for your merge"),
+      cmd("CANCEL", () => ws.cancelRecovery(), { key: "rec-cancel" }));
+  } else if (r.status === "error") {
     parts.push(banner("bad", "Recovery could not start.", r.error.message, cmd("RETRY", () => ws.startRecovery({ kind: r.kind, theirs: r.theirs, conflict: r.conflict, conflictRec: ws.state.conflicts.find((c) => c.id === r.conflict) }), { key: "rec-retry" }), cmd("CLOSE", () => ws.cancelRecovery(), { key: "rec-close" })));
   } else {
+    if (r.error) parts.push(banner("bad", "The merge could not be loaded.", r.error.message + " Your edits and choices are intact. Apply again to retry."));
     const unresolved = r.files.filter((f) => !ws.fileResolved(f)).length;
     const list = h(
       "ul",

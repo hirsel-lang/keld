@@ -190,6 +190,7 @@ if __name__ == "__main__":
             with access(state, places, "owner", []) as client:
                 change = codebase.found(client.read("codebase/read_change", "application-policy"), "change")
                 assert change["tip"]["rev"] != before["rev"]
+                assert change["tip"]["generation"] == before["generation"] + 1
                 assert codebase.found(client.read("codebase/read_head", "main"), "head") == before
                 codebase.export(client, change["tip"]["rev"], state / "review")
                 original = codebase.scan(state / "export", set())

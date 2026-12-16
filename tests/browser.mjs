@@ -59,7 +59,30 @@ try {
     const text = await editor.inputValue();
     const changed = "// A reviewed application policy.\n" + text;
     await editor.fill(changed);
+    await page.evaluate(async () => {
+      const {Codebase} = await import("/bindings/codebase.js");
+      const {write, change} = Codebase.prototype;
+      window.receipts = {saved: 0, reads: 0};
+      Codebase.prototype.write = async function (...args) {
+        const result = await write.apply(this, args);
+        if (result.outcome === "saved" && ++window.receipts.saved === 1) {
+          throw new TypeError("Test dropped the first accepted write reply");
+        }
+        return result;
+      };
+      Codebase.prototype.change = async function (...args) {
+        const result = await change.apply(this, args);
+        window.receipts.reads++;
+        return result;
+      };
+    });
     await editor.press("Control+s");
+    const retry = page.getByRole("button", {name: "RECONCILE", exact: true});
+    await retry.waitFor();
+    await snapshot("unconfirmed");
+    await retry.click();
+    await page.locator(".status").filter({hasText: "DIGEST VERIFIED"}).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.receipts), {saved: 1, reads: 1});
     await page.getByRole("button", {name: "NO EDITS", exact: true}).waitFor();
     assert.equal(await editor.inputValue(), changed);
     await page.getByRole("button", {name: "PROPOSE", exact: true}).click();
@@ -105,7 +128,7 @@ try {
     }
     await page.close();
     assert.deepEqual(faults, []);
-    console.log("Origin check, sign-in, read, save, propose, review, dark and mobile passed");
+    console.log("Origin check, sign-in, lost save, fresh point read, proposal, review, dark and mobile passed");
   } catch (error) {
     await snapshot("failure").catch(() => {});
     console.error("Transport", wire, "Stage", await page.evaluate(() => ({

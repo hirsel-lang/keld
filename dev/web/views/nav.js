@@ -128,7 +128,7 @@ export function renderNav(ws, el, ui) {
       const all = [...new Set([...ws.paths(), ...[...marks.entries()].filter(([, m]) => m.ghost).map(([p]) => p)])];
       if (!all.length) parts.push(h("p", { class: "empty" }, "This revision has no files."));
       else parts.push(fileTree(ws, ui, all, marks));
-      if (ws.canEdit()) parts.push(newFileForm(ws, ui));
+      if (ws.canChangeFiles()) parts.push(newFileForm(ws, ui));
     }
 
     // ── retained trees
@@ -148,7 +148,7 @@ export function renderNav(ws, el, ui) {
               revChip(c.tree),
               ws.can("codebase.write") && o.change.state !== "landed"
                 ? cmd("RESTORE", () => ws.restoreConflict(c.id), {
-                    disabled: ws.dirtyPaths().length > 0 || Boolean(o.recovery),
+                    disabled: !ws.canChangeFiles() || ws.dirtyPaths().length > 0 || Boolean(o.onto),
                     title: ws.dirtyPaths().length ? "Save or revert your edits first" : "Merge this retained tree into the current tip as unsaved edits",
                     key: `restore:${c.id}`,
                   })

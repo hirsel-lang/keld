@@ -187,7 +187,7 @@ export function mount(element, client) {
       else if (w && (w.status === "failed" || w.status === "mismatch")) left.push(h("span", { class: "st st-bad" }, "× NOT SAVED"));
       else if (dirty) left.push(h("span", { class: "st st-dirty" }, `● ${dirty} UNSAVED`));
       else if (o.lastSave) {
-        left.push(h("span", { class: "st st-ok" }, `✓ SAVED ${o.lastSave.at.toTimeString().slice(0, 8)} · ${o.lastSave.tip.rev.slice(0, 8)}`), h("span", { class: "st-sub" }, o.lastSave.verified ? "DIGEST VERIFIED" : "UNVERIFIED: NO WEB CRYPTO"));
+        left.push(h("span", { class: "st st-ok" }, `✓ SAVED ${o.lastSave.at.toTimeString().slice(0, 8)} · ${o.lastSave.tip.rev.slice(0, 8)}`), h("span", { class: "st-sub" }, "DIGEST VERIFIED"));
       } else left.push(h("span", { class: "st" }, `CLEAN · ${o.pinned.rev.slice(0, 8)}`));
       if (o.check.status === "pending") left.push(h("span", { class: "st st-busy" }, "◌ CHECKING"));
     } else if (s.boot.status === "ready") left.push(h("span", { class: "st" }, "NO CHANGE OPEN"));

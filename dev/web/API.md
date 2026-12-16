@@ -68,7 +68,7 @@ and an agent role sees no land control.
 
 | Operation | Methods |
 |---|---|
-| `codebase.read` | `targets`, `changes`, `proposals`, `conflicts`, `revision`, `file` |
+| `codebase.read` | `targets`, `changes`, `change`, `proposals`, `conflicts`, `revision`, `file` |
 | `codebase.open_change` | `openChange` |
 | `codebase.write` | `write` |
 | `codebase.propose` | `propose` |
@@ -96,6 +96,7 @@ type Entry    = { path: string, kind: "file" | "executable" | "symlink", file: D
 ```js
 client.targets()                    → Target[]
 client.changes()                    → Change[]
+client.change(name: string)         → Change            // a fresh point read for recovery
 client.proposals()                  → Proposal[]
 client.conflicts()                  → Conflict[]
 client.revision(rev: Digest)        → Entry[]          // sorted by UTF-8 path bytes; rejects missing
@@ -125,9 +126,10 @@ base becomes `onto`. A guard mismatch keeps the tree as a Conflict and returns `
 retried write whose tree is already the next tip returns `saved`.
 
 **The UI verifies every save.** It computes the tree digest of the base tree plus the writes
-offline, with the Codebase formula, and compares it with `tip.rev`. It shows a save as saved only
-when they match. A mismatch is shown as a failed save with both digests, and the edits stay
-unsaved. A `competing` result opens conflict recovery. The edits stay in the UI, and the retained
+offline, with the Codebase formula. It requires the exact digest and the next generation.
+After a lost reply it reads `read_change` and also checks the requested base for a rebase.
+It can resend the captured request only against the original unchanged tip. A missing or
+unreadable change leaves the outcome unknown. A mismatch leaves the edits unsaved. A `competing` result opens conflict recovery. The edits stay in the UI, and the retained
 tree is named by its conflict id.
 
 **Review stays pinned.** The landing dialog keeps the change, target, proposal id, exact

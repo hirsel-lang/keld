@@ -120,6 +120,7 @@ export function makeClient({ files = {}, operations, principal = "owner", kinds 
     async session() { await gate("session"); return { principal, project: "hirsel-os", operations: ops.slice() }; },
     async targets() { await gate("targets"); return [...targets.values()].map(clone); },
     async changes() { await gate("changes"); return [...changes.values()].map(clone); },
+    async change(name) { await gate("change", name); return clone(changes.get(name)); },
     async proposals() { await gate("proposals"); return [...proposals.values()].map(clone); },
     async conflicts() { await gate("conflicts"); return conflicts.map(clone); },
     async revision(rev) {

@@ -469,6 +469,7 @@ export class Workspace {
   }
 
   createFile(path) {
+    if (!this.canChangeFiles()) return "Finish the current operation before creating a file.";
     const o = this.state.open;
     const problem = pathProblem(path, this.paths());
     if (problem) return problem;
@@ -479,6 +480,7 @@ export class Workspace {
   }
 
   deleteFile(path) {
+    if (!this.canChangeFiles()) return;
     const o = this.state.open;
     const buf = o.buffers.get(path);
     if (buf && !buf.entry) {
@@ -495,6 +497,7 @@ export class Workspace {
   }
 
   restoreFile(path) {
+    if (!this.canChangeFiles()) return;
     const o = this.state.open;
     const buf = o.buffers.get(path);
     if (!buf) return;
@@ -504,6 +507,7 @@ export class Workspace {
   }
 
   revertFile(path) {
+    if (!this.canChangeFiles()) return;
     const o = this.state.open;
     const buf = o.buffers.get(path);
     if (!buf) return;
@@ -515,7 +519,7 @@ export class Workspace {
 
   normalize(path) {
     const buf = this.state.open.buffers.get(path);
-    if (!this.canEdit() || !buf || buf.kind === "symlink" || buf.doc?.kind !== "mixed") return;
+    if (!this.canChangeFiles() || !buf || buf.kind === "symlink" || buf.doc?.kind !== "mixed") return;
     buf.bytes = null;
     buf.doc = { kind: "text", text: buf.doc.text, bom: buf.doc.bom, eol: "lf", editable: true };
     buf.text = buf.doc.text;
@@ -547,12 +551,16 @@ export class Workspace {
 
   canSave() {
     const o = this.state.open;
-    if (!this.canEdit()) return false;
-    if (o.write && (o.write.status === "pending" || o.write.status === "unknown")) return false;
+    if (!this.canChangeFiles()) return false;
     return this.dirtyPaths().length > 0 || Boolean(o.onto);
   }
 
-  async collectWrites() {
+  canChangeFiles() {
+    const w = this.state.open?.write;
+    return this.canEdit() && w?.status !== "pending" && w?.status !== "unknown";
+  }
+
+  collectWrites() {
     const o = this.state.open;
     const writes = [];
     for (const path of this.dirtyPaths()) {
@@ -566,20 +574,26 @@ export class Workspace {
   async save() {
     if (!this.canSave()) return;
     const o = this.state.open;
-    const writes = await this.collectWrites();
+    const writes = this.collectWrites();
     const request = { change: o.name, expected: o.pinned, onto: o.onto, writes, requestId: uuid() };
-    const snapshot = new Map(writes.map((w) => [w.path, w.delete ? null : o.buffers.get(w.path).text]));
-    let expectDigest = null;
-    if (hasDigest()) {
-      const withDigests = await Promise.all(
-        writes.map(async (w) => (w.delete ? w : { path: w.path, kind: w.kind, file: await sha256(w.bytes), size: w.bytes.length })),
-      );
-      expectDigest = await treeDigest(applyWrites(o.tree.entries, withDigests));
-      o.write = { status: "pending", request, snapshot, expectDigest, applied: applyWrites(o.tree.entries, withDigests), digests: withDigests };
-    } else {
-      o.write = { status: "pending", request, snapshot, expectDigest: null, applied: null, digests: null };
+    const w = o.write = { status: "pending", request };
+    const entries = o.tree.entries;
+    this.emit("nav", "mast", "status", "center");
+    try {
+      if (!hasDigest()) throw new Error("Open the workbench on a secure origin to verify saves.");
+      const digests = await Promise.all(writes.map(async file => file.delete ? file : {
+        path: file.path, kind: file.kind, file: await sha256(file.bytes), size: file.bytes.length,
+      }));
+      w.applied = applyWrites(entries, digests);
+      w.expectDigest = await treeDigest(w.applied);
+    } catch (e) {
+      if (this.state.open !== o || o.write !== w) return;
+      w.status = "failed";
+      w.error = { code: "unavailable", message: e.message || "Could not compute the edited tree." };
+      this.emit("nav", "mast", "status", "center");
+      return;
     }
-    await this.sendWrite();
+    if (this.state.open === o && o.write === w) await this.sendWrite();
   }
 
   async sendWrite() {
@@ -587,7 +601,7 @@ export class Workspace {
     const w = o.write;
     w.status = "pending";
     w.error = null;
-    this.emit("mast", "status", "center");
+    this.emit("nav", "mast", "status", "center");
     let result;
     try {
       result = await this.call("write", w.request);
@@ -596,7 +610,7 @@ export class Workspace {
       if (e.code === "cancelled") { w.status = "unknown"; w.error = { code: "unknown_outcome", message: "The write was interrupted before a reply arrived." }; }
       else if (e.code === "unknown_outcome") { w.status = "unknown"; w.error = e; }
       else { w.status = "failed"; w.error = e; if (e.code === "stale") this.refreshLists(); }
-      this.emit("mast", "status", "center");
+      this.emit("nav", "mast", "status", "center");
       this.say(w.status === "unknown" ? "Save outcome unknown." : `Save failed: ${e.message}`);
       return;
     }
@@ -609,18 +623,19 @@ export class Workspace {
     } else {
       w.status = "failed";
       w.error = { code: "invalid", message: `Unexpected write result: ${JSON.stringify(result).slice(0, 200)}` };
-      this.emit("mast", "status", "center");
+      this.emit("nav", "mast", "status", "center");
     }
   }
 
   async settleSaved(tip) {
     const o = this.state.open;
     const w = o.write;
-    if (w.expectDigest && tip.rev !== w.expectDigest) {
+    const generation = w.request.expected.generation + 1;
+    if (tip.rev !== w.expectDigest || tip.generation !== generation) {
       w.status = "mismatch";
       w.got = tip;
-      w.error = { code: "invalid", message: `The Codebase reported tip ${tip.rev.slice(0, 12)}, but your edits produce ${w.expectDigest.slice(0, 12)}. Nothing is marked saved.` };
-      this.emit("mast", "status", "center");
+      w.error = { code: "invalid", message: `The Codebase reported ${tip.rev.slice(0, 12)} g${tip.generation}. Your edits produce ${w.expectDigest.slice(0, 12)} g${generation}. Nothing is marked saved.` };
+      this.emit("nav", "mast", "status", "center");
       this.say("Save could not be verified.");
       return;
     }
@@ -629,29 +644,26 @@ export class Workspace {
       const b = o.buffers.get(wr.path);
       if (!b) continue;
       if (wr.delete) { o.buffers.delete(wr.path); if (o.active === wr.path) o.active = null; continue; }
-      const d = w.digests ? w.digests.find((x) => x.path === wr.path) : null;
-      b.entry = { path: wr.path, kind: wr.kind, file: d ? d.file : b.entry?.file || "", size: wr.bytes.length };
+      b.entry = w.applied.find(e => e.path === wr.path);
       b.original = wr.bytes;
-      if (!w.digests) this.cache.delete(b.entry.file);
-      else if (!this.cache.has(b.entry.file)) { this.cache.set(b.entry.file, wr.bytes); this.cacheBytes += wr.bytes.length; }
     }
     const wasOnto = o.onto;
     o.pinned = tip;
     o.onto = null;
     o.treeRef = tip;
-    if (w.applied) o.tree = { status: "ready", entries: w.applied };
+    o.tree = { status: "ready", entries: w.applied };
     const rec = this.state.changes.get(o.name);
-    if (rec) {
-      const updated = { ...rec, tip, base: wasOnto || rec.base, state: "open" };
-      this.state.changes.set(o.name, updated);
-      o.change = updated;
-    }
-    if (o.moved && (sameRef(o.moved, tip) || o.moved.generation <= tip.generation)) o.moved = null;
-    o.lastSave = { tip, at: new Date(), verified: Boolean(w.expectDigest), files: w.request.writes.length };
+    if (rec && sameRef(rec.tip, w.request.expected)) {
+      o.change = { ...rec, tip, base: wasOnto || rec.base, state: "open", proposal: null };
+      this.state.changes.set(o.name, o.change);
+    } else if (rec) o.change = rec;
+    o.moved = rec && rec.tip.generation > tip.generation ? rec.tip : null;
+    o.lastSave = { tip, at: new Date(), files: w.request.writes.length };
     o.write = null;
-    if (!w.applied || wasOnto) await this.loadTrees();
+    if (wasOnto) await this.loadTrees();
+    if (this.state.open !== o) return;
     this.emit("all");
-    this.say(`Saved ${o.lastSave.files} file${o.lastSave.files === 1 ? "" : "s"} as ${tip.rev.slice(0, 8)}${o.lastSave.verified ? ", digest verified" : ""}.`);
+    this.say(`Saved ${o.lastSave.files} file${o.lastSave.files === 1 ? "" : "s"} as ${tip.rev.slice(0, 8)}, digest verified.`);
   }
 
   /** After an unknown outcome: learn what happened, then finish or retry the same request. */
@@ -660,36 +672,41 @@ export class Workspace {
     const w = o.write;
     if (!w || w.status !== "unknown") return;
     w.status = "pending";
-    this.emit("mast", "status", "center");
-    let changes;
+    this.emit("nav", "mast", "status", "center");
+    let rec;
     try {
-      changes = await this.call("changes");
+      rec = await this.call("change", o.name);
+      if (!rec || rec.name !== o.name || !rec.tip || rec.tip.generation < w.request.expected.generation) {
+        throw new Error("The current change could not be confirmed.");
+      }
     } catch (e) {
+      if (this.state.open !== o || o.write !== w) return;
       w.status = "unknown";
-      w.error = { code: "unknown_outcome", message: `Still cannot reach the Codebase: ${e.message}` };
-      this.emit("mast", "status", "center");
+      w.error = { code: "unknown_outcome", message: `Could not read the current change. ${e.message}` };
+      this.emit("nav", "mast", "status", "center");
       return;
     }
-    const rec = changes.find((c) => c.name === o.name);
-    if (rec) this.state.changes.set(rec.name, rec);
-    if (rec && w.expectDigest && rec.tip.rev === w.expectDigest) {
+    if (this.state.open !== o || o.write !== w) return;
+    const seen = this.state.changes.get(o.name);
+    if (seen && seen.tip.generation > rec.tip.generation) rec = seen;
+    this.state.changes.set(o.name, rec);
+    o.change = rec;
+    if (rec.tip.rev === w.expectDigest && rec.tip.generation === w.request.expected.generation + 1
+        && (!w.request.onto || sameRef(w.request.onto, rec.base))) {
       await this.settleSaved(rec.tip);
-      return;
+    } else if (sameRef(rec.tip, w.request.expected) && rec.state !== "landed") {
+      await this.sendWrite();
+    } else {
+      o.write = null;
+      await this.startRecovery({ kind: "tip", theirs: rec.tip });
     }
-    if (!rec || sameRef(rec.tip, w.request.expected)) {
-      await this.sendWrite(); // same request, same requestId
-      return;
-    }
-    // Someone else moved the tip; our tree, if it was written, is retained as a conflict.
-    o.write = null;
-    await this.startRecovery({ kind: "tip", theirs: rec.tip, conflict: null });
   }
 
   setAsideWrite() {
     const o = this.state.open;
-    if (!o.write) return;
+    if (!o.write || o.write.status === "pending") return;
     o.write = null;
-    this.emit("mast", "status", "center");
+    this.emit("nav", "mast", "status", "center");
     this.say("Write set aside. Your edits are still unsaved.");
     this.refreshLists();
   }
@@ -703,6 +720,7 @@ export class Workspace {
   async startRecovery({ kind, theirs, conflict = null, conflictRec = null }) {
     const o = this.state.open;
     const target = this.state.targets.get(o.change.target);
+    if (o.write?.status === "pending" || o.write?.status === "unknown" || o.recovery?.status === "applying") return;
     o.recovery = { kind, theirs, conflict, status: "loading", files: [], activeIndex: 0, target: target ? target.name : o.change.target };
     o.view = "recovery";
     this.emit("all");
@@ -712,11 +730,11 @@ export class Workspace {
       let baseEntries, theirsEntries, mine;
       if (kind === "tip") {
         baseEntries = o.tree.entries;
-        theirsEntries = await revEntries(theirs.rev);
         mine = new Map();
-        for (const w of await this.collectWrites()) mine.set(w.path, w.delete ? { deleted: true } : { kind: w.kind, bytes: w.bytes });
+        for (const w of this.collectWrites()) mine.set(w.path, w.delete ? { deleted: true } : { kind: w.kind, bytes: w.bytes });
+        theirsEntries = await revEntries(theirs.rev);
       } else {
-        const from = kind === "target" ? o.change.base : conflictRec.expected;
+        const from = kind === "target" ? o.change.base : conflictRec.onto || conflictRec.expected;
         const to = kind === "target" ? o.pinned.rev : conflictRec.tree;
         baseEntries = await revEntries(from.rev);
         const mineEntries = await revEntries(to);
@@ -729,7 +747,7 @@ export class Workspace {
       for (const [path, m] of [...mine].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
         files.push(await this.mergeFile(path, baseMap.get(path), theirsMap.get(path), m));
       }
-      if (o.recovery !== rec) return;
+      if (this.state.open !== o || o.recovery !== rec) return;
       rec.baseEntries = baseEntries;
       rec.theirsEntries = theirsEntries;
       rec.files = files;
@@ -828,44 +846,56 @@ export class Workspace {
       const text = resolvedLines(f).join("\n");
       return [f, { kind: f.kind, text, spelling: f.spelling }];
     });
+    r.status = "applying";
+    r.error = null;
+    this.emit("center");
+    const buffers = new Map(), base = o.change.base;
+    let baseEntries;
+    try {
+      for (const [f, res] of results) {
+        if (this.state.open !== o || o.recovery !== r) return;
+        if (!res) continue;
+        const entry = f.theirsEntry;
+        const original = entry ? await this.fileBytes(entry.file) : null;
+        const buf = { path: f.path, entry, kind: entry ? entry.kind : "file", status: "ready", original, doc: null, text: "", bytes: null, deleted: false };
+        if (res.deleted) {
+          if (!entry) continue;
+          buf.deleted = true;
+          buf.doc = original ? fileDocument(buf.kind, original) : blankDoc();
+          buf.text = buf.doc.text || "";
+        } else if (res.text !== undefined) {
+          buf.kind = res.kind;
+          buf.doc = { ...res.spelling, kind: "text", editable: true };
+          buf.text = res.text;
+        } else {
+          buf.kind = res.kind;
+          buf.doc = fileDocument(buf.kind, res.bytes);
+          buf.text = buf.doc.text || "";
+          if (!buf.doc.editable) buf.bytes = res.bytes;
+        }
+        buffers.set(f.path, buf);
+      }
+      baseEntries = sortEntries(await this.call("revision", base.rev));
+    } catch (e) {
+      if (this.state.open !== o || o.recovery !== r) return;
+      r.status = "ready";
+      r.error = e;
+      this.emit("center");
+      return;
+    }
+    if (this.state.open !== o || o.recovery !== r) return;
     if (r.kind === "tip") o.pinned = r.theirs;
     if (r.kind === "target") o.onto = r.theirs;
-    o.buffers = new Map();
+    o.buffers = buffers;
     o.tree = { status: "ready", entries: r.theirsEntries };
     o.treeRef = o.onto || o.pinned;
-    for (const [f, res] of results) {
-      if (!res) continue;
-      const entry = f.theirsEntry;
-      const original = entry ? await this.fileBytes(entry.file) : null;
-      const buf = { path: f.path, entry, kind: entry ? entry.kind : "file", status: "ready", original, doc: null, text: "", bytes: null, deleted: false };
-      if (res.deleted) {
-        if (!entry) continue;
-        buf.deleted = true;
-        buf.doc = original ? fileDocument(buf.kind, original) : blankDoc();
-        buf.text = buf.doc.text || "";
-      } else if (res.text !== undefined) {
-        buf.kind = res.kind;
-        buf.doc = { ...res.spelling, kind: "text", editable: true };
-        buf.text = res.text;
-      } else {
-        buf.kind = res.kind;
-        buf.doc = fileDocument(buf.kind, res.bytes);
-        buf.text = buf.doc.text || "";
-        if (!buf.doc.editable) buf.bytes = res.bytes;
-      }
-      o.buffers.set(f.path, buf);
-    }
+    o.baseTree = { status: "ready", entries: baseEntries };
     const rec = this.state.changes.get(o.name);
     if (rec) o.change = rec;
     o.recovery = null;
-    o.moved = null;
+    o.moved = rec && rec.tip.generation > o.pinned.generation ? rec.tip : null;
     o.view = "source";
     o.active = this.dirtyPaths()[0] || null;
-    try {
-      o.baseTree = { status: "ready", entries: sortEntries(await this.call("revision", o.change.base.rev)) };
-    } catch (e) {
-      o.baseTree = { status: "error", entries: [], error: e };
-    }
     this.emit("all");
     const n = this.dirtyPaths().length;
     this.say(`Merged result loaded as ${n} unsaved file${n === 1 ? "" : "s"}. Review, then save.`);
