@@ -109,7 +109,7 @@ host and never reads it. A session resolves the provider address only when sendi
 
 ## Installation
 
-Use `./run --state PRIVATE prepare --dev` at the repository root. The private deployment includes the Hub, the manager, sessions and the analysis service. Only issuer public keys are written into the programs. Use `./run --state PRIVATE catalog` as the `--state` argument to `hirsel secret` for local Dev. Provision the manager MAC key and provider secret through the operator’s secret store. Review each pinned class before startup. After the Hub is serving, `./run --state PRIVATE setup --dev --url HUB_URL` installs the desktop and Codebase, then provisions the two pinned services. A new desktop birth requires a new browser binding.
+Use `./run --state PRIVATE prepare --dev` at the repository root. The private deployment includes the Hub, the manager, sessions and the analysis service. Only issuer public keys are written into the programs. Pass the directory printed by preparation to `hirsel secret init --app DIR` before the first launch. Provision the manager MAC key and provider secret with `hirsel secret set NAME --app DIR` while Dev is stopped. See the [installation steps](../../README.md#install-hirsel-dev). Review each pinned class before startup. After the Hub is serving, `./run --state PRIVATE setup --dev --url HUB_URL` installs the desktop and Codebase, then provisions the two pinned services. A new desktop birth requires a new browser binding.
 
 ## Agent tools
 

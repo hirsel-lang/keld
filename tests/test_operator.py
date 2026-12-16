@@ -65,19 +65,25 @@ class Workspace(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match"):
             hub.publish(None, self.workspace, ".", [], [], self.root)
 
-    def test_dev_host_state_is_private_and_never_follows_a_redirect(self):
+    def test_prepare_prints_a_private_app_directory_for_hirsel_to_provision(self):
         state = self.root / "private"
-        with self.assertRaises(FileNotFoundError):
-            owner.catalog(state)
-        owner.prepare(state, dev=True)
-        host = owner.catalog(state)
-        self.assertEqual(host, state / "dev/.hirsel-dev/apps" / sha256(b"dev").hexdigest()[:32] / "catalog")
-        self.assertEqual(owner.catalog(state), host)
-        self.assertEqual(host.stat().st_mode & 0o777, 0o700)
-        host.rmdir()
-        host.symlink_to(self.root, target_is_directory=True)
-        with self.assertRaises(ValueError):
-            owner.catalog(state)
+        with patch.object(sys, "argv", ["run", "--state", str(state), "prepare", "--dev"]), \
+                patch("sys.stdout", new_callable=io.StringIO) as out:
+            owner.main()
+        app = Path(out.getvalue().strip())
+        self.assertEqual(app, state / "dev")
+        self.assertEqual(app.stat().st_mode & 0o777, 0o700)
+        self.assertTrue((app / "app.hirsel").is_file())
+        self.assertFalse((app / ".hirsel-dev").exists())
+        self.assertEqual(owner.prepare(state, dev=True), app)
+        app.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "must be private"):
+            owner.prepare(state, dev=True)
+        other = self.root / "redirect"
+        app.rename(other)
+        app.symlink_to(other, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "Invalid deployment directory"):
+            owner.prepare(state, dev=True)
 
     def test_verifier_and_persistence(self):
         private = self.root / "private"

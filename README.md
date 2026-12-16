@@ -24,7 +24,8 @@ Use a matched Hirsel installation with the CLI, platform host, compiler worker,
 standard library, checked toolchain packages and images. The CLI must support
 typed class policy, guarded lifecycle operations and workspace queries. The full Dev
 composition also needs local support for preparing attested pinned classes
-alongside published classes. Check that `hirsel dev` supports `--prepare-class`.
+alongside published classes. Check that `hirsel dev` supports `--prepare-class`
+and `hirsel secret init` supports `--app`.
 The examples use a private loopback host and Python 3.10 or later with
 `cryptography`. Node is needed only for the browser tests.
 
@@ -122,23 +123,25 @@ deployment copy. The checked-in keys authorize nobody.
 
 ~~~sh
 export DEV="$HOME/.local/state/hirsel-dev"
-./run --state "$DEV" prepare --dev
-CATALOG=$(./run --state "$DEV" catalog)
+DEV_APP=$(./run --state "$DEV" prepare --dev)
 ~~~
 
-Initialize the local seal once. Keep a random 32-byte recovery key in private
+Initialize the local seal once, before the first launch. Keep a random 32-byte recovery key in private
 storage separate from the deployment. Set `RECOVERY_KEY` to that file's path.
 Record the public recipient printed by the initialization command. The manager
 key is random. The provider command prompts for a value with terminal echo off.
 
 ~~~sh
 recipient=$("$HIRSEL" secret recovery-public < "$RECOVERY_KEY")
-"$HIRSEL" secret init --recovery-recipient "$recipient" --state "$CATALOG"
+"$HIRSEL" secret init --app "$DEV_APP" --recovery-recipient "$recipient"
 python3 -c 'import secrets,sys; sys.stdout.buffer.write(secrets.token_bytes(32))' |
-  "$HIRSEL" secret set dev_agent_manager_key --state "$CATALOG"
-"$HIRSEL" secret set dev_agent_openrouter_key --state "$CATALOG"
-"$HIRSEL" secret status --manifest "$DEV/dev" --state "$CATALOG"
+  "$HIRSEL" secret set dev_agent_manager_key --app "$DEV_APP"
+"$HIRSEL" secret set dev_agent_openrouter_key --app "$DEV_APP"
+"$HIRSEL" secret status --app "$DEV_APP" --manifest "$DEV_APP"
 ~~~
+
+Stop the App before inspecting or rotating its secrets. Reuse the same deployment
+directory. `hirsel dev --fresh` discards its Catalog, including sealed values.
 
 Build each pinned template in the prepared workspace. Keep the same installed
 compiler, cache and state for the three builds, class review and launch.

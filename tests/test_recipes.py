@@ -45,8 +45,12 @@ class Recipes(unittest.TestCase):
             expected.extend(["--recipe", f"{name}={digest}"])
         self.assertEqual(len(set(p["workspace"] for p in pins)), 1)
         self.assertEqual(distribution.dev_args(self.state), expected)
-        owner.catalog(self.state)
+        private = self.root / ".hirsel-dev"
+        private.mkdir(mode=0o700)
+        (private / "state").write_bytes(b"private host data")
+        self.assertEqual(owner.prepare(self.state, dev=True), self.root)
         self.assertEqual(distribution.dev_args(self.state), expected)
+        self.assertEqual((private / "state").read_bytes(), b"private host data")
         for file in ("manager/trust.hirsel", "session/dev.hirsel", "hirsel.lock", "vendor/codebase.hpkg"):
             with self.subTest(path=file):
                 source = self.root / file
