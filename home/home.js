@@ -67,7 +67,9 @@ function detail(item) {
       catch { copy.textContent = "Copy failed"; }
       setTimeout(() => { copy.textContent = "Copy link"; }, 1800);
     });
-    actions.append(openLink(item, "Open " + item.name), copy);
+    const launch = openLink(item, "Open " + item.name);
+    launch.title = "Open in a new tab";
+    actions.append(launch, copy);
     body.append(actions);
   } else {
     body.append(el("p", "explain", !item.birth ? "This service has not been provisioned." :
@@ -149,6 +151,7 @@ function launcher(info) {
   quick.replaceChildren(...apps.map(item => {
     const link = openLink(item, "");
     link.className = "shortcut";
+    link.removeAttribute("target");
     link.setAttribute("aria-label", "Launch " + item.name);
     link.replaceChildren(icon(item), el("span", "", item.name));
     return link;

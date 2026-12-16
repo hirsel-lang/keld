@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="168" height="112" viewBox="0 0 84 56" shape-rendering="crispEdges">
+  <title>An agent at work between a request and a finished task</title>
+  <path fill="#201e21" opacity=".2" d="M24 50h36v3H24z"/>
+  <path fill="#201e21" d="M41 4h2v5h-2z"/>
+  <path fill="#e55425" d="M40 1h4v4h-4z"/><path fill="#ff804c" d="M40 1h2v2h-2z"/>
+  <path fill="#201e21" d="M30 8h24v1h1v1h1v20h-1v1h-1v1H30v-1h-1v-1h-1V10h1V9h1z"/>
+  <path fill="#c9bcf5" d="M30 9h24v1h1v20h-1v1H30v-1h-1V10h1z"/>
+  <path fill="#e4dcff" d="M30 9h24v2H31v18h-2V10h1z"/>
+  <path fill="#201e21" d="M25 15h3v9h-3zM56 15h3v9h-3z"/>
+  <path fill="#7a5cd6" d="M26 16h2v7h-2zM56 16h2v7h-2z"/>
+  <path fill="#201e21" d="M33 13h18v1h1v8h-1v1H33v-1h-1v-8h1z"/>
+  <path fill="#7fe0d0" d="M35 16h4v4h-4zM45 16h4v4h-4z"/>
+  <path fill="#fff7df" d="M35 16h2v2h-2zM45 16h2v2h-2z"/>
+  <path fill="#7a5cd6" d="M37 26h10v2H37z"/>
+  <path fill="#201e21" d="M32 32h20v1h1v14h-1v1H32v-1h-1V33h1z"/>
+  <path fill="#7a5cd6" d="M33 33h18v14H33z"/><path fill="#9b83ea" d="M33 33h18v2H33z"/>
+  <path fill="#ff804c" d="M39 37h6v6h-6z"/><path fill="#fff7df" d="M40 38h2v2h-2z"/>
+  <path fill="#201e21" d="M4 8h20v1h1v11h-1v1H12l-3 3v-3H4v-1H3V9h1z"/>
+  <path fill="#fff7df" d="M4 9h20v11H8v1H4z"/>
+  <path fill="#8d877f" d="M7 12h14v2H7zM7 16h9v2H7z"/>
+  <path fill="#201e21" d="M60 26h20v1h1v15h-1v1H60v-1h-1V27h1z"/>
+  <path fill="#fff7df" d="M60 27h20v15H60z"/>
+  <path fill="#15714b" d="M63 30h1v1h1v1h1v-1h1v-1h1v-1h1v2h-1v1h-1v1h-1v1h-2v-1h-1v-1h-1z"/>
+  <path fill="#8d877f" d="M71 30h7v2h-7zM63 36h14v2H63z"/>
+</svg>

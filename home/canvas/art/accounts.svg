@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="168" height="112" viewBox="0 0 84 56" shape-rendering="crispEdges">
+  <title>An identity card and a key</title>
+  <path fill="#201e21" opacity=".2" d="M12 47h50v3H12z"/>
+  <path fill="#201e21" d="M9 9h50v1h1v34h-1v1H9v-1H8V10h1z"/>
+  <path fill="#fff7df" d="M9 10h50v34H9z"/>
+  <path fill="#1f8a5a" d="M9 10h50v8H9z"/><path fill="#3fae7a" d="M9 10h50v2H9z"/>
+  <path fill="#fff7df" d="M12 13h2v2h-2z"/><path fill="#a6e3c1" d="M16 13h10v2H16z"/>
+  <path fill="#201e21" d="M13 22h16v18H13z"/>
+  <path fill="#a6e3c1" d="M14 23h14v16H14z"/>
+  <path fill="#201e21" d="M19 25h6v1h1v5h-1v1h-6v-1h-1v-5h1zM16 34h12v5H16z"/>
+  <path fill="#f3c9a6" d="M19 26h6v5h-6z"/>
+  <path fill="#1f8a5a" d="M17 35h10v4H17z"/>
+  <path fill="#201e21" d="M33 23h20v2H33z"/>
+  <path fill="#b5ac99" d="M33 28h16v2H33zM33 33h12v2H33z"/>
+  <path fill="#201e21" d="M58 24h12v1h1v1h1v10h-1v1h-1v1H58v-1h-1v-1h-1V26h1v-1h1z"/>
+  <path fill="#e2a516" d="M58 25h12v1h1v10h-1v1H58v-1h-1V26h1z"/>
+  <path fill="#ffd25e" d="M58 25h10v2h-9v6h-2v-7h1z"/>
+  <path fill="#201e21" d="M62 29h4v4h-4z"/>
+  <path fill="#201e21" d="M62 38h4v15h-4zM66 44h4v3h-4zM66 49h3v3h-3z"/>
+  <path fill="#e2a516" d="M63 38h2v14h-2zM66 45h3v1h-3zM66 50h2v1h-2z"/>
+</svg>

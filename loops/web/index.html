@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0c0b14">
+  <meta name="description" content="Loops: a six-voice, sixteen-step groove machine that runs in your browser.">
+  <title>Loops</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="loops.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./" aria-label="Loops">
+      <svg viewBox="0 0 44 24" width="44" height="24" aria-hidden="true"><circle cx="13" cy="12" r="9"/><circle cx="31" cy="12" r="9"/></svg>
+      <span>Loops</span>
+    </a>
+    <label class="title">
+      <span class="sr">Loop name</span>
+      <input id="name" type="text" maxlength="48" autocomplete="off" spellcheck="false" enterkeyhint="done">
+    </label>
+    <span id="saved" class="saved" aria-live="polite"></span>
+  </header>
+
+  <main class="stage">
+    <section class="deck" aria-label="Transport">
+      <div class="orbit">
+        <svg id="ring" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
+        <button id="play" class="play" type="button" aria-pressed="false" aria-keyshortcuts="Space P">
+          <span class="glyph" aria-hidden="true"></span><span id="play-label">Play</span>
+        </button>
+      </div>
+      <div class="dials">
+        <div class="dial tempo">
+          <label for="tempo">Tempo</label>
+          <output id="tempo-out" for="tempo">112</output><span class="unit">BPM</span>
+          <input id="tempo" type="range" min="60" max="180" step="1">
+        </div>
+        <div class="dial swing">
+          <label for="swing">Swing</label>
+          <output id="swing-out" for="swing">18%</output>
+          <input id="swing" type="range" min="0" max="60" step="1">
+        </div>
+        <div class="dial key">
+          <span class="dial-label" id="key-label">Key</span>
+          <div class="key-pick" role="group" aria-labelledby="key-label">
+            <select id="root" aria-label="Root note"></select>
+            <select id="scale" aria-label="Scale"></select>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="board" aria-label="Pattern">
+      <div class="ab" role="group" aria-label="Original and variation">
+        <div class="slots">
+          <button id="slot-a" class="slot a" type="button" aria-pressed="true" aria-keyshortcuts="A"><b>A</b><span>Original</span></button>
+          <button id="slot-b" class="slot b" type="button" aria-pressed="false" aria-keyshortcuts="B"><b>B</b><span>Variation</span></button>
+          <button id="fork" class="fork" type="button" aria-keyshortcuts="F"><b>⑂</b><span>Fork a variation</span></button>
+        </div>
+        <p id="ab-note" class="ab-note"></p>
+        <div class="ab-actions" id="ab-actions">
+          <button id="revert" type="button">Revert B to A</button>
+          <button id="keep" type="button">Keep B as original</button>
+          <button id="drop" type="button">Drop B</button>
+        </div>
+      </div>
+
+      <div id="grid" class="grid" role="grid" aria-label="Steps. Arrow keys move, Enter toggles, Shift with Up or Down changes the note, full stop toggles accent." aria-rowcount="6" aria-colcount="17"></div>
+
+      <div class="inspector" id="inspector" aria-live="polite">
+        <p id="cell-info" class="cell-info"></p>
+        <div class="cell-tools">
+          <button id="note-down" type="button" aria-label="Note down">▼</button>
+          <button id="note-up" type="button" aria-label="Note up">▲</button>
+          <button id="accent" type="button" aria-pressed="false">Accent</button>
+          <button id="cell-toggle" type="button">Clear</button>
+        </div>
+      </div>
+      <div class="board-tools">
+        <button id="undo" type="button" aria-keyshortcuts="Control+Z Meta+Z">Undo</button>
+        <button id="redo" type="button" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z">Redo</button>
+        <button id="clear" type="button">Clear steps</button>
+        <details class="keys">
+          <summary>Keys</summary>
+          <dl>
+            <dt>Space or P</dt><dd>Play or stop</dd>
+            <dt>Arrows</dt><dd>Move between steps</dd>
+            <dt>Enter</dt><dd>Toggle step</dd>
+            <dt>Shift + ↑ ↓</dt><dd>Note up or down</dd>
+            <dt>.</dt><dd>Accent</dd>
+            <dt>A / B / F</dt><dd>Original, variation, fork</dd>
+            <dt>Ctrl/⌘ Z, Shift Z</dt><dd>Undo, redo</dd>
+            <dt>Ctrl/⌘ S</dt><dd>Save a version</dd>
+          </dl>
+          <p>Touch: tap a step, hold for accent, drag a lit Bass or Keys step up or down to change its note.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <section class="shelf" aria-labelledby="shelf-title">
+    <div class="shelf-head">
+      <h2 id="shelf-title">Your loops</h2>
+      <p class="where">Saved only in this browser, on this device. Nothing is uploaded. Clearing site data deletes them; download a file to keep a copy.</p>
+    </div>
+    <div class="shelf-tools">
+      <button id="save" class="primary" type="button" aria-keyshortcuts="Control+S Meta+S">Save version</button>
+      <button id="new" type="button">New from Low Tide</button>
+      <button id="export" type="button">Download file</button>
+      <label class="button" for="import">Open file…</label>
+      <input id="import" class="sr" type="file" accept=".json,application/json">
+      <button id="wav" type="button">Render WAV</button>
+    </div>
+    <p id="problem" class="problem" role="alert" hidden></p>
+    <ol id="list" class="list"></ol>
+    <p id="empty" class="empty">No saved loops yet. Save a version and it will appear here with its history.</p>
+  </section>
+
+  <footer class="foot">
+    <p>Loops runs entirely in this page with Web Audio. Sound starts only when you press Play.</p>
+  </footer>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

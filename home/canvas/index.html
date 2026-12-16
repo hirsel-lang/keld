@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Canvas · Hirsel OS</title>
+  <link rel="icon" href="../mark.svg">
+  <link rel="stylesheet" href="canvas.css">
+  <script type="module" src="canvas.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <a class="back" href="../" aria-label="Back to Home"><span aria-hidden="true">←</span><img src="../mark.svg" alt="" width="30" height="19"><span class="word">HOME</span></a>
+    <span class="divider" aria-hidden="true"></span>
+    <h1>Canvas</h1>
+    <label class="find">
+      <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m12.25 12.25 6 6"/></svg>
+      <input id="search" type="search" placeholder="Find" aria-label="Find an app on the canvas" autocomplete="off" spellcheck="false">
+      <kbd>/</kbd>
+    </label>
+    <div id="state" role="status">Connecting</div>
+    <button id="refresh" class="tool" type="button" aria-label="Refresh catalog" title="Refresh catalog">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M21 5v6h-6M3 19v-6h6M4 8a9 9 0 0 1 16-1l1 4M3 13l1 4a9 9 0 0 0 16-1"/></svg>
+    </button>
+  </header>
+  <div id="error" role="alert" hidden></div>
+  <main id="viewport" tabindex="0" aria-label="Application canvas. Arrow keys pan, plus and minus zoom, zero fits.">
+    <div id="world"></div>
+    <p id="empty" hidden></p>
+  </main>
+  <nav class="dock" aria-label="Canvas controls">
+    <button id="zoom-out" class="tool" type="button" aria-label="Zoom out" title="Zoom out (−)">
+      <svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 10h12"/></svg>
+    </button>
+    <button id="zoom-level" class="level" type="button" aria-label="Reset zoom to 100%" title="Actual size (1)">100%</button>
+    <button id="zoom-in" class="tool" type="button" aria-label="Zoom in" title="Zoom in (+)">
+      <svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 10h12M10 4v12"/></svg>
+    </button>
+    <span class="sep" aria-hidden="true"></span>
+    <button id="fit" class="tool wide" type="button" title="Fit everything (0)">
+      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 7V2h5M13 2h5v5M18 13v5h-5M7 18H2v-5"/></svg><span>Fit</span>
+    </button>
+    <button id="arrange" class="tool wide" type="button" title="Tidy into a grid (Shift+A)">
+      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 2h6v6H2zM12 2h6v6h-6zM2 12h6v6H2zM12 12h6v6h-6z"/></svg><span>Arrange</span>
+    </button>
+    <button id="help" class="tool" type="button" aria-label="Keyboard shortcuts" aria-expanded="false" aria-controls="keys" title="Keyboard shortcuts (?)">?</button>
+  </nav>
+  <aside id="keys" hidden aria-label="Keyboard shortcuts">
+    <h2>Keys</h2>
+    <dl>
+      <dt><kbd>/</kbd></dt><dd>Find</dd>
+      <dt><kbd>Tab</kbd></dt><dd>Next tile</dd>
+      <dt><kbd>Enter</kbd></dt><dd>Inspect tile</dd>
+      <dt><kbd>O</kbd></dt><dd>Open in new tab</dd>
+      <dt><kbd>Shift</kbd> + arrows</dt><dd>Move tile</dd>
+      <dt>Arrows</dt><dd>Pan</dd>
+      <dt><kbd>+</kbd> <kbd>−</kbd></dt><dd>Zoom</dd>
+      <dt><kbd>0</kbd> <kbd>1</kbd></dt><dd>Fit · Actual size</dd>
+      <dt><kbd>Shift</kbd> + <kbd>A</kbd></dt><dd>Arrange</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Close</dd>
+    </dl>
+  </aside>
+  <section id="inspector" hidden aria-label="App details" tabindex="-1"></section>
+  <noscript>Enable JavaScript to use the canvas.</noscript>
+</body>
+</html>

@@ -81,6 +81,7 @@ test("A failed read clears old launches, independent links survive a Hub outage 
   }
   await settle();
   assert.equal(byId("state").dataset.live,"yes");
+  assert.equal(doc.querySelector(".canvas-link").href, home.origin + "/canvas/");
   assert.equal(doc.querySelector("#inspector h2").textContent,label);
   assert.equal(doc.querySelector("#inspector b"),null);
   const link = doc.querySelector(".open");
@@ -98,6 +99,7 @@ test("A failed read clears old launches, independent links survive a Hub outage 
   assert.equal(byId("connection").hidden, false);
   assert.equal(byId("principal").textContent, "Personal");
   assert.equal(doc.querySelector(".shortcut").href, dev.view);
+  assert.equal(doc.querySelector(".shortcut").target, "");
   assert.equal(doc.querySelector(".shortcut").rel, "noopener noreferrer");
   assert.equal(byId("state").dataset.live,"no");
   assert.equal(tab("Installed").lastChild.textContent,"–");

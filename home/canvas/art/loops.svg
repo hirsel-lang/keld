@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="168" height="112" viewBox="0 0 84 56" shape-rendering="crispEdges">
+  <title>Two arrows chasing each other around a schedule</title>
+  <path fill="#201e21" opacity=".2" d="M22 50h40v3H22z"/>
+  <path fill="#201e21" d="M33 6h18v6H35v2h-3v3h-3v3h-2v6h-6v-7h2v-3h2v-3h3V9h3V7h2z"/>
+  <path fill="#2f6fb3" d="M34 7h16v4H34v1h-2v3h-3v3h-3v2h-1v5h-3v-5h1v-3h2v-3h3v-3h3V9h2V8h2z"/>
+  <path fill="#8ec0ea" d="M34 7h16v1H34v1h-2v1h-2v2h-1v1h-1v2h-2v2h-1v3h-2v-2h1v-3h2v-3h3v-3h3V8h2z"/>
+  <path fill="#201e21" d="M51 4h2v2h2v2h2v2h2v2h2v2h-2v2h-2v2h-2v2h-2v2h-2z"/>
+  <path fill="#e55425" d="M52 6h1v2h2v2h2v2h2v2h-2v2h-2v2h-2v2h-1z"/>
+  <path fill="#201e21" d="M51 50H33v-6h16v-2h3v-3h3v-3h2v-6h6v7h-2v3h-2v3h-3v3h-3v2h-3v2h-2z"/>
+  <path fill="#2f6fb3" d="M50 49H34v-4h16v-1h2v-3h3v-3h3v-2h1v-5h3v5h-1v3h-2v3h-3v3h-3v2h-2v1h-2z"/>
+  <path fill="#201e21" d="M33 52h-2v-2h-2v-2h-2v-2h-2v-2h-2v-2h2v-2h2v-2h2v-2h2v-2h2z"/>
+  <path fill="#e55425" d="M32 50h-1v-2h-2v-2h-2v-2h-2v-2h2v-2h2v-2h2v-2h1z"/>
+  <path fill="#201e21" d="M34 18h16v1h1v1h1v14h-1v1h-1v1H34v-1h-1v-1h-1V20h1v-1h1z"/>
+  <path fill="#fff7df" d="M34 19h16v1h1v14h-1v1H34v-1h-1V20h1z"/>
+  <path fill="#201e21" d="M41 21h2v7h-2zM43 27h5v2h-5z"/>
+  <path fill="#e55425" d="M41 27h2v2h-2z"/>
+  <path fill="#b5ac99" d="M41 32h2v1h-2zM35 26h1v2h-1zM48 26h1v2h-1zM41 20h2v1h-2z"/>
+</svg>

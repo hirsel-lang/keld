@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="168" height="112" viewBox="0 0 84 56" shape-rendering="crispEdges">
+  <title>A mosaic of tiles with one lifted into place</title>
+  <path fill="#201e21" opacity=".2" d="M14 49h54v3H14z"/>
+  <path fill="#201e21" d="M12 6h56v42H12z"/>
+  <path fill="#e55425" d="M14 8h10v10H14z"/><path fill="#f5c542" d="M26 8h16v10H26z"/><path fill="#2f6fb3" d="M44 8h10v10H44z"/>
+  <path fill="#fff7df" d="M56 8h10v22H56z"/>
+  <path fill="#1f8a5a" d="M14 20h16v16H14z"/><path fill="#fff7df" d="M32 20h10v10H32z"/><path fill="#7a5cd6" d="M44 20h10v10H44z"/>
+  <path fill="#f5c542" d="M32 32h22v14H32z"/><path fill="#e55425" d="M56 32h10v14H56z"/>
+  <path fill="#8ec0ea" d="M14 38h16v8H14z"/>
+  <path fill="#ff804c" d="M14 8h10v2H14z"/><path fill="#ffe08a" d="M26 8h16v2H26zM32 32h22v2H32z"/><path fill="#5d97d1" d="M44 8h10v2H44z"/>
+  <path fill="#3fae7a" d="M14 20h16v2H14z"/><path fill="#9b83ea" d="M44 20h10v2H44z"/><path fill="#ff804c" d="M56 32h10v2H56z"/>
+  <path fill="#201e21" opacity=".35" d="M60 14h14v14H60z"/>
+  <path fill="#201e21" d="M57 10h14v14H57z"/>
+  <path fill="#7fe0d0" d="M58 11h12v12H58z"/><path fill="#c3f4ec" d="M58 11h12v2H58z"/>
+  <path fill="#fff7df" d="M60 15h2v2h-2z"/>
+</svg>
