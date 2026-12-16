@@ -290,9 +290,14 @@ pub fn submit(
     if s.active_run != None {
         return Error(Conflict)
     }
-    let before = store.info(mut tx).id.version - 1u64
+    let current = store.info(mut tx).id
+    let before = current.version - 1u64
     let pos = s.next_pos
-    let chat = lash.ChatSubmit(message: take m, no_tools: false)
+    let linked = match store.fetch(tx, h.repo, 0u64) ?=> |_| Storage {
+        Some(Attached(store: held, access: _)) => held == current.store,
+        None => false,
+    }
+    let chat = lash.ChatSubmit(message: take m, no_tools: !linked)
     let Placed(run) = lash.submit_chat(mut tx, h.harness, agent, w, caller, take chat)? else {
         return Error(Conflict)
     }

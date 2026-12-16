@@ -55,6 +55,16 @@ fn ask(id: String, name: String, take args: String) -> lash.Call {
 // Each round asks for the next step only once the previous tools returned what the
 // Codebase and the plan section must show; any other request is refused.
 fn script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
+    for msg in r.messages {
+        if let User(prompt) = msg {
+            if prompt == "Answer without a project" {
+                if list.len(r.tools) != 0u64 {
+                    return Error("offered tools without an attachment")
+                }
+                return Ok((list.new(), "unattached"))
+            }
+        }
+    }
     let mut shown = false
     for s in r.system {
         if s == PLAN_SHOWN {
@@ -573,8 +583,37 @@ fn test_codebase_tool_round(
     let kept = attached(fork_reader, fork_snap, fh) ?=> |_| "fork attached row"
     let _ = take fork_snap
     let _ = take fork_reader
+    let unlinked = store.run(
+        mut fork_db,
+        None,
+        (clone(child), store.copy_env(fh), store.copy_env(reader)),
+        fn(mut tx: store.Tx, env: (lash.ClassSession, Handles, store.Caller)) -> Result[Turn, lash.Refused] {
+            lash.start_class_session(mut tx, env.1.harness, env.0)?
+            let ask = lash.Submit(client_key: "plain", text: "Answer without a project")
+            submit(mut tx, env.1, test_agent(env.1.tables), test_wired()?, env.2, take ask)
+        },
+    ) ?=> |_| "submit without a local attachment"
+    let Committed(started) = take unlinked else {
+        return Error("the plain turn was refused")
+    }
+    store.durable(mut fork_db, started.ticket) ?=> |_| "persist plain turn"
     store.close(take fork_db) ?=> |_| "close fork"
+    run_place(fork_dir, clock, random, tasks, net, telemetry, child)?
+    let mut plain = store.open(tasks, fork_dir, clock, random, runner.triggers.law_options()) ?=> |_| "reopen plain turn"
+    let ph = store.bind_declaration(mut plain, Open, schema) ?=> |_| "plain turn schema"
+    let snap = store.snapshot(plain)
+    let r = store.reader(plain) ?=> |_| "plain turn reader"
+    let result = store.get(r, snap, ph.harness.runs, 0u64) ?=> |_| "plain turn outcome"
+    let _ = take snap
+    let _ = take r
+    store.close(take plain) ?=> |_| "close plain turn"
     std.dir.remove_all(parent, forked) ?=> |_| "remove fork directory"
+    let Some(answer) = result else {
+        return Error("the plain turn was missing")
+    }
+    let Finished(Answered) = clone(answer.phase) else {
+        return Error("a session with only a copied access record offered tools")
+    }
     let None = kept else {
         return Error("a fork kept its parent's Codebase access")
     }

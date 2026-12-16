@@ -47,7 +47,9 @@ returns `Conflict` before connecting to the child.
 - **submit** starts a turn. `client_key` makes it idempotent: a retry with the same key
   and the same `text` answers the first `Turn{run, before, user_pos}` and starts nothing.
   The same key with different text answers `Conflict`. A second turn while one is
-  running answers `Conflict`.
+  running answers `Conflict`. Without project access attached in this Store, the
+  session asks the model for a plain answer with an empty tool list. This includes
+  a newly forked session that has a copy of the previous Store's access record.
 - **attach** gives a session its Codebase access, `Access{url: String, token: Bytes, compiler: Option[Analyzer]}`. Supply
   the Codebase's loopback `ws://HOST:PORT/hirsel` URL (at most 512 bytes) and the agent's
   Codebase JWT (1 to 8192 bytes). The session's network grants reach only loopback
