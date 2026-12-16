@@ -1,0 +1,24 @@
+const ISSUER: u8 = 2u8
+
+const CREDENTIAL_MAX_LIFE_S: u64 = 3600u64
+
+const SUBJECT_MAX: u64 = 64u64
+
+pub const ISSUER_URL: String = "hirsel-os"
+
+pub const AUDIENCE: String = "agent"
+
+pub fn verifier(
+    keys: String,
+    clock: Clock,
+) -> Result[jwtbind.PublicVerifier, jwtbind.ConfigError] {
+    let mut issuer = jwtbind.issuer_defaults(ISSUER_URL, AUDIENCE, ISSUER, std.jwt.allow(EdDsa))
+    issuer.max_life_s = CREDENTIAL_MAX_LIFE_S
+    issuer.leeway_s = 0u64
+    jwtbind.static_verifier(take issuer, keys, clock)
+}
+
+// Every subject of this issuer is its own tenant.
+pub fn admitted(caller: runner.Caller) -> bool {
+    caller.issuer == ISSUER && list.len(caller.subject) > 0u64 && list.len(caller.subject) <= SUBJECT_MAX
+}

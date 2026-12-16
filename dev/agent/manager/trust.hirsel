@@ -1,0 +1,8 @@
+// The operator replaces these in the deployed copy. An empty key set refuses every caller.
+// Native clients, which send no Origin, are always admitted; a browser only from an exact
+// origin listed here.
+pub const ISSUER_JWKS: String = "{\"keys\":[]}"
+
+pub fn trusted_origins() -> List[String] {
+    list.new()
+}
