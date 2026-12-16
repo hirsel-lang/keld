@@ -21,6 +21,7 @@ pub fn compose() -> app.App {
                     origin: Some(app.Suffix("*.apps.os.test")),
                     asset_bytes: 16777216u64,
                     net_allowances: None,
+                    delegation: None,
                 ),
             ),
         ],

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -132,6 +133,24 @@ def predecessor(path, url, key):
     return receipt, receipt["child"]["value"]["reach"]["place"]
 
 
+def upgrade_intent(observed, expected, target, held):
+    if observed.get("active") is not True or not observed["template"]:
+        raise ValueError("Inspect with --template set to the current template before upgrading")
+    seen = observed.get("activation")
+    if not isinstance(seen, dict) or seen.get("tag") != "Some":
+        raise ValueError("Inspect the current activation before upgrading")
+    activation = seen.get("value")
+    if type(activation) is not int or not 0 <= activation < (1 << 64):
+        raise ValueError("Invalid activation")
+    operation = {
+        "key": observed["key"], "expected": expected, "activation": activation, "template": target,
+        "fates": {"all": some({"tag": held}), "entries": []},
+    }
+    # Repeating this command with the original file generates exactly the original intent.
+    raw = json.dumps([observed["url"], operation], sort_keys=True, separators=(",", ":")).encode()
+    return dict(operation, request_id=sha256(b"hirsel-os/upgrade/1\n" + raw).hexdigest()[:32])
+
+
 def run(session, args):
     if args.command == "list":
         after = some({"text": args.after}) if args.after is not None else NONE
@@ -153,21 +172,21 @@ def run(session, args):
         expected = reply["value"]["place"]
     else:
         observed, expected = predecessor(args.observation, url, key)
-        guard = dict(key=key, revision=observed["revision"], expected=expected)
         if args.command == "remove":
-            session.call("main/remove", **guard)
+            session.call("main/remove", key=key, expected=expected)
             after = observe(session, url, key)
             if after["child"] != NONE:
                 raise Unconfirmed("The name is still occupied after removal")
             return after
-        if observed.get("active") is not True or not observed["template"]:
-            raise ValueError("Inspect with --template set to the current template before upgrading")
-        fates = {"all": some({"tag": args.held}), "entries": []}
-        session.call("main/upgrade", **guard, previous=observed["template"],
-                     template=args.template, fates=fates)
+        intent = upgrade_intent(observed, expected, args.template, args.held)
+        outcome = session.call("main/upgrade", **intent)
+        if outcome["tag"] not in ("Moved", "Current"):
+            raise Unconfirmed("Unknown activation result")
     active = observe(session, url, key, args.template)
     if not active["active"] or active["child"] == NONE or active["child"]["value"]["reach"]["place"] != expected:
         raise Unconfirmed("The inspected birth and active template do not confirm this operation")
+    if args.command == "upgrade":
+        active["upgrade"] = {"request_id": intent["request_id"], "outcome": outcome["tag"]}
     return active
 
 

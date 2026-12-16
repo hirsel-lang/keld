@@ -176,6 +176,27 @@ class Bridge(unittest.TestCase):
                     hub.predecessor(file, url, key)
             self.assertEqual(hub.predecessor(file, "ws://localhost", "aa")[1], {"text": "birth-7"})
 
+    def test_same_observation_and_decision_replay_the_same_host_intent(self):
+        seen = {"key": "aa", "url": "ws://localhost", "template": hub.template("0" * 64),
+                "active": True, "activation": hub.some(17)}
+        birth = {"text": "first"}
+        goal = hub.template("a" * 64)
+        call = hub.upgrade_intent(seen, birth, goal, "Cancel")
+        self.assertEqual(call, hub.upgrade_intent({**seen, "revision": "new-hub"}, birth, goal, "Cancel"))
+        self.assertEqual(16, len(bytes.fromhex(call["request_id"])))
+        self.assertEqual(call["activation"], 17)
+        self.assertNotIn("revision", call)
+        for args in [
+            ({**seen, "activation": hub.some(19)}, birth, goal, "Cancel"),
+            (seen, {"text": "second"}, goal, "Cancel"),
+            (seen, birth, hub.template("b" * 64), "Cancel"),
+            (seen, birth, goal, "Release"),
+        ]:
+            self.assertNotEqual(call["request_id"], hub.upgrade_intent(*args)["request_id"])
+        for bad in (None, hub.NONE, hub.some(True), hub.some(-1), hub.some(1 << 64)):
+            with self.assertRaises(ValueError):
+                hub.upgrade_intent({**seen, "activation": bad}, birth, goal, "Cancel")
+
     def test_scope_by_invocation(self):
         for verb, expected in [(["list"], ["main/list_apps"]), (["inspect", "app"], ["main/describe"]),
                                (["remove", "app", "--observation", "r"], ["main/remove", "main/describe"])]:

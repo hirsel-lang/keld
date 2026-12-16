@@ -48,6 +48,9 @@ fn register(mut reg: runner.Registry[Grant, ()]) -> Result[(), runner.RegisterEr
     runner.granted(mut reg, code.describe(install), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(upgrade), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(remove), 524288u64, runner.DEFAULT_STEPS)?
+    runner.granted(mut reg, code.describe(provision), 524288u64, runner.DEFAULT_STEPS)?
+    runner.granted(mut reg, code.describe(service), 524288u64, runner.DEFAULT_STEPS)?
+    runner.granted(mut reg, code.describe(retire_service), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(publish), 8388608u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(publication), 1048576u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(begin_assets), 4194304u64, runner.DEFAULT_STEPS)?
@@ -78,6 +81,9 @@ fn grants(
     allow(mut entries, code.describe(install))
     allow(mut entries, code.describe(upgrade))
     allow(mut entries, code.describe(remove))
+    allow(mut entries, code.describe(provision))
+    allow(mut entries, code.describe(service))
+    allow(mut entries, code.describe(retire_service))
     allow(mut entries, code.describe(publish))
     allow(mut entries, code.describe(publication))
     allow(mut entries, code.describe(begin_assets))
@@ -132,42 +138,20 @@ fn setup[S: send](
     ))
 }
 
-pub fn main(
-    dir: Dir,
-    clock: Clock,
-    random: Random,
-    tasks: Tasks,
-    args: Args,
-    apps: places.Places,
-) -> Result[(), Exit] waits {
-    let _ = apps
-    let Some(
-        _,
-    ) = runner.launch_factory(
-        clock,
-        code.describe(place),
-        code.describe(schema),
-        code.describe(serve),
-    )? else {
-        return Ok(())
-    }
-    let none: Option[runner.Grants[Grant, (), ()]] = None
-    runner.store_hosted(setup(dir, clock, random, tasks, args, take none)?)
-}
-
 fn trust(keys: String, clock: Clock) -> Result[jwtbind.PublicVerifier, Exit] {
     let mut issuer = jwtbind.issuer_defaults("hirsel-os", "hub", 2u8, std.jwt.allow(EdDsa))
     issuer.leeway_s = 0u64
     Ok(jwtbind.static_verifier(take issuer, keys, clock) ?=> |_| Exit(status: 2u8))
 }
 
-fn serve(
+fn run(
     dir: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
     args: Args,
     apps: places.Places,
+    take services: List[Service],
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
     let verifier = trust(ADMIN_JWKS, clock)?
@@ -175,7 +159,7 @@ fn serve(
     let worker = task.spawn(
         tasks,
         bytes 67108864u64,
-        Manager(apps, random, tasks, inbox: take inbox),
+        Manager(apps, random, tasks, services: take services, inbox: take inbox),
         manage,
     )
     let config = setup(dir, clock, random, tasks, args, Some(grants(verifier, apps, take send)))?

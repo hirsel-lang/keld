@@ -14,7 +14,8 @@ type Lookup: codec + send {
 
 type Description: codec + send {
     revision: Bytes,
-    child: Option[places.Child]
+    child: Option[places.Child],
+    activation: Option[u64]
 }
 
 type Probe: codec + send {
@@ -25,6 +26,7 @@ type Probe: codec + send {
 type Observation: codec + send {
     revision: Bytes,
     child: Option[places.Child],
+    activation: Option[u64],
     active: bool
 }
 
@@ -37,16 +39,15 @@ type Install: codec + send {
 
 type Upgrade: codec + send {
     key: Bytes,
-    revision: Bytes,
     expected: places.PlaceKey,
-    previous: places.Template,
+    activation: u64,
+    request_id: Bytes,
     template: places.Template,
     fates: places.Fates,
 }
 
 type Remove: codec + send {
     key: Bytes,
-    revision: Bytes,
     expected: places.PlaceKey
 }
 
@@ -62,6 +63,9 @@ type Refusal: codec + send =
 
 type Command: send =
     ListApps(Page, Sender[Result[Inventory, Refusal]])
+    | StartService(Provision, Sender[Result[places.Ensured, Refusal]])
+    | ReadService(ServiceName, Sender[Result[Option[places.Child], Refusal]])
+    | StopService(RetireService, Sender[Result[(), Refusal]])
     | Submit(places.Tree, Sender[Result[Bytes, Refusal]])
     | Inspect(Receipt, Sender[Result[Option[Publication], Refusal]])
     | Describe(Lookup, Sender[Result[Description, Refusal]])
@@ -74,6 +78,7 @@ type Manager: send {
     apps: places.Places,
     random: Random,
     tasks: Tasks,
+    services: List[Service],
     inbox: Receiver[Command]
 }
 
@@ -115,22 +120,46 @@ fn lookup(apps: places.Places, key: Bytes) -> Result[Option[places.Child], Refus
     }
 }
 
+fn describe_app(
+    apps: places.Places,
+    revision: Bytes,
+    key: Bytes,
+) -> Result[Description, Refusal] waits {
+    let child = lookup(apps, key)?
+    let activation = if let Some(live) = view child {
+        let inspected = places.inspect(apps, key) ?=> Registry
+        if inspected.place != live.reach.place {
+            return Error(InDoubt)
+        }
+        Some(inspected.activation)
+    } else {
+        None
+    }
+    Ok(Description(revision: clone(revision), child: take child, activation))
+}
+
 fn observe(
     apps: places.Places,
     revision: Bytes,
     input: Probe,
 ) -> Result[Observation, Refusal] waits {
-    let child = lookup(apps, input.key)?
+    let Description(
+        revision: take current,
+        child: take child,
+        activation,
+    ) = describe_app(apps, revision, input.key)?
     let mut active = false
     if let Some(live) = view child {
-        if let Some(found) = lookup(places.on(apps, input.template), input.key)? {
-            if live.reach.place != found.reach.place {
+        let selected = places.on(apps, input.template)
+        if let Some(_) = lookup(selected, input.key)? {
+            let checked = places.inspect(selected, input.key) ?=> Registry
+            if live.reach.place != checked.place || activation != Some(checked.activation) {
                 return Error(InDoubt)
             }
             active = true
         }
     }
-    Ok(Observation(revision: clone(revision), child: take child, active))
+    Ok(Observation(revision: take current, child: take child, activation, active))
 }
 
 fn create(
@@ -158,35 +187,28 @@ fn explicit(fates: places.Fates) -> bool {
     true
 }
 
-fn move_app(
-    m: Manager,
-    mut revision: Bytes,
-    input: Upgrade,
-) -> Result[places.Moved, Refusal] waits {
-    if !explicit(input.fates) {
+// A retry has to reach the original host receipt even after another activation.
+// Never re-resolve the predecessor or spend a local one-shot token on this path.
+fn move_app(apps: places.Places, input: Upgrade) -> Result[places.Moved, Refusal] waits {
+    if !explicit(input.fates) || list.len(input.request_id) != 16u64 {
         return Error(Invalid)
     }
-    consume(m.random, mut revision, input.revision)?
-    let Some(found) = lookup(places.on(m.apps, input.previous), input.key)? else {
-        return Error(Stale)
-    }
-    if found.reach.place != input.expected {
-        return Error(Stale)
-    }
     Ok(
-        places.upgrade(places.on(m.apps, input.template), input.key, input.expected, input.fates)
+        places.upgrade(
+            places.on(apps, input.template),
+            input.key,
+            input.expected,
+            input.activation,
+            input.request_id,
+            input.fates,
+        )
             ?=> Move,
     )
 }
 
 fn retire(m: Manager, mut revision: Bytes, input: Remove) -> Result[(), Refusal] waits {
-    consume(m.random, mut revision, input.revision)?
-    let Some(found) = lookup(m.apps, input.key)? else {
-        return Error(Stale)
-    }
-    if found.reach.place != input.expected {
-        return Error(Stale)
-    }
+    // Invalidate any outstanding install observation, including when removal is ambiguous.
+    revision = nonce(m.random)
     Ok(places.remove(m.apps, input.key, input.expected) ?=> Registry)
 }
 
@@ -195,6 +217,15 @@ fn manage(take m: Manager) -> () waits {
     let mut job: Job = Idle
     while let Ok(take command) = channel.receive(m.inbox) {
         match take command {
+            StartService(take p, take reply) => {
+                let _ = channel.send(reply, launch_service(m, p))
+            },
+            ReadService(take p, take reply) => {
+                let _ = channel.send(reply, current_service(m, p))
+            },
+            StopService(take p, take reply) => {
+                let _ = channel.send(reply, stop_service(m, p))
+            },
             Submit(take tree, take reply) => {
                 let _ = channel.send(reply, submit(m, mut job, take tree))
             },
@@ -205,10 +236,7 @@ fn manage(take m: Manager) -> () waits {
                 let _ = channel.send(reply, inventory(m.apps, revision, p))
             },
             Describe(take p, take reply) => {
-                let answer = match lookup(m.apps, p.key) {
-                    Ok(take child) => Ok(Description(revision: clone(revision), child: take child)),
-                    Error(take why) => Error(take why),
-                }
+                let answer = describe_app(m.apps, revision, p.key)
                 let _ = channel.send(reply, take answer)
             },
             Reconcile(take p, take reply) => {
@@ -218,7 +246,7 @@ fn manage(take m: Manager) -> () waits {
                 let _ = channel.send(reply, create(m, mut revision, p))
             },
             Change(take p, take reply) => {
-                let _ = channel.send(reply, move_app(m, mut revision, p))
+                let _ = channel.send(reply, move_app(m.apps, p))
             },
             DropApp(take p, take reply) => {
                 let _ = channel.send(reply, retire(m, mut revision, p))

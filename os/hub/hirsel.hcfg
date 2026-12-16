@@ -5,6 +5,8 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [
         ("main.hirsel", "main"),
+        ("boot.hirsel", "main"),
+        ("services.hirsel", "main"),
         ("lifecycle.hirsel", "main"),
         ("publication.hirsel", "main"),
         ("trust.hirsel", "main"),

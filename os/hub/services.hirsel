@@ -1,0 +1,87 @@
+// The boot program selects pinned classes which the operator may provision.
+// The open application class and delegated session class never enter this list.
+type Service: send {
+    name: String,
+    pool: places.Places
+}
+
+type Provision: codec + send {
+    name: String,
+    seed: Bytes
+}
+
+type ServiceName: codec + send {
+    name: String
+}
+
+type RetireService: codec + send {
+    name: String,
+    expected: places.PlaceKey
+}
+
+fn pool(m: Manager, name: String) -> Result[places.Places, Refusal] {
+    for s in m.services {
+        if s.name == name {
+            return Ok(s.pool)
+        }
+    }
+    Error(Denied)
+}
+
+fn launch_service(m: Manager, p: Provision) -> Result[places.Ensured, Refusal] waits {
+    let class = pool(m, p.name)?
+    if list.len(p.seed) > 1024u64 {
+        return Error(Invalid)
+    }
+    Ok(places.ensure(class, b"primary", p.seed) ?=> Registry)
+}
+
+fn current_service(m: Manager, p: ServiceName) -> Result[Option[places.Child], Refusal] waits {
+    lookup(pool(m, p.name)?, b"primary")
+}
+
+fn stop_service(m: Manager, p: RetireService) -> Result[(), Refusal] waits {
+    Ok(places.remove(pool(m, p.name)?, b"primary", p.expected) ?=> Registry)
+}
+
+fn provision(
+    g: Grant,
+    caller: runner.Caller,
+    take input: Provision,
+) -> Result[Result[places.Ensured, Refusal], Capacity] waits {
+    let (
+        take send,
+        take reply,
+    ): (
+        Sender[Result[places.Ensured, Refusal]],
+        Receiver[Result[places.Ensured, Refusal]],
+    ) = channel.new(1u64)
+    dispatch(g, caller, StartService(take input, take send), take reply)
+}
+
+fn service(
+    g: Grant,
+    caller: runner.Caller,
+    take input: ServiceName,
+) -> Result[Result[Option[places.Child], Refusal], Capacity] waits {
+    let (
+        take send,
+        take reply,
+    ): (
+        Sender[Result[Option[places.Child], Refusal]],
+        Receiver[Result[Option[places.Child], Refusal]],
+    ) = channel.new(1u64)
+    dispatch(g, caller, ReadService(take input, take send), take reply)
+}
+
+fn retire_service(
+    g: Grant,
+    caller: runner.Caller,
+    take input: RetireService,
+) -> Result[Result[(), Refusal], Capacity] waits {
+    let (
+        take send,
+        take reply,
+    ): (Sender[Result[(), Refusal]], Receiver[Result[(), Refusal]]) = channel.new(1u64)
+    dispatch(g, caller, StopService(take input, take send), take reply)
+}

@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 ROOT = Path(__file__).resolve().parent
 NONE = {"tag": "None"}
-OPS = "list_apps describe reconcile install upgrade remove publish publication begin_assets begin_packages need put finish_assets finish_packages".split()
+OPS = "provision service retire_service list_apps describe reconcile install upgrade remove publish publication begin_assets begin_packages need put finish_assets finish_packages".split()
 
 
 def b64(data):
@@ -64,8 +64,8 @@ def bridge(cli, addr, jwt, operations):
             assert reply["id"] == 1 and "result" in reply, reply.get("error")
             return reply["result"]
 
-        def call(name, expect="Ok", **args):
-            result = rpc("tools/call", name=f"main.{name}", arguments=args)
+        def call(operation, expect="Ok", **args):
+            result = rpc("tools/call", name=f"main.{operation}", arguments=args)
             fate = result["structuredContent"]
             if expect == "Unauthorized":
                 assert result["isError"] and fate["tag"] == "NotSent", fate
@@ -78,7 +78,7 @@ def bridge(cli, addr, jwt, operations):
                 assert out["tag"] == "Ok", out
             else:
                 assert out["tag"] == "Error" and out["value"]["tag"] == expect, out
-            print(name, expect, flush=True)
+            print(operation, expect, flush=True)
             return out["value"]
 
         try:
@@ -147,23 +147,26 @@ def refusals(cli, addr, key, library):
     with bridge(cli, addr, token(key, "admin"), OPS) as call:
         page = call("list_apps", after=NONE, limit=1)
         assert page["children"] == []
+        call("service", name="agent", expect="Denied")
+        call("provision", name="sessions", seed="", expect="Denied")
+        call("retire_service", name="apps", expected=absent, expect="Denied")
         request = dict(key=name, template=missing, seed="00", revision=page["revision"])
         with bridge(cli, addr, token(key, "reader"), ["install"]) as wrong:
             wrong("install", expect="Unauthorized", **request)
-        assert call("describe", key=name) == {"revision": page["revision"], "child": NONE}
+        assert call("describe", key=name) == {"revision": page["revision"], "child": NONE, "activation": NONE}
         answer = call("install", expect="Registry", **request)
         assert answer["value"] == {"tag": "Unpublished"}, answer
         call("install", expect="Stale", **request)
         seen = call("reconcile", key=name, template=missing)
         assert not seen["active"] and seen["child"] == NONE and seen["revision"] != page["revision"]
-        change = dict(key=name, template=missing, previous=missing, expected=absent,
-                      revision=seen["revision"], fates=dict(all=NONE, entries=[]))
+        change = dict(key=name, template=missing, expected=absent, activation=1,
+                      request_id=os.urandom(16).hex(), fates=dict(all=NONE, entries=[]))
         call("upgrade", expect="Invalid", **change)
         assert call("describe", key=name)["revision"] == seen["revision"]
         change["fates"]["all"] = {"tag": "Some", "value": {"tag": "Cancel"}}
-        call("upgrade", expect="Stale", **change)
-        current = call("describe", key=name)
-        call("remove", expect="Stale", key=name, revision=current["revision"], expected=absent)
+        call("upgrade", expect="Invalid", **dict(change, request_id="00"))
+        assert call("upgrade", expect="Move", **change)["value"]["tag"] == "Gone"
+        call("remove", key=name, expected=absent)
         call("publication", expect="InDoubt", ticket=os.urandom(32).hex())
         stage(call, library)
         assert call("list_apps", after=NONE, limit=1)["children"] == []
@@ -184,7 +187,7 @@ def exercise(cli, addr, key, first, second, library):
         request = dict(key=name, template=original, seed="00", revision=page["revision"])
         with bridge(cli, addr, token(key, "reader"), ["install"]) as wrong:
             wrong("install", expect="Unauthorized", **request)
-        assert call("describe", key=name) == {"revision": page["revision"], "child": NONE}
+        assert call("describe", key=name) == {"revision": page["revision"], "child": NONE, "activation": NONE}
         created = call("install", **request)
         assert created["tag"] == "Created", created
         reach = created["value"]
@@ -196,33 +199,42 @@ def exercise(cli, addr, key, first, second, library):
         assert call("list_apps", after={"tag": "Some", "value": birth}, limit=1)["children"] == []
         new = publish(call, second)["template"]
         assert new != original
-        change = dict(key=name, expected=birth, revision=seen["revision"], previous=original,
-                      template=new, fates=dict(all=NONE, entries=[]))
+        assert seen["activation"]["tag"] == "Some"
+        change = dict(key=name, expected=birth, activation=seen["activation"]["value"],
+                      request_id=os.urandom(16).hex(), template=new, fates=dict(all=NONE, entries=[]))
         call("upgrade", expect="Invalid", **change)
         change["fates"]["all"] = {"tag": "Some", "value": {"tag": "Cancel"}}
         assert call("upgrade", **change)["tag"] == "Moved"
+        assert call("upgrade", **change)["tag"] == "Current"
         moved = call("reconcile", key=name, template=new)
         assert moved["active"] and moved["child"]["value"]["reach"] == reach
+        assert moved["activation"] != seen["activation"]
         assert not call("reconcile", key=name, template=original)["active"]
         status(addr, reach, 200)
-        call("upgrade", expect="Stale", **dict(change, revision=moved["revision"]))
-        back = call("describe", key=name)
-        assert call("upgrade", **dict(change, revision=back["revision"], previous=new,
-                                       template=original))["tag"] == "Moved"
-        call("upgrade", expect="Stale", **change)
-        seen = call("reconcile", key=name, template=original)
-        assert seen["active"]
-        call("remove", key=name, expected=birth, revision=seen["revision"])
+        altered = dict(change, fates=dict(all={"tag": "Some", "value": {"tag": "Release"}}, entries=[]))
+        assert call("upgrade", expect="Move", **altered)["value"]["tag"] == "Conflict"
+        back = dict(change, activation=moved["activation"]["value"], request_id=os.urandom(16).hex(),
+                    template=original)
+        assert call("upgrade", **back)["tag"] == "Moved"
+        # An old activation with a new request must fail even though A is current again.
+        stale = dict(change, request_id=os.urandom(16).hex())
+        assert call("upgrade", expect="Move", **stale)["value"]["tag"] == "Conflict"
+        assert call("upgrade", **change)["tag"] == "Current"
+        same = call("reconcile", key=name, template=original)
+        assert same["active"] and same["activation"] not in (seen["activation"], moved["activation"])
+        call("remove", key=name, expected=birth)
+        call("remove", key=name, expected=birth)
         status(addr, reach, 404)
         gone = call("describe", key=name)
         assert gone["child"] == NONE
         again = call("install", **dict(request, revision=gone["revision"]))
         assert again["tag"] == "Created" and again["value"]["place"] != birth
         current = call("describe", key=name)
-        call("remove", expect="Stale", key=name, expected=birth, revision=current["revision"])
+        assert current["child"]["value"]["reach"] == again["value"]
+        assert call("remove", expect="Registry", key=name, expected=birth)["value"]["tag"] == "Denied"
         live = call("list_apps", after=NONE, limit=1)
         assert live["children"] == [dict(key=name, reach=again["value"])]
-        call("remove", key=name, expected=again["value"]["place"], revision=live["revision"])
+        call("remove", key=name, expected=again["value"]["place"])
         assert call("list_apps", after=NONE, limit=1)["children"] == []
 
 

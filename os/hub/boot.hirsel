@@ -1,0 +1,35 @@
+pub fn main(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    apps: places.Places,
+) -> Result[(), Exit] waits {
+    let _ = apps
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        clock,
+        code.describe(place),
+        code.describe(schema),
+        code.describe(serve),
+    )? else {
+        return Ok(())
+    }
+    let none: Option[runner.Grants[Grant, (), ()]] = None
+    runner.store_hosted(setup(dir, clock, random, tasks, args, take none)?)
+}
+
+fn serve(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    apps: places.Places,
+    entry: places.ServingEntry,
+) -> Result[(), Exit] waits {
+    let services: List[Service] = list.new()
+    run(dir, clock, random, tasks, args, apps, take services, entry)
+}
