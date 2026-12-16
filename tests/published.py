@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 from urllib.parse import urlsplit
 
+from desktop import title
 from installed import as_owner, drive, hub, workbench, ROOT
 
 OPS = ["begin_packages", "begin_assets", "finish_packages", "finish_assets", "need", "put",
@@ -26,6 +27,7 @@ def page(release):
 def content(origin, release):
     parsed = urlsplit(origin)
     assert parsed.scheme == "http" and parsed.hostname.endswith(".localhost") and parsed.port
+    title(origin, release)
     for name, body in page(release).items():
         conn = http.client.HTTPConnection("127.0.0.1", parsed.port, timeout=10)
         try:

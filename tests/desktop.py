@@ -2,13 +2,22 @@
 import argparse
 from contextlib import contextmanager
 import http.client
+import json
 from pathlib import Path
 import os
 import shutil
+import subprocess
 import sys
 from urllib.parse import urlsplit
 
-from places import ROOT, private_dir, serving
+from places import ROOT, private_dir, serving, workbench
+
+
+def title(origin, expected):
+    program = os.environ.get("HIRSEL", "hirsel")
+    reply = subprocess.check_output([program, "call", "--url", workbench.wire(origin), "--", "main/title"])
+    cut = json.loads(reply)
+    assert cut["tag"] == "Cut" and cut["complete"] is True and cut["value"] == expected, cut
 
 
 @contextmanager
@@ -37,7 +46,8 @@ def desktop(state, release, port):
                     assert "frame-ancestors 'none'" in reply.getheader("Content-Security-Policy", "")
             finally:
                 connection.close()
-        print("Native desktop routes, exact bytes and response policies passed", flush=True)
+        title(url, "Hirsel Dev")
+        print("Native desktop title, routes, exact bytes and response policies passed", flush=True)
         yield url
 
 

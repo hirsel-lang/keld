@@ -9,6 +9,7 @@ import secrets
 import sys
 
 from installed import drive, owner, workbench
+from receipts import lose_reply
 
 OPERATIONS = ["create", "inspect", "fork", "remove", "sessions", "status", "transcript", "attach"]
 NONE = {"tag": "None"}
@@ -72,8 +73,12 @@ def exercise(state):
         branch = {"from": "work", "name": "branch", "expected_source": original,
                   "version": status["version"], "request_id": secrets.token_hex(16)}
         denied(first, {"Invalid"}, "fork", **dict(branch, request_id="00"))
+        lose_reply(first, "main/fork", **branch)
+        with manager(state, "first-" + run, ["inspect", "sessions"]) as observer:
+            child = birth(observer, "branch")
+            assert set(observer.call("main/sessions")) == {"work", "branch"}
         receipt = first.call("main/fork", **branch)
-        child = birth(first, "branch")
+        assert birth(first, "branch") == child
         assert child != original and receipt["place"] == child["text"]
         assert receipt["name"] == "branch" and len(bytes.fromhex(receipt["cut"])) == 101
         assert first.call("main/fork", **branch) == receipt

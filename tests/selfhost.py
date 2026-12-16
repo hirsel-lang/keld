@@ -76,7 +76,6 @@ def concurrent(s, head):
         return s.call("codebase/write", change=name, expected=base, onto={"tag": "None"},
                       edits=[{"tag": "Put", "values": [path, {"tag": "Regular"}, digest]}])
 
-    # The first client loses the returned receipt and sends the identical write.
     saved = write(b"// first draft\n")
     assert saved["tag"] == "Saved" and write(b"// first draft\n") == saved
     other = b"// independent competing draft\n"
@@ -113,6 +112,9 @@ def verify(s, work, source, before):
 
 
 def exercise(state, places, work, source, action):
+    if action == "contested":
+        import contested
+        return contested.review(state, places, source, work)
     if action == "review":
         import author
         return author.review(state, places, source, work)
@@ -144,10 +146,11 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("work", type=Path)
     cli.add_argument("source", type=Path)
-    cli.add_argument("--action", choices=["edit", "resume", "verify", "review"], default="edit")
+    cli.add_argument("--action", choices=["edit", "resume", "verify", "review", "contested"], default="edit")
     cli.add_argument("--installed", type=Path, help="private state with a Dev installation and fresh Codebase")
     args = cli.parse_args()
-    work = private_dir(args.work) if args.action == "edit" else args.work.resolve(strict=True)
+    create = args.action == "edit" or (args.installed and args.action == "contested")
+    work = private_dir(args.work) if create else args.work.resolve(strict=True)
     host = args.installed or work
     scope = (nullcontext(json.loads((host / "dev.json").read_text())) if args.installed
              else project(host, "http://127.0.0.1:31217", args.action != "edit"))

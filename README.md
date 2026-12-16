@@ -198,5 +198,9 @@ python3 -B tests/compiler.py
 
 The [installed tests](tests/installed.py) run against local private state.
 [The self-hosting test](tests/roundtrip.py) uses a clean source export, a
-real browser and independent byte and file-mode checks. The provider smoke
-requires an explicit live invocation and is excluded from the test commands above.
+real browser and independent byte and file-mode checks. Its `contested` action
+discards a write reply, verifies the saved bytes on a separate connection and
+checks that replacing a proposal invalidates an open confirmation in another
+browser. [The site test](tests/published.py) compares the running Place’s title
+with its HTML and JavaScript after publication, restart, upgrade and rebirth.
+The provider smoke requires an explicit live invocation and is excluded from the test commands above.

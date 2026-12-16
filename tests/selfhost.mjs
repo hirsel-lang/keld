@@ -120,6 +120,46 @@ async function reviewAgent() {
   console.log("The owner reviewed the two agent edits and landed the pinned proposal");
 }
 
+async function contested(receipt) {
+  const confirm = page.locator("dialog.dlg");
+  await page.getByRole("tab", {name: /REVIEW/}).click();
+  await page.locator(".view-review").getByText("A reviewed first draft.", {exact: false}).first().waitFor();
+  await page.locator(".mast-deck").getByRole("button", {name: "LAND → MAIN", exact: true}).click();
+  const old = "Proposal #" + receipt.proposal + " by agent:dev.";
+  await confirm.getByText(old, {exact: true}).waitFor();
+  const editorPage = await browser.newPage({viewport: {width: 1360, height: 900}});
+  editorPage.setDefaultTimeout(15000);
+  editorPage.on("pageerror", e => errors.push(e.name));
+  await editorPage.goto(config.browser + "/");
+  await editorPage.locator("#profile").setInputFiles(resolve(dirname(file), "editor.json"));
+  await editorPage.getByRole("button", {name: "CONNECT", exact: true}).click();
+  await editorPage.locator(".conn-ok").waitFor();
+  await editorPage.locator(".change-row").filter({hasText: receipt.change}).click();
+  await editorPage.locator('[role="treeitem"][data-path="review-check.txt"]').click();
+  const input = editorPage.locator(".ed-input");
+  await input.waitFor();
+  assert.equal(await input.inputValue(), "A reviewed first draft.\n");
+  assert.equal(await editorPage.getByRole("button", {name: "LAND → MAIN", exact: true}).count(), 0);
+  await input.fill("A replacement needs fresh review.\n");
+  await input.press("Control+s");
+  await editorPage.getByRole("button", {name: "NO EDITS", exact: true}).waitFor();
+  await editorPage.getByRole("button", {name: "PROPOSE", exact: true}).click();
+  await editorPage.locator(".deck-title .state-proposed").waitFor();
+  await page.locator(".view-review").getByText("A replacement needs fresh review.", {exact: false}).first().waitFor();
+  await page.locator(".deck-title .state-proposed").waitFor();
+  await confirm.getByText(old, {exact: true}).waitFor();
+  await screen("superseded");
+  await confirm.getByRole("button", {name: "LAND → MAIN", exact: true}).click();
+  await page.getByText("Review the current proposal", {exact: false}).first().waitFor();
+  assert.equal(await page.locator(".deck-title .state-landed").count(), 0);
+  await page.locator(".mast-deck").getByRole("button", {name: "LAND → MAIN", exact: true}).click();
+  assert.ok(!(await confirm.innerText()).includes(old));
+  await confirm.getByRole("button", {name: "CANCEL", exact: true}).click();
+  await editorPage.close();
+  await screen("review-needed");
+  console.log("The earlier owner confirmation could not land the replacement proposal");
+}
+
 async function sessions(parent) {
   await page.locator("#hd-tab-lash").click();
   const identity = page.locator(".thread-version");
@@ -160,15 +200,18 @@ async function sessions(parent) {
 }
 
 try {
-  assert.ok(["navigate", "edit", "resume", "verify", "review", "sessions"].includes(action));
+  assert.ok(["navigate", "edit", "resume", "verify", "review", "contested", "sessions"].includes(action));
   await page.goto(config.browser + "/");
   await page.locator("#profile").setInputFiles(file);
   await btn("CONNECT").click();
   await page.locator(".conn-ok").waitFor();
   const parent = action === "sessions" ? JSON.parse(await readFile(resolve(dirname(file), "session.json"), "utf8")) : null;
-  const changeName = parent ? parent.change : action === "review" ? "agent-laws" : "improve-discovery";
+  const race = action === "contested" ? JSON.parse(await readFile(resolve(dirname(file), "race.json"), "utf8")) : null;
+  const changeName = race?.change ?? parent?.change ?? (action === "review" ? "agent-laws" : "improve-discovery");
   await page.locator(".change-row").filter({hasText: changeName}).click();
-  if (parent) {
+  if (race) {
+    await contested(race);
+  } else if (parent) {
     await sessions(parent);
   } else if (action === "review") {
     await reviewAgent();
