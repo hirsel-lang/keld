@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def layout(lock):
-    members, pins, _ = bundle.inventory(lock)
+    members, pins = bundle.inventory(lock)
     return sorted(directory for directory, _ in members), sorted(root for root, _ in pins)
 
 
@@ -68,7 +68,7 @@ def invoke(body, *, executable=None):
 
 
 def identities(lock):
-    members, pins, _ = bundle.inventory(lock)
+    members, pins = bundle.inventory(lock)
     names = {"ws": ""}
     names.update(("ws" if d == "." else "ws/" + d, name) for d, name in members)
     names.update(("@" + root, name) for root, name in pins)

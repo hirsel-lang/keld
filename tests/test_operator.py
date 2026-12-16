@@ -59,21 +59,22 @@ class Workspace(unittest.TestCase):
         self.assertEqual(blobs, {digest: b"abc"})
 
     def test_invalid_frozen_package_stops_before_upload(self):
-        root = "00"*32
-        (self.workspace / "hirsel.lock").write_text(f"""pkg_v1.Lock(packages: [
-            ("local/source@1", LockRow(
-                kind: Member(version: "1.0.0", dir: "."),
-                edges: ["dev.example/inputs@1"],
-            )),
-            ("dev.example/inputs@1", LockRow(
-                kind: Published(version: "1.0.0", root: "sha256:{root}", source: Store),
-                edges: [],
-            )),
-        ])""")
-        (self.root / "00").mkdir()
-        (self.root / "00" / root[2:]).write_bytes(b"different package")
-        with self.assertRaisesRegex(ValueError, "does not match"):
-            hub.publish(None, self.workspace, ".", [], [], self.root)
+        project = owner.ROOT / "dev/desktop"
+        root = "824d5d896962e61293cae8f05f16106e01997a035622d4f466f833f6cee25465"
+        (self.root / root[:2]).mkdir()
+        (self.root / root[:2] / root[2:]).write_bytes(b"different package")
+        with self.assertRaisesRegex(ValueError, root + " is damaged"):
+            hub.publish(None, project, ".", [], [], self.root)
+
+    def test_stale_workspace_stops_before_upload(self):
+        files = bundle.capture(owner.ROOT / "os", "hub")
+        original = files["hub/hirsel.hcfg"]
+        files["hub/hirsel.hcfg"] = original.replace(b'1.0.0', b'1.0.1', 1)
+        self.assertNotEqual(files["hub/hirsel.hcfg"], original)
+        bundle.write_sources(self.workspace, files)
+        with self.assertRaisesRegex(ValueError, "hirsel.lock"):
+            hub.publish(None, self.workspace, "hub", [], [], self.root)
+        self.assertEqual(bundle.capture(self.workspace, "."), files)
 
     def test_prepare_prints_a_private_app_directory_for_hirsel_to_provision(self):
         state = self.root / "private"

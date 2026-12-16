@@ -14,5 +14,5 @@ export function inspectLock(bytes) {
   }
   const answer = cache.get(key);
   if (answer.error) throw problem("invalid", answer.error);
-  return readInventory(answer.ok.scope);
+  return readInventory(answer.ok);
 }

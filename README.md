@@ -97,9 +97,16 @@ a connection file or an MCP configuration.
 
 Choose a frozen workspace and a member directory relative to it. For a single
 package use `.`. A web release maps a local directory to the approved read-only
-`web` root. Omit the assets option for a headless Place. Publication can take
-longer than a single MCP call. The operator prints the ticket on stderr and
-returns a JSON object with the admitted template's hash.
+`web` root. Omit the assets option for a headless Place.
+
+The operator runs `hirsel vendor` on a private copy of the captured source.
+This includes libraries supplied through the installed toolchain even when
+they have no file in the local package store. Pass `--store DIR` to select
+another frozen package store. A stale lock or missing package stops the
+operation before the first upload.
+
+Publication can take longer than a single MCP call. The operator prints the
+ticket on stderr and returns a JSON object with the admitted template's hash.
 
 ~~~sh
 ./run --state "$STATE" apps publish "$WORKSPACE" --package "$MEMBER" --assets "web=$PUBLIC"

@@ -25,10 +25,7 @@ def stage(workspace, dest, files):
     inputs = bundle.capture(workspace, ".")
     if files.keys() - inputs.keys():
         raise ValueError("A requested verifier file is missing")
-    for name, body in (inputs | files).items():
-        target = dest / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(body)
+    bundle.write_sources(dest, inputs | files)
     return dest
 
 

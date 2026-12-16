@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import subprocess
+import tempfile
 
 
 def plain(path):
@@ -53,6 +54,13 @@ def capture(directory, package):
     return files
 
 
+def write_sources(directory, files):
+    for name, body in files.items():
+        target = directory / plain(name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(body)
+
+
 def library_digest(content):
     name = b"hirsel.library-root.v1"
     return sha256(len(name).to_bytes(8, "little") + name +
@@ -71,24 +79,40 @@ def inventory(lock):
     reply = json.loads(process.stdout)
     if "error" in reply:
         raise ValueError(reply["error"])
-    inventory = reply["ok"]
-    scope = inventory["scope"]
-    return (tuple(map(tuple, scope["members"])), tuple(map(tuple, scope["pins"])),
-            tuple(sorted(inventory["published"])))
+    scope = reply["ok"]
+    return tuple(map(tuple, scope["members"])), tuple(map(tuple, scope["pins"]))
 
 
-def locked_packages(lock, store):
-    _, _, roots = inventory(lock)
-    packages = {}
-    for digest in roots:
-        frame = Path(store) / digest[:2] / digest[2:]
-        if not frame.is_file():
-            raise ValueError(f"Missing library {digest}. Fetch the frozen workspace first.")
-        content = frame.read_bytes()
-        if library_digest(content) != digest:
-            raise ValueError(f"Local library does not match pin {digest}")
-        packages[digest] = content
-    return packages
+def locked_packages(files, store):
+    """Vendor the captured workspace so published dependencies of toolchain packages are included."""
+    with tempfile.TemporaryDirectory() as work:
+        source = Path(work)
+        write_sources(source, files)
+        command = [os.environ.get("HIRSEL", "hirsel"), "vendor", str(source),
+                   "--output", ".pins", "--package-store", str(store)]
+        result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode:
+            raise ValueError(f"Cannot stage frozen packages. {result.stderr.strip()}")
+        packages = {}
+        pins = source / ".pins"
+        if not pins.is_dir():
+            raise ValueError("The frozen package export is missing")
+        for frame in sorted(pins.glob("??/*")):
+            digest = frame.parent.name + frame.name
+            content = frame.read_bytes()
+            if library_digest(content) != digest:
+                raise ValueError(f"Exported library does not match pin {digest}")
+            local = Path(store) / frame.relative_to(pins)
+            try:
+                details = local.lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                if (not stat.S_ISREG(details.st_mode) or details.st_size != len(content)
+                        or local.read_bytes() != content):
+                    raise ValueError(f"Library {digest} is damaged in the package store")
+            packages[digest] = content
+        return packages
 
 
 def assets(directories):

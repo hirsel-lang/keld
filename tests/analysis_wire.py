@@ -104,7 +104,7 @@ def inspect_locks(state, url):
     with connection(state, url, "dev") as browser:
         for directory in ("os", "dev/analysis", "dev/agent", "dev/desktop", "dev/codebase"):
             lock = (ROOT / directory / "hirsel.lock").read_bytes()
-            members, pins, _ = bundle.inventory(lock)
+            members, pins = bundle.inventory(lock)
             value = browser.call("main/inspect_lock", content=lock.hex())
             assert value == dict(members=list(map(list, members)), pins=list(map(list, pins)))
         try:

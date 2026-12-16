@@ -13,7 +13,7 @@ def verify(client, release, store):
     expected = {entry["path"] for entry in manifest["files"]}
     assert {"web/index.html", "web/web/dev.js", "web/bindings/entry.js",
             "web/sdk/client/live.js", "web/sdk/codebase/entries.js"} <= expected
-    frames = bundle.locked_packages((ROOT / "dev/desktop/hirsel.lock").read_bytes(), store)
+    frames = bundle.locked_packages(bundle.capture(ROOT / "dev/desktop", "."), store)
     before = client.call("main/list_apps", after=hub.NONE, limit=64)
     roots = [{"root": root, "len": len(data)} for root, data in frames.items()]
     hub.transfer(client, "packages", {"roots": roots}, frames)

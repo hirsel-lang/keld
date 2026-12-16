@@ -49,7 +49,7 @@ def transfer(session, kind, manifest, blobs):
 def submit(session, workspace, package, grants, directories, store):
     files = bundle.capture(workspace, package)
     assets, blobs = bundle.assets(directories)
-    frames = bundle.locked_packages(files["hirsel.lock"], store)
+    frames = bundle.locked_packages(files, store)
     if frames:
         roots = [{"root": digest, "len": len(data)} for digest, data in frames.items()]
         transfer(session, "packages", {"roots": roots}, frames)

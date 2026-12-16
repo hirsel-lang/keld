@@ -1,5 +1,7 @@
 from pathlib import Path
 import base64
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -43,15 +45,25 @@ class CompilerInputs(unittest.TestCase):
             analysis.layout(agent[:-100])
 
     def test_published_closure_and_compiler_inputs_are_distinct(self):
-        lock = (ROOT / "dev/desktop/hirsel.lock").read_bytes()
-        members, pins, published = bundle.inventory(lock)
+        project = ROOT / "dev/desktop"
+        files = bundle.capture(project, ".")
+        lock = files["hirsel.lock"]
+        members, pins = bundle.inventory(lock)
         self.assertEqual(members, ((".", "local/desktop@1"),))
         self.assertEqual(pins, (("824d5d896962e61293cae8f05f16106e01997a035622d4f466f833f6cee25465",
                                  "hirsel.ai/assets@1"),))
-        self.assertEqual(len(published), 8)
-        self.assertIn(pins[0][0], published)
+        with tempfile.TemporaryDirectory() as work:
+            store = Path(work) / "packages"
+            subprocess.run([os.environ.get("HIRSEL", "hirsel"), "vendor", "import", project,
+                            "--archive", project / "vendor/desktop.hpkg-set", "--package-store", store], check=True)
+            expected = {p.parent.name + p.name: p.read_bytes() for p in store.glob("??/*")}
+            self.assertEqual(len(expected), 8)
+            for root in expected.keys() - {pins[0][0]}:
+                (store / root[:2] / root[2:]).unlink()
+            self.assertEqual(bundle.locked_packages(files, store), expected)
+            self.assertEqual(len(list(store.glob("??/*"))), 1)
         self.assertEqual(bundle.inventory(b"\n".join(line.lstrip() for line in lock.splitlines())),
-                         (members, pins, published))
+                         (members, pins))
         with self.assertRaises(ValueError):
             bundle.inventory(lock.replace(b'edges: ["std@1"]', b'edges: ["missing@1"]', 1))
 
