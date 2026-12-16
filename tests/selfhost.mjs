@@ -72,20 +72,41 @@ async function navigateInventory() {
   await btn("DEPENDENTS").click();
   await result.getByText("DEPENDENTS", {exact: true}).waitFor();
   assert.equal(await site.count(), 4);
-  await site.filter({hasText: "os/hub/boot.hirsel"}).click();
+  const bootSites = site.filter({hasText: "os/hub/boot.hirsel"});
+  assert.equal(await bootSites.count(), 2);
+  await bootSites.filter({hasText: "local/hub@1/main/main"}).click();
   await page.waitForFunction(() => document.querySelector(".ed-input")?.value.startsWith("pub fn main("));
   assert.deepEqual(await range(), [7, 11]);
   await screen("dependents");
-  console.log("The installed editor followed the saved reference, definition and transitive callers");
+  console.log("The editor followed the saved reference, definition and transitive callers");
+}
+
+async function coverage(count) {
+  await page.locator("#hd-tab-compiler").click();
+  await btn("CHECK SAVED TIP").click();
+  const report = page.locator("#hd-view-compiler");
+  await report.locator(".verdict, [role=alert]").first().waitFor();
+  await screen("compiler");
+  assert.equal(await report.locator(".verdict-ok").count(), 1, await report.innerText());
+  assert.equal(await report.locator(".coverage .cov-complete").count(), count, await report.innerText());
 }
 
 try {
+  assert.ok(["navigate", "edit", "resume", "verify"].includes(action));
   await page.goto(config.browser + "/");
   await page.locator("#profile").setInputFiles(file);
   await btn("CONNECT").click();
   await page.locator(".conn-ok").waitFor();
   await page.locator(".change-row").filter({hasText: "improve-discovery"}).click();
-  if (action === "verify") {
+  if (action === "navigate") {
+    assert.ok(config.compiler);
+    await navigateInventory();
+    await btn("AUTHORITY").click();
+    await page.locator(".symbol-result").getByText("AUTHORITY", {exact: true}).waitFor();
+    assert.match(await page.locator(".symbol-result").innerText(), /No authority information/);
+    await coverage(4); // Hub workspace plus the desktop and its library.
+    console.log("The focused Hub and desktop project returned all four coverage rows");
+  } else if (action === "verify") {
     await page.locator(".deck-title .state-landed").waitFor();
     await search.fill("LIFECYCLE   hub");
     await pathList("os/hub/lifecycle.hirsel").click();
@@ -126,16 +147,10 @@ try {
     await screen("landed");
     console.log("Reviewed and landed both source edits through Dev");
   }
-  if (config.compiler) {
+  if (config.compiler && action !== "navigate") {
     if (action !== "verify") await navigateInventory();
-    await page.locator("#hd-tab-compiler").click();
-    await btn("CHECK SAVED TIP").click();
-    const report = page.locator("#hd-view-compiler");
-    await report.locator(".verdict, [role=alert]").first().waitFor();
-    await screen("compiler");
-    assert.equal(await report.locator(".verdict-ok").count(), 1, await report.innerText());
     // The exported snapshot has 14 local rows and 12 non-toolchain libraries.
-    assert.equal(await report.locator(".coverage .cov-complete").count(), 26, await report.innerText());
+    await coverage(26);
     console.log("The installed Compiler returned complete coverage for all five source roots");
   }
   assert.deepEqual(errors, []);
