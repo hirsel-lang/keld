@@ -203,6 +203,12 @@ export function blocked({account, row, text, scope, projectScopes}) {
   return null;
 }
 
+// Lash's exact stop reason when a model call may have reached the provider
+// (harness/settle.hirsel at aef32201). It is not a clean failure.
+const MODEL_DOUBT = "model call in doubt";
+export const DOUBT_WARNING = "The provider may have processed this model call. Check the conversation first, "
+  + "because a new message may cost another request.";
+
 export function phase(status) {
   if (!status) return {kind: "unknown", label: "…"};
   if (some(status.active) != null) return {kind: "working", label: "Working"};
@@ -214,7 +220,11 @@ export function phase(status) {
     case "Answered": return {kind: "done", label: "Answered"};
     case "Cancelled": return {kind: "stopped", label: "Stopped"};
     case "OutOfRounds": return {kind: "failed", label: "Ran out of steps"};
-    case "Stopped": return {kind: "failed", label: "Failed", detail: typeof p.value.value === "string" ? p.value.value : ""};
+    case "Stopped": {
+      const why = typeof p.value.value === "string" ? p.value.value : "";
+      if (why === MODEL_DOUBT) return {kind: "unsure", label: "Outcome unknown", warning: DOUBT_WARNING};
+      return {kind: "failed", label: "Failed", detail: why};
+    }
     default: return {kind: "failed", label: "Ended"};
   }
 }

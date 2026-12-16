@@ -28,6 +28,11 @@ export function start(mount) {
       {text: "Check narrow layout", status: {tag: "Pending"}}]});
     manager.places.get("menu").last = [0n, {tag: "Finished", value: {tag: "Answered"}}];
     manager.seed("old-model", {model: "acme/retired-0", entries: [{tag: "User", value: "Summarize last week's notes"}]});
+  } else if (q.get("seed") === "doubt") {
+    manager.seed("in-doubt", {entries: [{tag: "User", value: "Check the billing draft"}]});
+    manager.places.get("in-doubt").last = [0n, {tag: "Finished", value: {tag: "Stopped", value: "model call in doubt"}}];
+    manager.seed("known-fail", {entries: [{tag: "User", value: "Check the release notes"}]});
+    manager.places.get("known-fail").last = [0n, {tag: "Finished", value: {tag: "Stopped", value: "model failed"}}];
   }
   const accounts = new Accounts({state: q.get("account") || "Enabled"});
   window.doubles = {manager, accounts};
@@ -348,6 +353,68 @@ try {
     assert.equal(await name.inputValue(), "Proof");
     assert.equal((await calls(p, "create")).length, 2);
     assert.deepEqual(await calls(p, "submit"), []);
+    await p.context().close();
+  }
+
+  // 6. Desktop and phone: Finished(Stopped("model call in doubt")) renders as
+  // Outcome unknown with its warning, distinct from ordinary model failed,
+  // with no horizontal overflow and no automatic resend.
+  for (const [label, viewport] of [["desktop", {width: 1280, height: 800}], ["phone", {width: 390, height: 844}]]) {
+    const p = await page(viewport);
+    await p.goto("http://agents.localhost/?seed=doubt");
+    const doubtTicket = p.locator(".ticket[data-name=in-doubt]");
+    const failTicket = p.locator(".ticket[data-name=known-fail]");
+    await doubtTicket.getByText("Outcome unknown").waitFor();
+    await failTicket.getByText("Failed").waitFor();
+    assert.ok(await doubtTicket.evaluate(n => n.classList.contains("unsure") && !n.classList.contains("failed")));
+    assert.doesNotMatch(await doubtTicket.locator(".meta").innerText(), /\bFailed\b/);
+    assert.ok(await failTicket.evaluate(n => n.classList.contains("failed") && !n.classList.contains("unsure")));
+    assert.doesNotMatch(await failTicket.locator(".meta").innerText(), /Outcome unknown/);
+
+    await doubtTicket.click();
+    await p.locator(".head .facts .state.unsure").getByText("Outcome unknown", {exact: true}).waitFor();
+    assert.equal(await p.locator(".head .facts .state.failed").count(), 0);
+    const doubtBanner = p.locator(".conversation .banner.warn[role=note]");
+    await doubtBanner.waitFor();
+    assert.equal(await p.locator(".conversation .banner.warn").count(), 1);
+    const doubtText = await doubtBanner.innerText();
+    assert.match(doubtText, /^Outcome unknown\./);
+    assert.match(doubtText, /The provider may have processed this model call\. Check the conversation first, because a new message may cost another request\./);
+    assert.doesNotMatch(doubtText, /The last run stopped:/);
+    assert.deepEqual(await calls(p, "submit"), []);
+    await shot(p, label + "-model-doubt");
+
+    if (label === "phone") await p.getByRole("button", {name: "All agents"}).click();
+    await failTicket.click();
+    await p.locator(".head .facts .state.failed").getByText("Failed", {exact: true}).waitFor();
+    assert.equal(await p.locator(".head .facts .state.unsure").count(), 0);
+    assert.equal(await p.locator(".conversation .banner.warn[role=note]").count(), 0);
+    assert.equal(await p.locator(".conversation .banner.warn").count(), 1);
+    const failText = await p.locator(".conversation .banner.warn").innerText();
+    assert.equal(failText, "The last run stopped: model failed");
+    assert.doesNotMatch(failText, /Outcome unknown|may have processed|cost another request/);
+    assert.deepEqual(await calls(p, "submit"), []);
+    await shot(p, label + "-model-failed");
+
+    // Live run settling into model call in doubt flips to Outcome unknown + warning without any automatic resend.
+    await p.getByRole("textbox", {name: "Message"}).fill("Try once more");
+    await p.getByRole("button", {name: "Send", exact: true}).click();
+    await p.locator(".head .facts .state.working").getByText("Working", {exact: true}).waitFor();
+    assert.equal((await calls(p, "submit")).length, 1);
+    await p.evaluate(() => {
+      const s = window.doubles.manager.places.get("known-fail");
+      s.last = [BigInt(s.active), {tag: "Finished", value: {tag: "Stopped", value: "model call in doubt"}}];
+      s.active = null;
+      s.version++;
+    });
+    await p.locator(".head .facts .state.unsure").getByText("Outcome unknown", {exact: true}).waitFor();
+    await p.locator(".conversation .banner.warn[role=note]").getByText(/The provider may have processed this model call/).waitFor();
+    assert.equal(await p.locator(".conversation .banner.warn").count(), 1);
+    const statusCalls = await p.evaluate(() => window.doubles.manager.calls.filter(c => c[0] === "status").length);
+    await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await p.waitForFunction(n => window.doubles.manager.calls.filter(c => c[0] === "status").length > n, statusCalls);
+    assert.equal((await calls(p, "submit")).length, 1);
+    await shot(p, label + "-live-doubt");
     await p.context().close();
   }
   assert.deepEqual(faults, []);

@@ -503,6 +503,7 @@ class View {
       button("Dismiss request", {class: "link", disabled: this.busy.has("retry"), onclick: () => this.agents.release(pending)})));
     if (row.replaced) notes.push(h("p", {class: "banner"}, "This name now belongs to a new agent. Earlier messages aren't shown."));
     if (p.detail) notes.push(h("p", {class: "banner warn"}, "The last run stopped: " + p.detail));
+    if (p.warning) notes.push(h("p", {class: "banner warn", role: "note"}, h("strong", {}, "Outcome unknown. "), p.warning));
     if (row.error) notes.push(h("div", {class: "banner warn"}, explain(row.error), " ",
       h("button", {type: "button", class: "link", onclick: () => this.act("load:" + row.name, () => this.agents.load(row))}, "Try again")));
     const log = this.renderLog(row);

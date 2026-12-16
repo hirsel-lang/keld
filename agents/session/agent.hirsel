@@ -167,9 +167,41 @@ fn generate(
     let input = inference.main.Generation(offer: clone(a.offer), request: take request)
     let reply = runner.client.call(mut account.client, entry, take input, 130000u32)
     close(take account)
+    accounts_reply(take reply)
+}
+
+// The client keeps these errors only for calls the server never admitted,
+// even if part of the argument went out. The session gives these refusals
+// before forwarding. Any other missing answer may follow a provider charge,
+// so Lash stops the run with unresolved spend and does not retry.
+fn accounts_reply(
+    take reply: Result[runner.client.Replied[Result[lash.Answer, lash.ModelFault]], runner.client.CallError],
+) -> Result[lash.Answer, lash.ModelFault] {
     match take reply {
         Ok(runner.client.Replied(answer: Returned(take answer), ..)) => take answer,
-        _ => Error(Rejected("Accounts did not confirm the request")),
+        Ok(runner.client.Replied(answer: Refused(NoEntry), ..))
+            | Ok(runner.client.Replied(answer: Refused(Malformed(_)), ..))
+            | Ok(runner.client.Replied(answer: Refused(Budget(_)), ..))
+            | Ok(runner.client.Replied(answer: Refused(Deadline), ..))
+            | Error(Deadline(_))
+            | Error(Closed)
+            | Error(CallerChanged)
+            | Error(WindowRefused(_, _))
+            | Error(Full(_))
+            | Error(ConnectDenied)
+            | Error(ConnectUnavailable(_))
+            | Error(PeerClosed(_))
+            | Error(Incompatible(_))
+            | Error(Unbound(_))
+            | Error(SubjectTooLong(_, _))
+            | Error(Underfunded(_))
+            | Error(BindingRevoked)
+            | Error(Backlog(_))
+            | Error(LaneCount(_))
+            | Error(LaneIndex(_, _))
+            | Error(Tls(_))
+            | Error(SealedOffTls) => Error(Rejected("Accounts did not confirm the request")),
+        _ => Error(lash.provider.plan_fault(0u16, "accounts", "reply_unconfirmed", "", "", OutcomeUnknown, Unresolved)),
     }
 }
 

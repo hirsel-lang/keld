@@ -3,7 +3,7 @@ import {after, test} from "node:test";
 import assert from "node:assert/strict";
 import {Agents} from "../agents/web/client.js";
 import {
-  allowance, baseOf, blocked, compose, decompose, explain, labels, parseContext, slug, suggest, validModel, validName,
+  allowance, baseOf, blocked, compose, decompose, explain, labels, parseContext, phase, slug, suggest, validModel, validName,
 } from "../agents/web/model.js";
 import {Accounts, Manager} from "./agents-ui-double.mjs";
 
@@ -284,6 +284,26 @@ test("A long transcript is read page by page, and a reused name drops the old hi
   assert.notEqual(next, row);
   await agents.load(next);
   assert.deepEqual(next.messages.map(m => m.text), ["fresh"]);
+});
+
+// Lash aef32201 harness/settle.hirsel stops a run whose model call may have
+// reached the provider with exactly "model call in doubt".
+test("A model call in doubt reads as an unknown outcome, while a known failure stays a failure", () => {
+  const stopped = why => ({active: {tag: "None"}, last: {tag: "Some", value: [3n, {tag: "Finished", value: {tag: "Stopped", value: why}}]}});
+  const doubt = phase(stopped("model call in doubt"));
+  assert.equal(doubt.kind, "unsure");
+  assert.equal(doubt.label, "Outcome unknown");
+  assert.equal(doubt.detail, undefined);
+  assert.match(doubt.warning, /provider may have processed/);
+  assert.match(doubt.warning, /may cost another request/);
+  for (const why of ["model failed", "no progress", "model call in doubt!", "Model call in doubt"]) {
+    const known = phase(stopped(why));
+    assert.deepEqual([known.kind, known.label, known.detail, known.warning], ["failed", "Failed", why, undefined]);
+  }
+  // Doubt warns but never blocks a deliberate new send.
+  const account = {status: {state: {tag: "Enabled"}, offer: {model: "acme/large-1", generation: 1n}, limit: 5n, used: 1n}};
+  const row = {model: "acme/large-1", status: stopped("model call in doubt"), pendingSend: null};
+  assert.equal(blocked({account, row, text: "again", scope: "Chat", projectScopes: false}), null);
 });
 
 test("Stop cancels exactly the active run", async () => {

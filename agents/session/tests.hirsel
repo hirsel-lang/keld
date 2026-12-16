@@ -558,6 +558,51 @@ fn access_routes_stay_local_and_match_scope() {
     let Error(Malformed(_)) = validate(remote) else { fail("a remote Accounts route was accepted") }
 }
 
+// Once a call may have left the client, Accounts may already have paid the
+// provider. Lash stops such a run as "model call in doubt" with unresolved
+// spend only for a Plan fault whose recovery is OutcomeUnknown and whose
+// charge is Unresolved. Returned answers and Accounts' own refusals pass
+// through, and a call refused before execution stays a clean failure.
+@test
+fn accounts_reply_keeps_a_lost_answer_in_doubt() {
+    let said = lash.Answer(text: "hi", calls: list.new(), stop: "end", usage: scripted_usage(), layout: [], prefix: b"")
+    let Ok(back) = accounts_reply(Ok(runner.client.Replied(answer: Returned(Ok(take said)), version: 0u64))) else {
+        fail("a returned answer was not delivered")
+    }
+    assert(back.text == "hi")
+    let Error(Rejected(why)) = accounts_reply(Ok(runner.client.Replied(answer: Returned(Error(Rejected("account allowance exhausted"))), version: 0u64))) else {
+        fail("an Accounts refusal was not delivered")
+    }
+    assert(why == "account allowance exhausted")
+    let lost: List[Result[runner.client.Replied[Result[lash.Answer, lash.ModelFault]], runner.client.CallError]] = [
+        Error(LocallyUnknown),
+        Error(Decode(Truncated(0u64))),
+        Error(Protocol("InDoubt")),
+        Ok(runner.client.Replied(answer: Abandoned, version: 0u64)),
+        Ok(runner.client.Replied(answer: Failed(Gone), version: 0u64)),
+        Ok(runner.client.Replied(answer: Failed(OutOfTime(1000u64)), version: 0u64)),
+        Ok(runner.client.Replied(answer: Refused(Overloaded), version: 0u64)),
+    ]
+    for take r in take lost {
+        let Error(Plan(info, Unresolved)) = accounts_reply(take r) else {
+            fail("a possibly sent call settled as a clean failure")
+        }
+        assert(info.recovery == OutcomeUnknown)
+    }
+    let refused: List[Result[runner.client.Replied[Result[lash.Answer, lash.ModelFault]], runner.client.CallError]] = [
+        Error(Closed),
+        Error(Deadline(130000u64)),
+        Error(ConnectDenied),
+        Ok(runner.client.Replied(answer: Refused(NoEntry), version: 0u64)),
+        Ok(runner.client.Replied(answer: Refused(Deadline), version: 0u64)),
+    ]
+    for take r in take refused {
+        let Error(Rejected(_)) = accounts_reply(take r) else {
+            fail("a call refused before execution was put in doubt")
+        }
+    }
+}
+
 // Exercise the exact tree read, lock inventory and compiler request used by
 // workspace_query. This is a new change on the same live Codebase fixture.
 fn verify_compiler_inputs(mut repo: Repo) -> Result[(), String] waits {
