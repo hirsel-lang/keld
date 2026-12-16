@@ -116,26 +116,30 @@ def prepare(state, *, dev=False):
 
 
 def operator():
-    from distribution import TEMPLATES
-    from workbench import CLIENTS
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.set_defaults(dev=False, prepare_class=None)
     cli.add_argument("--state", default=STATE, type=Path, help="directory for keys and the local deployment")
     commands = cli.add_subparsers(dest="action")
     start = commands.add_parser("start", help="run locally with Hirsel dev (default)")
     start.add_argument("--port", type=int)
     start.add_argument("--json", action="store_true")
     start.add_argument("--approve-classes", metavar="DIGEST")
-    start.add_argument("--prepare-class", choices=("hub/agents", "hub/sessions", "hub/compilers"),
-                       help="prepare one approved Dev class and exit without starting the Hub")
     prepare = commands.add_parser("prepare", help="prepare a pinned Hub tree for hirsel deploy and print its path")
-    for command in (start, prepare):
-        command.add_argument("--dev", action="store_true", help="include the pinned Dev services and sessions")
-    recipe = commands.add_parser("recipe", help="build one pinned Dev template for class review")
-    recipe.add_argument("template", choices=TEMPLATES)
     mcp = commands.add_parser("mcp", help="serve the Hub catalog over stdio with a fresh owner credential")
     mcp.add_argument("--url", default=os.environ.get("HUB_URL"))
     mcp.add_argument("--allow", action="append", default=[], metavar="main/OPERATION")
     hub.parser(commands.add_parser("apps", help="manage applications with a fresh owner credential"))
+    if not (ROOT / "dev").is_dir():
+        return cli
+
+    from distribution import TEMPLATES
+    from workbench import CLIENTS
+    start.add_argument("--prepare-class", choices=("hub/agents", "hub/sessions", "hub/compilers"),
+                       help="prepare one approved Dev class and exit without starting the Hub")
+    for command in (start, prepare):
+        command.add_argument("--dev", action="store_true", help="include the pinned Dev services and sessions")
+    recipe = commands.add_parser("recipe", help="build one pinned Dev template for class review")
+    recipe.add_argument("template", choices=TEMPLATES)
     if (ROOT / "dev/codebase/tools/codebase.py").is_file():
         from dev.codebase.tools import codebase
         project = commands.add_parser("codebase", help="work with source revisions in the installed Dev project")
@@ -208,11 +212,11 @@ def main():
             for entry in args.allow:
                 cmd.extend(["--allow", entry])
         else:
-            root = prepare(state, dev=getattr(args, 'dev', False))
+            root = prepare(state, dev=args.dev)
             if args.action == "prepare":
                 print(root)
                 return
-            if getattr(args, "dev", False):
+            if args.dev:
                 from distribution import dev_args
                 cmd = [tool, "dev", *dev_args(state), "--no-reload"]
             else:

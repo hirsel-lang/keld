@@ -22,12 +22,10 @@ A session can open and propose a change. The project owner decides what lands.
 
 The pinned Linux kit for these checks is `8893a4a1b18b4d04e0f04ed1d830dfa5b9fecbba`.
 Use a matched Hirsel installation with the CLI, platform host, compiler worker,
-standard library, checked toolchain packages and images. The CLI must support
-typed class policy, guarded lifecycle operations, workspace queries and
-`std.lock.inventory`. The full Dev
-composition also needs local support for preparing attested pinned classes
-alongside published classes. Check that `hirsel dev` supports `--prepare-class`
-and `hirsel secret init` supports `--app`.
+standard library, checked toolchain packages and images. The Hub needs typed
+class policy and guarded lifecycle operations. Dev also requires workspace
+queries, `std.lock.inventory`, `hirsel dev --prepare-class` and
+`hirsel secret init --app`.
 The Hub, Codebase, compiler and Lash sessions run in Hirsel. The local operator
 and its end-to-end harness use Python 3.10 or later with `cryptography`.
 The [native checks](#native-checks) only need Hirsel and the fetched packages.
@@ -38,9 +36,8 @@ Run the commands from this repository. Put the installed CLI on `PATH`, or set
 `HIRSEL_PLACE_TEST_HOST` to the directory containing it. Keep state outside the
 source tree and restrict it to your user.
 
-Use a separate cache for this installation. Run the import once before
-creating a package store. On later starts, reuse the same environment and skip the import.
-The frozen fetch commands check that the required packages are still present.
+Use a separate cache for this installation. The Hub can start with an empty
+cache. Keep the same state and cache between launches.
 
 ~~~sh
 umask 077
@@ -49,21 +46,21 @@ export HIRSEL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/hirsel-os"
 export STORE="$HIRSEL_CACHE_DIR/packages"
 export STATE="$HOME/.local/state/hirsel-os"
 mkdir -p "$STATE" "$HIRSEL_CACHE_DIR"
-if [ ! -d "$STORE" ]; then
-  "$HIRSEL" vendor import dev/desktop --archive dev/desktop/vendor/desktop.hpkg-set --package-store "$STORE" || exit 1
-fi
-"$HIRSEL" fetch dev/agent --locked --package-store "$STORE" || exit 1
-for project in os dev/desktop dev/agent dev/analysis dev/codebase
-do
-  "$HIRSEL" fetch "$project" --frozen --package-store "$STORE" || exit 1
-done
 ~~~
 
-The first fetch reads the [local agent archives](dev/agent/vendor/ORIGIN.md).
-The [desktop package set](dev/desktop/vendor/ORIGIN.md) supplies the frozen
-libraries used by the application class. Preserve the package store between runs.
-
 ## Run the headless Hub
+
+The headless Hub needs no Dev checkout, desktop import or agent packages.
+Use the full repository or export just these files to a new directory.
+
+~~~sh
+mkdir "$HIRSEL_CACHE_DIR/headless-source"
+git archive HEAD run os tools/owner.py tools/hub.py tools/drive.py tools/bundle.py |
+  tar -x -C "$HIRSEL_CACHE_DIR/headless-source"
+~~~
+
+Run the following commands from the checkout or the exported directory.
+The exported operator offers `start`, `prepare`, `apps` and `mcp`.
 
 ~~~sh
 ./run --state "$STATE" start --port 31249
@@ -133,6 +130,25 @@ Removing an instance requires an observation of that birth. See the [Hub
 contract](os/API.md) for staging, limits and recovery.
 
 ## Install Hirsel Dev
+
+From the full checkout, import the desktop libraries once into a new package
+store. Fetch the agent dependencies and verify each frozen workspace before
+building the Dev applications.
+
+~~~sh
+if [ ! -d "$STORE" ]; then
+  "$HIRSEL" vendor import dev/desktop --archive dev/desktop/vendor/desktop.hpkg-set --package-store "$STORE" || exit 1
+fi
+"$HIRSEL" fetch dev/agent --locked --package-store "$STORE" || exit 1
+for project in os dev/desktop dev/agent dev/analysis dev/codebase
+do
+  "$HIRSEL" fetch "$project" --frozen --package-store "$STORE" || exit 1
+done
+~~~
+
+The first fetch reads the [local agent archives](dev/agent/vendor/ORIGIN.md).
+The [desktop package set](dev/desktop/vendor/ORIGIN.md) supplies the frozen
+libraries used by the application class. Preserve the package store between runs.
 
 Use a separate state directory and port for the Dev composition. It contains
 the same application class plus a pinned manager, session class and compiler.

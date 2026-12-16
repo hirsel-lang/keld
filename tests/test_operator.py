@@ -4,6 +4,8 @@ import os
 import json
 from hashlib import sha256
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import sys
 import unittest
@@ -75,6 +77,22 @@ class Workspace(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "hirsel.lock"):
             hub.publish(None, self.workspace, "hub", [], [], self.root)
         self.assertEqual(bundle.capture(self.workspace, "."), files)
+
+    def test_headless_export_needs_only_the_hub_and_its_operator(self):
+        for name in ("run", "tools/bundle.py", "tools/drive.py", "tools/hub.py", "tools/owner.py"):
+            (self.workspace / name).parent.mkdir(exist_ok=True)
+            shutil.copy(owner.ROOT / name, self.workspace / name)
+        shutil.copytree(owner.ROOT / "os", self.workspace / "os")
+        state = self.root / "private"
+        command = [self.workspace / "run", "--state", state]
+        refused = subprocess.run([*command, "start", "--dev"], capture_output=True, text=True)
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("unrecognized arguments: --dev", refused.stderr)
+        self.assertFalse(state.exists())
+        root = Path(subprocess.check_output([*command, "prepare"], text=True).strip())
+        self.assertEqual(root, state / "os")
+        self.assertEqual(bundle.capture(root, ".").keys(), bundle.capture(owner.ROOT / "os", ".").keys())
+        self.assertEqual({p.name for p in state.iterdir()}, {"hub.key", "os"})
 
     def test_prepare_prints_a_private_app_directory_for_hirsel_to_provision(self):
         state = self.root / "private"
