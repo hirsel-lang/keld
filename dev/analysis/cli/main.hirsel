@@ -1,0 +1,30 @@
+// Read one bounded, strictly typed request. Never open a path from the request.
+fn read(input: Stdin) -> Result[analysis.Request, Exit] waits {
+    let mut body: Bytes = list.new()
+    loop {
+        let mut block: Bytes = list.with_capacity(65536u64)
+        let count = stdin.read(input, mut block, Never) ?=> |_| Exit(status: 74u8)
+        if count == 0u64 {
+            break
+        }
+        if list.len(body) + count > 33554432u64 {
+            return Error(Exit(status: 65u8))
+        }
+        list.append(mut body, list.slice(block, 0u64, count))
+    }
+    let format: std.json.Format[analysis.Request] = result.unwrap(std.json.typed())
+    Ok(std.json.decode_typed(format, take body, 201326592u64) ?=> |_| Exit(status: 65u8))
+}
+
+pub fn main(input: Stdin, out: Stdout, c: Compiler) -> Result[(), Exit] waits {
+    let request = read(input)?
+    let answers = analysis.run(c, request)
+    let mut line = string.new()
+    let mut scratch: Bytes = list.new()
+    let format: std.json.Format[
+        Result[List[analysis.Answer], analysis.Failure],
+    ] = result.unwrap(std.json.typed())
+    std.json.push_typed(mut line, format, answers, mut scratch) ?=> |_| Exit(status: 70u8)
+    stdout.write_line(out, line) ?=> |_| Exit(status: 74u8)
+    Ok(())
+}

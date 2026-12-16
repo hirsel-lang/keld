@@ -1,0 +1,47 @@
+@test
+fn staged_contents_are_verified_before_use(data: Dir) waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let tmp = result.unwrap(std.dir.create_temp(data, mut name))
+    let d = result.unwrap(cache_dir(tmp))
+    let dev = store.Caller(issuer: 2u8, subject: b"dev")
+    let owner = store.Caller(issuer: 2u8, subject: b"installer")
+    assert(admitted(dev) && !installer(dev))
+    assert(!admitted(owner) && installer(owner))
+    // Independent SHA-256 vector over the domain and length-prefixed Content.
+    let root = "19d885f34807b4b5b3665e6c7c053414af6b4bec5f49b107d8b7cc67b5872653"
+    let roots: List[String] = [clone(root)]
+    let mut part: Bytes = list.new()
+    list.fill(mut part, 65536u64, b'q')
+    let chunk = Chunk(root: clone(root), offset: 0, total: 65541, part: clone(part))
+    assert(!result.unwrap(accept_part(d, chunk)))
+    let Error(Unavailable(_)) = load_pins(d, roots) else {
+        fail("an unfinished package was visible")
+    }
+    let damaged = Chunk(root: clone(root), offset: 65536, total: 65541, part: b"xtail")
+    let Error(Invalid(_)) = accept_part(d, damaged) else {
+        fail("different contents accepted for a reviewed root")
+    }
+    let end = Chunk(root: clone(root), offset: 65536, total: 65541, part: b"\x00tail")
+    assert(result.unwrap(accept_part(d, end)))
+    assert(!result.unwrap(accept_part(d, chunk)))
+    let Error(Invalid(_)) = accept_part(d, damaged) else {
+        fail("bad replacement")
+    }
+    let reopened = result.unwrap(cache_dir(tmp))
+    let pins = result.unwrap(load_pins(reopened, roots))
+    list.append(mut part, b"\x00tail")
+    assert(list.len(pins) == 1 && pins[0].root == root && pins[0].content == part)
+    let Error(Invalid(_)) = load_pins(d, ["../other"]) else {
+        fail("invalid root accepted")
+    }
+    result.unwrap(std.dir.remove_all(data, name))
+}
+
+@test
+fn both_operations_fit_the_wire() {
+    let mut registry: runner.Registry[Grant, ()] = runner.registry()
+    result.unwrap(place(mut registry))
+    let mut description: Bytes = list.new()
+    result.unwrap(runner.describe(registry, mut description))
+    assert(list.len(description) > 0)
+}

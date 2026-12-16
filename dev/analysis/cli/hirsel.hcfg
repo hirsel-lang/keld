@@ -1,0 +1,13 @@
+pkg_v1.Package(
+    name: "local/analysis_cli",
+    version: "1.0.0",
+    min_hirsel: "0.6.0",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [
+        ("analysis", Path(package: "hirsel.ai/analysis", major: 1, path: "../lib", authority: [Compiler])),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+    ],
+    program: Some(Program(grants: Some([Stdin, Stdout, Compiler]))),
+    build: Some(Build(root_limit: Some(536870912))),
+)

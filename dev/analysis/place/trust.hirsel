@@ -1,0 +1,12 @@
+// Public verification keys only. The operator supplies one exact browser
+// origin in the service birth seed. Empty seeds permit native callers only.
+pub const ISSUER_JWKS: String = "{\"keys\":[]}"
+
+pub fn browser_origin(seed: places.Seed) -> Result[std.http_origin.OriginPolicy, Exit] {
+    let source = places.seed_bytes(seed)
+    if list.len(source) == 0u64 {
+        return Ok(std.http_origin.native_origin())
+    }
+    let origin = string.from_utf8(take source) ?=> |_| Exit(status: 2u8)
+    Ok(std.http_origin.origin_policy([take origin], false) ?=> |_| Exit(status: 2u8))
+}
