@@ -152,7 +152,26 @@ hand:
 
 A separate law covers workspace boundaries, nested members, UTF-8 paths, definition offsets and attachment policy.
 
-No test reaches OpenRouter. The Codebase fixture needs a test root limit of 1.5 GiB.
+The session laws use a scripted model. The Codebase fixture needs a test root limit of 1.5 GiB.
+
+The [installed lifecycle test](../../tests/agent.py) uses a real session class without
+sending a model request. Set `OS_STATE` to the private Dev installation and
+`HUB_URL` to its loopback endpoint. Run each command against a separate boot
+of the same Hub, with the same state and port.
+
+```sh
+python3 -B tests/agent.py --park-fork "$OS_STATE/pending-fork.json"
+# Restart the Hub before continuing.
+python3 -B tests/agent.py --recover-fork "$OS_STATE/pending-fork.json"
+```
+
+The first invocation discards the fork response before the caller can read it.
+A second connection confirms the new birth. The file records the request, an
+independent observation, the delivery version and a hash of the discarded result.
+After restart the test removes the parent before retrying. It checks the
+complete result, including the exact cut, then reuses the parent name and checks
+that the original request still identifies the same fork. Use a fresh file for
+each new exercise.
 
 The separate [authoring exercise](../../tests/author.py) runs the same tools against independent
 Codebase and compiler Places. It needs a private installation state, a matching source

@@ -8,8 +8,8 @@ from pathlib import Path
 import secrets
 import sys
 
-from installed import drive, owner, workbench
-from receipts import lose_reply
+from installed import as_owner, drive, owner, workbench
+from receipts import confirm_reply, lose_reply
 
 OPERATIONS = ["create", "inspect", "fork", "remove", "sessions", "status", "transcript", "attach", "cancel"]
 NONE = {"tag": "None"}
@@ -54,7 +54,7 @@ def start(client, name):
     return identity
 
 
-def exercise(state):
+def begin_fork(state):
     run = secrets.token_hex(6)
     with manager(state, "first-" + run, OPERATIONS) as first, manager(state, "second-" + run, OPERATIONS) as other:
         assert first.call("main/sessions") == [] and other.call("main/sessions") == []
@@ -74,26 +74,50 @@ def exercise(state):
         branch = {"from": "work", "name": "branch", "expected_source": original,
                   "version": status["version"], "request_id": secrets.token_hex(16)}
         denied(first, {"Invalid"}, "fork", **dict(branch, request_id="00"))
-        lose_reply(first, "main/fork", **branch)
+        lost = lose_reply(first, "main/fork", **branch)
         with manager(state, "first-" + run, ["inspect", "sessions"]) as observer:
             child = birth(observer, "branch")
             assert set(observer.call("main/sessions")) == {"work", "branch"}
-        receipt = first.call("main/fork", **branch)
-        assert birth(first, "branch") == child
-        assert child != original and receipt["place"] == child["text"]
-        assert receipt["name"] == "branch" and len(bytes.fromhex(receipt["cut"])) == 101
-        assert first.call("main/fork", **branch) == receipt
+        assert child not in (original, neighbor)
+        return dict(run=run, branch=branch, child=child, neighbor=neighbor,
+                    next_pos=status["next_pos"], lost=lost)
+
+
+def replay(first, proof):
+    branch = proof["branch"]
+    receipt = first.call("main/fork", **branch)
+    confirm_reply(proof["lost"], receipt)
+    assert receipt["name"] == "branch" and receipt["place"] == proof["child"]["text"]
+    assert len(bytes.fromhex(receipt["cut"])) == 101
+    assert birth(first, "branch") == proof["child"]
+    return receipt
+
+
+def recover_fork(state, proof, *, restarted=False):
+    run, branch = proof["run"], proof["branch"]
+    original = branch["expected_source"]
+    source = {"name": "work", "expected": original}
+    child, neighbor = proof["child"], proof["neighbor"]
+    with manager(state, "first-" + run, OPERATIONS) as first, manager(state, "second-" + run, OPERATIONS) as other:
+        assert birth(first, "work") == original and birth(first, "branch") == child
         assert set(first.call("main/sessions")) == {"work", "branch"}
-        assert other.call("main/sessions") == ["work"]
+        assert other.call("main/sessions") == ["work"] and birth(other, "work") == neighbor
+        if not restarted:
+            replay(first, proof)
         copy = first.call("main/status", name="branch", expected=child)
-        assert copy["active"] == NONE and copy["next_pos"] == status["next_pos"]
-        denied(first, {"Conflict"}, "fork", **dict(branch, name="different"))
-        print("Retained cut, stable fork receipt, changed intent and visible child passed", flush=True)
+        assert copy["active"] == NONE and copy["next_pos"] == proof["next_pos"]
         first.call("main/remove", name="work", expected=original)
         first.call("main/remove", name="work", expected=original)
         assert first.call("main/sessions") == ["branch"]
+        receipt = replay(first, proof)
+        assert replay(first, proof) == receipt
+        denied(first, {"Conflict"}, "fork", **dict(branch, name="different"))
+        denied(first, {"Conflict"}, "fork", **dict(branch, version=branch["version"] + 1))
+        assert first.call("main/sessions") == ["branch"]
+        print("Recovered the exact lost fork and retained cut after source removal", proof["lost"], flush=True)
         replacement = start(first, "work")
         assert replacement != original and replacement != child
+        assert replay(first, proof) == receipt
         denied(first, {"Unauthorized"}, "remove", name="work", expected=original)
         denied(first, {"Conflict"}, "status", **source)
         denied(first, {"Conflict"}, "transcript", session=source, limit=1, **{"from": 0})
@@ -108,6 +132,11 @@ def exercise(state):
         other.call("main/remove", name="work", expected=neighbor)
         assert first.call("main/sessions") == [] and other.call("main/sessions") == []
         print("Independent branch, same-name replacement and clean removal passed", flush=True)
+
+
+def hub_revision(state):
+    with as_owner(state, os.environ["HUB_URL"], ["list_apps"]) as session:
+        return session.call("main/list_apps", after=NONE, limit=1)["revision"]
 
 
 def browser(state, path):
@@ -152,11 +181,26 @@ def browser(state, path):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--browser", type=Path, help="directory for the session check and temporary login")
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--browser", type=Path, help="directory for the session check and temporary login")
+    mode.add_argument("--park-fork", type=Path, help="save the original request and stop before recovery")
+    mode.add_argument("--recover-fork", type=Path, help="recover a parked fork after restarting the same Hub")
     cli.add_argument("--installed", type=Path)
     args = cli.parse_args()
     state = args.installed or Path(os.environ["OS_STATE"])
     if args.browser:
         browser(state, args.browser)
+    elif args.park_fork:
+        if args.park_fork.exists():
+            cli.error("Use a new path for the pending fork")
+        revision = hub_revision(state)
+        proof = begin_fork(state)
+        assert hub_revision(state) == revision
+        workbench.save(args.park_fork, dict(proof, hub=revision))
+        print("Dropped the fork reply and confirmed the branch through a new connection", flush=True)
+    elif args.recover_fork:
+        proof = json.loads(args.recover_fork.read_bytes())
+        assert hub_revision(state) != proof["hub"], "Restart the Hub before recovering the fork"
+        recover_fork(state, proof, restarted=True)
     else:
-        exercise(state)
+        recover_fork(state, begin_fork(state))

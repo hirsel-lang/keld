@@ -3,7 +3,7 @@ import secrets
 import sys
 
 from places import access, codebase, issue, issuer, workbench
-from receipts import lose_reply
+from receipts import confirm_reply, lose_reply
 from selfhost import read
 
 PATH = "review-check.txt"
@@ -24,7 +24,7 @@ def review(state, places, source, work):
         file = codebase.upload(s, FIRST)
         request = dict(change=name, expected=base, onto={"tag": "None"},
                        edits=[{"tag": "Put", "values": [PATH, {"tag": "Regular"}, file]}])
-        lose_reply(s, "codebase/write", **request)
+        lost = lose_reply(s, "codebase/write", **request)
     with access(state, places, "owner", ["put_parts", "put_file", "write"]) as s:
         # Confirm durability on a different connection before replay.
         first = read(s, "change", name)["tip"]
@@ -36,7 +36,9 @@ def review(state, places, source, work):
         assert race["tag"] == "Competing"
         conflict = race["value"]["id"]
     with access(state, places, author, ["write", "propose"]) as s:
-        assert s.call("codebase/write", **request) == {"tag": "Saved", "value": first}
+        replay = s.call("codebase/write", **request)
+        confirm_reply(lost, replay)
+        assert replay == {"tag": "Saved", "value": first}
         proposal = s.call("codebase/propose", change=name, expected=first)
         assert read(s, "head", "main") == base
         print("Lost write reply confirmed on a second connection and replayed once", flush=True)

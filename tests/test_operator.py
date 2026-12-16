@@ -137,6 +137,25 @@ class Bridge(unittest.TestCase):
                 self.session(*reply).call("main/upgrade")
             self.assertEqual(len(self.input.getvalue().splitlines()), 1)
 
+    def test_dropped_reply_can_only_match_the_exact_recovered_cut(self):
+        from receipts import confirm_reply, lose_reply
+
+        receipt = {"name": "branch", "place": "child", "cut": "01" * 101}
+        fate = {"tag": "Returned", "value": {"tag": "Ok", "value": receipt}}
+        first = dict(fate, deliveryVersion=107)
+        client = self.session(first, dict(fate, deliveryVersion=285))
+        lost = lose_reply(client, "main/fork", name="branch")
+        self.assertEqual(len(self.input.getvalue().splitlines()), 1)
+        self.assertEqual(lost, {"deliveryVersion": 107, "digest": sha256(owner.encoded(first).encode()).hexdigest()})
+        with self.assertRaisesRegex(AssertionError, "lost reply"):
+            confirm_reply(dict(lost, deliveryVersion=285), receipt)
+        confirm_reply(lost, client.call("main/fork", name="branch"))
+        self.assertEqual([json.loads(r)["id"] for r in self.input.getvalue().splitlines()], [1, 2])
+        for key in ("name", "place", "cut"):
+            with self.subTest(field=key):
+                with self.assertRaisesRegex(AssertionError, "lost reply"):
+                    confirm_reply(lost, {**receipt, key: "02" * 101})
+
     def test_read_requires_a_complete_cut(self):
         for complete in [True, False]:
             session = self.session()
