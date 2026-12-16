@@ -231,14 +231,14 @@ export class Agents {
     let opened;
     try {
       opened = await this.manager.call("create", request.argument);
+      if (opened?.name !== request.argument.name || typeof opened.place !== "string" || !opened.place) {
+        throw fault("unknown_outcome", "The agent service did not confirm this agent.");
+      }
     } catch (error) {
       this.hold(request, error);
       throw error;
     }
     this.release(request);
-    if (opened?.name !== request.argument.name || typeof opened.place !== "string" || !opened.place) {
-      throw fault("unavailable", "The agent service answered with a different agent.");
-    }
     const row = this.track(opened.name, opened.place);
     row.title = "";
     row.model = request.argument.model;
@@ -248,7 +248,8 @@ export class Agents {
   }
 
   hold(request, error) {
-    if (inDoubt(error)) {
+    // A session can be registered before its first connection succeeds.
+    if (inDoubt(error) || (error?.code === "unavailable" && error.message !== "session limit reached")) {
       request.error = error;
       if (!this.unconfirmed.includes(request)) this.unconfirmed.push(request);
     } else {
@@ -341,18 +342,18 @@ export class Agents {
 
   async retryFork(request) {
     let branch;
+    const {name, expected_source} = request.argument;
     try {
       branch = await this.manager.call("fork", request.argument);
+      if (branch?.name !== name || typeof branch.place !== "string" || !branch.place
+          || branch.place === expected_source.text || !(branch.cut instanceof Uint8Array) || !branch.cut.length) {
+        throw fault("unknown_outcome", "The agent service did not confirm this fork.");
+      }
     } catch (error) {
       this.hold(request, error);
       throw error;
     }
     this.release(request);
-    const {name, expected_source} = request.argument;
-    if (branch?.name !== name || typeof branch.place !== "string" || !branch.place
-        || branch.place === expected_source.text || !(branch.cut instanceof Uint8Array) || !branch.cut.length) {
-      throw fault("unavailable", "The agent service did not confirm this fork.");
-    }
     const row = this.track(name, branch.place);
     row.model = request.argument.model;
     try { await this.load(row); } catch (error) { row.error = error; }
@@ -362,6 +363,7 @@ export class Agents {
 
   // Guarded by birth: a replacement under the same name is never removed.
   async remove(row) {
+    if (!row.birth) throw fault("stale", "Refresh before removing this agent.");
     try {
       await this.manager.call("remove", instance(row));
     } catch (error) {

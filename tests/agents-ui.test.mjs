@@ -3,7 +3,7 @@ import {after, test} from "node:test";
 import assert from "node:assert/strict";
 import {Agents} from "../agents/web/client.js";
 import {
-  allowance, baseOf, blocked, compose, decompose, labels, parseContext, slug, suggest, validModel, validName,
+  allowance, baseOf, blocked, compose, decompose, explain, labels, parseContext, slug, suggest, validModel, validName,
 } from "../agents/web/model.js";
 import {Accounts, Manager} from "./agents-ui-double.mjs";
 
@@ -163,6 +163,57 @@ test("An unconfirmed create retries the same name", async () => {
   assert.match(row.name, /^alpha-[0-9a-f]{20}$/);
   assert.equal(row.model, "acme/large-1");
   assert.equal(manager.places.size, 1);
+});
+
+test("A registered agent whose first connection failed retries without a second birth", async () => {
+  const {manager, agents} = await setup();
+  const original = manager.create.bind(manager);
+  manager.create = arg => {
+    original(arg);
+    throw Object.assign(new Error("session unreachable"), {code: "unavailable"});
+  };
+  await assert.rejects(agents.create({model: "acme/large-1", base: "first"}), {code: "unavailable"});
+  const [request] = agents.unconfirmed;
+  assert.match(explain(request.error), /couldn't start/);
+  const registered = manager.places.get(request.argument.name);
+  manager.create = original;
+  manager.refuse("create", "unavailable");
+  await assert.rejects(agents.retry(request), {code: "unavailable"});
+  assert.equal(agents.unconfirmed.length, 1);
+  assert.equal((await agents.retry(request)).birth, registered.birth);
+  assert.equal(manager.places.size, 1);
+  assert.equal(agents.unconfirmed.length, 0);
+  assert.deepEqual(ops(manager, "submit"), []);
+});
+
+test("An uncertain fork keeps its cut, but a full inbox rejects a new agent definitively", async () => {
+  const {manager, agents} = await setup({sessions: {menu: {}}});
+  const parent = agents.rows.get("menu");
+  const fork = manager.fork.bind(manager);
+  manager.fork = arg => ({...fork(arg), cut: null});
+  await assert.rejects(agents.fork(parent), {code: "unknown_outcome"});
+  const [request] = agents.unconfirmed;
+  const first = structuredClone(request.argument);
+  manager.fork = fork;
+  manager.places.get("menu").version++;
+  await agents.retry(request);
+  assert.deepEqual(ops(manager, "fork"), [first, first]);
+  assert.equal(manager.places.size, 2);
+  manager.create = () => { throw Object.assign(new Error("session limit reached"), {code: "unavailable"}); };
+  await assert.rejects(agents.create({model: "acme/large-1"}), error => /inbox is full/.test(explain(error)));
+  assert.deepEqual(agents.unconfirmed, []);
+});
+
+test("A missing inspection prevents both sending and unguarded removal", async () => {
+  const {manager, agents} = await setup();
+  manager.seed("waiting");
+  manager.refuse("inspect", "missing");
+  await agents.list();
+  const row = agents.rows.get("waiting");
+  assert.match(agents.blocked(row, "draft", "Chat"), /Refresh/);
+  await assert.rejects(agents.remove(row), {code: "stale"});
+  assert.deepEqual(ops(manager, "remove"), []);
+  assert.deepEqual(ops(manager, "submit"), []);
 });
 
 test("Friendly names make valid, distinct manager names that read back the same after reload", async () => {

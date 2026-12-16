@@ -49,7 +49,7 @@ function glyph(name) {
   return svg;
 }
 
-const button = (label, attrs = {}, name) => h("button", {type: "button", ...attrs}, name && glyph(name), h("span", {}, label));
+const button = (label, attrs = {}, name) => h("button", {type: "button", "aria-label": label, ...attrs}, name && glyph(name), h("span", {}, label));
 
 class View {
   constructor(root, profile) {
@@ -148,7 +148,7 @@ class View {
   notify(error) {
     const info = typeof error === "string";
     const text = info ? error : explain(error);
-    const note = {text, info};
+    const note = {text, info, error};
     this.notices = [...this.notices.filter(n => n.text !== text), note].slice(-3);
     if (info) setTimeout(() => this.dismiss(note), 5000);
     this.renderToasts();
@@ -286,7 +286,23 @@ class View {
   // A new agent is created first (free). "Start" also sends, but only if the
   // message, its access and the reviewed allowance are unchanged once the
   // agent exists; otherwise the message waits in the new agent's composer.
+  get pendingCreate() {
+    return this.agents.unconfirmed.find(request => request.kind === "create");
+  }
+
+  retry(request) {
+    return this.act("retry", async () => {
+      const row = await this.agents.retry(request);
+      const note = this.notices.find(n => n.error === request.error);
+      if (note) this.dismiss(note);
+      if (request.kind === "create") this.adopt(row);
+      else this.select(row.name);
+    });
+  }
+
   start() {
+    if (this.busy.has("retry")) return;
+    if (this.pendingCreate) return this.retry(this.pendingCreate);
     const draft = this.fresh;
     const model = draft.model.trim();
     const base = this.baseFor(draft.name, "agent");
@@ -348,12 +364,8 @@ class View {
           h("b", {}, label), h("span", {}, "Not confirmed. Retrying repeats the same request."),
           h("div", {class: "row-actions"},
             button("Retry", {class: "secondary", disabled: this.busy.has("retry"),
-              onclick: () => this.act("retry", async () => {
-                const row = await agents.retry(request);
-                // A retried create takes the new-agent draft with it; nothing is sent.
-                if (request.kind === "create") this.adopt(row); else this.select(row.name);
-              })}),
-            button("Dismiss", {class: "ghost", onclick: () => agents.release(request)}))));
+              onclick: () => this.retry(request)}),
+            button("Dismiss", {class: "ghost", disabled: this.busy.has("retry"), onclick: () => agents.release(request)}))));
       }
     }
     if (agents.listError) {
@@ -414,8 +426,16 @@ class View {
       ? "Chat by default. You can let it read " + this.project + " or propose changes for each message."
       : "It answers in chat. No project is linked to Agents.";
     this.nameInput.placeholder = displayName(suggest("agent", this.agents.rows.keys()));
-    this.draftHint.textContent = this.busy.has("create") ? "Creating…"
-      : "Starting is free. Messages use your allowance, and one message can take several model calls.";
+    const request = this.pendingCreate;
+    this.nameInput.disabled = this.model.disabled = Boolean(request) || this.busy.has("create");
+    if (request) {
+      this.draftHint.replaceChildren("We couldn't confirm “" + displayName(request.argument.name)
+        + "”. Retry uses the same name and model. Your message stays in the draft. ",
+        button("Dismiss request", {class: "link", disabled: this.busy.has("retry"), onclick: () => this.agents.release(request)}));
+    } else {
+      this.draftHint.textContent = this.busy.has("create") ? "Creating…"
+        : "Creating an agent is free. One message can use several model calls.";
+    }
     if (this.pane.firstChild !== this.draftHead) this.pane.replaceChildren(this.draftHead, this.draftLog, this.composer);
   }
 
@@ -423,11 +443,16 @@ class View {
     const p = row.error && !row.status ? {kind: "failed", label: "Unavailable"} : phase(row.status);
     const working = p.kind === "working";
     const scope = some(row.status?.scope)?.tag;
+    const pending = this.agents.unconfirmed.find(request => request.kind === "fork"
+      && request.argument.from === row.name && request.argument.expected_source.text === row.birth);
     const actions = h("div", {class: "actions"},
       working && button("Stop", {class: "secondary", disabled: this.busy.has("stop"),
         onclick: () => this.act("stop", () => this.agents.stop(row))}, "stop"),
-      button("Fork", {class: "ghost", disabled: !row.status, onclick: () => this.forkDialog(row)}, "fork"),
-      button("Remove", {class: "ghost danger", onclick: () => this.removeDialog(row)}, "trash"),
+      pending
+        ? button("Retry fork", {class: "secondary", disabled: this.busy.has("retry"), onclick: () => this.retry(pending)}, "fork")
+        : button("Fork", {class: "ghost", disabled: !row.status || this.busy.has("fork") || this.busy.has("retry"),
+          onclick: () => this.forkDialog(row)}, "fork"),
+      button("Remove", {class: "ghost danger", disabled: !row.birth, onclick: () => this.removeDialog(row)}, "trash"),
       h("button", {type: "button", class: "icon", title: "Refresh", "aria-label": "Refresh",
         onclick: () => this.act("load:" + row.name, () => this.agents.load(row))}, glyph("refresh")));
     const facts = h("p", {class: "facts"},
@@ -439,6 +464,9 @@ class View {
       h("div", {class: "head-text"}, h("h1", {}, this.labelOf(row)),
         row.title && h("p", {class: "first", title: "First message"}, row.title), facts), actions);
     const notes = [];
+    if (pending) notes.push(h("div", {class: "banner warn"}, "The fork “" + displayName(pending.argument.name)
+      + "” is unconfirmed. Retry uses the same version. ",
+      button("Dismiss request", {class: "link", disabled: this.busy.has("retry"), onclick: () => this.agents.release(pending)})));
     if (row.replaced) notes.push(h("p", {class: "banner"}, "This name now belongs to a new agent. Earlier messages aren't shown."));
     if (p.detail) notes.push(h("p", {class: "banner warn"}, "The last run stopped: " + p.detail));
     if (row.error) notes.push(h("div", {class: "banner warn"}, explain(row.error), " ",
@@ -529,16 +557,19 @@ class View {
       h("button", {type: "button", class: "icon", "aria-label": "Remove context",
         onclick: () => { owner.context = null; this.changed(owner); }}, glyph("close")))] : []));
     let reason, label;
-    if (draft) {
+    if (draft && this.pendingCreate) {
+      label = "Retry exactly";
+      this.send.disabled = this.busy.has("retry") || this.busy.has("create");
+    } else if (draft) {
       const model = this.fresh.model.trim();
-      const busy = this.busy.has("create");
+      const busy = this.busy.has("create") || this.busy.has("retry");
       const named = !this.fresh.name.trim() || Boolean(slug(this.fresh.name));
       const fake = {name: "new", model, status: null, pendingSend: null};
       const sendReason = this.agents.blocked(fake, text, scope);
       reason = !named ? "Use letters or numbers in the name."
         : !validModel(model) ? "Enter a model such as provider/model-name."
         : busy ? "Creating…"
-        : sendReason && text.trim() ? sendReason + " The agent will be created; your message stays here." : null;
+        : sendReason && text.trim() ? sendReason + " You can still create an agent and keep your draft." : null;
       label = !sendReason ? "Start" : "Create agent";
       this.send.disabled = busy || !named || !validModel(model);
     } else {

@@ -291,6 +291,39 @@ try {
     await shot(p, "phone-named-session");
     await p.context().close();
   }
+  for (const width of [390, 1280]) {
+    const p = await page({width, height: 844});
+    await p.goto("http://agents.localhost/");
+    await p.locator(".rail").getByRole("button", {name: "New agent"}).click();
+    const message = p.getByRole("textbox", {name: "Message"});
+    const name = p.getByRole("textbox", {name: "Name"});
+    await name.fill("Atlas");
+    await message.fill("Keep this draft");
+    await p.evaluate(() => window.doubles.manager.drop("create"));
+    await p.getByRole("button", {name: "Start", exact: true}).click();
+    const retry = p.locator(".composer").getByRole("button", {name: "Retry exactly"});
+    await retry.waitFor();
+    assert.ok(await name.isDisabled());
+    await message.fill("Still a draft");
+    await shot(p, "retry-create-" + width);
+    await retry.click();
+    await p.locator(".head h1").getByText("Atlas", {exact: true}).waitFor();
+    const [first, second] = await calls(p, "create");
+    assert.deepEqual(first, second);
+    assert.equal(await message.inputValue(), "Still a draft");
+    assert.deepEqual(await calls(p, "submit"), []);
+    await p.evaluate(() => window.doubles.manager.drop("fork"));
+    await p.locator(".head").getByRole("button", {name: "Fork"}).click();
+    await p.locator("dialog").getByRole("button", {name: "Fork"}).click();
+    await p.locator(".head").getByRole("button", {name: "Retry fork"}).click();
+    await p.locator(".head h1").getByText("Atlas 2", {exact: true}).waitFor();
+    const forks = await calls(p, "fork");
+    assert.equal(forks.length, 2);
+    assert.deepEqual(forks[0], forks[1]);
+    assert.equal(await message.inputValue(), "");
+    assert.deepEqual(await calls(p, "submit"), []);
+    await p.context().close();
+  }
   assert.deepEqual(faults, []);
   console.log("agents-ui browser: ok, screenshots in " + output);
 } catch (error) {

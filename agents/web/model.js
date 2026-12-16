@@ -189,6 +189,7 @@ export function allowance(account) {
 export function blocked({account, row, text, scope, projectScopes}) {
   if (!row) return "Open an agent first.";
   if (row.pendingSend) return "Retry or discard the unconfirmed message first.";
+  if ("birth" in row && (!row.birth || !row.status)) return "Refresh this agent before sending.";
   if (row.status && some(row.status.active) != null) return "Wait for the reply, or stop it.";
   const a = allowance(account);
   if (!a.ready) return a.text;
@@ -245,12 +246,20 @@ const COPY = {
   missing: "That agent no longer exists.",
   stale: "The agent changed meanwhile. Refresh and try again.",
   too_large: "That's larger than the agent accepts.",
-  unavailable: "The agent service didn't answer. Try again.",
+  unavailable: "Agents is unavailable. Try again in a moment.",
   unknown_outcome: "The reply was lost. The request may have gone through.",
 };
 
 export function explain(error) {
   if (error?.code === "invalid" && error.message) return error.message;
+  if (error?.code === "unavailable") {
+    switch (error.message) {
+      case "session limit reached": return "Your inbox is full. Remove an agent before creating another.";
+      case "session unreachable": case "session not ready": case "session connection timed out":
+        return "The agent couldn't start. Try again in a moment.";
+      case "session binding refused": return "The session refused access. Reopen Agents from Home.";
+    }
+  }
   return COPY[error?.code] ?? (error?.message || "Something went wrong.");
 }
 
