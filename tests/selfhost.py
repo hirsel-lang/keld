@@ -113,6 +113,9 @@ def verify(s, work, source, before):
 
 
 def exercise(state, places, work, source, action):
+    if action == "review":
+        import author
+        return author.review(state, places, source, work)
     profile = work / "profile.json"
     initial = work / "original.json"
     if action == "edit":
@@ -141,7 +144,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("work", type=Path)
     cli.add_argument("source", type=Path)
-    cli.add_argument("--action", choices=["edit", "resume", "verify"], default="edit")
+    cli.add_argument("--action", choices=["edit", "resume", "verify", "review"], default="edit")
     cli.add_argument("--installed", type=Path, help="private state with a Dev installation and fresh Codebase")
     args = cli.parse_args()
     work = private_dir(args.work) if args.action == "edit" else args.work.resolve(strict=True)

@@ -40,7 +40,7 @@ def main():
     options.add_argument("--resume", action="store_true", help="continue against this work directory's seeded Place")
     options.add_argument("--desktop", type=Path, help="start a native desktop from this private fixture")
     options.add_argument("--source", type=Path, help="exercise the self-hosted edits on this clean source export")
-    options.add_argument("--action", choices=["edit", "resume", "verify"], default="edit")
+    options.add_argument("--action", choices=["edit", "resume", "verify", "review"], default="edit")
     options.add_argument("--installed", type=Path, help="use installed Dev services for the self-hosted edits")
     options.add_argument("--desktop-cache", type=Path, help="cache with the verified assets library")
     args = options.parse_args()

@@ -146,3 +146,13 @@ hand:
 A separate law covers workspace boundaries, nested members, UTF-8 paths, definition offsets and attachment policy.
 
 No test reaches OpenRouter. The Codebase fixture needs a test root limit of 1.5 GiB.
+
+The separate [authoring exercise](../../tests/author.py) runs the same tools against independent
+Codebase and compiler Places. It needs a private installation state, a matching source
+export that predates the two example tests, and an empty output path. A test-only
+session proposes two laws and checks the edited workspaces with the compiler.
+The exercise verifies that the project head has stayed put and exports the proposal.
+Run its tests before using the [browser review](../../tests/roundtrip.py) with
+`--action review`. The review checks the author and exact proposal before landing,
+then compares the resulting export and file modes with an independent expectation.
+The optional [provider check](../../tests/provider.py) is separate and sends no project.

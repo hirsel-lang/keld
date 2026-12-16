@@ -65,3 +65,11 @@ fn scoped_admin(clock: Clock, random: Random) {
     assert(valid.caller.subject == b"admin" && valid.caller.issuer == 2u8)
     assert(valid.expires_at_ms == Some(end * 1000u64))
 }
+
+@test
+fn rejects_empty_override_path() {
+    let mut fates = places.Fates(all: Some(Release), entries: [])
+    assert(explicit(fates))
+    list.push(mut fates.entries, places.EntryFate(path: b"", fate: Cancel))
+    assert(!explicit(fates))
+}

@@ -1,0 +1,157 @@
+// An opt-in integration law. The local model only chooses which tools to call.
+// The real session reads, changes, checks and proposes through two other Places.
+type FixtureAccess: codec {
+    url: String,
+    token: Bytes,
+    analyzer: Analyzer
+}
+
+fn proposed_tests(opened: String, hub: String, desktop: String) -> Result[String, String] {
+    let extra_hub = "\n@test\nfn rejects_empty_override_path() {\n    let mut fates = places.Fates(all: Some(Release), entries: [])\n    assert(explicit(fates))\n    list.push(mut fates.entries, places.EntryFate(path: b\"\", fate: Cancel))\n    assert(!explicit(fates))\n}\n"
+    let extra_desktop = "\n@test\nfn desktop_entry_routes_match() {\n    for path in [b\"/\", b\"/index.html\"] {\n        let entry = option.unwrap(asset(path))\n        assert(entry.name == \"index.html\")\n        assert(entry.content_type == \"text/html; charset=utf-8\")\n    }\n}\n"
+    let input = WriteArgs(
+        change: "agent-laws",
+        expected: clone(opened),
+        files: [
+            FileText(path: "os/hub/laws.hirsel", text: "\(hub)\(extra_hub)", executable: false),
+            FileText(path: "dev/desktop/tests.hirsel", text: "\(desktop)\(extra_desktop)", executable: false),
+        ],
+        delete: [],
+    )
+    let format: std.json.Format[WriteArgs] = std.json.typed() ?=> |_| "write format"
+    let mut body = string.new()
+    let mut scratch: Bytes = list.new()
+    std.json.push_typed(mut body, format, input, mut scratch) ?=> |_| "write request"
+    Ok(take body)
+}
+
+fn checked_reply(text: String) -> Result[(), String] {
+    let f: std.json.Format[Result[List[analysis.Answer], analysis.Failure]] =
+        std.json.typed() ?=> |_| "answer format"
+    let out = std.json.decode_typed(f, clone(string.as_bytes(text)), 1048576u64) ?=> |_| "typed answer"
+    let Ok(batch) = take out else {
+        return Error("the compiler refused the edited source")
+    }
+    if list.len(batch) != 1 || list.len(batch[0u64].members) != 2 || !batch[0u64].include_tests {
+        return Error("missing analysis rows")
+    }
+    for m in batch[0u64].members {
+        let Complete = view m.coverage else {
+            return Error("incomplete coverage")
+        }
+        if m.dropped != 0 || list.len(m.diagnostics) != 0 {
+            return Error("the compiler reported diagnostics")
+        }
+    }
+    Ok(())
+}
+
+fn script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
+    for msg in r.messages {
+        if let ToolResult(id, _, _) = msg {
+            if option.is_none(returned(r, id)) {
+                return Error("tool did not return inline: \(id)")
+            }
+        }
+    }
+    let mut calls: List[lash.Call] = list.new()
+    let Some(head) = returned(r, "head") else {
+        list.push(mut calls, ask("head", "read_head", "{\"target\":\"main\"}"))
+        return Ok((take calls, ""))
+    }
+    let Some(opened) = returned(r, "open") else {
+        let rev = hex_of(head)
+        list.push(mut calls, ask("old-os", "read_file", "{\"rev\":\"\(rev)\",\"path\":\"os/hub/laws.hirsel\"}"))
+        list.push(mut calls, ask("old-dev", "read_file", "{\"rev\":\"\(rev)\",\"path\":\"dev/desktop/tests.hirsel\"}"))
+        list.push(mut calls, ask("open", "open_change", "{\"name\":\"agent-laws\",\"target\":\"main\"}"))
+        return Ok((take calls, ""))
+    }
+    if opened != head {
+        return Error("the project moved")
+    }
+    let Some(saved) = returned(r, "edit") else {
+        let Some(hub) = returned(r, "old-os") else { return Error("missing Hub source") }
+        let Some(desk) = returned(r, "old-dev") else { return Error("missing desktop source") }
+        let write = proposed_tests(opened, hub, desk)?
+        list.push(mut calls, ask("edit", "write_files", take write))
+        return Ok((take calls, ""))
+    }
+    let Some(tip) = string.strip_prefix(saved, "saved; the change tip is ") else {
+        return Error("the writer lost its predecessor")
+    }
+    let Some(os_report) = returned(r, "check-os") else {
+        let rev = hex_of(tip)
+        list.push(mut calls, ask("check-os", "workspace_query", "{\"rev\":\"\(rev)\",\"workspace\":\"os\",\"operation\":\"diagnostics\"}"))
+        return Ok((take calls, ""))
+    }
+    checked_reply(os_report)?
+    let Some(dev_report) = returned(r, "check-dev") else {
+        let rev = hex_of(tip)
+        list.push(mut calls, ask("check-dev", "workspace_query", "{\"rev\":\"\(rev)\",\"workspace\":\"dev/desktop\",\"operation\":\"diagnostics\"}"))
+        return Ok((take calls, ""))
+    }
+    checked_reply(dev_report)?
+    let Some(proposal) = returned(r, "offer") else {
+        list.push(mut calls, ask("offer", "propose", "{\"change\":\"agent-laws\",\"expected\":\"\(tip)\"}"))
+        return Ok((take calls, ""))
+    }
+    Ok((take calls, "checked both workspaces and submitted \(proposal)"))
+}
+
+@test
+fn author_with_services(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    telemetry: Telemetry,
+    seed: places.Seed,
+    credentials: Env,
+) -> Result[(), String] waits {
+    let Ok(Some(value)) = env.get(credentials, "DEV_TEST_ATTACHMENT") else {
+        return Error("missing fixture attachment")
+    }
+    let format: std.json.Format[FixtureAccess] = std.json.typed() ?=> |_| "fixture format"
+    let FixtureAccess(url: take url, token: take token, analyzer: take analyzer) =
+        std.json.decode_typed(format, clone(string.as_bytes(value)), 1048576u64) ?=> |_| "fixture attachment"
+    let access = Access(url: take url, token: take token, compiler: Some(take analyzer))
+    let child = lash.class_session(seed) ?=> |_| "session seed"
+    let reader = lash.class_reader(child)
+    let mut name = string.with_capacity(32u64)
+    let dir = host.mkdtemp(parent, mut name) ?=> |_| "session directory"
+    let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options()) ?=> |_| "open"
+    let h = store.bind_declaration(mut db, Migrate, schema) ?=> |_| "schema"
+    let w = test_wired() ?=> |_| "wiring"
+    let admitted = store.run(
+        mut db,
+        None,
+        (clone(child), store.copy_env(h), take w, store.copy_env(reader), take access),
+        fn(mut tx: store.Tx, e: (lash.ClassSession, Handles, lash.Wiring, store.Caller, Access)) -> Result[Turn, lash.Refused] {
+            lash.start_class_session(mut tx, e.1.harness, e.0)?
+            attach(mut tx, e.1, e.3, clone(e.4))?
+            let ask = lash.Submit(client_key: "two-laws", text: "Test empty override paths and both desktop entry routes. Check and propose the change.")
+            submit(mut tx, e.1, test_agent(e.1.tables), e.2, e.3, take ask)
+        },
+    ) ?=> |_| "session transaction"
+    let Committed(saved) = take admitted else { return Error("session refused") }
+    store.durable(mut db, saved.ticket) ?=> |_| "durable"
+    store.close(take db) ?=> |_| "close"
+    run_place(dir, clock, random, tasks, net, telemetry, child)?
+    let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options()) ?=> |_| "reopen"
+    let h = store.bind_declaration(mut db, Open, schema) ?=> |_| "reopen schema"
+    let snap = store.snapshot(db)
+    let r = store.reader(db) ?=> |_| "reader"
+    let run = store.get(r, snap, h.harness.runs, 0u64) ?=> |_| "run row"
+    let _ = take snap
+    let _ = take r
+    store.close(take db) ?=> |_| "close after read"
+    std.dir.remove_all(parent, name) ?=> |_| "remove scratch"
+    let Some(done) = run else { return Error("missing run") }
+    match view done.phase {
+        Finished(Answered) => Ok(()),
+        Finished(Stopped(why)) => Error("local model stopped: \(why)"),
+        Finished(OutOfRounds) => Error("local model exceeded its round limit"),
+        _ => Error("the session did not finish its proposal"),
+    }
+}

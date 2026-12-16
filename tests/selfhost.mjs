@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {mkdir, readFile} from "node:fs/promises";
 import {homedir} from "node:os";
-import {resolve} from "node:path";
+import {dirname, resolve} from "node:path";
 import {chromium} from "playwright-core";
 
 const [file, output, action] = process.argv.slice(2);
@@ -91,14 +91,41 @@ async function coverage(count) {
   assert.equal(await report.locator(".coverage .cov-complete").count(), count, await report.innerText());
 }
 
+async function reviewAgent() {
+  const receipt = JSON.parse(await readFile(resolve(dirname(file), "review.json"), "utf8"));
+  const label = ref => ref.rev + " · generation " + ref.generation;
+  await page.locator(".deck-title .state-proposed").waitFor();
+  assert.equal(await page.locator(".deck-by").innerText(), "by agent:dev → main");
+  const rail = page.locator(".rail .rev");
+  assert.deepEqual(await rail.evaluateAll(elements => elements.map(el => el.title)),
+    [label(receipt.head), label(receipt.tip), label(receipt.head)]);
+  await page.getByRole("tab", {name: /REVIEW/}).click();
+  const review = page.locator(".view-review");
+  await review.getByText("fn rejects_empty_override_path()", {exact: false}).last().waitFor();
+  await review.getByText("fn desktop_entry_routes_match()", {exact: false}).last().waitFor();
+  assert.deepEqual(await review.locator(".diff-path").allTextContents(),
+    ["dev/desktop/tests.hirsel", "os/hub/laws.hirsel"]);
+  await screen("agent-proposal");
+  await page.locator(".mast-deck").getByRole("button", {name: "LAND → MAIN", exact: true}).click();
+  const dialog = page.locator("dialog.dlg");
+  await dialog.getByText("Proposal #" + receipt.proposal + " by agent:dev.", {exact: true}).waitFor();
+  await dialog.getByRole("button", {name: "LAND → MAIN", exact: true}).click();
+  await page.locator(".deck-title .state-landed").waitFor();
+  await screen("agent-landed");
+  console.log("The owner reviewed the two agent edits and landed the pinned proposal");
+}
+
 try {
-  assert.ok(["navigate", "edit", "resume", "verify"].includes(action));
+  assert.ok(["navigate", "edit", "resume", "verify", "review"].includes(action));
   await page.goto(config.browser + "/");
   await page.locator("#profile").setInputFiles(file);
   await btn("CONNECT").click();
   await page.locator(".conn-ok").waitFor();
-  await page.locator(".change-row").filter({hasText: "improve-discovery"}).click();
-  if (action === "navigate") {
+  const changeName = action === "review" ? "agent-laws" : "improve-discovery";
+  await page.locator(".change-row").filter({hasText: changeName}).click();
+  if (action === "review") {
+    await reviewAgent();
+  } else if (action === "navigate") {
     assert.ok(config.compiler);
     await navigateInventory();
     await btn("AUTHORITY").click();

@@ -39,3 +39,5 @@
 **Complete coverage.** The compiler returns a row for each explicitly supplied pinned library. Count them alongside packages and workspace manifests. A missing row prevents a clean result even if the remaining packages report no errors.
 
 **Navigation through source.** Keep the compiler's byte positions and map them through the editor's saved line endings. A visible result has a revision. Disable jumps into a changed buffer or after a tip moves. A library outside the project can contribute references without supplying a local file.
+
+**A session proposes, an owner lands.** The authoring exercise uses a deterministic model to choose real Lash tools. With only agent access, it added a Hub law for an empty fate override and a desktop law for equivalent entry paths. Each workspace returned complete diagnostics for the proposed revision. The head stayed unchanged through proposal and an independent test run. The browser then showed the exact two-file diff to the owner. After landing, the exported revision matched the proposal byte for byte. The services ran independently on loopback.

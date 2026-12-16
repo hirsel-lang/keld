@@ -20,3 +20,12 @@ fn selects_public_modules_and_styles() {
         }
     }
 }
+
+@test
+fn desktop_entry_routes_match() {
+    for path in [b"/", b"/index.html"] {
+        let entry = option.unwrap(asset(path))
+        assert(entry.name == "index.html")
+        assert(entry.content_type == "text/html; charset=utf-8")
+    }
+}
