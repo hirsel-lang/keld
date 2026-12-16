@@ -6,7 +6,7 @@ Every row is a granted operation. Add a separate `--allow main/NAME` for each on
 
 | Name | Argument fields | Success |
 | --- | --- | --- |
-| list_apps | after (optional PlaceKey encoded as Option), limit (1–64) | revision, children (key and reach) |
+| list_apps | after (optional PlaceKey encoded as Option), limit (1–64) | revision, children (key and reach), services (pinned names) |
 | describe | key (Bytes) | revision, child (Option), activation (Option u64) |
 | reconcile | key, template | revision, child (Option), activation (Option u64), active (whether this template is serving that birth) |
 | publish | package (relative directory), grants (strings), files (path and content Bytes), assets (Option AssetSet) | ticket (Bytes) |

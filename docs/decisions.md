@@ -23,3 +23,11 @@
 **Capture before handoff.** The import tool checks that the directory is readable and unchanged during upload. A completed save and an export each have to match the digest computed independently from the directory. A missing directory cannot be mistaken for an empty project.
 
 **Forks and retries.** The session binds Codebase access to the Store that received it. A copied access row carries no authority on a fork, even when a session name is reused. A turn receipt binds the request key to the submitted text. A different message needs a new key.
+
+**Two forms of code admission.** The owner can publish individual Places with a limited directory and a separate origin for each birth. The agent manager, agent sessions and compiler are pinned services because they need further authority. Grant the manager four operations on its session class at depth one. Keep the provider binding exclusively on the session. A fork needs fresh Codebase access because the attachment records its originating Store.
+
+**Retried operations.** Bind upgrades to the birth, observed activation, target and explicit fates. Use the same request ID on a retry. Fork from an exact retained cut of the reviewed parent birth. Reusing an old session name does not authorize an old removal or make a fork the previous holder of its credential.
+
+**Workspace evidence.** Supply the actual workspace declaration, member files and exact bytes of non-toolchain libraries. The compiler resolves the installed toolchain. Treat error recovery, incomplete coverage and a row limit as visible facts. Only a complete result for every member can establish absence.
+
+**Editing the workbench with itself.** Use a clean Git export and an independent file hash and mode check. The first pair of edits exposed the Hub service inventory and added multiword path search. After landing through the browser, the exported desktop found its own changed navigator with that search. The exported Hub ran its own tests.
