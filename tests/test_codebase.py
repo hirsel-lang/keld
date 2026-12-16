@@ -87,3 +87,108 @@ class SourceTrees(unittest.TestCase):
         self.session.call.return_value = "wrong"
         with self.assertRaises(ValueError):
             codebase.upload(self.session, b"")
+
+class InstalledCommands(unittest.TestCase):
+    def setUp(self):
+        import owner
+        import workbench
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.state = Path(scratch.name) / "deployment"
+        owner.issuer(self.state, "codebase", create=True)
+        self.address = "http://source.localhost:4000"
+        workbench.save(self.state / "dev.json", {"project": "Example", "codebase": self.address})
+
+    def run_command(self, *args):
+        import owner
+        with patch.object(sys, "argv", ["run", "--state", str(self.state), "codebase", *map(str, args)]), \
+                patch("sys.stderr"), patch("builtins.print"):
+            return owner.main()
+
+    def test_installed_commands_select_the_issued_endpoint_and_only_the_required_role(self):
+        import base64
+        import json
+        import os
+        from contextlib import contextmanager
+
+        calls = []
+
+        @contextmanager
+        def bridge(url, name, allowed, *, credential):
+            session = Mock()
+            session.read.return_value = {"tag": "Found", "value": {"rev": "a" * 64, "generation": 1}}
+            session.call.return_value = {"rev": "a" * 64, "generation": 1}
+            claims = json.loads(base64.urlsafe_b64decode(bytes.fromhex(credential).split(b".")[1] + b"==="))
+            self.assertEqual(claims["aud"], "codebase")
+            self.assertNotEqual(os.environ.get(name), credential)
+            calls.append((url, claims["sub"], allowed))
+            yield session
+
+        with patch.dict(os.environ, {"CODEBASE_URL": "http://other.test", "CODEBASE_CREDENTIAL": "outside"}), \
+                patch.object(codebase.drive, "bridge", bridge):
+            self.assertEqual(self.run_command("head", "main"), 0)
+            self.assertEqual(self.run_command("open", "next", "--target", "main"), 0)
+            self.assertEqual(os.environ["CODEBASE_CREDENTIAL"], "outside")
+        endpoint = "ws://source.localhost:4000/hirsel"
+        self.assertEqual(calls, [(endpoint, "reader:dev", []), (endpoint, "owner", ["codebase/open_change"])])
+
+    def test_installed_capture_does_not_transfer_private_deployment_state(self):
+        with patch.object(codebase.drive, "bridge") as start:
+            for path in (self.state, self.state.parent, self.state / "dev"):
+                with self.subTest(path=path):
+                    self.assertEqual(self.run_command("capture", path, "--change", "x", "--expect", "0"*64 + ":1"), 1)
+            with self.assertRaises(SystemExit):
+                self.run_command("--url", "ws://other.localhost", "head", "main")
+            start.assert_not_called()
+
+    def test_local_digest_needs_no_installation(self):
+        root = self.state.parent / "example"
+        root.mkdir()
+        (root / "app.hirsel").write_text("example")
+        self.state = root.parent / "no-installation"
+        with patch.object(codebase.drive, "bridge") as start:
+            self.assertEqual(self.run_command("digest", root), 0)
+            start.assert_not_called()
+
+class Confirmation(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.empty = {"rev": codebase.local_digest({}), "generation": 1}
+        self.s = Mock()
+        self.ask = SimpleNamespace(dir=self.root, skip=[], expect=codebase.show(self.empty),
+                                   change="review", onto=None)
+        printer = patch("builtins.print")
+        self.output = printer.start()
+        self.addCleanup(printer.stop)
+
+    def test_equal_source_leaves_a_pending_proposal_at_the_same_generation(self):
+        change = {"tip": self.empty, "state": {"tag": "Proposed", "value": 2}}
+        self.s.read.side_effect = [page([]), {"tag": "Found", "value": change}]
+        self.s.call.return_value = {"tag": "Saved", "value": dict(self.empty, generation=2)}
+        codebase.capture(self.s, self.ask)
+        self.s.call.assert_not_called()
+        self.output.assert_called_once_with(codebase.show(self.empty))
+
+    def test_same_bytes_at_a_later_generation_do_not_confirm_a_capture(self):
+        self.ask.onto = self.ask.expect
+        later = dict(self.empty, generation=3)
+        new = dict(self.empty, generation=2)
+        for saved, tip, base in [(later, later, self.empty), (new, later, self.empty), (new, new, later)]:
+            self.s.read.side_effect = [page([]), {"tag": "Found", "value": {"tip": tip, "base": base}}]
+            self.s.call.return_value = {"tag": "Saved", "value": saved}
+            with self.subTest(saved=saved, tip=tip, base=base), self.assertRaises(codebase.drive.Unconfirmed):
+                codebase.capture(self.s, self.ask)
+            self.output.assert_not_called()
+
+    def test_bad_first_receipt_cannot_drive_the_next_batch(self):
+        for i in range(257):
+            (self.root / str(i)).write_bytes(b"one")
+        self.s.read.return_value = page([])
+        self.s.call.return_value = {"tag": "Saved", "value": dict(self.empty, generation=2)}
+        with patch.object(codebase, "upload", return_value=sha256(b"one").hexdigest()), \
+                self.assertRaises(codebase.drive.Unconfirmed):
+            codebase.capture(self.s, self.ask)
+        self.assertEqual(self.s.call.call_count, 1)
+        self.output.assert_not_called()

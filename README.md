@@ -179,9 +179,10 @@ done
 ~~~
 
 Each completed stage saves an installation receipt. Continue with the next
-stage using the same Hub address and state. A changed birth needs explicit
-review. The final setup provisions the services, loads the compiler's library
-inputs and creates the project target `main`.
+stage using the same Hub address and state. A changed birth, endpoint or activation
+needs explicit review, even when the template matches. The final setup provisions
+the services, loads the compiler's library inputs and creates the project target
+`main`.
 
 Open the URL printed by `connect` and select the generated file. It expires
 after 15 minutes. Keep the file private and delete it when done. Use
@@ -193,11 +194,30 @@ Saving or removing a conversation keeps the project's changes intact.
 
 ## Work on a project
 
-Start with a change against `main`. Save edits to the change, then review the
-diff and propose it. The owner can land the proposal against the reviewed head.
-If another writer moved the tip, recovery leaves the merged edits unsaved.
-[Codebase](dev/codebase/API.md) also supports capturing and exporting complete
-trees, including binary files and executable modes.
+Use a directory containing exactly the project you intend to import. Capture
+replaces a change's entire tree, including dotfiles. Keep keys, local deployment
+state and build caches out of it. To try the workbench on its own code, use
+a clean export of this repository and an empty `main` target.
+
+~~~sh
+WORK=$(mktemp -d)
+mkdir "$WORK/source"
+git archive HEAD | tar -x -C "$WORK/source"
+BASE=$(./run --state "$DEV" codebase open first-import --target main)
+TIP=$(./run --state "$DEV" codebase capture "$WORK/source" --change first-import --expect "$BASE")
+./run --state "$DEV" codebase export "${TIP%:*}" "$WORK/readback"
+diff -r --no-dereference "$WORK/source" "$WORK/readback"
+~~~
+
+The operator obtains a short-lived credential for each command. It uses reader
+access for lookups and exports. The export verifies each file and the whole
+tree digest, including executable modes and symlink targets.
+
+Open `first-import` in the workbench, review the diff, propose it and land
+the reviewed proposal. Create another change against `main` to edit the
+project. If another writer moved the tip, recovery leaves the merged edits
+unsaved. The [Codebase commands](dev/codebase/API.md#using-it-from-a-script)
+also support guarded proposals, landing and conflict inspection.
 
 In a saved Hirsel file, choose **Compiler** and select a name. Follow the
 definition, references or transitive callers, or inspect its authority. A missing

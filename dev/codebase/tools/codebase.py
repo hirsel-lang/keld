@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import stat
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 import drive  # noqa: E402
 
@@ -167,18 +169,32 @@ def capture(s, args) -> None:
     digests = {p: upload(s, b) for p, (_, b) in tree.items()}
     if scan(Path(args.dir), set(args.skip)) != tree:
         raise ValueError("Source changed during capture. No change tip was written.")
+    entries = {item["path"]: (item["kind"]["tag"], bytes.fromhex(item["file"])) for item in start}
+    rebase = onto
     for batch in batches(edits_for(start, tree, digests)):
+        if not batch and not onto:
+            # Even an empty write advances the generation and supersedes a live proposal.
+            break
+        for edit in batch:
+            if edit["tag"] == "Delete":
+                del entries[edit["value"]]
+            else:
+                path, kind, digest = edit["values"]
+                entries[path] = kind["tag"], bytes.fromhex(digest)
+        revision = tree_digest((p, k, d) for p, (k, d) in entries.items())
+        wanted = {"rev": revision, "generation": expected["generation"] + 1}
         wrap = {"tag": "Some", "value": onto} if onto else {"tag": "None"}
         result = s.call("codebase/write", change=args.change, expected=expected, onto=wrap, edits=batch)
         if result["tag"] == "Competing":
             print(f"competing conflict={result['value']['id']} current={show(result['value']['current'])}")
             raise Competing()
-        if result["tag"] != "Saved":
+        if result != {"tag": "Saved", "value": wanted}:
             raise drive.Unconfirmed("Read the change before retrying this capture")
-        expected, onto = result["value"], None
-    want = local_digest(tree)
-    if expected["rev"] != want:
-        raise SystemExit(f"the Place saved {expected['rev']}, the directory digests to {want}")
+        expected, onto = wanted, None
+    current = s.read("codebase/read_change", args.change)
+    if (expected["rev"] != local_digest(tree) or current["tag"] != "Found"
+            or current["value"]["tip"] != expected or (rebase and current["value"]["base"] != rebase)):
+        raise drive.Unconfirmed("The current change does not confirm the requested capture")
     print(show(expected))
 
 
@@ -203,10 +219,7 @@ def export(s, rev: str, out: Path) -> None:
     print(f"{rev} {len(entries)} entries")
 
 
-def main() -> int:
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--url", default=os.environ.get("CODEBASE_URL"))
-    p.add_argument("--credential-env", default="CODEBASE_CREDENTIAL")
+def commands(p):
     sub = p.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("digest")
     d.add_argument("dir")
@@ -233,15 +246,33 @@ def main() -> int:
     la.add_argument("--proposal", required=True, type=int)
     for name in ("head", "change", "proposal", "conflict"):
         sub.add_parser(name).add_argument("key")
-    a = p.parse_args()
 
+
+def execute(a, *, state=None) -> int:
     if a.cmd == "digest":
         print(local_digest(scan(Path(a.dir), set(a.skip))))
         return 0
-    if not a.url:
-        raise SystemExit("set CODEBASE_URL or pass --url")
     allowed = ["codebase/" + call for call in WRITES.get(a.cmd, [])]
-    with drive.bridge(a.url, a.credential_env, allowed) as s:
+    if state is None:
+        if not a.url:
+            raise SystemExit("set CODEBASE_URL or pass --url")
+        connection = drive.bridge(a.url, a.credential_env, allowed)
+    else:
+        import owner
+        import workbench
+
+        if a.cmd in ("capture", "export"):
+            tree = Path(a.dir).resolve()
+            if tree.is_relative_to(state.resolve()) or state.resolve().is_relative_to(tree):
+                raise ValueError("Keep the project tree separate from the private installation directory")
+        install = state / "dev.json"
+        owner.private_path(install, stat.S_ISREG)
+        origin = workbench.browser_origin(json.loads(install.read_text())["codebase"])
+        subject = "owner" if allowed else "reader:dev"
+        token = owner.issue(owner.issuer(state, "codebase"), "hirsel-os", "codebase", subject)
+        connection = drive.bridge(workbench.wire(origin), "CODEBASE_CREDENTIAL", allowed,
+                                  credential=token.encode().hex())
+    with connection as s:
         if a.cmd == "target":
             print(show(s.call("codebase/create_target", name=a.name)))
         elif a.cmd == "open":
@@ -259,8 +290,17 @@ def main() -> int:
             print(show(s.call("codebase/land", target=a.target, expected=ref(a.expect), proposal=a.proposal)))
         else:
             key = int(a.key) if a.cmd in ("proposal", "conflict") else a.key
-            print(s.read(f"codebase/read_{a.cmd}", key))
+            row = s.read(f"codebase/read_{a.cmd}", key)
+            print(json.dumps(row, ensure_ascii=False) if state else row)
     return 0
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--url", default=os.environ.get("CODEBASE_URL"))
+    p.add_argument("--credential-env", default="CODEBASE_CREDENTIAL")
+    commands(p)
+    return execute(p.parse_args())
 
 
 if __name__ == "__main__":

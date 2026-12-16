@@ -107,15 +107,16 @@ class Session:
 
 
 @contextmanager
-def bridge(url, credential_env, allowed):
-    if not os.environ.get(credential_env):
+def bridge(url, credential_env, allowed, *, credential=None):
+    if not (os.environ.get(credential_env) if credential is None else credential):
         raise ValueError(f"{credential_env} must contain a hex-encoded Place credential")
     command = [os.environ.get("HIRSEL", "hirsel"), "mcp", "--url", endpoint(url),
                "--credential-env", credential_env]
     for entry in sorted(set(allowed)):
         command.extend(["--allow", entry])
+    env = None if credential is None else {**os.environ, credential_env: credential}
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          text=True, encoding="utf-8") as proc:
+                          text=True, encoding="utf-8", env=env) as proc:
         session = Session(proc)
         try:
             session.initialize()

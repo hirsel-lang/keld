@@ -20,7 +20,7 @@
 
 **Publication lasts longer than a wire call.** The Hub returns a ticket and builds in a bounded task. A separate call reads the result. Losing the ticket across a restart leaves an unknown outcome. The operator checks the active instance before making another change.
 
-**Capture before handoff.** The import tool checks that the directory is readable and unchanged during upload. A completed save and an export each have to match the digest computed independently from the directory. A missing directory cannot be mistaken for an empty project.
+**Capture before handoff.** The import tool checks that the directory is readable and unchanged during upload. A completed save and an export each have to match the digest computed independently from the directory. A missing directory cannot be mistaken for an empty project. Check every batch against its expected digest and generation before sending another. Read back the tip and any requested base before reporting success. An unchanged capture leaves an existing proposal available for review.
 
 **Forks and retries.** The session binds Codebase access to the Store that received it. A copied access row carries no authority on a fork, even when a session name is reused. A turn receipt binds the request key to the submitted text. A different message needs a new key.
 

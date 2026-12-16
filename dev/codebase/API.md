@@ -240,9 +240,16 @@ through these entries over loopback.
 
 ## Using it from a script
 
-`tools/codebase.py` drives `hirsel mcp` over stdio through the shared
-`tools/drive.py`. It needs `HIRSEL` (the toolchain's `hirsel`), `CODEBASE_URL`
-(`ws://127.0.0.1:PORT/hirsel`) and the hex credential in `CODEBASE_CREDENTIAL`.
+After Dev setup, run `./run --state "$DEV" codebase` from the repository root
+with any of the commands below. The operator reads the installed Codebase URL,
+uses reader access for lookups and exports and opens the MCP bridge with only
+the write operations the command needs. It returns lookups as JSON. The local
+digest works without an installation. Keep your source and export directories
+separate from the private installation.
+
+For a separate Place, `tools/codebase.py` accepts `CODEBASE_URL` (for example
+`ws://127.0.0.1:PORT/hirsel`) and the hex credential in `CODEBASE_CREDENTIAL`.
+Both forms drive the installed `hirsel mcp` over stdio through `tools/drive.py`.
 
 ```sh
 codebase.py digest DIR [--skip .git]            # offline tree digest of DIR
@@ -259,8 +266,11 @@ codebase.py head main | change NAME | proposal ID | conflict ID
 special files and non-UTF-8 paths. It diffs them against the `--onto` (or
 `--expect`) revision, uploads only files the Place lacks, and writes the edits as
 guarded batches of at most 256 edits, each batch guarded on the tip the previous
-one returned. It prints the final `REV:GEN` only when that revision equals the
-offline digest of `DIR`. A `Competing` reply prints the conflict id and the current
+one returned. It checks each batch against its expected digest and generation,
+then reads the change again to confirm the final `REV:GEN` and any requested base.
+Without `--onto`, an unchanged tree leaves a pending proposal intact. If a
+later batch fails, inspect the change before continuing. Earlier batches can
+already be visible. A `Competing` reply prints the conflict id and the current
 tip and exits 3. `export` writes into an empty directory, checks each file's
 `sha256`, and checks that both the listing and the written directory digest to the
 revision.

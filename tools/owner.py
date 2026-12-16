@@ -142,6 +142,11 @@ def operator():
     mcp.add_argument("--url", default=os.environ.get("HUB_URL"))
     mcp.add_argument("--allow", action="append", default=[], metavar="main/OPERATION")
     hub.parser(commands.add_parser("apps", help="manage applications with a fresh owner credential"))
+    if (ROOT / "dev/codebase/tools/codebase.py").is_file():
+        from dev.codebase.tools import codebase
+        project = commands.add_parser("codebase", help="work with source revisions in the installed Dev project")
+        codebase.commands(project)
+        project.set_defaults(execute=codebase.execute)
     setup = commands.add_parser("setup", help="install the Hirsel Dev applications through the Hub")
     setup.add_argument("--url", default=os.environ.get("HUB_URL"))
     setup.add_argument("--project", default="Hirsel")
@@ -174,6 +179,8 @@ def main():
     tool = os.environ.get("HIRSEL", "hirsel")
     state = args.state.absolute()
     try:
+        if args.action == "codebase":
+            return args.execute(args, state=state)
         if args.action == "recipe":
             from distribution import build_recipe
             prepare(state, dev=True)
