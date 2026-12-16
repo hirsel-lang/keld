@@ -40,6 +40,16 @@ def browser_origin(base):
     return base.rstrip("/")
 
 
+def reach_origin(reach):
+    base = reach["base"]
+    url = urlsplit(base)
+    birth, _, suffix = (url.hostname or "").partition(".")
+    origin = urlunsplit((url.scheme, url.netloc, "", "", ""))
+    if not suffix or birth != reach["place"]["text"] or base != origin + "/hirsel":
+        raise ValueError("Expected the issued birth's isolated /hirsel endpoint")
+    return browser_origin(origin)
+
+
 def wire(base):
     url = urlsplit(base)
     if url.scheme not in ("http", "https") or url.query or url.fragment:
@@ -270,7 +280,7 @@ def require_origin(observed):
     if observed["active"] is not True:
         raise ValueError("The reviewed release is no longer active")
     reach = observed["child"]["value"]["reach"]
-    return browser_origin(reach["base"])
+    return reach_origin(reach)
 
 
 def install(session, state, url, key, workspace, package, directories, store):
@@ -304,7 +314,7 @@ def provision(session, state, url, name, ui):
             raise ValueError(f"Review the changed {name} service binding before continuing")
         if current == hub.NONE or prior["reach"] != current["value"]["reach"]:
             raise ValueError(f"The {name} service has moved. Review its birth before continuing.")
-        return browser_origin(prior["reach"]["base"])
+        return reach_origin(prior["reach"])
     if current != hub.NONE:
         raise ValueError(f"Inspect the existing {name} service before provisioning")
     created = session.call("main/provision", name=name, seed=origin.encode("utf-8").hex())
@@ -314,7 +324,7 @@ def provision(session, state, url, name, ui):
     reach = created["value"]
     if observed == hub.NONE or observed["value"]["reach"] != reach:
         raise Unconfirmed(f"Could not confirm {name} after provisioning")
-    address = browser_origin(reach["base"])
+    address = reach_origin(reach)
     if address == origin:
         raise ValueError("The service needs a separate origin")
     save(record, {"hub": url, "service": name, "browser": origin, "reach": reach})

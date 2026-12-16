@@ -95,7 +95,8 @@ returns a JSON object with the admitted template's hash.
 ./run --state "$STATE" apps inspect sample --template "$HASH"
 ~~~
 
-Open the returned instance address. To upgrade, publish the next workspace,
+For a web Place, open the origin of `child.value.reach.base` in the install receipt.
+The `/hirsel` path is the service endpoint. To upgrade, publish the next workspace,
 review the saved instance and select an explicit fate for pending work.
 This example cancels pending work. Use `Release` only if that is the intended policy.
 

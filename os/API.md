@@ -40,7 +40,7 @@ The checked-in trust set is empty. Serving fails closed until an operator replac
 
 Each child can request its own directory, clock, randomness, tasks, stderr and the read-only directory `web`. The ceiling includes `jwtbind` and the pinned assets library. No provider, network or manager binding passes to an application. The class allows eight births and sixteen templates, gives each birth a separate process with up to 768 MiB and keeps retired data.
 
-The Hub remains headless. Its apps publish up to 16 MiB per asset generation under `web`. The hosted wildcard is `*.apps.os.test`. Use the exact origin in the returned reach for that birth. A new incarnation needs a new origin. Never derive it from a display name. Package staging is independent. Use sorted manifests, 32-byte digests and ordered 64 KiB chunks with a short final chunk. Stage canonical library entries before publishing a tree that requires them.
+The Hub remains headless. Its apps publish up to 16 MiB per asset generation under `web`. The hosted wildcard is `*.apps.os.test`. The returned `reach.base` is the HTTP endpoint, including `/hirsel`. Use its exact scheme, hostname and port as the browser origin. For Place Wire, keep the path and change only the scheme to `ws` or `wss`. A new incarnation needs a new origin. Never derive it from a display name. Package staging is independent. Use sorted manifests, 32-byte digests and ordered 64 KiB chunks with a short final chunk. Stage canonical library entries before publishing a tree that requires them.
 
 ## Loopback check
 

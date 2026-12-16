@@ -43,6 +43,16 @@ class Workbench(unittest.TestCase):
         with self.assertRaises(ValueError):
             workbench.sign_in(self.root, {**self.places, "codebase": self.places["desktop"]})
 
+    def test_reach_binds_the_wire_path_to_the_issued_birth(self):
+        for origin in ("http://c123.localhost:4000", "https://c123.apps.test"):
+            reach = {"base": origin + "/hirsel", "place": {"text": "c123"}}
+            self.assertEqual(workbench.reach_origin(reach), origin)
+            self.assertEqual(workbench.wire(origin), reach["base"].replace("http", "ws", 1))
+            for bad in (origin, origin + "/place/c123/hirsel", origin + "/hirsel?token=a",
+                        origin + "/hirsel#x", origin + "/hirsel/", origin.replace("c123", "c1234") + "/hirsel"):
+                with self.subTest(value=bad), self.assertRaises(ValueError):
+                    workbench.reach_origin(dict(reach, base=bad))
+
     def test_private_export_and_specific_audiences(self):
         info = workbench.sign_in(self.root, self.places)
         token = info["agent"]["token"]
@@ -181,7 +191,7 @@ class Workbench(unittest.TestCase):
         client = Mock()
         name = workbench.hub.name("dev-desktop")
         source = workbench.hub.template("a" * 64)
-        reach = {"base": self.places["desktop"], "place": {"text": "first"}}
+        reach = {"base": self.places["desktop"] + "/hirsel", "place": {"text": "ui"}}
         live = {"tag": "Some", "value": {"key": name, "reach": reach}}
         workbench.save(state / "dev-desktop.json",
                        {"url": args.url, "key": name, "template": source, "child": live})
@@ -249,14 +259,14 @@ class Workbench(unittest.TestCase):
         service = Mock()
         url = "ws://localhost:3000/hirsel"
         ui = "http://ui.localhost:3000"
-        reach = {"base": "http://agent.localhost:3000", "place": {"text": "first"}}
+        reach = {"base": "http://agent.localhost:3000/hirsel", "place": {"text": "agent"}}
         live = {"tag": "Some", "value": {"reach": reach}}
         service.call.side_effect = [
             {"tag": "None"}, {"tag": "Created", "value": reach}, live, live, live,
             {"tag": "Some", "value": {"reach": dict(reach, place={"text": "second"})}},
         ]
         for _ in range(2):
-            self.assertEqual(workbench.provision(service, self.root, url, "agent", ui), reach["base"])
+            self.assertEqual(workbench.provision(service, self.root, url, "agent", ui), "http://agent.localhost:3000")
         self.assertEqual(service.call.call_args_list[1].kwargs["seed"], ui.encode().hex())
         for changed in ("http://other.localhost:3000", ui):
             with self.assertRaises(ValueError):
