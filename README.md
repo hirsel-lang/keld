@@ -20,9 +20,11 @@ A session can open and propose a change. The project owner decides what lands.
 
 ## Local prerequisites
 
+The pinned Linux kit for these checks is `8893a4a1b18b4d04e0f04ed1d830dfa5b9fecbba`.
 Use a matched Hirsel installation with the CLI, platform host, compiler worker,
 standard library, checked toolchain packages and images. The CLI must support
-typed class policy, guarded lifecycle operations and workspace queries. The full Dev
+typed class policy, guarded lifecycle operations, workspace queries and
+`std.lock.inventory`. The full Dev
 composition also needs local support for preparing attested pinned classes
 alongside published classes. Check that `hirsel dev` supports `--prepare-class`
 and `hirsel secret init` supports `--app`.
@@ -36,15 +38,21 @@ Run the commands from this repository. Put the installed CLI on `PATH`, or set
 `HIRSEL_PLACE_TEST_HOST` to the directory containing it. Keep state outside the
 source tree and restrict it to your user.
 
+Use a separate cache for this installation. Run the import once before
+creating a package store. On later starts, reuse the same environment and skip the import.
+The frozen fetch commands check that the required packages are still present.
+
 ~~~sh
 umask 077
 export HIRSEL="${HIRSEL:-hirsel}"
-export HIRSEL_CACHE_DIR="${HIRSEL_CACHE_DIR:-$HOME/.cache/hirsel}"
+export HIRSEL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/hirsel-os"
 export STORE="$HIRSEL_CACHE_DIR/packages"
 export STATE="$HOME/.local/state/hirsel-os"
-mkdir -p "$STATE" "$STORE"
-"$HIRSEL" vendor import dev/desktop --archive dev/desktop/vendor/desktop.hpkg-set --package-store "$STORE"
-"$HIRSEL" fetch dev/agent --locked --package-store "$STORE"
+mkdir -p "$STATE" "$HIRSEL_CACHE_DIR"
+if [ ! -d "$STORE" ]; then
+  "$HIRSEL" vendor import dev/desktop --archive dev/desktop/vendor/desktop.hpkg-set --package-store "$STORE" || exit 1
+fi
+"$HIRSEL" fetch dev/agent --locked --package-store "$STORE" || exit 1
 for project in os dev/desktop dev/agent dev/analysis dev/codebase
 do
   "$HIRSEL" fetch "$project" --frozen --package-store "$STORE" || exit 1
@@ -61,7 +69,8 @@ libraries used by the application class. Preserve the package store between runs
 ./run --state "$STATE" start --port 31249
 ~~~
 
-Review the requested class, its code and its limits. On a new deployment the
+Review the requested class, its code and its limits. The operator sets a 64 MiB
+image limit and a 1 GiB publisher memory limit on each launch. On a new deployment the
 first command stops and prints a review digest. Once you approve that exact
 policy, use the displayed digest in the next command.
 
@@ -248,7 +257,7 @@ python3 tools/analysis.py os --references inventory --dependents inventory --tra
 ## Native checks
 
 After fetching the frozen packages above, run a single suite directly or loop
-over all seven. These tests run without Python, Node or a provider key.
+over the service and compiler suites. These tests run without Python, Node or a provider key.
 
 ~~~sh
 "$HIRSEL" test dev/codebase/served --frozen --package-store "$STORE"
@@ -256,10 +265,20 @@ over all seven. These tests run without Python, Node or a provider key.
 
 ~~~sh
 for package in os/hub dev/desktop dev/codebase/lib dev/codebase/place \
-               dev/codebase/served dev/analysis/place dev/agent/session
+               dev/codebase/served dev/analysis/place dev/analysis/cli dev/agent/session
 do
   "$HIRSEL" test "$package" --frozen --package-store "$STORE" || exit 1
 done
+~~~
+
+Use two read-only grants to check every frozen project, including its tests,
+in the installed worker. The [project test](dev/analysis/reader/inputs_test.hirsel) checks
+each member and library identity, coverage, diagnostics and omitted rows.
+
+~~~sh
+"$HIRSEL" test dev/analysis/reader --frozen --package-store "$STORE" \
+  --exact local/inventory@1/inventory/frozen_workspaces \
+  --rebind-dir "source=$PWD" --rebind-dir "packages=$STORE"
 ~~~
 
 The [served Codebase test](dev/codebase/served/laws.hirsel) starts a loopback
@@ -276,8 +295,11 @@ These cover the operator CLI, the compiler adapter and browser interactions.
 python3 -B -m unittest discover -s tests -p 'test_*.py'
 npm ci
 npm test
-python3 -B tests/compiler.py
+python3 -B tools/analysis.py os --references inventory --store "$STORE"
 ~~~
+
+The browser tests use the same [lock reader](dev/analysis/reader/inventory.hirsel)
+as the compiler service. They call it locally through the [input command](dev/analysis/inputs/main.hirsel).
 
 The [installed tests](tests/installed.py) run against local private state.
 [The self-hosting test](tests/roundtrip.py) uses a clean source export, a

@@ -1,17 +1,18 @@
 # Vendored Lash harness
 
-`lash-c413526fb07c.hpkg` is the packed `hirsel.ai/lash` 1.0 harness and its exact
+`lash-c666fd1ba7e9.hpkg` is the packed `hirsel.ai/lash` 1.0 harness and its exact
 dependency closure, packed unchanged from the committed Lash revision
-`c413526fb07cd1358f9d9d0fa4e300cd04f50c29`. Its package root is
-`sha256:3de1b4276426c00625093d52c0e86b66774e725644687e0bebb11f1d21e9e5f6` and the
-file's sha256 is `abdc7106b9081e9a496b0cb0be1fcb5f44724e5957f4b14fb444903140f96bd0`.
+`c666fd1ba7e954e88c985de677a4c264f907a5d8`. Its package root is
+`sha256:1515c704f47cde746fcc081be59463f82a2df711232e3575d751c287e5fd3f0d` and the
+file's sha256 is `2ab34eade0267f78f13a30b19bd6366ab41161d2ff99440930ec4edd1fb51373`.
 `update-lash.sh` rebuilds the package with a matching toolchain from
 `git archive` of that revision. The workspace manifest pins the archive by its package
 root. The compiler refuses the archive if its contents differ from that root.
 
-The archive holds the whole closure Lash locks in its `vendor/lash.hpkg-set`: jsonschema,
-mcp, search, s3 and their dependencies. Their roots are not yet on the public registry.
-`hirsel lock` reads all of them from this archive into an empty package store.
+The archive supplies the ten source pins reachable from Lash without crossing
+a toolchain dependency. `hirsel lock` reads them from the archive into an empty
+package store. Dependencies reached through Runner and Platform come from
+the matching Hirsel toolchain. This pin is for offline use with a fresh Store.
 `--offline` does not read `Archive` sources, so the first lock after an update runs
 without it. Nothing else from the Lash repository is copied here.
 
@@ -34,9 +35,9 @@ in the Lash checkout never enter the archive. It packs `harness/` and refreshes
 both license files. Afterwards:
 
 1. Replace `root` and the `Archive` path of the `lash` dependency in
-   [../hirsel.hcfg](../hirsel.hcfg) with the printed values.
+   [../hirsel.hcfg](../hirsel.hcfg) and [the composed manifest](../../distribution/workspace.hcfg) with the printed values.
 2. Delete the previous archive.
-3. Run `hirsel lock` here in the agent workspace and then `hirsel test session`.
+3. Run `hirsel lock` in the agent workspace and regenerate the composed workspace lock from the same package store. Run `hirsel test session`.
 4. Record the new revision in the first paragraph of this file.
 
 ## Codebase

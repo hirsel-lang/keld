@@ -94,8 +94,8 @@ pkg_v1.Lock(
         ("hirsel.ai/lash@1", LockRow(
             kind: Published(
                 version: "1.0.2",
-                root: "sha256:3de1b4276426c00625093d52c0e86b66774e725644687e0bebb11f1d21e9e5f6",
-                source: Archive("vendor/lash-c413526fb07c.hpkg"),
+                root: "sha256:1515c704f47cde746fcc081be59463f82a2df711232e3575d751c287e5fd3f0d",
+                source: Archive("vendor/lash-c666fd1ba7e9.hpkg"),
             ),
             edges: ["hirsel.ai/jsonschema@1", "hirsel.ai/mcp@1", "hirsel.ai/s3@1", "hirsel.ai/search@1", "platform@1", "runner@1", "std@1", "store@1"],
         )),
@@ -156,7 +156,7 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "analysis/place",
             ),
-            edges: ["hirsel.ai/analysis@1", "hirsel.ai/analysis_engine@1", "jwtbind@1", "runner@1", "std@1", "store@1"],
+            edges: ["hirsel.ai/analysis@1", "hirsel.ai/analysis_engine@1", "jwtbind@1", "local/inventory@1", "runner@1", "std@1", "store@1"],
         )),
         ("local/dev_agent_manager@1", LockRow(
             kind: Member(
@@ -178,6 +178,13 @@ pkg_v1.Lock(
                 dir: "hub",
             ),
             edges: ["jwtbind@1", "runner@1", "std@1", "store@1"],
+        )),
+        ("local/inventory@1", LockRow(
+            kind: Member(
+                version: "1.0.0",
+                dir: "analysis/reader",
+            ),
+            edges: ["std@1"],
         )),
         ("platform@1", LockRow(
             kind: Toolchain,

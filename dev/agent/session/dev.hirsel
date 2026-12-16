@@ -1,4 +1,4 @@
-pub const PROFILE: String = "dev@1"
+pub const PROFILE: String = "dev@2"
 
 pub const OPENROUTER: String = "openrouter.ai"
 
@@ -136,16 +136,9 @@ pub fn copy_live(l: Option[Live]) -> Option[Live] {
     }
 }
 
-// The agent every session runs. `model` answers when the standard provider has no model:
-// the product passes one that refuses, and only test sources pass another.
-pub fn build(
-    t: Tables,
-    model: StaticFn[
-        fn(Grants, take lash.Request, mut Option[lash.preview.Source]) -> Result[lash.Answer, lash.ModelFault] waits,
-    ],
-) -> lash.Agent[Grants, Tables] {
-    let mut a: lash.Agent[Grants, Tables] = lash.agent("dev", "dev", model, clone(t))
-    a.standard = Some(lash.Standard(model: code.describe(live_model), send: code.describe(live_send)))
+// Build the same tools and plan section for each explicitly selected backend.
+pub fn build(t: Tables, take backend: lash.Backend[Grants]) -> lash.Agent[Grants, Tables] {
+    let mut a = lash.agent("dev", take backend, clone(t))
     list.push(
         mut a.tools,
         lash.inside(
@@ -160,23 +153,12 @@ pub fn build(
     a
 }
 
-pub fn no_model(
-    _g: Grants,
-    take _r: lash.Request,
-    mut _draft: Option[lash.preview.Source],
-) -> Result[lash.Answer, lash.ModelFault] waits {
-    Error(Rejected("the session has no live provider"))
+pub fn live_agent(t: Tables) -> lash.Agent[Grants, Tables] {
+    build(t, lash.prepared("dev", openrouter(), code.describe(live_send)))
 }
 
 fn openrouter() -> lash.provider.Model {
     lash.provider.Model(dialect: OpenAi, name: MODEL, max_tokens: 8192u64, cache_control: Off)
-}
-
-fn live_model(g: Grants) -> Option[lash.provider.Model] {
-    match g.live {
-        Some(_) => Some(openrouter()),
-        None => None,
-    }
 }
 
 // Opening, inspecting and forking a session require no contact with the provider.

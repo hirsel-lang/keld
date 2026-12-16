@@ -196,9 +196,12 @@ def run(session, args):
 
 
 def parser(cli=None):
-    cli = cli or argparse.ArgumentParser(description=__doc__)
+    if cli is None:
+        cli = argparse.ArgumentParser(description=__doc__)
+        cli.add_argument("--credential-env", default="HUB_JWT_HEX", help="variable holding the hex credential")
+    else:
+        cli.set_defaults(credential_env="HUB_JWT_HEX")
     cli.add_argument("--url", default=os.environ.get("HUB_URL"), help="Hub Place Wire URL (HUB_URL)")
-    cli.add_argument("--credential-env", default="HUB_JWT_HEX", help="variable holding the hex credential")
     commands = cli.add_subparsers(dest="command", required=True)
     ls = commands.add_parser("list", help="list one page of instances")
     ls.add_argument("--limit", type=int, default=64)
@@ -227,12 +230,12 @@ def parser(cli=None):
     return cli
 
 
-def execute(cli, args):
+def execute(cli, args, *, credential=None):
     if not args.url:
         cli.error("Supply --url or export HUB_URL")
     try:
         args.url = endpoint(args.url)
-        with bridge(args.url, args.credential_env, operations(args)) as session:
+        with bridge(args.url, args.credential_env, operations(args), credential=credential) as session:
             result = run(session, args)
         print(json.dumps(result, indent=2))
     except Unconfirmed as error:

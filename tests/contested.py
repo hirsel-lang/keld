@@ -2,7 +2,8 @@
 import secrets
 import sys
 
-from places import access, codebase, issue, issuer, workbench
+from places import access, codebase, workbench
+from owner import issue, issuer
 from receipts import confirm_reply, lose_reply
 from selfhost import read
 

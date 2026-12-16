@@ -1,5 +1,6 @@
 import base64
 import io
+import os
 import json
 from hashlib import sha256
 from pathlib import Path
@@ -59,7 +60,16 @@ class Workspace(unittest.TestCase):
 
     def test_invalid_frozen_package_stops_before_upload(self):
         root = "00"*32
-        (self.workspace / "hirsel.lock").write_text(f'root: "sha256:{root}"')
+        (self.workspace / "hirsel.lock").write_text(f"""pkg_v1.Lock(packages: [
+            ("local/source@1", LockRow(
+                kind: Member(version: "1.0.0", dir: "."),
+                edges: ["dev.example/inputs@1"],
+            )),
+            ("dev.example/inputs@1", LockRow(
+                kind: Published(version: "1.0.0", root: "sha256:{root}", source: Store),
+                edges: [],
+            )),
+        ])""")
         (self.root / "00").mkdir()
         (self.root / "00" / root[2:]).write_bytes(b"different package")
         with self.assertRaisesRegex(ValueError, "does not match"):
@@ -122,13 +132,13 @@ class ChildListener(unittest.TestCase):
 
         addr = "127.0.0.1:31249"
         reach = {"place": {"text": "child"}, "base": "http://child.localhost:31250/hirsel"}
-        with patch.object(headless.smoke, "HTTPConnection") as dial, patch("builtins.print"):
+        with patch.object(headless, "HTTPConnection") as dial, patch("builtins.print"):
             http = dial.return_value
             reply = http.getresponse.return_value
             reply.read.return_value = b'{"phase":"ready"}'
             for code in (200, 404):
                 reply.status = code
-                headless.smoke.status(addr, reach, code)
+                headless.status(addr, reach, code)
                 dial.assert_called_once_with("127.0.0.1", 31250, timeout=10)
                 http.request.assert_called_once_with("GET", "/hirsel/status", headers={"Host": "child.localhost:31250"})
                 http.close.assert_called_once_with()
@@ -137,11 +147,37 @@ class ChildListener(unittest.TestCase):
                          "http://child.localhost:31250/other", "http://child.example:31250/hirsel",
                          "http://child.localhost:31250/hirsel?x=1", "http://127.0.0.1:31250/hirsel"):
                 with self.subTest(base=base), self.assertRaises(AssertionError):
-                    headless.smoke.status(addr, dict(reach, base=base), 200)
+                    headless.status(addr, dict(reach, base=base), 200)
                 dial.assert_not_called()
 
 
 class Bridge(unittest.TestCase):
+    def test_operator_passes_the_grant_to_its_bridge_only(self):
+        with tempfile.TemporaryDirectory() as work, patch.dict(os.environ, {"HUB_JWT_HEX": "outside"}):
+            state = Path(work).resolve() / "operator"
+            owner.issuer(state, "hub", create=True)
+            url = "ws://localhost:31249/hirsel"
+            for action, args in [("apps", ["list"]), ("mcp", ["--allow", "main/list_apps"])]:
+                with self.subTest(action=action), patch.object(sys, "argv",
+                        ["run", "--state", str(state), action, "--url", url, *args]), \
+                        patch("owner.shutil.which", return_value="/local/hirsel"), \
+                        patch("owner.os.execve") as execute, patch("hub.bridge") as connect, patch("builtins.print"):
+                    owner.main()
+                    self.assertEqual(os.environ["HUB_JWT_HEX"], "outside")
+                    if action == "apps":
+                        execute.assert_not_called()
+                        self.assertEqual(connect.call_args.args, (url, "HUB_JWT_HEX", ["main/list_apps"]))
+                        token = connect.call_args.kwargs["credential"]
+                    else:
+                        connect.assert_not_called()
+                        _, command, environ = execute.call_args.args
+                        self.assertEqual(command[-2:], ["--allow", "main/list_apps"])
+                        token = environ["HUB_JWT_HEX"]
+                        self.assertNotIn(token, command)
+                    claims = json.loads(base64.urlsafe_b64decode(bytes.fromhex(token).split(b".")[1] + b"==="))
+                    self.assertEqual((claims["aud"], claims["sub"], claims["exp"] - claims["iat"]),
+                                     ("hub", "admin", 900))
+
     def test_credential_destinations(self):
         for bad in ["https://place", "ws://remote.invalid", "ws://localhost.attacker",
                     "wss://user@host", "wss://host?a", "ws://local host", "wss://host#fragment",

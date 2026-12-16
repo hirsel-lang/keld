@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -43,15 +42,9 @@ def prepare(args):
     print("Confirmed only", args.prepare_class, "was prepared. No process served.", flush=True)
 
 
-@contextmanager
 def as_owner(state, url, operations):
-    key = owner.issuer(state, "hub")
-    os.environ["HUB_JWT_HEX"] = owner.issue(key, "hirsel-os", "hub", "admin").encode().hex()
-    try:
-        with drive.bridge(url, "HUB_JWT_HEX", ["main/" + op for op in operations]) as client:
-            yield client
-    finally:
-        del os.environ["HUB_JWT_HEX"]
+    token = owner.mcp_credential(owner.issuer(state, "hub"), "hub", "admin")
+    return drive.bridge(url, "HUB_JWT_HEX", ["main/" + op for op in operations], credential=token)
 
 
 def fixture(args):

@@ -68,7 +68,29 @@ fn run_query(
     engine.run(c, request)
 }
 
+type LockInput: codec + send {
+    content: Bytes,
+}
+
+fn inspect_lock(
+    grant: analysis.main.Grant,
+    caller: runner.Caller,
+    take input: LockInput,
+) -> Result[Result[inventory.Layout, analysis.Failure], Capacity] waits {
+    let Query(_) = view grant else {
+        return Ok(Error(Unavailable("No compiler grant.")))
+    }
+    if !analysis.main.admitted(caller) {
+        return Ok(Error(Unavailable("Not authorized.")))
+    }
+    match inventory.inspect(input.content) {
+        Ok(take scope) => Ok(Ok(take scope)),
+        Error(take why) => Ok(Error(Invalid(take why))),
+    }
+}
+
 fn register(mut reg: runner.Registry[analysis.main.Grant, ()]) -> Result[(), runner.RegisterError] {
+    runner.granted(mut reg, code.describe(inspect_lock), 8388608u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(analysis.main.deposit), 2097152u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(analysis.main.analyze), 8388608u64, runner.DEFAULT_STEPS)
 }
@@ -84,7 +106,9 @@ fn mint(seed: analysis.main.Grant, _h: (), _input: ()) -> Result[analysis.main.G
     }
 }
 
-fn factory(take seed: analysis.main.Grant) -> runner.Mint[analysis.main.Grant, (), (), analysis.main.Grant] {
+fn factory(
+    take seed: analysis.main.Grant,
+) -> runner.Mint[analysis.main.Grant, (), (), analysis.main.Grant] {
     runner.Mint(seed: take seed, mint: mint, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)
 }
 
@@ -133,7 +157,9 @@ pub fn main(
     c: Compiler,
     browser: places.Seed,
 ) -> Result[(), Exit] waits {
-    let Some(_) = runner.launch_factory(
+    let Some(
+        _,
+    ) = runner.launch_factory(
         clock,
         code.describe(place),
         code.describe(schema),
@@ -162,25 +188,44 @@ fn serve(
     let verifier = jwtbind.static_verifier(take issuer, trust.ISSUER_JWKS, clock)
         ?=> |_| Exit(status: 2u8)
     let mut entries = runner.triggers.empty_entries()
-    let call = runner.triggers.granted(code.describe(analysis.main.analyze)) ?=> |_| Exit(status: 2u8)
+    let call = runner.triggers.granted(code.describe(analysis.main.analyze))
+        ?=> |_| Exit(status: 2u8)
     runner.triggers.allow(mut entries, take call) ?=> |_| Exit(status: 2u8)
-    let upload = runner.triggers.granted(code.describe(analysis.main.deposit)) ?=> |_| Exit(status: 2u8)
+    let inspect = runner.triggers.granted(code.describe(inspect_lock)) ?=> |_| Exit(status: 2u8)
+    runner.triggers.allow(mut entries, take inspect) ?=> |_| Exit(status: 2u8)
+    let upload = runner.triggers.granted(code.describe(analysis.main.deposit))
+        ?=> |_| Exit(status: 2u8)
     runner.triggers.allow(mut entries, take upload) ?=> |_| Exit(status: 2u8)
     let pins = cache_dir(data)?
-    let (take send, take inbox): (Sender[analysis.main.Work], Receiver[analysis.main.Work]) = channel.new(2u64)
+    let (
+        take send,
+        take inbox,
+    ): (Sender[analysis.main.Work], Receiver[analysis.main.Work]) = channel.new(2u64)
     let engine = task.spawn(
         tasks,
         bytes 201326592u64,
         Engine(compiler: c, pins, inbox: take inbox),
         work,
     )
-    let issued: runner.Grants[analysis.main.Grant, (), analysis.main.Grant] = runner.Grants(
+    let issued: runner.Grants[
+        analysis.main.Grant,
+        (),
+        analysis.main.Grant,
+    ] = runner.Grants(
         attempt: None,
         claim: None,
         bind: Some(factory(Verify(jwtbind.public_grant(verifier)))),
         call: Some(runner.CallMint(mint: factory(Query(take send)), entries: take entries)),
     )
-    let serving = config(data, clock, random, tasks, args, trust.browser_origin(browser)?, Some(take issued))?
+    let serving = config(
+        data,
+        clock,
+        random,
+        tasks,
+        args,
+        trust.browser_origin(browser)?,
+        Some(take issued),
+    )?
     let answer = runner.serve_hosted(entry, args, take serving)
     let _ = task.join(take engine)
     take answer

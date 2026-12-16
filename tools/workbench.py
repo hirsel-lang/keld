@@ -16,7 +16,7 @@ import analysis
 import bundle
 import hub
 from drive import Unconfirmed, bridge, endpoint
-from owner import ROOT, encoded, issue, issuer, jwks, private_path
+from owner import ROOT, encoded, issue, issuer, jwks, mcp_credential, private_path
 
 
 def stage(workspace, dest, files):
@@ -352,14 +352,10 @@ def install_libraries(state, compiler, store, workspaces):
     roots = set()
     for path in workspaces:
         roots.update(analysis.layout((path / "hirsel.lock").read_bytes())[1])
-    keys = issuer(state, "compiler")
-    os.environ["COMPILER_CREDENTIAL"] = issue(keys, "hirsel-os", "compiler", "installer").encode().hex()
-    try:
-        with bridge(wire(compiler), "COMPILER_CREDENTIAL", ["main/deposit"]) as session:
-            for root in sorted(roots):
-                deposit(session, root, analysis.library(store, root))
-    finally:
-        del os.environ["COMPILER_CREDENTIAL"]
+    token = mcp_credential(issuer(state, "compiler"), "compiler", "installer")
+    with bridge(wire(compiler), "COMPILER_CREDENTIAL", ["main/deposit"], credential=token) as session:
+        for root in sorted(roots):
+            deposit(session, root, analysis.library(store, root))
 
 
 def setup(state, args):
@@ -385,46 +381,40 @@ def setup(state, args):
             reviewed_desktop(web, Path(source), digest, args.dev)
         else:
             desktop(web, store, args.dev)
-        os.environ["HUB_JWT_HEX"] = issue(admin, "hirsel-os", "hub", "admin").encode().hex()
-        try:
-            with bridge(url, "HUB_JWT_HEX", ["main/" + op for op in actions]) as s:
-                services_here = s.call("main/list_apps", after=hub.NONE, limit=1)["services"]
-                if args.dev and set(services_here) != {"agent", "compiler"}:
-                    raise ValueError("This Hub does not have the Dev services")
-                if not args.dev and services_here:
-                    raise ValueError("Use setup --dev with the Dev composition")
-                ui = install(s, state, url, "dev-desktop", ROOT / "dev/desktop", ".",
-                             [("web", web)], store)
-                if args.through == "desktop":
-                    print(f"Installed the desktop at {ui}")
-                    return
-                repo = stage(ROOT / "dev/codebase", root / "project",
-                             {"place/trust.hirsel": trust(codebase, ui)})
-                source = install(s, state, url, "dev-codebase", repo, "place", [], store)
-                if args.through == "codebase":
-                    print(f"Installed Codebase at {source}")
-                    return
-                if args.dev:
-                    for name in ("agent", "compiler"):
-                        services[name] = provision(s, state, url, name, ui)
-        finally:
-            del os.environ["HUB_JWT_HEX"]
+        with bridge(url, "HUB_JWT_HEX", ["main/" + op for op in actions],
+                    credential=mcp_credential(admin, "hub", "admin")) as s:
+            services_here = s.call("main/list_apps", after=hub.NONE, limit=1)["services"]
+            if args.dev and set(services_here) != {"agent", "compiler"}:
+                raise ValueError("This Hub does not have the Dev services")
+            if not args.dev and services_here:
+                raise ValueError("Use setup --dev with the Dev composition")
+            ui = install(s, state, url, "dev-desktop", ROOT / "dev/desktop", ".",
+                         [("web", web)], store)
+            if args.through == "desktop":
+                print(f"Installed the desktop at {ui}")
+                return
+            repo = stage(ROOT / "dev/codebase", root / "project",
+                         {"place/trust.hirsel": trust(codebase, ui)})
+            source = install(s, state, url, "dev-codebase", repo, "place", [], store)
+            if args.through == "codebase":
+                print(f"Installed Codebase at {source}")
+                return
+            if args.dev:
+                for name in ("agent", "compiler"):
+                    services[name] = provision(s, state, url, name, ui)
     places = {"project": args.project, "desktop": ui, "codebase": source}
     places.update(services)
     if args.dev:
         install_libraries(state, services["compiler"], store,
                           [ROOT / "dev/agent", ROOT / "dev/desktop", ROOT / "dev/codebase",
                            ROOT / "dev/analysis", ROOT / "os"])
-    os.environ["CODEBASE_CREDENTIAL"] = issue(codebase, "hirsel-os", "codebase", "owner").encode().hex()
-    try:
-        with bridge(wire(source), "CODEBASE_CREDENTIAL", ["codebase/create_target"]) as s:
-            main = s.read("codebase/read_head", "main")
-            if main["tag"] == "Absent":
-                s.call("codebase/create_target", name="main")
-            elif main["tag"] != "Found":
-                raise Unconfirmed("Could not confirm the current main target")
-    finally:
-        del os.environ["CODEBASE_CREDENTIAL"]
+    with bridge(wire(source), "CODEBASE_CREDENTIAL", ["codebase/create_target"],
+                credential=mcp_credential(codebase, "codebase", "owner")) as s:
+        main = s.read("codebase/read_head", "main")
+        if main["tag"] == "Absent":
+            s.call("codebase/create_target", name="main")
+        elif main["tag"] != "Found":
+            raise Unconfirmed("Could not confirm the current main target")
     sign_in(state, places)
     save(state / "dev.json", places, replace=True)
     print(json.dumps(places, indent=2))

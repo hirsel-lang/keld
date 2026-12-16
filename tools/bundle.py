@@ -1,10 +1,12 @@
 """Capture only declared Hirsel source and explicitly selected asset directories."""
 
+from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
+import json
 import os
-import re
 import stat
+import subprocess
 
 
 def plain(path):
@@ -57,8 +59,26 @@ def library_digest(content):
                   len(content).to_bytes(8, "little") + content).hexdigest()
 
 
+@lru_cache(maxsize=16)
+def inventory(lock):
+    """Use the installed toolchain's lock schema without following any locator."""
+    if len(lock) > 1024 * 1024:
+        raise ValueError("The frozen workspace lock exceeds the 1 MiB input limit")
+    package = Path(__file__).resolve().parents[1] / "dev/analysis/inputs"
+    tool = os.environ.get("HIRSEL", "hirsel")
+    process = subprocess.run([tool, "run", str(package), "--frozen"], input=lock,
+                             stdout=subprocess.PIPE, check=True)
+    reply = json.loads(process.stdout)
+    if "error" in reply:
+        raise ValueError(reply["error"])
+    inventory = reply["ok"]
+    scope = inventory["scope"]
+    return (tuple(map(tuple, scope["members"])), tuple(map(tuple, scope["pins"])),
+            tuple(sorted(inventory["published"])))
+
+
 def locked_packages(lock, store):
-    roots = sorted(set(re.findall(r'\broot:\s*"sha256:([a-f0-9]{64})"', lock.decode("utf-8"))))
+    _, _, roots = inventory(lock)
     packages = {}
     for digest in roots:
         frame = Path(store) / digest[:2] / digest[2:]

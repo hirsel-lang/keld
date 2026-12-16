@@ -1,6 +1,7 @@
 import test from "node:test";
 import {readFile} from "node:fs/promises";
 import assert from "node:assert/strict";
+import {inspectLock} from "./locks.mjs";
 import {Dev} from "../dev/bindings/lash.js";
 import {profile} from "../dev/bindings/profile.js";
 import {option, problem} from "../dev/bindings/wire.js";
@@ -107,6 +108,7 @@ test("only the session's query credential and verified lock inventories cross th
   }};
   const dev = new Dev(wire, "owner", "Hirsel", manager, codebase.url, agent.access, null,
                       {url: compiler.url, token: compiler.access});
+  dev.inspectLock = inspectLock;
   t.after(() => dev.close());
   dev.row("active", request.change, "known");
   dev.follow = () => {};

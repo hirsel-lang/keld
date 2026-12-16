@@ -1,5 +1,4 @@
 """Exercise the installed compiler over the authenticated Place Wire MCP bridge."""
-from contextlib import contextmanager
 from base64 import b64decode
 import json
 import os
@@ -14,19 +13,10 @@ import bundle
 CALL_MS = 10_000
 
 
-@contextmanager
 def connection(state, url, subject):
-    key = owner.issuer(state, "compiler")
-    token = owner.issue(key, "hirsel-os", "compiler", subject)
-    name = "TEST_ANALYSIS_CREDENTIAL"
-    assert name not in os.environ
-    os.environ[name] = token.encode().hex()
-    try:
-        with drive.bridge(workbench.wire(url), name, ["main/analyze", "main/deposit"],
-                          timeout_ms=CALL_MS) as client:
-            yield client
-    finally:
-        del os.environ[name]
+    token = owner.mcp_credential(owner.issuer(state, "compiler"), "compiler", subject)
+    return drive.bridge(workbench.wire(url), "TEST_ANALYSIS_CREDENTIAL", ["main/analyze", "main/deposit", "main/inspect_lock"],
+                        credential=token, timeout_ms=CALL_MS)
 
 
 def refused(client, operation, reason, **payload):
@@ -51,7 +41,7 @@ def request(workspace, questions):
     return body
 
 
-def complete(body, answers):
+def complete(body, answers, names):
     assert len(answers) == len(body["queries"])
     assert len({(a["revision"], a["compiler_id"], a["target"]) for a in answers}) == 1
     expect = {m["directory"] for m in body["members"]} | {"@" + root for root in body["roots"]}
@@ -59,6 +49,7 @@ def complete(body, answers):
         assert a["revision"] and a["compiler_id"] and a["target"] and a["include_tests"]
         assert {m["directory"] for m in a["members"]} == expect
         assert len(a["members"]) == len(expect)
+        assert {m["directory"]: m["identity"] for m in a["members"]} == names
         for row in a["members"]:
             assert row["coverage"] == {"tag": "Complete"} and row["dropped"] == 0
             assert not row["diagnostics"], row["diagnostics"][:1]
@@ -77,6 +68,7 @@ def analyze(client, directory, body):
     report = {"workspace": directory, "inputs": len(body["members"]), "pins": len(body["roots"]),
               "limit_ms": CALL_MS}
     answers = None
+    names = analysis.identities((ROOT / directory / "hirsel.lock").read_bytes())
     cpu = scope_cpu()
     start = time.monotonic_ns()
     try:
@@ -102,11 +94,30 @@ def analyze(client, directory, body):
                           diagnostics=sum(len(m["diagnostics"]) for m in rows))
         print(json.dumps(report, sort_keys=True), flush=True)
     assert elapsed <= CALL_MS * 1_000_000, f"{directory} exceeded {CALL_MS} ms"
-    complete(body, answers)
+    complete(body, answers, names)
     return answers
 
 
+def inspect_locks(state, url):
+    with connection(state, url, "installer") as installer:
+        refused(installer, "inspect_lock", "Not authorized", content=(ROOT / "os/hirsel.lock").read_bytes().hex())
+    with connection(state, url, "dev") as browser:
+        for directory in ("os", "dev/analysis", "dev/agent", "dev/desktop", "dev/codebase"):
+            lock = (ROOT / directory / "hirsel.lock").read_bytes()
+            members, pins, _ = bundle.inventory(lock)
+            value = browser.call("main/inspect_lock", content=lock.hex())
+            assert value == dict(members=list(map(list, members)), pins=list(map(list, pins)))
+        try:
+            browser.call("main/inspect_lock", content=b"incomplete".hex())
+        except drive.Refused as error:
+            assert error.outcome["tag"] == "Invalid", error.outcome
+        else:
+            raise AssertionError("A malformed lock was accepted")
+        print("Lock inspection matched every native member and root, rejected a malformed lock", flush=True)
+
+
 def exercise(state, url):
+    inspect_locks(state, url)
     path = "hub/lifecycle.hirsel"
     source = (ROOT / "os" / path).read_bytes()
     start = source.index(b"fn inventory(") + len(b"fn ")

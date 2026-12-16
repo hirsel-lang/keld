@@ -5,10 +5,15 @@ The [Dev composition](../distribution/app.hirsel) pins two packages built on Las
 - `manager/` (`local/dev_agent_manager`) serves authenticated callers. It receives a scoped grant from the Hub and relays turns, reads and cancellation to the tenant's session Places.
 - `session/` (`local/dev_agent_session`) runs one Lash session. Its own Store holds the transcript, runs, effects and plan.
 
-The harness is Hirsel's Lash library at revision `c413526fb07c`, vendored as a pinned
+The harness is Hirsel's Lash library at revision `c666fd1ba7e9`, vendored as a pinned
 package archive ([vendor/ORIGIN.md](vendor/ORIGIN.md)). The session's tools use the packed libraries from [Codebase](../codebase/lib)
 and [Analysis](../analysis/lib). The [workspace](hirsel.hcfg) pins all three archives. The manager and session build from this directory without
 a checkout of the Codebase service or the Lash repository.
+
+Use this version with a new Store and a fresh deployment directory. The enrollment
+and transcript formats changed. Keep existing sessions on their original installation.
+The manager selects `dev@2` and leaves `ClassSessionSeed.plan` empty. The session
+uses a single prepared backend. Offline tests supply a scripted backend instead.
 
 ## Calling the manager
 

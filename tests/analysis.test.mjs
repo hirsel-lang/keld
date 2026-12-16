@@ -2,12 +2,52 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import test from "node:test";
 
-import {checkRevision, layout, offset, queryRevision} from "../dev/bindings/analysis.js";
+import {inspectLock} from "./locks.mjs";
+import {inspectLock as inspectRemote} from "../dev/bindings/locks.js";
+import {checkRevision, offset, queryRevision} from "../dev/bindings/analysis.js";
 import {profile} from "../dev/bindings/profile.js";
 import {encoder, option} from "../dev/bindings/wire.js";
 
+function layout(bytes) {
+  const {dirs, roots} = inspectLock(bytes);
+  return {dirs, roots};
+}
+
 const bytes = s => encoder.encode(s);
 const locked = async path => readFile(new URL("../" + path + "/hirsel.lock", import.meta.url));
+
+test("the compiler receives only the frozen bytes and maps workspace and library identities", async () => {
+  const lock = await locked("dev/desktop");
+  const opts = {signal: new AbortController().signal};
+  const pin = "a".repeat(64);
+  const remote = {async call(operation, argument, options) {
+    assert.equal(operation, "inspect_lock");
+    assert.deepEqual(argument, {content: lock});
+    assert.equal(options, opts);
+    return {members: [[".", "local/desktop@1"]], pins: [[pin, "hirsel.ai/assets@1"]]};
+  }};
+  const scope = await inspectRemote(remote, lock, opts);
+  assert.deepEqual(scope.dirs, ["."]);
+  assert.deepEqual(scope.roots, [pin]);
+  assert.deepEqual([...scope.names], [["ws", "local/desktop@1"], ["@" + pin, "hirsel.ai/assets@1"]]);
+});
+
+test("cancelled and oversized locks cannot start a call or deliver late answers", async () => {
+  const controller = new AbortController();
+  const options = {signal: controller.signal};
+  let calls = 0;
+  const remote = {async call() {
+    calls++;
+    controller.abort();
+    return {members: [["hub", "local/hub@1"]], pins: []};
+  }};
+  await assert.rejects(inspectRemote(null, bytes("x")), {code: "forbidden"});
+  await assert.rejects(inspectRemote(remote, new Uint8Array(245761)), {code: "too_large"});
+  assert.equal(calls, 0);
+  await assert.rejects(inspectRemote(remote, new Uint8Array(245760), options), {code: "cancelled"});
+  await assert.rejects(inspectRemote(remote, bytes("x"), options), {code: "cancelled"});
+  assert.equal(calls, 1);
+});
 
 test("workspace roots stop at toolchain edges and include the actual Lash closure", async () => {
   assert.deepEqual(layout(await locked("os")), {dirs: ["hub"], roots: []});
@@ -15,16 +55,26 @@ test("workspace roots stop at toolchain edges and include the actual Lash closur
   assert.deepEqual(agent.dirs, ["manager", "session"]);
   assert.equal(agent.roots.length, 12);
   assert.ok(agent.roots.includes("3d928039511bae6279ec6811255465305a926708176f284732717b3696ef5f8d"));
-  assert.ok(agent.roots.includes("3de1b4276426c00625093d52c0e86b66774e725644687e0bebb11f1d21e9e5f6"));
+  assert.ok(agent.roots.includes("1515c704f47cde746fcc081be59463f82a2df711232e3575d751c287e5fd3f0d"));
   assert.deepEqual(layout(await locked("dev/desktop")).dirs, ["."]);
   assert.throws(() => layout(bytes("// unfinished")), /complete/);
 });
 
+test("a lock's layout survives formatting and rejects malformed graph edges", async () => {
+  const lock = (await locked("os")).toString();
+  const reformatted = lock.replace(/^ +/gm, "");
+  assert.notEqual(reformatted, lock);
+  assert.deepEqual(layout(bytes(reformatted)), {dirs: ["hub"], roots: []});
+  const bad = lock.replace('edges: ["std@1"]', 'edges: ["missing@1"]');
+  assert.notEqual(bad, lock);
+  assert.throws(() => layout(bytes(bad)), {code: "invalid"});
+});
+
 test("a missing dependency row keeps a project from reporting complete coverage", async () => {
   const lock = await locked("dev/desktop");
-  const source = {revision: async () => [{path: "hirsel.lock", file: "lock"}, {path: "hirsel.hcfg", file: "manifest"}],
+  const source = {inspectLock, revision: async () => [{path: "hirsel.lock", file: "lock"}, {path: "hirsel.hcfg", file: "manifest"}],
                   file: async key => key === "lock" ? lock : bytes("manifest")};
-  const report = await checkRevision(source, {call: async () => answer([member("ws")])}, "saved");
+  const report = await checkRevision(source, {call: async () => answer([member("ws", "local/desktop@1")])}, "saved");
   assert.equal(report.members.length, 2);
   assert.equal(report.members.at(-1).coverage, "unavailable");
   assert.equal(report.members.at(-1).package, "@" + layout(lock).roots[0]);
@@ -51,6 +101,7 @@ async function fixture() {
     ["os/ceiling/hirsel.hcfg", bytes("ceiling")],
   ]);
   const client = {
+    inspectLock,
     async revision(rev) {
       assert.equal(rev, "saved");
       return [...data.keys()].map(path => ({file: path, path, kind: "file"}));
@@ -105,7 +156,7 @@ test("a stopped check never reads the next workspace or returns a partial verdic
   const compiler = {async call() {
     calls++;
     controller.abort();
-    return answer([member("ws"), member("ws/hub")]);
+    return answer([member("ws"), member("ws/hub", "local/hub@1")]);
   }};
   await assert.rejects(checkRevision(client, compiler, "saved", options), {code: "cancelled"});
   assert.deepEqual(progress, [{index: 1, total: 2, workspace: "os"}]);
@@ -163,11 +214,19 @@ test("input refusal after reading the lock cannot silently erase a member", asyn
   assert.ok(report.members.every(m => m.coverage === "unavailable" && /call limit/.test(m.reason)));
 });
 
+test("a complete directory with the wrong identity cannot yield a clean verdict", async () => {
+  const {client} = await fixture();
+  const report = await checkRevision(client, {call: async () =>
+    answer([member("ws"), member("ws/hub", "other/hub@1")])}, "saved");
+  assert.equal(report.members.length, 2);
+  assert.ok(report.members.every(m => m.coverage === "unavailable" && /identity/.test(m.reason)));
+});
+
 test("unexpected and duplicate coverage rows cannot yield a clean verdict", async () => {
   const {client} = await fixture();
   for (const extra of ["ws/outside", "ws/hub"]) {
     const report = await checkRevision(client, {call: async () => answer([
-      member("ws"), member("ws/hub"), member(extra),
+      member("ws"), member("ws/hub", "local/hub@1"), member(extra),
     ])}, "saved");
     assert.equal(report.members.length, 2);
     assert.ok(report.members.every(row => row.coverage === "unavailable"));
@@ -249,20 +308,32 @@ test("the browser cannot use an installer token, read-only account or shared ori
   assert.throws(() => make("dev", "compiler.test", true));
 });
 
-test("a failed agent workspace leaves the other four inventories complete", async () => {
+test("a failed agent workspace leaves all sibling inventories complete", async () => {
   const {data, client} = await fixture();
   for (const root of ["dev/agent", "dev/analysis", "dev/codebase", "dev/desktop"]) {
     data.set(root + "/hirsel.lock", await locked(root));
   }
+  const responses = [
+    [member("ws"), member("ws/hub", "local/hub@1")],
+    null,
+    [member("ws"), member("ws/lib", "hirsel.ai/analysis@1"),
+     member("ws/engine", "hirsel.ai/analysis_engine@1"), member("ws/cli", "local/analysis_cli@1"),
+     member("ws/reader", "local/inventory@1"), member("ws/inputs", "local/project_inputs@1"),
+     member("ws/place", "local/analysis_place@1")],
+    [member("ws"), member("ws/lib", "hirsel.ai/codebase@1"),
+     member("ws/place", "local/codebase_place@1"), member("ws/served", "local/codebase_served@1")],
+    [member("ws", "local/desktop@1"),
+     member("@824d5d896962e61293cae8f05f16106e01997a035622d4f466f833f6cee25465", "hirsel.ai/assets@1")],
+  ];
   const compiler = {async call(method, request) {
+    const rows = responses.shift();
     if (request.roots.length === 12) throw new Error("Compiler limit reached (wall).");
-    return answer([...request.members.map(m => member(m.directory)),
-                   ...request.roots.map(root => member("@" + root))]);
+    return answer(rows);
   }};
   const {members} = await checkRevision(client, compiler, "saved");
-  assert.equal(members.length, 28);
+  assert.equal(members.length, 30);
   assert.deepEqual(Object.fromEntries(["dev/agent", "dev/analysis", "dev/codebase", "dev/desktop", "os"].map(workspace =>
     [workspace, members.filter(m => m.workspace === workspace && m.coverage === "complete").length])),
-    {"dev/agent": 0, "dev/analysis": 5, "dev/codebase": 4, "dev/desktop": 2, os: 2});
+    {"dev/agent": 0, "dev/analysis": 7, "dev/codebase": 4, "dev/desktop": 2, os: 2});
   assert.equal(members.filter(m => m.workspace === "dev/agent" && m.coverage === "unavailable").length, 15);
 });

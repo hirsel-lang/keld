@@ -42,21 +42,37 @@ class CompilerInputs(unittest.TestCase):
         with self.assertRaises(ValueError):
             analysis.layout(agent[:-100])
 
+    def test_published_closure_and_compiler_inputs_are_distinct(self):
+        lock = (ROOT / "dev/desktop/hirsel.lock").read_bytes()
+        members, pins, published = bundle.inventory(lock)
+        self.assertEqual(members, ((".", "local/desktop@1"),))
+        self.assertEqual(pins, (("824d5d896962e61293cae8f05f16106e01997a035622d4f466f833f6cee25465",
+                                 "hirsel.ai/assets@1"),))
+        self.assertEqual(len(published), 8)
+        self.assertIn(pins[0][0], published)
+        self.assertEqual(bundle.inventory(b"\n".join(line.lstrip() for line in lock.splitlines())),
+                         (members, pins, published))
+        with self.assertRaises(ValueError):
+            bundle.inventory(lock.replace(b'edges: ["std@1"]', b'edges: ["missing@1"]', 1))
+
     def test_each_answer_requires_the_complete_frozen_inventory(self):
         pin = "2" * 64
         body = {"members": [{"directory": "ws"}], "pins": [{"root": pin}],
                 "include_tests": True, "queries": ["Diagnostics", {"Authority": "name"}]}
-        local = {"directory": "ws", "coverage": "Complete", "diagnostics": [], "dropped": "0"}
-        package = dict(local, directory="@" + pin)
+        expected = {"ws": "local/project@1", "@" + pin: "dev.example/lib@1"}
+        local = {"directory": "ws", "identity": "local/project@1", "coverage": "Complete",
+                 "diagnostics": [], "dropped": "0"}
+        package = dict(local, directory="@" + pin, identity="dev.example/lib@1")
         row = {"compiler_id": "compiler", "revision": "rev", "target": "host",
                "include_tests": True, "members": [local, package]}
-        self.assertTrue(analysis.complete(body, [row, row]))
+        self.assertTrue(analysis.complete(body, [row, row], expected))
         for changed in [dict(row, members=[local]), dict(row, members=[package, package]),
+                        dict(row, members=[local, dict(package, identity="dev.example/other@1")]),
                         dict(row, members=[local, dict(package, dropped="1")]),
                         dict(row, members=[local, dict(package, coverage="Partial")]),
                         dict(row, revision="different"), dict(row, compiler_id="different"),
                         dict(row, include_tests=False)]:
-            self.assertFalse(analysis.complete(body, [row, changed]))
+            self.assertFalse(analysis.complete(body, [row, changed], expected))
 
     def test_installed_queries_pin_the_mcp_timeout(self):
         import analysis_wire
@@ -78,12 +94,13 @@ class CompilerInputs(unittest.TestCase):
 
         query = {"members": [{"directory": "ws"}], "roots": [], "queries": [{"tag": "Diagnostics"}]}
         answer = {"revision": "rev", "compiler_id": "id", "include_tests": True, "target": "host",
-                  "members": [{"directory": "ws", "coverage": {"tag": "Complete"},
+                  "members": [{"directory": "ws", "identity": "", "coverage": {"tag": "Complete"},
                                "dropped": 0, "diagnostics": []}]}
         client = Mock()
         client.call.return_value = [answer]
         for elapsed in (9_999_999_999, 10_000_000_001):
             with self.subTest(ns=elapsed), patch.object(analysis_wire, "scope_cpu", return_value=None), \
+                    patch.object(analysis, "identities", return_value={"ws": ""}), \
                     patch("builtins.print"), patch("time.monotonic_ns", side_effect=[1, 1 + elapsed]):
                 if elapsed < 10_000_000_000:
                     self.assertEqual(analysis_wire.analyze(client, "os", query), [answer])

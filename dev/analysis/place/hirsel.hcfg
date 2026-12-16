@@ -7,6 +7,7 @@ pkg_v1.Package(
     dependencies: [
         ("analysis", Path(package: "hirsel.ai/analysis", major: 1, path: "../lib", authority: [])),
         ("engine", Path(package: "hirsel.ai/analysis_engine", major: 1, path: "../engine", authority: [Compiler])),
+        ("inventory", Path(package: "local/inventory", major: 1, path: "../reader", authority: [])),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Toolchain(package: "store", major: 1, authority: [])),
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),

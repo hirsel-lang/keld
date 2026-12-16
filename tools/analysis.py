@@ -6,7 +6,6 @@ import base64
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 
@@ -14,50 +13,11 @@ import bundle
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ROW = re.compile(r'^        \("([^"\n]+)", LockRow\(\n(.*?)^        \)\),$', re.M | re.S)
 
 
 def layout(lock):
-    """Use the frozen graph for inventory only. The compiler resolves every edge."""
-    text = lock.decode("utf-8")
-    rows = ROW.findall(text)
-    if not rows or len(rows) != text.count("LockRow(") or len(dict(rows)) != len(rows):
-        raise ValueError("Expected the complete generated hirsel.lock")
-    graph = {}
-    members = {}
-    for package, body in rows:
-        kind = re.search(r"\bkind: (Member|Published|Toolchain)\b", body)
-        edges = re.search(r"^            edges: (\[.*?\]),$", body, re.M | re.S)
-        if not kind or not edges:
-            raise ValueError(f"Unrecognized lock row for {package}")
-        deps = json.loads(re.sub(r",\s*\]$", "]", edges[1]))
-        graph[package] = (kind[1], deps, body)
-        if kind[1] == "Member":
-            field = re.search(r'\bdir: "([^"\\]+)"', body)
-            if not field or field[1] in members:
-                raise ValueError(f"Expected a unique member directory for {package}")
-            path = field[1]
-            members["." if path == "." else bundle.plain(path)] = package
-    if not members:
-        raise ValueError("The lock has no workspace members")
-    pending, visited, pins = list(members.values()), set(), set()
-    while pending:
-        package = pending.pop()
-        if package in visited:
-            continue
-        visited.add(package)
-        if package not in graph:
-            raise ValueError(f"The lock is missing {package}")
-        kind, edges, body = graph[package]
-        if kind == "Toolchain":
-            continue
-        pending.extend(edges)
-        if kind == "Published":
-            digest = re.search(r'\broot: "sha256:([a-f0-9]{64})"', body)
-            if not digest:
-                raise ValueError(f"Missing package root for {package}")
-            pins.add(digest[1])
-    return sorted(members), sorted(pins)
+    members, pins, _ = bundle.inventory(lock)
+    return sorted(directory for directory, _ in members), sorted(root for root, _ in pins)
 
 
 def encoded(data):
@@ -107,10 +67,16 @@ def invoke(body, *, executable=None):
     return json.loads(result.stdout)
 
 
-def complete(request, answers):
+def identities(lock):
+    members, pins, _ = bundle.inventory(lock)
+    names = {"ws": ""}
+    names.update(("ws" if d == "." else "ws/" + d, name) for d, name in members)
+    names.update(("@" + root, name) for root, name in pins)
+    return names
+
+
+def complete(request, answers, expected):
     """A missing member or pinned library cannot provide negative evidence."""
-    expected = {m["directory"] for m in request["members"]}
-    expected.update("@" + pin["root"] for pin in request["pins"])
     if not answers or len(answers) != len(request["queries"]) or not expected:
         return False
     if len({(a["revision"], a["compiler_id"], a["target"]) for a in answers}) != 1:
@@ -121,7 +87,7 @@ def complete(request, answers):
         if answer["include_tests"] != request["include_tests"]:
             return False
         members = answer["members"]
-        if len(members) != len(expected) or {m["directory"] for m in members} != expected:
+        if len(members) != len(expected) or {m["directory"]: m["identity"] for m in members} != expected:
             return False
         if any(m["coverage"] != "Complete" or int(m["dropped"]) or m["diagnostics"] for m in members):
             return False
@@ -148,7 +114,8 @@ def main():
     questions.extend({"References": name} for name in args.references)
     questions.extend({"Dependents": [name, args.transitive]} for name in args.dependents)
     questions.extend({"Authority": name} for name in args.authority)
-    body = request(bundle.capture(args.workspace, "."), args.store, questions,
+    files = bundle.capture(args.workspace, ".")
+    body = request(files, args.store, questions,
                    tests=not args.no_tests, limit=args.limit)
     if args.emit:
         print(json.dumps(body, separators=(",", ":")))
@@ -157,7 +124,7 @@ def main():
     print(json.dumps(reply, indent=2, ensure_ascii=False))
     if "ok" not in reply:
         return 2
-    return 0 if complete(body, reply["ok"]) else 1
+    return 0 if complete(body, reply["ok"], identities(files["hirsel.lock"])) else 1
 
 
 if __name__ == "__main__":

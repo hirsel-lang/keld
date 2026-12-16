@@ -12,7 +12,7 @@ type Seed: send {
 }
 
 fn agent(t: dev.Tables) -> lash.Agent[dev.Grants, dev.Tables] {
-    dev.build(t, code.describe(dev.no_model))
+    dev.live_agent(t)
 }
 
 pub fn wired() -> Result[lash.Wiring, lash.Refused] {

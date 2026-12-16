@@ -16,7 +16,7 @@ sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "dev/codebase/tools")]
 import bundle
 import codebase
 from drive import bridge, Refused, Unconfirmed
-from owner import issue, issuer
+from owner import issuer, mcp_credential
 import workbench
 
 
@@ -69,16 +69,10 @@ def project(state, browser, resume=False):
         yield {"project": "Hirsel OS", "desktop": browser, "codebase": url}
 
 
-@contextmanager
 def access(state, places, user, operations):
-    token = issue(issuer(state, "codebase"), "hirsel-os", "codebase", user)
-    os.environ["CODEBASE_CREDENTIAL"] = token.encode().hex()
-    try:
-        with bridge(workbench.wire(places["codebase"]), "CODEBASE_CREDENTIAL",
-                    ["codebase/" + op for op in operations]) as client:
-            yield client
-    finally:
-        del os.environ["CODEBASE_CREDENTIAL"]
+    token = mcp_credential(issuer(state, "codebase"), "codebase", user)
+    return bridge(workbench.wire(places["codebase"]), "CODEBASE_CREDENTIAL",
+                  ["codebase/" + op for op in operations], credential=token)
 
 
 LINKS = {"alias": ("Symlink", b"run"), "run": ("Executable", b"#!/bin/sh\nexit 0\n")}

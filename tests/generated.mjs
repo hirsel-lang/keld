@@ -125,6 +125,7 @@ if (process.argv.includes("--compiler")) {
   const compiler = await load("compiler");
   const file = {path: "main.hirsel", content: Uint8Array.of(0, 0xff, 0x0a)};
   exercise(compiler, {
+    inspect_lock: {content: file.content},
     deposit: {root: "a".repeat(64), offset: 0n, total: 3n, part: file.content},
     analyze: {
       members: [{directory: "ws", files: [file]}], roots: [], include_tests: true,

@@ -44,18 +44,9 @@ The Hub remains headless. Its apps publish up to 16 MiB per asset generation und
 
 ## Loopback check
 
-Use a private working directory outside the checkout, a matching installed CLI and platform_main, Python 3 and cryptography. Each source directory must be a clean export with a frozen lock and no hidden files or symlinks. Supply two compatible, distinct versions of a hosted Place under the approved ceiling. The smoke generates an ephemeral signing key in memory and installs only its public key into the scratch copy. No UI, provider or external deployment is involved.
+Use the [local operator](../README.md#run-the-headless-hub) with an empty private state directory and a fixed loopback port. Review the class digest before starting. The [installed fixture](../tests/installed.py) starts the same App with a bounded host, checks the catalog and stops the host at the end of one client command. Supply the selected port and use the exact same state for each stage.
 
-```sh
-export HIRSEL_PLACE_TEST_HOST="$(dirname "$H")/libexec/hirsel"
-"$B" -- ./smoke.py "$H" "$WORK"
-# Review the pending apps class before supplying its digest.
-"$B" -- ./smoke.py "$H" "$WORK" --approve-classes "$DIGEST" --trees "$ONE" "$TWO"
-```
-
-Here H is the installed hirsel binary and B is the bounded consumer wrapper. The first run expects an approval refusal. The second runs the signed MCP assertions, probes the issued child route and stops the local dev process. Use `--package relative/path` for a workspace member. With `--library PATH` also exercise a full upload of an unheld two-level package-store entry.
-
-Use `--refusals` instead of `--trees ONE TWO` to test authorization, missing templates, stale requests, unknown tickets and staging in isolation. This selector leaves the child registry empty. Only the two-tree run tests activation.
+Use `python3 -B tests/headless.py refusals` against the empty Hub to check caller roles, missing templates, stale requests, unknown tickets and staging. This selector leaves the child registry empty. The optional `--library PATH` on `refusals` or `install` exercises a full upload of an unheld two-level package-store entry. The test deliberately inspects both the MCP envelope and the application result.
 
 ## Reproduce the first installation
 

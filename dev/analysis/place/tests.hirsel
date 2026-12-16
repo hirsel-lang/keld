@@ -43,7 +43,7 @@ fn staged_contents_are_verified_before_use(data: Dir) waits {
 }
 
 @test
-fn both_operations_fit_the_wire() {
+fn operations_fit_the_wire() {
     let mut registry: runner.Registry[analysis.main.Grant, ()] = runner.registry()
     result.unwrap(place(mut registry))
     let mut description: Bytes = list.new()

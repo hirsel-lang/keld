@@ -269,9 +269,8 @@ def execute(a, *, state=None) -> int:
         owner.private_path(install, stat.S_ISREG)
         origin = workbench.browser_origin(json.loads(install.read_text())["codebase"])
         subject = "owner" if allowed else "reader:dev"
-        token = owner.issue(owner.issuer(state, "codebase"), "hirsel-os", "codebase", subject)
-        connection = drive.bridge(workbench.wire(origin), "CODEBASE_CREDENTIAL", allowed,
-                                  credential=token.encode().hex())
+        token = owner.mcp_credential(owner.issuer(state, "codebase"), "codebase", subject)
+        connection = drive.bridge(workbench.wire(origin), "CODEBASE_CREDENTIAL", allowed, credential=token)
     with connection as s:
         if a.cmd == "target":
             print(show(s.call("codebase/create_target", name=a.name)))

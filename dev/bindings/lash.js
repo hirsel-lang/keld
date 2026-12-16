@@ -1,4 +1,5 @@
 import {Codebase} from "./codebase.js";
+import {inspectLock} from "./locks.js";
 import {checkRevision, compilerAttachment, queryRevision} from "./analysis.js";
 import {checkAbort, count, digest, encoder, endpoint, guard, option, optional, principal, problem, word} from "./wire.js";
 import {sha256} from "../web/lib/digest.js";
@@ -84,6 +85,10 @@ export class Dev extends Codebase {
     this.access = access;
     this.sessions = new Map();
     this.lifetime = new AbortController();
+  }
+
+  inspectLock(bytes, options) {
+    return inspectLock(this.compiler, bytes, options);
   }
 
   async session() {

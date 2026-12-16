@@ -23,6 +23,7 @@ fn scripted_usage() -> lash.Usage {
         cache_write: 0u64,
         reasoning: 0u64,
         input_excludes_cache: false,
+        known: true,
     )
 }
 
@@ -113,7 +114,7 @@ fn scripted(
     let (reply, replied): (Sender[lash.Answer], Receiver[lash.Answer]) = channel.new(1u64)
     let _ = channel.send(
         reply,
-        lash.Answer(text: take text, calls: take calls, stop: string.from(stop), usage: scripted_usage()),
+        lash.Answer(text: take text, calls: take calls, stop: string.from(stop), usage: scripted_usage(), layout: [], prefix: b""),
     )
     match channel.receive(replied) {
         Ok(take a) => Ok(take a),
@@ -122,7 +123,7 @@ fn scripted(
 }
 
 fn test_agent(t: Tables) -> lash.Agent[Grants, Tables] {
-    build(t, code.describe(scripted))
+    build(t, lash.custom("dev", code.describe(scripted)))
 }
 
 fn test_wired() -> Result[lash.Wiring, lash.Refused] {

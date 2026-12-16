@@ -73,6 +73,11 @@ def issue(key, issuer, audience, subject, lifetime=900):
     return message.decode("ascii") + "." + b64(key.sign(message))
 
 
+def mcp_credential(key, audience, subject):
+    """Hex for one local MCP bridge. Browser profiles take compact text directly."""
+    return issue(key, "hirsel-os", audience, subject).encode("ascii").hex()
+
+
 def prepare(state, *, dev=False):
     if state.resolve().is_relative_to(ROOT):
         raise ValueError("Choose a private state directory outside the source tree")
@@ -194,9 +199,9 @@ def main():
             return workbench.setup(state, args)
         if args.action in ("mcp", "apps"):
             key = issuer(state, "hub")
-            os.environ["HUB_JWT_HEX"] = issue(key, "hirsel-os", "hub", "admin").encode("ascii").hex()
+            token = mcp_credential(key, "hub", "admin")
             if args.action == "apps":
-                return hub.execute(cli, args)
+                return hub.execute(cli, args, credential=token)
             if not args.url:
                 cli.error("Supply --url or export HUB_URL")
             cmd = [tool, "mcp", "--url", endpoint(args.url), "--credential-env", "HUB_JWT_HEX"]
@@ -228,7 +233,10 @@ def main():
         executable = shutil.which(tool)
         if not executable:
             raise ValueError("Install Hirsel or set HIRSEL to the path of its executable")
-        os.execv(executable, cmd)
+        if args.action == "mcp":
+            os.execve(executable, cmd, {**os.environ, "HUB_JWT_HEX": token})
+        else:
+            os.execv(executable, cmd)
     except Unconfirmed as exc:
         print(f"{exc}. Inspect the operation before retrying.", file=sys.stderr)
         return 3

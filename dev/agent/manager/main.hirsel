@@ -142,6 +142,7 @@ fn seed_for(cred: Bytes) -> Result[lash.ClassSessionSeed, Failure] {
         narrow: All,
         reader: take reader,
         profile: session.dev.PROFILE,
+        plan: None,
     ))
 }
 

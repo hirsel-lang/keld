@@ -4,7 +4,9 @@ The [engine](engine/engine.hirsel) takes a Compiler capability and explicit work
 
 ## Run locally
 
-Use a matching installation with its registered compiler worker, standard library, toolchain packages and checked images. Fetch pinned dependencies into the selected package store first. The program itself reads one typed JSON request on stdin. The helper supplies original source files, workspace declarations, tests and verified non-toolchain package contents from the frozen lock.
+Use a matching installation with its registered compiler worker, standard library, toolchain packages and checked images. Fetch pinned dependencies into the selected package store first. Both the local helper and the browser use [the same Hirsel reader](reader/inventory.hirsel) for `hirsel.lock`. It validates the dependency graph without resolving locators. A query needs the published roots reachable before a toolchain edge. A source publication needs every published root, even those behind such an edge. The local [input command](inputs/main.hirsel) reads up to 1 MiB from standard input. The browser sends the saved lock bytes to the attached compiler, with a 240 KiB limit per lock.
+
+The program itself reads one typed JSON request on stdin. The helper supplies original source files, workspace declarations, tests and verified non-toolchain package contents from the frozen lock.
 
 ```sh
 python3 tools/analysis.py os --references administrator --dependents administrator --transitive
@@ -47,10 +49,10 @@ report cannot establish that the saved revision has no diagnostics.
 The Hub pins the [analysis Place](place/main.hirsel) in its own process. It accepts an issuer key specific to that service. The browser origin comes from the creation seed. All roles authenticate with issuer `hirsel-os` and audience `compiler`.
 
 - The `installer` role can only deposit canonical library contents. `main/deposit` takes the lowercase root without a prefix, a byte offset, the total length and a 64 KiB part. Only the final part may be shorter. The returned boolean confirms whether the whole package has been verified and atomically stored. The package limit is 8 MiB.
-- The browser role `dev` and the session role `agent:dev` can only call `main/analyze`. Each submits the library request with `roots` replacing `pins`. The service loads at most 16 MiB of verified dependencies. A single worker owns the compiler and serializes access. Sessions have no authority to name files on the machine. A missing root refuses the request.
+- The browser role `dev` and the session role `agent:dev` can inspect frozen locks and query workspaces. `main/inspect_lock` takes the lock bytes as `content` and returns the member directory and library root paired with each package identity. It neither compiles nor fetches dependencies. For `main/analyze`, each caller submits the library request with `roots` replacing `pins`. The service loads at most 16 MiB of verified dependencies. A single worker owns the compiler and serializes access. Sessions have no authority to name files on the machine. A missing root refuses the request.
 - The browser checks each frozen workspace found at a saved Codebase revision. The check covers the members in each lock, including test sources. The App composition and undeclared files require their own gates. The browser reports unavailable workspaces when a request or result exceeds a wire limit. Use the local program for a larger report.
 
-Run `python3 tests/compiler.py` for direct native calls against a two-package fixture and `hirsel test dev/analysis/place --frozen` for registration and package integrity. To check an installed worker against a real project, pass the workspace directories and `--store PATH` to the Python test.
+Run `hirsel test dev/analysis/cli --frozen` for direct calls against two packages. The [native test](cli/tests.hirsel) checks semantic edits, exact ranges, diagnostics, fresh results after repair, refusals and row limits. Run `hirsel test dev/analysis/place --frozen` for registration and package integrity. The [project test](../../README.md#native-checks) supplies the frozen inputs of all five local workspaces to the installed worker.
 
 The [wire check](../../tests/analysis_wire.py) runs after Dev setup with
 `OS_STATE` set to the private deployment directory and `HIRSEL_CACHE_DIR` set to
@@ -61,5 +63,13 @@ the elapsed time independently. The CPU measurement, when available, covers the
 client cgroup. The test verifies complete coverage, checks the Hub symbol's byte
 ranges and confirms that query subjects cannot deposit libraries and the
 installer cannot query.
+
+On the selected kit `8893a4a1`, each worker gets 20 CPU seconds, 20 seconds
+of wall time and 512 MiB by default. From Hirsel `1c162132` the default CPU
+and wall limits are 30 and 45 seconds. A direct `hirsel run` or `hirsel dev`
+on that newer CLI can take the original limits explicitly with
+`--set host.registry.check.cpu_seconds=20 --set host.registry.check.wall_ms=20000 --set host.registry.check.memory_bytes=536870912`.
+For an App with a pinned Compiler child, require `171c8458` or later for
+these settings to reach the child. These overrides are absent from the selected kit.
 The browser's self-hosting check follows the same Hub symbol from its use to its
 definition and then opens one of the callers in another source file.

@@ -1,56 +1,5 @@
 import {checkAbort, count, decoder, digest, encoder, optional, principal, problem, word} from "./wire.js";
 
-// The lock inventories members and published roots. Only the compiler reads
-// declarations, checks authority, resolves dependencies and answers queries.
-function inventory(bytes) {
-  const lock = decoder.decode(bytes);
-  const rows = [...lock.matchAll(/^        \("([^"\n]+)", LockRow\(\n([\s\S]*?)^        \)\),$/gm)];
-  if (!rows.length || rows.length !== lock.split("LockRow(").length - 1) {
-    throw problem("invalid", "A complete generated hirsel.lock is required.");
-  }
-  const graph = new Map(), members = new Map();
-  for (const [, id, body] of rows) {
-    const kind = body.match(/\bkind: (Member|Published|Toolchain)\b/)?.[1];
-    const deps = body.match(/^            edges: (\[[\s\S]*?\]),$/m)?.[1];
-    if (!kind || !deps || graph.has(id)) throw problem("invalid", "Invalid lock row for " + id);
-    graph.set(id, {kind, edges: JSON.parse(deps.replace(/,\s*\]$/, "]")), body});
-    if (kind === "Member") {
-      const dir = body.match(/\bdir: "([^"\\]+)"/)?.[1];
-      if (!dir || members.has(dir) || (dir !== "." && dir.split("/").some(p => ["", ".", ".."].includes(p)))) {
-        throw problem("invalid", "Invalid workspace member " + id);
-      }
-      members.set(dir, id);
-    }
-  }
-  if (!members.size) throw problem("invalid", "The lock has no workspace members.");
-  const queue = [...members.values()], seen = new Set(), pins = new Map();
-  while (queue.length) {
-    const id = queue.pop();
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const spec = graph.get(id);
-    if (!spec) throw problem("invalid", "Missing lock row for " + id);
-    if (spec.kind === "Toolchain") continue;
-    queue.push(...spec.edges);
-    if (spec.kind === "Published") {
-      const digest = spec.body.match(/\broot: "sha256:([a-f0-9]{64})"/)?.[1];
-      if (!digest) throw problem("invalid", "Missing root for " + id);
-      if (pins.has(digest)) throw problem("invalid", "Duplicate library root for " + id);
-      pins.set(digest, id);
-    }
-  }
-  const dirs = [...members.keys()].sort(), roots = [...pins.keys()].sort();
-  const names = new Map([["ws", members.get(".")]]);
-  for (const dir of dirs) if (dir !== ".") names.set("ws/" + dir, members.get(dir));
-  for (const root of roots) names.set("@" + root, pins.get(root));
-  return {dirs, roots, names};
-}
-
-export function layout(bytes) {
-  const {dirs, roots} = inventory(bytes);
-  return {dirs, roots};
-}
-
 // Bind each inventory to the immutable lock file in the saved revision.
 // The agent can query its own later edits while that lock still matches.
 export async function compilerAttachment(client, service, rev, options) {
@@ -63,9 +12,11 @@ export async function compilerAttachment(client, service, rev, options) {
     checkAbort(options);
     const contents = await client.file(entry.file, options);
     let inventory;
-    try { inventory = layout(contents); }
-    catch {
-      // A damaged lock remains readable and editable with the Codebase tools.
+    try {
+      const {dirs, roots} = await client.inspectLock(contents, options);
+      inventory = {dirs, roots};
+    } catch (error) {
+      if (error.code !== "invalid") throw error;
       continue;
     }
     const directory = entry.path === "hirsel.lock" ? "." : entry.path.slice(0, -"/hirsel.lock".length);
@@ -166,6 +117,7 @@ async function workspace(client, compiler, entries, base, scope, options, questi
   const missing = new Set(names.keys());
   for (const member of answer.members) {
     if (!missing.delete(member.directory)) throw problem("invalid", "Unexpected or duplicate compiler coverage row.");
+    if (member.identity !== names.get(member.directory)) throw problem("invalid", "Compiler package identity differs from the frozen lock.");
     const coverage = {Complete: "complete", Partial: "partial", UnavailableMember: "unavailable"}[member.coverage.tag];
     if (!coverage) throw problem("invalid", "Unknown compiler coverage.");
     report.members.push({package: member.identity || (base || ".") + " (workspace)", coverage,
@@ -223,7 +175,7 @@ export async function queryRevision(client, compiler, rev, question, options) {
     .filter(({base}) => question.path.startsWith(base)).sort((a, b) => b.base.length - a.base.length);
   if (!locks.length) throw problem("missing", "There is no frozen workspace for this file.");
   const {base, lock} = locks[0];
-  const scope = inventory(await input(client, lock, options));
+  const scope = await client.inspectLock(await input(client, lock, options), options);
   return {rev, ...await workspace(client, compiler, tree, base, scope, options, question)};
 }
 
@@ -240,7 +192,7 @@ export async function checkRevision(client, compiler, rev, options) {
     options?.progress?.({index: index + 1, total: locks.length, workspace: label});
     let scope;
     try {
-      scope = inventory(await input(client, lock, options));
+      scope = await client.inspectLock(await input(client, lock, options), options);
       const report = await workspace(client, compiler, tree, base, scope, options);
       result.members.push(...report.members.map(row => ({...row, workspace: label})));
       result.diagnostics.push(...report.diagnostics);

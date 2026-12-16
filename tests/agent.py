@@ -1,6 +1,5 @@
 """Check the real delegated session class. No model request is made by this test."""
 import argparse
-from contextlib import contextmanager
 from hashlib import sha256
 import json
 import os
@@ -15,21 +14,11 @@ OPERATIONS = ["create", "inspect", "fork", "remove", "sessions", "status", "tran
 NONE = {"tag": "None"}
 
 
-@contextmanager
 def manager(state, subject, operations):
     places = json.loads((state / "dev.json").read_text())
-    token = owner.issue(owner.issuer(state, "agent"), "hirsel-os", "agent", subject)
-    previous = os.environ.get("AGENT_JWT_HEX")
-    os.environ["AGENT_JWT_HEX"] = token.encode().hex()
-    try:
-        with drive.bridge(workbench.wire(places["agent"]), "AGENT_JWT_HEX",
-                          ["main/" + op for op in operations]) as client:
-            yield client
-    finally:
-        if previous is None:
-            del os.environ["AGENT_JWT_HEX"]
-        else:
-            os.environ["AGENT_JWT_HEX"] = previous
+    token = owner.mcp_credential(owner.issuer(state, "agent"), "agent", subject)
+    return drive.bridge(workbench.wire(places["agent"]), "AGENT_JWT_HEX",
+                        ["main/" + op for op in operations], credential=token)
 
 
 def denied(client, allowed, entry, **args):

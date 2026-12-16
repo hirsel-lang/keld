@@ -1,0 +1,206 @@
+fn client_source() -> Bytes {
+    b"fn indirect() -> u64 { direct() }\nfn direct() -> u64 { api.entry_point() }\n"
+}
+
+fn library() -> analysis.Member {
+    analysis.Member(
+        directory: "lib",
+        files: [
+            analysis.File(
+                path: "hirsel.hcfg",
+                content: b"pkg_v1.Package(name: \"dev.example/lib\", version: \"1.0.0\", min_hirsel: \"0.6.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"lib\")], dependencies: [])\n",
+            ),
+            analysis.File(path: "main.hirsel", content: b"pub fn entry_point() -> u64 { 7u64 }\n"),
+        ],
+    )
+}
+
+fn consumer(take text: Bytes) -> analysis.Member {
+    analysis.Member(
+        directory: "caller",
+        files: [
+            analysis.File(
+                path: "hirsel.hcfg",
+                content: b"pkg_v1.Package(name: \"local/caller\", version: \"1.0.0\", min_hirsel: \"0.6.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"caller\")], dependencies: [(\"api\", Path(package: \"dev.example/lib\", major: 1, path: \"../lib\", authority: []))])\n",
+            ),
+            analysis.File(path: "main.hirsel", content: take text),
+        ],
+    )
+}
+
+fn fixture(
+    take members: List[analysis.Member],
+    take changes: List[analysis.Change],
+) -> analysis.Request {
+    analysis.Request(
+        members: take members,
+        pins: [],
+        include_tests: true,
+        changes: take changes,
+        queries: [
+            Diagnostics,
+            References("entry_point"),
+            Definition(path: "caller/main.hirsel", offset: 59),
+            Dependents(name: "entry_point", transitive: false),
+            Dependents(name: "entry_point", transitive: true),
+            Authority("entry_point"),
+        ],
+        max_rows: 100,
+    )
+}
+
+fn covered(member: analysis.MemberResult) -> bool {
+    match member.coverage {
+        Complete => true,
+        _ => false,
+    }
+}
+
+fn payload(rows: List[analysis.Answer]) -> String {
+    let mut line = string.new()
+    let mut scratch: Bytes = list.new()
+    let format: std.json.Format[List[analysis.Answer]] = result.unwrap(std.json.typed())
+    result.unwrap(std.json.push_typed(mut line, format, rows, mut scratch))
+    take line
+}
+
+fn complete(c: Compiler, request: analysis.Request) -> List[analysis.Answer] waits {
+    let Ok(take answers) = engine.run(c, request) else {
+        fail("compiler did not answer the workspace request")
+    }
+    assert(list.len(answers) == list.len(request.queries))
+    for answer in answers {
+        assert(answer.include_tests && string.byte_len(answer.revision) == 64)
+        assert(answer.compiler_id != "" && answer.compiler_id == answers[0].compiler_id)
+        assert(answer.revision == answers[0].revision)
+        let expected = match target.arch {
+            X86_64 => "x86_64-unknown-linux-gnu",
+            Aarch64 => "aarch64-unknown-linux-gnu",
+            Wasm32 => fail("expected a native host"),
+        }
+        assert(answer.target == expected)
+        assert(!list.is_empty(answer.members))
+        for member in answer.members {
+            assert(covered(member) && member.dropped == 0)
+            assert(list.is_empty(member.diagnostics))
+        }
+    }
+    take answers
+}
+
+@test
+fn semantic_edits(c: Compiler) waits {
+    let mut before = fixture([library()], [])
+    before.queries = [References("entry_point")]
+    let early = complete(c, before)
+    let Resolved = view early[0].resolution else {
+        fail("missing public definition")
+    }
+    assert(list.is_empty(early[0].sites))
+    let source = consumer(client_source())
+    let added = fixture(
+        [library()],
+        [
+            Put(directory: "caller", file: clone(source.files[0])),
+            Put(directory: "caller", file: clone(source.files[1])),
+        ],
+    )
+    let derived = complete(c, added)
+    let fresh = complete(c, fixture([library(), clone(source)], []))
+    assert(payload(derived) == payload(fresh))
+    assert(fresh[0].revision != early[0].revision)
+    assert(list.len(fresh[0].members) == 2)
+    assert(list.len(fresh[1].sites) == 1 && fresh[1].sites[0].path == "caller/main.hirsel")
+    assert(fresh[1].sites[0].start == 59 && fresh[1].sites[0].end == 70)
+    assert(list.len(fresh[2].sites) == 1 && fresh[2].sites[0].path == "lib/main.hirsel")
+    assert(fresh[2].sites[0].start == 7 && fresh[2].sites[0].end == 18)
+    assert(
+        list.len(fresh[3].sites) == 1
+            && fresh[3].sites[0].definition == "local/caller@1/caller/direct",
+    )
+    assert(
+        list.len(fresh[4].sites) == 2
+            && fresh[4].sites[0].definition != fresh[4].sites[1].definition,
+    )
+    for site in fresh[4].sites {
+        assert(
+            site.definition == "local/caller@1/caller/direct"
+                || site.definition == "local/caller@1/caller/indirect",
+        )
+    }
+    let Some(evidence) = view fresh[5].authority else {
+        fail("missing authority witness")
+    }
+    assert(list.is_empty(evidence.kinds))
+    let broken = consumer(b"fn damaged( { api.entry_point() }\n")
+    let mut damage = fixture([library(), clone(broken)], [])
+    damage.queries = [Diagnostics]
+    let bad = result.unwrap(engine.run(c, damage))
+    assert(list.len(bad) == 1 && bad[0].revision != fresh[0].revision)
+    incomplete(bad[0], Syntax)
+    let repair = fixture(
+        [library(), clone(broken)],
+        [Put(directory: "caller", file: clone(source.files[1]))],
+    )
+    assert(payload(complete(c, repair)) == payload(fresh))
+    let mut missing = fixture(
+        [library(), clone(source)],
+        [Delete(directory: "caller", path: "main.hirsel")],
+    )
+    missing.queries = [Diagnostics, References("entry_point")]
+    let partial = result.unwrap(engine.run(c, missing))
+    assert(list.len(partial) == 2 && partial[1].revision != fresh[0].revision)
+    assert(partial[0].revision == partial[1].revision)
+    incomplete(partial[0], MissingFile)
+    incomplete(partial[1], MissingReference)
+    let mut limited = fixture([library(), clone(source)], [])
+    limited.queries = [References("entry_point")]
+    limited.max_rows = 0
+    let Error(Limited(reason)) = engine.run(c, limited) else {
+        fail("expected an output limit")
+    }
+    assert(reason == "output")
+    let conflict = fixture(
+        [library(), clone(source)],
+        [
+            Put(directory: "caller", file: clone(source.files[1])),
+            Delete(directory: "caller", path: "main.hirsel"),
+        ],
+    )
+    let Error(Invalid(_)) = engine.run(c, conflict) else {
+        fail("the compiler accepted two edits of one file in a batch")
+    }
+}
+
+type Damage: key = Syntax | MissingFile | MissingReference
+
+fn incomplete(answer: analysis.Answer, damage: Damage) {
+    assert(list.len(answer.members) == 2)
+    let mut affected = 0u64
+    for member in answer.members {
+        assert(member.dropped == 0)
+        if member.directory == "lib" {
+            assert(covered(member) && list.is_empty(member.diagnostics))
+            continue
+        }
+        assert(member.directory == "caller")
+        assert(
+            list.len(member.diagnostics)
+                == if damage == MissingReference {
+                    0u64
+                } else {
+                    1u64
+                },
+        )
+        match member.coverage {
+            UnavailableMember(reason) => {
+                assert(damage != Syntax)
+                assert(reason == "missing caller/main.hirsel")
+            },
+            Partial(_) => assert(damage == Syntax),
+            Complete => fail("damaged member reported complete"),
+        }
+        affected += 1
+    }
+    assert(affected == 1)
+}

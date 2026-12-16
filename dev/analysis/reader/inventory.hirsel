@@ -1,0 +1,49 @@
+pub type Layout: codec + send {
+    members: List[(String, String)],
+    pins: List[(String, String)],
+}
+
+pub fn limits() -> std.data.Limits {
+    std.data.Limits(
+        input_bytes: 1048576,
+        depth: 64,
+        nodes: 131072,
+        collection: 65536,
+        decoded_bytes: 4194304,
+        comparison_bytes: 16777216,
+        diagnostics: 8,
+        validation_steps: 16777216,
+        validation_bytes: 4194304,
+    )
+}
+
+fn explain(take e: std.lock.InventoryError) -> String {
+    match e {
+        Document(_) => "Expected a complete hirsel.lock.",
+        MalformedGraph(name) => "Invalid dependency graph at \(name).",
+        Duplicate(name) => "Duplicate lock entry \(name).",
+        Missing(name) => "Missing lock entry \(name).",
+        Masked(name) => "Masked directory \(name).",
+        Unavailable(name) => "Missing coverage for \(name).",
+        Unexpected(name) => "Unexpected lock entry \(name).",
+        WrongIdentity(name) => "Incorrect package identity for \(name).",
+    }
+}
+
+pub fn inspect(input: Bytes) -> Result[Layout, String] {
+    let scope = std.lock.inventory(input, limits()) ?=> explain
+    let mut members: List[(String, String)] = list.new()
+    for local in scope.locals {
+        if let Some(id) = local.identity {
+            list.push(mut members, (clone(local.directory), clone(id)))
+        }
+    }
+    if list.is_empty(members) {
+        return Error("The lock contains no workspace members.")
+    }
+    let mut pins: List[(String, String)] = list.new()
+    for pin in scope.pins {
+        list.push(mut pins, (clone(pin.root), clone(pin.identity)))
+    }
+    Ok(Layout(members: take members, pins: take pins))
+}
