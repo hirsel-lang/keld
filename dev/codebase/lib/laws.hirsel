@@ -1,0 +1,327 @@
+// Expected digests were computed offline by Python's hashlib over the API.md tree
+// encoding, independently of this package.
+const EMPTY_TREE: String = "f2d713378755574141937f258ca83888196d54889ed12358a1f29c126c46bf53"
+
+const T1: String = "791beec5f534d6bee0fbaba546f08f08575463b3e539eebc7a147d82a3b7bc0e"
+
+const T2: String = "1e852587e51c43cfd625f4388124cf0cc65713184e2df398bddaff82fc7e3c73"
+
+const T3: String = "229309a39404d137d2f9c810dabbd98698e5eb5368f31a34a00f73866333ed0a"
+
+const NOTES_ON_EMPTY: String = "ada3cfa7d0453250fbecaaefd05bf6408cc97da74e77d83064bba5fbda4040e4"
+
+const BIG_FILE: String = "9dc177c2fde29dea8e7c29f7ddf147b7c449c99d049c62f3aac0a5933ecf76a3"
+
+fn hex(text: String) -> Digest {
+    let mut out: Bytes = list.with_capacity(32u64)
+    assert(std.hex.decode(mut out, string.as_bytes(text)))
+    out
+}
+
+fn who(take subject: Bytes) -> runner.Caller {
+    store.Caller(issuer: 2u8, subject: subject)
+}
+
+fn big() -> Bytes {
+    let mut out: Bytes = list.with_capacity(70000u64)
+    for i in 0u64 .. 70000u64 {
+        list.push(mut out, int.truncate(i % 251u64))
+    }
+    out
+}
+
+fn upload(mut tx: store.Tx, h: Tables, c: runner.Caller, data: Bytes) -> Result[Digest, CodebaseError] {
+    let digest = digest_of(data)
+    let n = list.len(data)
+    let mut lo = 0u64
+    let mut i = 0u64
+    while lo < n {
+        let hi = if lo + CHUNK_MAX < n { lo + CHUNK_MAX } else { n }
+        let part = PartBytes(file: clone(digest), index: i, chunk: clone(list.slice(data, lo, hi)))
+        put_parts(mut tx, h, c, PutParts(parts: [part]))?
+        lo = hi
+        i += 1u64
+    }
+    put_file(mut tx, h, c, FileSpec(digest: clone(digest), size: n))
+}
+
+fn read_back(tx: store.Tx, h: Tables, c: runner.Caller, file: Digest) -> Bytes {
+    let Ok(rec_answer) = read_file(tx, h, c, clone(file)) else {
+        fail("the file view ran out of room")
+    }
+    let Found(rec) = rec_answer.value else {
+        fail("a sealed file did not read back")
+    }
+    let mut out: Bytes = list.new()
+    for i in 0u64 .. part_count(rec.size) {
+        let Ok(got) = read_part(tx, h, c, Part(file: clone(file), index: i)) else {
+            fail("the part view ran out of room")
+        }
+        let Found(chunk) = view got.value else {
+            fail("a sealed part did not read back")
+        }
+        list.extend(mut out, chunk)
+    }
+    out
+}
+
+fn listed(tx: store.Tx, h: Tables, c: runner.Caller, rev: Digest) -> List[Entry] {
+    let mut all: List[Entry] = list.new()
+    let mut after: Option[String] = None
+    loop {
+        let Ok(got) = read_tree(tx, h, c, Page(rev: clone(rev), after: take after)) else {
+            fail("the listing view ran out of room")
+        }
+        let Found(page) = view got.value else {
+            fail("a stored revision did not list")
+        }
+        for e in page.entries {
+            list.push(mut all, clone(e))
+        }
+        match page.next {
+            Some(n) => {
+                after = Some(clone(n))
+            },
+            None => return all,
+        }
+    }
+}
+
+fn change_tip(tx: store.Tx, h: Tables, name: String) -> Ref {
+    let Ok(Some(c)) = store.fetch(tx, h.changes, name) else {
+        fail("the change is missing")
+    }
+    clone(c.tip)
+}
+
+fn head_of(tx: store.Tx, h: Tables) -> Ref {
+    let Ok(Some(r)) = store.fetch(tx, h.heads, "main") else {
+        fail("the target is missing")
+    }
+    r
+}
+
+fn put(take path: String, take kind: Kind, take file: Digest) -> Edit {
+    Put(path: path, kind: kind, file: file)
+}
+
+@test
+fn a_change_keeps_exact_bytes_and_lands_only_through_the_owner(
+    clock: Clock,
+    random: Random,
+) -> Result[(), store.Error] waits {
+    let options = store.writer_opening(Memory, 268435456u64, store.default_settings())
+    let mut db = result.unwrap(store.memory(clock, random, options))
+    let mut declaration = store.declare(db, Migrate)?
+    let tables = schema(mut declaration)?
+    let _ = store.seal(mut db, take declaration)?
+    let tried = store.run(
+        mut db,
+        None,
+        tables,
+        fn(mut tx, h) -> Result[(), store.Error] {
+            let owner = who(b"owner")
+            let agent = who(b"agent:a")
+            let other = who(b"agent:b")
+            let reader = who(b"reader:r")
+            let blob: Bytes = [0u8, 255u8, 128u8, 10u8]
+            let bad: Bytes = [102u8, 110u8, 32u8, 40u8, 255u8, 10u8]
+            let tool = string.into_bytes(string.from("#!/bin/sh\nexit 0\n"))
+            let link = string.into_bytes(string.from("src/bad.hirsel"))
+            let notes = string.into_bytes(string.from("notes\n"))
+            let large = big()
+
+            for c in [clone(agent), clone(reader), who(b"stranger"), store.Caller(issuer: 3u8, subject: b"owner")] {
+                let Error(Forbidden) = create_target(mut tx, h, c, NewTarget(name: "main")) else {
+                    fail("a non-owner created a target")
+                }
+            }
+            if let Some(_) = store.fetch(tx, h.heads, "main")? {
+                fail("a refused create_target wrote a head")
+            }
+            let Error(Forbidden) = upload(mut tx, h, reader, blob) else {
+                fail("a reader uploaded a part")
+            }
+            if let Some(_) = store.fetch(tx, h.parts, Part(file: digest_of(blob), index: 0u64))? {
+                fail("a refused upload wrote a part")
+            }
+
+            let base = result.unwrap(create_target(mut tx, h, owner, NewTarget(name: "main")))
+            assert(base == Ref(rev: hex(EMPTY_TREE), generation: 0u64))
+            let Error(Exists) = create_target(mut tx, h, owner, NewTarget(name: "main")) else {
+                fail("create_target replaced an existing head")
+            }
+
+            let forged = digest_of(blob)
+            result.unwrap(put_parts(mut tx, h, agent, PutParts(parts: [PartBytes(file: clone(forged), index: 0u64, chunk: clone(bad))])))
+            let Error(Invalid(_)) = put_file(mut tx, h, agent, FileSpec(digest: clone(forged), size: 6u64)) else {
+                fail("put_file sealed a part whose size does not match")
+            }
+            let Error(Invalid(_)) = put_file(mut tx, h, agent, FileSpec(digest: clone(forged), size: 4u64)) else {
+                fail("put_file sealed bytes that do not hash to the digest")
+            }
+            if let Some(_) = store.fetch(tx, h.files, forged)? {
+                fail("a refused put_file sealed a file")
+            }
+
+            let f_blob = result.unwrap(upload(mut tx, h, agent, blob))
+            let f_empty = result.unwrap(upload(mut tx, h, agent, list.new()))
+            let f_link = result.unwrap(upload(mut tx, h, agent, link))
+            let f_bad = result.unwrap(upload(mut tx, h, agent, bad))
+            let f_tool = result.unwrap(upload(mut tx, h, agent, tool))
+            let f_big = result.unwrap(upload(mut tx, h, agent, large))
+            let f_notes = result.unwrap(upload(mut tx, h, other, notes))
+            assert(f_big == hex(BIG_FILE))
+            result.unwrap(put_parts(mut tx, h, agent, PutParts(parts: [PartBytes(file: clone(f_blob), index: 0u64, chunk: clone(bad))])))
+            assert(read_back(tx, h, reader, f_blob) == blob)
+            let nul: Bytes = [97u8, 0u8, 98u8]
+            let f_nul = result.unwrap(upload(mut tx, h, agent, nul))
+
+            let start = result.unwrap(open_change(mut tx, h, agent, OpenChange(name: "a1", target: "main")))
+            assert(start == base)
+            let Error(Forbidden) = open_change(mut tx, h, reader, OpenChange(name: "r1", target: "main")) else {
+                fail("a reader opened a change")
+            }
+            let first: List[Edit] = [
+                put("tool.sh", Executable, clone(f_tool)),
+                put("bin/blob", Regular, clone(f_blob)),
+                put("empty", Regular, clone(f_empty)),
+                put("src/bad.hirsel", Regular, clone(f_bad)),
+                put("link", Symlink, clone(f_link)),
+            ]
+
+            let refused: List[List[Edit]] = [
+                [put("../x", Regular, clone(f_blob))],
+                [put("a//b", Regular, clone(f_blob))],
+                [put("link", Symlink, clone(f_nul))],
+                [put("link", Symlink, clone(f_empty))],
+                [put("bin", Regular, clone(f_blob)), put("bin/blob", Regular, clone(f_blob))],
+                [put("x", Regular, clone(f_blob)), Delete(path: "x")],
+                [Delete(path: "absent")],
+                [put("x", Regular, digest_of(b"never uploaded"))],
+            ]
+            for edits in refused {
+                let Error(_) = write(mut tx, h, agent, Write(change: "a1", expected: clone(start), onto: None, edits: clone(edits))) else {
+                    fail("write accepted an invalid edit")
+                }
+                assert(change_tip(tx, h, "a1") == start)
+            }
+            let Error(Forbidden) = write(mut tx, h, reader, Write(change: "a1", expected: clone(start), onto: None, edits: clone(first))) else {
+                fail("a reader wrote to a change")
+            }
+            let Error(Forbidden) = write(mut tx, h, other, Write(change: "a1", expected: clone(start), onto: None, edits: clone(first))) else {
+                fail("an agent wrote to another agent's change")
+            }
+            assert(change_tip(tx, h, "a1") == start)
+
+            let Ok(Saved(t1)) = write(mut tx, h, agent, Write(change: "a1", expected: clone(start), onto: None, edits: clone(first))) else {
+                fail("the first write was not saved")
+            }
+            assert(t1 == Ref(rev: hex(T1), generation: 1u64))
+            let entries = listed(tx, h, reader, hex(T1))
+            assert(list.len(entries) == 5u64)
+            let expected_paths = ["bin/blob", "empty", "link", "src/bad.hirsel", "tool.sh"]
+            let expected_bytes: List[Bytes] = [clone(blob), list.new(), clone(link), clone(bad), clone(tool)]
+            for i in 0u64 .. 5u64 {
+                assert(entries[i].path == expected_paths[i])
+                assert(read_back(tx, h, reader, entries[i].file) == expected_bytes[i])
+            }
+            let Executable = entries[4u64].kind else {
+                fail("the executable bit was lost")
+            }
+            let Symlink = entries[2u64].kind else {
+                fail("the symlink kind was lost")
+            }
+
+            let Ok(Competing(lost)) = write(mut tx, h, agent, Write(change: "a1", expected: clone(start), onto: None, edits: [put("other", Regular, clone(f_blob))])) else {
+                fail("a write against a stale tip was not Competing")
+            }
+            assert(lost.current == t1)
+            assert(change_tip(tx, h, "a1") == t1)
+            let Ok(Some(kept)) = store.seq_fetch(tx, h.conflicts, lost.id) else {
+                fail("the competing write was not retained")
+            }
+            assert(kept.tree == lost.tree && kept.expected == start && kept.writer == b"agent:a")
+            let losing = listed(tx, h, reader, kept.tree)
+            assert(list.len(losing) == 1u64 && losing[0u64].path == "other")
+            let Ok(Saved(again)) = write(mut tx, h, agent, Write(change: "a1", expected: clone(start), onto: None, edits: clone(first))) else {
+                fail("a replayed write after a lost reply was not Saved")
+            }
+            assert(again == t1)
+            let Ok(None) = store.seq_fetch(tx, h.conflicts, lost.id + 1u64) else {
+                fail("a replayed write recorded a conflict")
+            }
+
+            let second: List[Edit] = [Delete(path: "empty"), put("big.bin", Regular, clone(f_big))]
+            let Ok(Saved(t2)) = write(mut tx, h, agent, Write(change: "a1", expected: clone(t1), onto: None, edits: clone(second))) else {
+                fail("the second write was not saved")
+            }
+            assert(t2 == Ref(rev: hex(T2), generation: 2u64))
+            let large_entries = listed(tx, h, reader, hex(T2))
+            assert(large_entries[0u64].path == "big.bin")
+            assert(read_back(tx, h, reader, large_entries[0u64].file) == large)
+
+            let rival = result.unwrap(open_change(mut tx, h, other, OpenChange(name: "b1", target: "main")))
+            let Ok(Saved(b_tip)) = write(mut tx, h, other, Write(change: "b1", expected: clone(rival), onto: None, edits: [put("notes.txt", Regular, clone(f_notes))])) else {
+                fail("the rival write was not saved")
+            }
+            assert(b_tip.rev == hex(NOTES_ON_EMPTY))
+            let stale_id = result.unwrap(propose(mut tx, h, other, Propose(change: "b1", expected: clone(b_tip))))
+
+            let Error(Moved(_)) = propose(mut tx, h, agent, Propose(change: "a1", expected: clone(t1))) else {
+                fail("propose accepted a stale tip")
+            }
+            let id = result.unwrap(propose(mut tx, h, agent, Propose(change: "a1", expected: clone(t2))))
+            assert(result.unwrap(propose(mut tx, h, agent, Propose(change: "a1", expected: clone(t2)))) == id)
+            let Error(Forbidden) = land(mut tx, h, agent, Land(target: "main", expected: clone(base), proposal: id)) else {
+                fail("an agent landed its own proposal")
+            }
+            let Error(Forbidden) = land(mut tx, h, reader, Land(target: "main", expected: clone(base), proposal: id)) else {
+                fail("a reader landed a proposal")
+            }
+            let Error(Moved(seen)) = land(mut tx, h, owner, Land(target: "main", expected: Ref(rev: hex(T2), generation: 0u64), proposal: id)) else {
+                fail("land accepted a head the owner did not see")
+            }
+            assert(seen == base)
+            assert(head_of(tx, h) == base)
+
+            let landed = result.unwrap(land(mut tx, h, owner, Land(target: "main", expected: clone(base), proposal: id)))
+            assert(landed == Ref(rev: hex(T2), generation: 1u64))
+            assert(result.unwrap(land(mut tx, h, owner, Land(target: "main", expected: clone(base), proposal: id))) == landed)
+            assert(head_of(tx, h) == landed)
+            let Error(Stale) = write(mut tx, h, agent, Write(change: "a1", expected: clone(t2), onto: None, edits: list.new())) else {
+                fail("a merged change accepted a write")
+            }
+
+            let Error(Stale) = land(mut tx, h, owner, Land(target: "main", expected: clone(landed), proposal: stale_id)) else {
+                fail("a proposal built on an old head landed")
+            }
+            assert(head_of(tx, h) == landed)
+            let Ok(Competing(_)) = write(mut tx, h, other, Write(change: "b1", expected: clone(b_tip), onto: Some(clone(base)), edits: [put("notes.txt", Regular, clone(f_notes))])) else {
+                fail("a rebase onto an old head was not Competing")
+            }
+            let Ok(Saved(rebased)) = write(mut tx, h, other, Write(change: "b1", expected: clone(b_tip), onto: Some(clone(landed)), edits: [put("notes.txt", Regular, clone(f_notes))])) else {
+                fail("the rebase onto the current head was not saved")
+            }
+            assert(rebased.rev == hex(T3))
+            let Error(Stale) = land(mut tx, h, owner, Land(target: "main", expected: clone(landed), proposal: stale_id)) else {
+                fail("a superseded proposal landed")
+            }
+            let fresh = result.unwrap(propose(mut tx, h, other, Propose(change: "b1", expected: clone(rebased))))
+            assert(fresh != stale_id)
+            let after = result.unwrap(land(mut tx, h, owner, Land(target: "main", expected: clone(landed), proposal: fresh)))
+            assert(after == Ref(rev: hex(T3), generation: 2u64))
+            Ok(())
+        },
+    )?
+    match take tried {
+        Committed(_) => {},
+        Aborted(_) => fail("the law body returned a store error"),
+        Failed(Conflict(why)) => fail("the law transaction conflicted: \(why)"),
+        Failed(Drift(why)) => fail("the law transaction drifted: \(why)"),
+        Failed(Raised(take causes)) => fail_causes(take causes),
+        Refused(_) => fail("the store refused the law transaction for capacity"),
+        Stopped(_) => fail("the law transaction ran out of steps"),
+    }
+    store.close(take db)
+}

@@ -1,0 +1,921 @@
+pub const PLACE_BYTES: u64 = 67108864u64
+
+pub const PARTS_PER_CALL: u64 = 8u64
+
+pub const CALL_BYTES_MAX: u64 = 131072u64
+
+const WRITE_BYTES: u64 = 33554432u64
+
+const READ_BYTES: u64 = 1048576u64
+
+const TREE_READ_BYTES: u64 = 2097152u64
+
+const CONTENT_REPLY: u64 = 20480u64
+
+pub type Ref: codec + key + send {
+    rev: Digest,
+    generation: u64,
+}
+
+pub type ChangeState: codec + send = Open | Proposed(u64) | Merged(u64)
+
+pub type Change: codec + send {
+    target: String,
+    base: Ref,
+    tip: Ref,
+    state: ChangeState,
+    author: Bytes,
+}
+
+pub type ProposalState: codec + send = Pending | Superseded | Accepted(Ref)
+
+pub type Proposal: codec + send {
+    change: String,
+    target: String,
+    base: Ref,
+    tip: Ref,
+    proposer: Bytes,
+    state: ProposalState,
+    lander: Option[Bytes],
+}
+
+pub type Conflict: codec + send {
+    change: String,
+    writer: Bytes,
+    expected: Ref,
+    current: Ref,
+    onto: Option[Ref],
+    head: Ref,
+    tree: Digest,
+}
+
+pub type PartBytes: codec + send {
+    file: Digest,
+    index: u64,
+    chunk: Bytes,
+}
+
+pub type PutParts: codec + send {
+    parts: List[PartBytes],
+}
+
+pub type NewTarget: codec + send {
+    name: String,
+}
+
+pub type FileSpec: codec + send {
+    digest: Digest,
+    size: u64,
+}
+
+pub type OpenChange: codec + send {
+    name: String,
+    target: String,
+}
+
+pub type Write: codec + send {
+    change: String,
+    expected: Ref,
+    onto: Option[Ref],
+    edits: List[Edit],
+}
+
+pub type ConflictRef: codec + send {
+    id: u64,
+    current: Ref,
+    tree: Digest,
+}
+
+pub type WriteResult: codec + send = Saved(Ref) | Competing(ConflictRef)
+
+pub type Propose: codec + send {
+    change: String,
+    expected: Ref,
+}
+
+pub type Land: codec + send {
+    target: String,
+    expected: Ref,
+    proposal: u64,
+}
+
+pub type Page: codec + send {
+    rev: Digest,
+    after: Option[String],
+}
+
+pub type Listing: codec + send {
+    entries: List[Entry],
+    next: Option[String],
+}
+
+pub type CodebaseError: codec + send =
+    Forbidden
+    | Invalid(String)
+    | Missing(String)
+    | Exists
+    | Moved(Ref)
+    | Stale
+    | TooLarge
+    | Store
+
+pub type Lookup[T]: codec + send = Found(T) | Absent | Denied | Unreadable
+
+pub type Access: codec + send = Allowed | Refused
+
+pub opaque type Tables: shareable + send {
+    parts: store.Table[Part, Bytes],
+    files: store.Table[Digest, FileRec],
+    revisions: store.Table[Digest, Revision],
+    heads: store.Table[String, Ref],
+    changes: store.Table[String, Change],
+    proposals: store.SeqTable[Proposal],
+    conflicts: store.SeqTable[Conflict],
+}
+
+pub fn schema(mut d: store.Declare) -> Result[Tables, store.Error] {
+    let parts: store.TableDecl[Part, Bytes] = store.declare_table(mut d, "parts")?
+    let parts = store.finish(mut d, take parts)?
+    let files: store.TableDecl[Digest, FileRec] = store.declare_table(mut d, "files")?
+    let files = store.finish(mut d, take files)?
+    let revisions: store.TableDecl[Digest, Revision] = store.declare_table(mut d, "revisions")?
+    let revisions = store.finish(mut d, take revisions)?
+    let heads: store.TableDecl[String, Ref] = store.declare_table(mut d, "heads")?
+    let heads = store.finish(mut d, take heads)?
+    let changes: store.TableDecl[String, Change] = store.declare_table(mut d, "changes")?
+    let changes = store.finish(mut d, take changes)?
+    let proposals: store.TableDecl[u64, Proposal] =
+        store.declare_seq_table(mut d, "proposals", std.codec.of())?
+    let proposals = store.finish_seq(mut d, take proposals)?
+    let conflicts: store.TableDecl[u64, Conflict] =
+        store.declare_seq_table(mut d, "conflicts", std.codec.of())?
+    let conflicts = store.finish_seq(mut d, take conflicts)?
+    Ok(Tables(
+        parts: take parts,
+        files: take files,
+        revisions: take revisions,
+        heads: take heads,
+        changes: take changes,
+        proposals: take proposals,
+        conflicts: take conflicts,
+    ))
+}
+
+fn put_parts(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take put: PutParts,
+) -> Result[(), CodebaseError] {
+    if !auth.can_write(caller) {
+        return Error(Forbidden)
+    }
+    let PutParts(parts: take parts) = take put
+    let count = list.len(parts)
+    if count == 0u64 || count > PARTS_PER_CALL {
+        return Error(Invalid("part count"))
+    }
+    let mut total = 0u64
+    for p in parts {
+        let size = list.len(p.chunk)
+        if list.len(p.file) != 32u64 {
+            return Error(Invalid("digest"))
+        }
+        if size == 0u64 || size > CHUNK_MAX || p.index >= part_count(FILE_MAX) {
+            return Error(Invalid("part"))
+        }
+        total += size
+    }
+    if total > CALL_BYTES_MAX {
+        return Error(TooLarge)
+    }
+    for p in parts {
+        let sealed = store.fetch(tx, t.files, p.file) ?=> |_| Store
+        if let None = sealed {
+            store.put(mut tx, t.parts, Part(file: clone(p.file), index: p.index), p.chunk)
+                ?=> |_| Store
+        }
+    }
+    Ok(())
+}
+
+fn put_file(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take spec: FileSpec,
+) -> Result[Digest, CodebaseError] {
+    if !auth.can_write(caller) {
+        return Error(Forbidden)
+    }
+    if list.len(spec.digest) != 32u64 {
+        return Error(Invalid("digest"))
+    }
+    if spec.size > FILE_MAX {
+        return Error(TooLarge)
+    }
+    let existing = store.fetch(tx, t.files, spec.digest) ?=> |_| Store
+    if let Some(rec) = existing {
+        if rec.size != spec.size {
+            return Error(Invalid("size"))
+        }
+        return Ok(clone(spec.digest))
+    }
+    let mut h = std.sha256.start()
+    for i in 0u64 .. part_count(spec.size) {
+        let key = Part(file: clone(spec.digest), index: i)
+        let Some(chunk) = store.fetch(tx, t.parts, key) ?=> |_| Store else {
+            return Error(Missing("part"))
+        }
+        if list.len(chunk) != part_size(spec.size, i) {
+            return Error(Invalid("part size"))
+        }
+        std.sha256.add(mut h, chunk, 0u64, list.len(chunk))
+    }
+    if inline_digest(std.sha256.finish(h)) != spec.digest {
+        return Error(Invalid("digest"))
+    }
+    store.put(mut tx, t.files, spec.digest, FileRec(size: spec.size)) ?=> |_| Store
+    Ok(clone(spec.digest))
+}
+
+fn create_target(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take target: NewTarget,
+) -> Result[Ref, CodebaseError] {
+    if !auth.can_land(caller) {
+        return Error(Forbidden)
+    }
+    let NewTarget(name: take name) = take target
+    if !valid_name(name) {
+        return Error(Invalid("name"))
+    }
+    let existing = store.fetch(tx, t.heads, name) ?=> |_| Store
+    if let Some(_) = existing {
+        return Error(Exists)
+    }
+    let empty = Revision(entries: list.new())
+    let rev = tree_digest(empty.entries)
+    keep_revision(mut tx, t, rev, empty)?
+    let head = Ref(rev: take rev, generation: 0u64)
+    store.put(mut tx, t.heads, name, head) ?=> |_| Store
+    Ok(take head)
+}
+
+fn open_change(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take o: OpenChange,
+) -> Result[Ref, CodebaseError] {
+    if !auth.can_write(caller) {
+        return Error(Forbidden)
+    }
+    if !valid_name(o.name) {
+        return Error(Invalid("name"))
+    }
+    let Some(head) = store.fetch(tx, t.heads, o.target) ?=> |_| Store else {
+        return Error(Missing("target"))
+    }
+    let existing = store.fetch(tx, t.changes, o.name) ?=> |_| Store
+    if let Some(_) = existing {
+        return Error(Exists)
+    }
+    let change = Change(
+        target: clone(o.target),
+        base: clone(head),
+        tip: clone(head),
+        state: Open,
+        author: clone(caller.subject),
+    )
+    store.put(mut tx, t.changes, o.name, change) ?=> |_| Store
+    Ok(take head)
+}
+
+fn may_edit(caller: runner.Caller, change: Change) -> bool {
+    auth.can_land(caller) || auth.can_write(caller) && caller.subject == change.author
+}
+
+fn write(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take w: Write,
+) -> Result[WriteResult, CodebaseError] {
+    if !auth.can_write(caller) {
+        return Error(Forbidden)
+    }
+    let Some(change) = store.fetch(tx, t.changes, w.change) ?=> |_| Store else {
+        return Error(Missing("change"))
+    }
+    if !may_edit(caller, change) {
+        return Error(Forbidden)
+    }
+    if let Merged(_) = change.state {
+        return Error(Stale)
+    }
+    let Some(head) = store.fetch(tx, t.heads, change.target) ?=> |_| Store else {
+        return Error(Missing("target"))
+    }
+    let start: Digest = match w.onto {
+        Some(h) => clone(h.rev),
+        None => clone(w.expected.rev),
+    }
+    let Some(base) = store.fetch(tx, t.revisions, start) ?=> |_| Store else {
+        return Error(Missing("revision"))
+    }
+    let tree = apply(tx, t, take base, w.edits)?
+    let rev = tree_digest(tree.entries)
+    let next = Ref(rev: clone(rev), generation: w.expected.generation + 1u64)
+    let rebased = match w.onto {
+        Some(h) => change.base == h,
+        None => true,
+    }
+    if change.tip == next && rebased {
+        return Ok(Saved(take next))
+    }
+    keep_revision(mut tx, t, rev, tree)?
+    let head_holds = match w.onto {
+        Some(h) => head == h,
+        None => true,
+    }
+    if change.tip != w.expected || !head_holds {
+        let conflict = Conflict(
+            change: clone(w.change),
+            writer: clone(caller.subject),
+            expected: clone(w.expected),
+            current: clone(change.tip),
+            onto: clone(w.onto),
+            head: take head,
+            tree: clone(rev),
+        )
+        let id = store.put_next(mut tx, t.conflicts, conflict) ?=> |_| Store
+        return Ok(Competing(ConflictRef(id: id, current: clone(change.tip), tree: take rev)))
+    }
+    if let Proposed(id) = change.state {
+        supersede(mut tx, t, id)?
+    }
+    let base_ref = match w.onto {
+        Some(h) => clone(h),
+        None => clone(change.base),
+    }
+    let updated = take change with { base: take base_ref, tip: clone(next), state: Open }
+    store.put(mut tx, t.changes, w.change, updated) ?=> |_| Store
+    Ok(Saved(take next))
+}
+
+fn apply(
+    tx: store.Tx,
+    t: Tables,
+    take base: Revision,
+    edits: List[Edit],
+) -> Result[Revision, CodebaseError] {
+    let count = list.len(edits)
+    if count > EDITS_MAX {
+        return Error(TooLarge)
+    }
+    let Revision(entries: take kept) = take base
+    let mut entries = take kept
+    let mut touched: List[String] = list.with_capacity(count)
+    for edit in edits {
+        match edit {
+            Put(path: path, kind: kind, file: file) => {
+                if !valid_path(path) {
+                    return Error(Invalid("path"))
+                }
+                if list.contains(touched, path) {
+                    return Error(Invalid("path edited twice"))
+                }
+                list.push(mut touched, clone(path))
+                let Some(rec) = store.fetch(tx, t.files, file) ?=> |_| Store else {
+                    return Error(Missing("file"))
+                }
+                if let Symlink = kind {
+                    symlink_target(tx, t, file, rec)?
+                }
+                let entry = Entry(path: clone(path), kind: kind, file: clone(file), size: rec.size)
+                match find(entries, string.as_bytes(path)) {
+                    Ok(i) => {
+                        entries[i] = take entry
+                    },
+                    Error(i) => list.insert(mut entries, i, take entry),
+                }
+            },
+            Delete(path: path) => {
+                if list.contains(touched, path) {
+                    return Error(Invalid("path edited twice"))
+                }
+                list.push(mut touched, clone(path))
+                match find(entries, string.as_bytes(path)) {
+                    Ok(i) => {
+                        let _ = list.remove(mut entries, i)
+                    },
+                    Error(_) => return Error(Missing("path")),
+                }
+            },
+        }
+    }
+    let mut chunk = 0u64
+    for e in entries {
+        chunk += list.len(string.as_bytes(e.path)) + ENTRY_OVERHEAD
+    }
+    if chunk > TREE_BYTES_MAX {
+        return Error(TooLarge)
+    }
+    if let Some(_) = first_collision(entries) {
+        return Error(Invalid("path collision"))
+    }
+    Ok(Revision(entries: take entries))
+}
+
+fn symlink_target(tx: store.Tx, t: Tables, file: Digest, rec: FileRec) -> Result[(), CodebaseError] {
+    if rec.size == 0u64 || rec.size > SYMLINK_MAX {
+        return Error(Invalid("symlink target"))
+    }
+    let Some(chunk) = store.fetch(tx, t.parts, Part(file: clone(file), index: 0u64)) ?=> |_| Store else {
+        return Error(Missing("part"))
+    }
+    if list.contains(chunk, 0u8) {
+        return Error(Invalid("symlink target"))
+    }
+    Ok(())
+}
+
+fn keep_revision(
+    mut tx: store.Tx,
+    t: Tables,
+    rev: Digest,
+    tree: Revision,
+) -> Result[(), CodebaseError] {
+    let existing = store.fetch(tx, t.revisions, rev) ?=> |_| Store
+    if let None = existing {
+        store.put(mut tx, t.revisions, rev, tree) ?=> |_| Store
+    }
+    Ok(())
+}
+
+fn supersede(mut tx: store.Tx, t: Tables, id: u64) -> Result[(), CodebaseError] {
+    let Some(p) = store.seq_fetch(tx, t.proposals, id) ?=> |_| Store else {
+        return Error(Missing("proposal"))
+    }
+    let _ = store.seq_replace(mut tx, t.proposals, id, take p with { state: Superseded })
+        ?=> |_| Store
+    Ok(())
+}
+
+fn propose(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take p: Propose,
+) -> Result[u64, CodebaseError] {
+    if !auth.can_write(caller) {
+        return Error(Forbidden)
+    }
+    let Some(change) = store.fetch(tx, t.changes, p.change) ?=> |_| Store else {
+        return Error(Missing("change"))
+    }
+    if !may_edit(caller, change) {
+        return Error(Forbidden)
+    }
+    if change.tip != p.expected {
+        return Error(Moved(clone(change.tip)))
+    }
+    match change.state {
+        Open => {},
+        Proposed(id) => {
+            return Ok(id)
+        },
+        Merged(_) => {
+            return Error(Stale)
+        },
+    }
+    let proposal = Proposal(
+        change: clone(p.change),
+        target: clone(change.target),
+        base: clone(change.base),
+        tip: clone(change.tip),
+        proposer: clone(caller.subject),
+        state: Pending,
+        lander: None,
+    )
+    let id = store.put_next(mut tx, t.proposals, proposal) ?=> |_| Store
+    store.put(mut tx, t.changes, p.change, take change with { state: Proposed(id) }) ?=> |_| Store
+    Ok(id)
+}
+
+fn land(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take l: Land,
+) -> Result[Ref, CodebaseError] {
+    if !auth.can_land(caller) {
+        return Error(Forbidden)
+    }
+    let Some(head) = store.fetch(tx, t.heads, l.target) ?=> |_| Store else {
+        return Error(Missing("target"))
+    }
+    let Some(proposal) = store.seq_fetch(tx, t.proposals, l.proposal) ?=> |_| Store else {
+        return Error(Missing("proposal"))
+    }
+    if proposal.target != l.target {
+        return Error(Invalid("target"))
+    }
+    match proposal.state {
+        Pending => {},
+        Superseded => {
+            return Error(Stale)
+        },
+        Accepted(landed) => {
+            if head == landed {
+                return Ok(take head)
+            }
+            return Error(Stale)
+        },
+    }
+    if head != l.expected {
+        return Error(Moved(take head))
+    }
+    if head != proposal.base {
+        return Error(Stale)
+    }
+    let Some(change) = store.fetch(tx, t.changes, proposal.change) ?=> |_| Store else {
+        return Error(Missing("change"))
+    }
+    let next = Ref(rev: clone(proposal.tip.rev), generation: head.generation + 1u64)
+    store.put(mut tx, t.heads, l.target, next) ?=> |_| Store
+    store.put(mut tx, t.changes, proposal.change, take change with { state: Merged(l.proposal) })
+        ?=> |_| Store
+    let accepted = take proposal with {
+        state: Accepted(clone(next)),
+        lander: Some(clone(caller.subject)),
+    }
+    let _ = store.seq_replace(mut tx, t.proposals, l.proposal, accepted) ?=> |_| Store
+    Ok(take next)
+}
+
+fn heads(
+    _tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take _input: (),
+) -> Result[runner.Answer[Access], Capacity] {
+    let mut selected = runner.covers()
+    if !auth.can_read(caller) {
+        return Ok(runner.Answer(value: Refused, covers: take selected))
+    }
+    covered(runner.cover(mut selected, "heads", t.heads, Unbounded, Unbounded), take selected)
+}
+
+fn changes(
+    _tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take _input: (),
+) -> Result[runner.Answer[Access], Capacity] {
+    let mut selected = runner.covers()
+    if !auth.can_read(caller) {
+        return Ok(runner.Answer(value: Refused, covers: take selected))
+    }
+    covered(runner.cover(mut selected, "changes", t.changes, Unbounded, Unbounded), take selected)
+}
+
+fn proposals(
+    _tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take _input: (),
+) -> Result[runner.Answer[Access], Capacity] {
+    let mut selected = runner.covers()
+    if !auth.can_read(caller) {
+        return Ok(runner.Answer(value: Refused, covers: take selected))
+    }
+    covered(
+        runner.cover_seq(mut selected, "proposals", t.proposals, Unbounded, Unbounded),
+        take selected,
+    )
+}
+
+fn conflicts(
+    _tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take _input: (),
+) -> Result[runner.Answer[Access], Capacity] {
+    let mut selected = runner.covers()
+    if !auth.can_read(caller) {
+        return Ok(runner.Answer(value: Refused, covers: take selected))
+    }
+    covered(
+        runner.cover_seq(mut selected, "conflicts", t.conflicts, Unbounded, Unbounded),
+        take selected,
+    )
+}
+
+fn covered(
+    added: Result[(), store.Error],
+    take selected: runner.CoverSet,
+) -> Result[runner.Answer[Access], Capacity] {
+    match added {
+        Ok(()) => Ok(runner.Answer(value: Allowed, covers: take selected)),
+        Error(Full(Allocation(c))) => Error(c),
+        Error(_) => fail("codebase: a cover's bounds do not encode"),
+    }
+}
+
+fn answer[T](take value: Lookup[T]) -> Result[runner.Answer[Lookup[T]], Capacity] {
+    Ok(runner.Answer(value: take value, covers: runner.covers()))
+}
+
+// A missing key is still a read, so a subscriber sees the row arrive.
+fn read_tree(
+    tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take page: Page,
+) -> Result[runner.Answer[Lookup[Listing]], Capacity] {
+    if !auth.can_read(caller) {
+        return answer(Denied)
+    }
+    let tree = match store.fetch(tx, t.revisions, page.rev) {
+        Ok(Some(tree)) => tree,
+        Ok(None) => return answer(Absent),
+        Error(Full(Allocation(c))) => return Error(c),
+        Error(_) => return answer(Unreadable),
+    }
+    let start = match page.after {
+        None => 0u64,
+        Some(after) => match find(tree.entries, string.as_bytes(after)) {
+            Ok(i) => i + 1u64,
+            Error(i) => i,
+        },
+    }
+    let total = list.len(tree.entries)
+    let mut entries: List[Entry] = list.new()
+    let mut chunk = 0u64
+    let mut i = start
+    while i < total {
+        let cost = list.len(string.as_bytes(tree.entries[i].path)) + ENTRY_OVERHEAD
+        if chunk + cost > PAGE_BYTES {
+            break
+        }
+        chunk += cost
+        list.push(mut entries, clone(tree.entries[i]))
+        i += 1u64
+    }
+    let next = if i < total && i > start {
+        Some(clone(tree.entries[i - 1u64].path))
+    } else {
+        None
+    }
+    answer(Found(Listing(entries: take entries, next: take next)))
+}
+
+fn read_file(
+    tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take digest: Digest,
+) -> Result[runner.Answer[Lookup[FileRec]], Capacity] {
+    if !auth.can_read(caller) {
+        return answer(Denied)
+    }
+    match store.fetch(tx, t.files, digest) {
+        Ok(Some(rec)) => answer(Found(rec)),
+        Ok(None) => answer(Absent),
+        Error(Full(Allocation(c))) => Error(c),
+        Error(_) => answer(Unreadable),
+    }
+}
+
+// Parts are served only for sealed files, so a reader never sees staged bytes.
+fn read_part(
+    tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take key: Part,
+) -> Result[runner.Answer[Lookup[Bytes]], Capacity] {
+    if !auth.can_read(caller) {
+        return answer(Denied)
+    }
+    match store.fetch(tx, t.files, key.file) {
+        Ok(Some(_)) => {},
+        Ok(None) => return answer(Absent),
+        Error(Full(Allocation(c))) => return Error(c),
+        Error(_) => return answer(Unreadable),
+    }
+    match store.fetch(tx, t.parts, key) {
+        Ok(Some(chunk)) => answer(Found(chunk)),
+        Ok(None) => answer(Absent),
+        Error(Full(Allocation(c))) => Error(c),
+        Error(_) => answer(Unreadable),
+    }
+}
+
+fn read_head(
+    tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take target: String,
+) -> Result[runner.Answer[Lookup[Ref]], Capacity] {
+    if !auth.can_read(caller) {
+        return answer(Denied)
+    }
+    match store.fetch(tx, t.heads, target) {
+        Ok(Some(r)) => answer(Found(r)),
+        Ok(None) => answer(Absent),
+        Error(Full(Allocation(c))) => Error(c),
+        Error(_) => answer(Unreadable),
+    }
+}
+
+fn read_change(
+    tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take name: String,
+) -> Result[runner.Answer[Lookup[Change]], Capacity] {
+    if !auth.can_read(caller) {
+        return answer(Denied)
+    }
+    match store.fetch(tx, t.changes, name) {
+        Ok(Some(c)) => answer(Found(c)),
+        Ok(None) => answer(Absent),
+        Error(Full(Allocation(c))) => Error(c),
+        Error(_) => answer(Unreadable),
+    }
+}
+
+fn read_proposal(
+    tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take id: u64,
+) -> Result[runner.Answer[Lookup[Proposal]], Capacity] {
+    if !auth.can_read(caller) {
+        return answer(Denied)
+    }
+    match store.seq_fetch(tx, t.proposals, id) {
+        Ok(Some(p)) => answer(Found(p)),
+        Ok(None) => answer(Absent),
+        Error(Full(Allocation(c))) => Error(c),
+        Error(_) => answer(Unreadable),
+    }
+}
+
+fn read_conflict(
+    tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take id: u64,
+) -> Result[runner.Answer[Lookup[Conflict]], Capacity] {
+    if !auth.can_read(caller) {
+        return answer(Denied)
+    }
+    match store.seq_fetch(tx, t.conflicts, id) {
+        Ok(Some(c)) => answer(Found(c)),
+        Ok(None) => answer(Absent),
+        Error(Full(Allocation(c))) => Error(c),
+        Error(_) => answer(Unreadable),
+    }
+}
+
+fn heads_table(t: Tables) -> store.Table[String, Ref] {
+    clone(t.heads)
+}
+
+fn changes_table(t: Tables) -> store.Table[String, Change] {
+    clone(t.changes)
+}
+
+fn proposals_table(t: Tables) -> store.SeqTable[Proposal] {
+    clone(t.proposals)
+}
+
+fn conflicts_table(t: Tables) -> store.SeqTable[Conflict] {
+    clone(t.conflicts)
+}
+
+pub fn register(mut r: runner.Registry[jwtbind.PublicGrant, Tables]) -> Result[(), runner.RegisterError] {
+    runner.transact_recovered(mut r, code.describe(put_parts), WRITE_BYTES, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(put_file), WRITE_BYTES, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(create_target), WRITE_BYTES, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(open_change), WRITE_BYTES, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(write), WRITE_BYTES, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(propose), WRITE_BYTES, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(land), WRITE_BYTES, runner.DEFAULT_STEPS)?
+    runner.query_as(
+        mut r,
+        code.describe(heads),
+        runner.table_slot("heads", code.describe(heads_table))?,
+        READ_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.query_as(
+        mut r,
+        code.describe(changes),
+        runner.table_slot("changes", code.describe(changes_table))?,
+        READ_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.query_as(
+        mut r,
+        code.describe(proposals),
+        runner.seq_slot("proposals", code.describe(proposals_table))?,
+        READ_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.query_as(
+        mut r,
+        code.describe(conflicts),
+        runner.seq_slot("conflicts", code.describe(conflicts_table))?,
+        READ_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.query_as(mut r, code.describe(read_head), runner.slots(), READ_BYTES, runner.DEFAULT_STEPS)?
+    runner.query_as(mut r, code.describe(read_change), runner.slots(), READ_BYTES, runner.DEFAULT_STEPS)?
+    runner.query_as(mut r, code.describe(read_proposal), runner.slots(), READ_BYTES, runner.DEFAULT_STEPS)?
+    runner.query_as(mut r, code.describe(read_conflict), runner.slots(), READ_BYTES, runner.DEFAULT_STEPS)?
+    runner.with_reply_max(mut r, CONTENT_REPLY, content)
+}
+
+fn content(mut r: runner.Registry[jwtbind.PublicGrant, Tables]) -> Result[(), runner.RegisterError] {
+    runner.query_as(mut r, code.describe(read_tree), runner.slots(), TREE_READ_BYTES, runner.DEFAULT_STEPS)?
+    runner.query_as(mut r, code.describe(read_file), runner.slots(), READ_BYTES, runner.DEFAULT_STEPS)?
+    runner.query_as(mut r, code.describe(read_part), runner.slots(), READ_BYTES, runner.DEFAULT_STEPS)
+}
+
+pub fn put_parts_entry() -> runner.client.Callee[PutParts, Result[(), CodebaseError]] {
+    runner.client.transact_entry(code.describe(put_parts))
+}
+
+pub fn put_file_entry() -> runner.client.Callee[FileSpec, Result[Digest, CodebaseError]] {
+    runner.client.transact_entry(code.describe(put_file))
+}
+
+pub fn create_target_entry() -> runner.client.Callee[NewTarget, Result[Ref, CodebaseError]] {
+    runner.client.transact_entry(code.describe(create_target))
+}
+
+pub fn open_change_entry() -> runner.client.Callee[OpenChange, Result[Ref, CodebaseError]] {
+    runner.client.transact_entry(code.describe(open_change))
+}
+
+pub fn write_entry() -> runner.client.Callee[Write, Result[WriteResult, CodebaseError]] {
+    runner.client.transact_entry(code.describe(write))
+}
+
+pub fn propose_entry() -> runner.client.Callee[Propose, Result[u64, CodebaseError]] {
+    runner.client.transact_entry(code.describe(propose))
+}
+
+pub fn land_entry() -> runner.client.Callee[Land, Result[Ref, CodebaseError]] {
+    runner.client.transact_entry(code.describe(land))
+}
+
+pub fn read_head_entry() -> runner.client.ViewEntry[String, Lookup[Ref]] {
+    runner.client.query_as_entry(code.describe(read_head), runner.slots())
+}
+
+pub fn read_change_entry() -> runner.client.ViewEntry[String, Lookup[Change]] {
+    runner.client.query_as_entry(code.describe(read_change), runner.slots())
+}
+
+pub fn read_proposal_entry() -> runner.client.ViewEntry[u64, Lookup[Proposal]] {
+    runner.client.query_as_entry(code.describe(read_proposal), runner.slots())
+}
+
+pub fn read_conflict_entry() -> runner.client.ViewEntry[u64, Lookup[Conflict]] {
+    runner.client.query_as_entry(code.describe(read_conflict), runner.slots())
+}
+
+pub fn read_tree_entry() -> runner.client.ViewEntry[Page, Lookup[Listing]] {
+    runner.client.query_as_entry(code.describe(read_tree), runner.slots())
+}
+
+pub fn read_file_entry() -> runner.client.ViewEntry[Digest, Lookup[FileRec]] {
+    runner.client.query_as_entry(code.describe(read_file), runner.slots())
+}
+
+pub fn read_part_entry() -> runner.client.ViewEntry[Part, Lookup[Bytes]] {
+    runner.client.query_as_entry(code.describe(read_part), runner.slots())
+}
+
+pub fn heads_entry() -> Result[runner.client.ViewEntry[(), Access], runner.RegisterError] {
+    Ok(runner.client.query_as_entry(code.describe(heads), runner.table_slot("heads", code.describe(heads_table))?))
+}
+
+pub fn changes_entry() -> Result[runner.client.ViewEntry[(), Access], runner.RegisterError] {
+    Ok(runner.client.query_as_entry(code.describe(changes), runner.table_slot("changes", code.describe(changes_table))?))
+}
+
+pub fn proposals_entry() -> Result[runner.client.ViewEntry[(), Access], runner.RegisterError] {
+    Ok(runner.client.query_as_entry(code.describe(proposals), runner.seq_slot("proposals", code.describe(proposals_table))?))
+}
+
+pub fn conflicts_entry() -> Result[runner.client.ViewEntry[(), Access], runner.RegisterError] {
+    Ok(runner.client.query_as_entry(code.describe(conflicts), runner.seq_slot("conflicts", code.describe(conflicts_table))?))
+}

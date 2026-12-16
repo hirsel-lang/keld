@@ -1,0 +1,47 @@
+fn signed(signer: std.jwt.Signer, sub: String, aud: String, end: u64) -> Bytes {
+    let claims = "{\"iss\":\"\(codebase.auth.ISSUER_URL)\",\"aud\":\"\(aud)\",\"sub\":\"\(sub)\",\"exp\":\(end)}"
+    let mut jwt = string.new()
+    result.unwrap(std.jwt.sign_jwt(signer, mut jwt, claims))
+    string.into_bytes(take jwt)
+}
+
+fn test_keys(random: Random) -> (String, std.jwt.Signer) {
+    let mut public: Bytes = list.with_capacity(32u64)
+    let Ok(key) = secret.sign_key(Ed25519, random, "sign(ed25519)", mut public) else {
+        fail("key generation failed")
+    }
+    let mut jwks = string.from("{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",\"x\":\"")
+    std.base64.encode_url(mut jwks, public, false)
+    string.push(mut jwks, "\"}]}")
+    (take jwks, std.jwt.signer(EdDsa, random, take key))
+}
+
+@test
+fn only_named_roles_bind(clock: Clock, random: Random) {
+    let Error(_) = verifier(trust.ISSUER_JWKS, clock) else {
+        fail("the shipped empty key set produced a verifier")
+    }
+    let (keys, signer) = test_keys(random)
+    let g = jwtbind.public_grant(result.unwrap(verifier(keys, clock)))
+    let now = host.wall_ms(clock) / 1000u64
+    let end = now + 600u64
+    for bad in [
+        signed(signer, "stranger", codebase.auth.AUDIENCE, end),
+        signed(signer, "agent:", codebase.auth.AUDIENCE, end),
+        signed(signer, "Owner", codebase.auth.AUDIENCE, end),
+        signed(signer, "owner", "hub", end),
+        signed(signer, "owner", codebase.auth.AUDIENCE, now - 1u64),
+        signed(signer, "owner", codebase.auth.AUDIENCE, now + 7200u64),
+        b"",
+    ] {
+        let Error(Rejected) = bind(g, bad) else {
+            fail("bound a credential outside the codebase roles")
+        }
+    }
+    for good in ["owner", "agent:lash", "reader:web"] {
+        let Ok(Named(bound)) = bind(g, signed(signer, good, codebase.auth.AUDIENCE, end)) else {
+            fail("refused a signed codebase role")
+        }
+        assert(bound.caller.issuer == 2u8 && bound.caller.subject == string.as_bytes(good))
+    }
+}
