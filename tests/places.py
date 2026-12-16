@@ -21,10 +21,10 @@ import workbench
 
 
 @contextmanager
-def serving(project, log, *flags):
+def serving(project, log, *flags, inputs=(".",)):
     program = os.environ.get("HIRSEL", "hirsel")
     host = Path(os.environ["HIRSEL_PLACE_TEST_HOST"]) / "platform_main"
-    command = [program, "dev", ".", "--json", "--no-reload", "--platform-host", str(host), *flags]
+    command = [program, "dev", *inputs, "--json", "--no-reload", "--platform-host", str(host), *flags]
     with log.open("x") as out, subprocess.Popen(command, cwd=project, stdin=subprocess.DEVNULL,
                                                stdout=subprocess.PIPE, stderr=out, text=True) as proc:
         try:

@@ -135,10 +135,22 @@ python3 -c 'import secrets,sys; sys.stdout.buffer.write(secrets.token_bytes(32))
   "$HIRSEL" secret set dev_agent_manager_key --state "$CATALOG"
 "$HIRSEL" secret set dev_agent_openrouter_key --state "$CATALOG"
 "$HIRSEL" secret status --manifest "$DEV/dev" --state "$CATALOG"
+~~~
+
+Build each pinned template in the prepared workspace. Keep the same installed
+compiler, cache and state for the three builds, class review and launch.
+Each build prints its recipe hash. After changing the deployment sources,
+public verifiers, locked libraries or toolchain, rebuild all three.
+
+~~~sh
+for template in agent session analysis
+do
+  ./run --state "$DEV" recipe "$template" --store "$STORE" || exit 1
+done
 ./run --state "$DEV" start --dev --port 31247
 ~~~
 
-Review all four classes and their grants. The manager can ensure, list, fork
+Check the three recipe hashes against the build output. Review all four classes and their grants. The manager can ensure, list, fork
 and remove sessions. Only a session has the provider binding. The compiler
 receives its own process. Once approved, start with the reviewed Dev digest.
 

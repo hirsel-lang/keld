@@ -123,6 +123,7 @@ def catalog(state):
 
 
 def operator():
+    from distribution import TEMPLATES
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--state", default=STATE, type=Path, help="directory for keys and the local deployment")
     commands = cli.add_subparsers(dest="action")
@@ -133,6 +134,8 @@ def operator():
     prepare = commands.add_parser("prepare", help="prepare a pinned Hub tree for hirsel deploy and print its path")
     for command in (start, prepare):
         command.add_argument("--dev", action="store_true", help="include the pinned Dev services and sessions")
+    recipe = commands.add_parser("recipe", help="build one pinned Dev template for class review")
+    recipe.add_argument("template", choices=TEMPLATES)
     commands.add_parser("catalog", help="print the prepared Dev host state for hirsel secret --state")
     mcp = commands.add_parser("mcp", help="serve the Hub catalog over stdio with a fresh owner credential")
     mcp.add_argument("--url", default=os.environ.get("HUB_URL"))
@@ -150,7 +153,7 @@ def operator():
     desktop = commands.add_parser("bundle", help="assemble the browser files and generated clients for publication")
     desktop.add_argument("--out", type=Path, required=True, help="a new directory outside the source checkout")
     desktop.add_argument("--dev", action="store_true", help="include the pinned manager and compiler clients")
-    for command in (setup, desktop):
+    for command in (setup, desktop, recipe):
         command.add_argument("--store", default=cache / "packages", type=Path)
     connect = commands.add_parser("connect", help="issue a short-lived sign-in file for this workspace")
     connect.add_argument("--out", type=Path, help="a new file outside the source tree")
@@ -165,6 +168,11 @@ def main():
     tool = os.environ.get("HIRSEL", "hirsel")
     state = args.state.absolute()
     try:
+        if args.action == "recipe":
+            from distribution import build_recipe
+            prepare(state, dev=True)
+            print(encoded(build_recipe(state, tool, args.template, args.store.absolute())))
+            return
         if args.action == "catalog":
             print(catalog(state))
             return
@@ -195,7 +203,11 @@ def main():
             if args.action == "prepare":
                 print(root)
                 return
-            cmd = [tool, "dev", "."]
+            if getattr(args, "dev", False):
+                from distribution import dev_args
+                cmd = [tool, "dev", *dev_args(state), "--no-reload"]
+            else:
+                cmd = [tool, "dev", "."]
             if args.action == "start":
                 if args.port is not None:
                     cmd.extend(["--port", str(args.port)])

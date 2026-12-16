@@ -12,6 +12,7 @@ import sys
 
 from places import ROOT, serving, workbench
 import drive
+import distribution
 import hub
 import owner
 from roundtrip import expect, process
@@ -35,7 +36,8 @@ def fixture(args):
         flags.extend(["--approve-classes", args.approve_classes])
     log = args.state / f"installed-{os.getpid()}.log"
     print("Serving log", log, flush=True)
-    with serving(workspace, log, *flags) as address:
+    inputs = distribution.dev_args(args.state) if args.dev else ["."]
+    with serving(workspace, log, *flags, inputs=inputs) as address:
         url = workbench.wire(address)
         assert url == f"ws://127.0.0.1:{args.port}/hirsel", url
         with as_owner(args.state, url, ["list_apps"]) as session:
