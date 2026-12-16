@@ -126,18 +126,27 @@ def exercise(state, places, work, source, action):
         workbench.save(initial, before)
     else:
         before = json.loads(initial.read_text())
-    if action == "verify":
-        with access(state, places, "owner", []) as client:
+    if action in ("verify", "reopen"):
+        with access(state, places, "reader:dev", []) as client:
             after = read(client, "head", "main")
-            assert after["rev"] == codebase.local_digest(codebase.scan(work / "candidate", set()))
-    workbench.save(profile, workbench.sign_in(state, places))
+            export = work / ("landed" if action == "reopen" else "candidate")
+            assert after["rev"] == codebase.local_digest(codebase.scan(export, set()))
+            if action == "reopen":
+                reviewed = read(client, "change", "agent-laws")
+                assert reviewed["state"]["tag"] == "Merged" and reviewed["tip"]["rev"] == after["rev"]
+                assert after["generation"] == before["generation"] + 2
+    workbench.save(profile, workbench.sign_in(state, places, reader=action == "reopen"))
     try:
         print("Browser ready", flush=True)
         if sys.stdin.readline().rstrip() != "verified":
             raise RuntimeError("The browser test did not complete")
     finally:
         profile.unlink(missing_ok=True)
-    if action != "verify":
+    if action in ("verify", "reopen"):
+        with access(state, places, "reader:dev", []) as client:
+            assert read(client, "head", "main") == after
+            print("Confirmed the rebuilt workbench left main unchanged", after, flush=True)
+    else:
         with access(state, places, "owner", ALLOWED) as client:
             verify(client, work, source, before)
 
@@ -146,7 +155,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("work", type=Path)
     cli.add_argument("source", type=Path)
-    cli.add_argument("--action", choices=["edit", "resume", "verify", "review", "contested"], default="edit")
+    cli.add_argument("--action", choices=["edit", "resume", "verify", "reopen", "review", "contested"], default="edit")
     cli.add_argument("--installed", type=Path, help="private state with a Dev installation and fresh Codebase")
     args = cli.parse_args()
     create = args.action == "edit" or (args.installed and args.action == "contested")

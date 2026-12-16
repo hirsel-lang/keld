@@ -40,7 +40,7 @@ def main():
     options.add_argument("--resume", action="store_true", help="continue against this work directory's seeded Place")
     options.add_argument("--desktop", type=Path, help="start a native desktop from this private fixture")
     options.add_argument("--source", type=Path, help="exercise the self-hosted edits on this clean source export")
-    options.add_argument("--action", choices=["edit", "resume", "verify", "review", "contested", "sessions"], default="edit")
+    options.add_argument("--action", choices=["edit", "resume", "verify", "reopen", "review", "contested", "sessions"], default="edit")
     options.add_argument("--installed", type=Path, help="use installed Dev services for the self-hosted edits")
     options.add_argument("--desktop-cache", type=Path, help="cache with the verified assets library")
     args = options.parse_args()
@@ -67,6 +67,17 @@ def main():
         native += ["--installed", args.installed]
     elif not args.desktop or not args.release:
         options.error("Supply a release and --desktop for a local desktop fixture")
+    if args.action == "reopen" and not args.installed:
+        from places import workbench, bundle
+        source = args.work / "landed/dev/desktop"
+        target = args.desktop / "desktop"
+        if not target.exists():
+            import shutil
+            args.desktop.mkdir(mode=0o700, parents=True, exist_ok=True)
+            workbench.stage(source, target, {})
+            shutil.copytree(args.release, target / "web")
+        if bundle.capture(source, ".") != bundle.capture(target, "."):
+            raise ValueError("The rebuilt desktop source differs from the accepted export")
     with ExitStack() as stack:
         repo = stack.enter_context(process(native, os.environ))
         if not args.installed:

@@ -200,14 +200,14 @@ async function sessions(parent) {
 }
 
 try {
-  assert.ok(["navigate", "edit", "resume", "verify", "review", "contested", "sessions"].includes(action));
+  assert.ok(["navigate", "edit", "resume", "verify", "reopen", "review", "contested", "sessions"].includes(action));
   await page.goto(config.browser + "/");
   await page.locator("#profile").setInputFiles(file);
   await btn("CONNECT").click();
   await page.locator(".conn-ok").waitFor();
   const parent = action === "sessions" ? JSON.parse(await readFile(resolve(dirname(file), "session.json"), "utf8")) : null;
   const race = action === "contested" ? JSON.parse(await readFile(resolve(dirname(file), "race.json"), "utf8")) : null;
-  const changeName = race?.change ?? parent?.change ?? (action === "review" ? "agent-laws" : "improve-discovery");
+  const changeName = race?.change ?? parent?.change ?? (["review", "reopen"].includes(action) ? "agent-laws" : "improve-discovery");
   await page.locator(".change-row").filter({hasText: changeName}).click();
   if (race) {
     await contested(race);
@@ -228,7 +228,7 @@ try {
     assert.equal(await page.locator(".verdict").count(), 0);
     await coverage(4, ["dev/desktop", "os"]);
     console.log("The focused Hub and desktop project returned all four coverage rows");
-  } else if (action === "verify") {
+  } else if (action === "verify" || action === "reopen") {
     await page.locator(".deck-title .state-landed").waitFor();
     await search.fill("LIFECYCLE   hub");
     await pathList("os/hub/lifecycle.hirsel").click();
@@ -238,6 +238,15 @@ try {
     await pathList("dev/web/views/nav.js").click();
     await page.waitForFunction(() => document.querySelector(".ed-input")?.value.includes("terms.every(term"));
     await screen("rebuilt");
+    if (action === "reopen") {
+      assert.equal(await btn("NEW FILE").count(), 0);
+      await select("os/hub/laws.hirsel", "fn rejects_empty_override_path()");
+      assert.ok(await editor.evaluate(input => input.readOnly));
+      await select("dev/desktop/tests.hirsel", "fn desktop_entry_routes_match()");
+      assert.ok(await editor.evaluate(input => input.readOnly));
+      await screen("authored-laws");
+      console.log("The rebuilt reader opened both accepted agent edits at the new head");
+    }
     console.log("Rebuilt Dev searched its own new source using multiple path terms");
   } else if (action !== "resume" || !(await page.locator(".deck-title .state-landed").count())) {
     const proposed = action === "resume" && await page.locator(".deck-title .state-proposed").count();
