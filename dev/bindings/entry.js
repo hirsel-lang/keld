@@ -1,0 +1,67 @@
+import {mount} from "../web/dev.js";
+import {profile} from "./profile.js";
+import {connect, problem} from "./wire.js";
+import {Dev} from "./lash.js";
+
+const login = document.getElementById("login");
+const workbench = document.getElementById("workbench");
+const form = login.querySelector("form");
+const submit = form.querySelector("button");
+const chooser = document.getElementById("profile");
+const status = document.getElementById("status");
+document.getElementById("host").textContent = location.host;
+
+let app;
+let active;
+
+async function open(data) {
+  const {codebase, agent, project} = data;
+  const wire = await connect(await import("../sdk/codebase/entries.js"), "codebase", codebase.url, codebase.token);
+  let dev;
+  try {
+    const manager = agent && await connect(await import("../sdk/agent/entries.js"), "main", agent.url, agent.token);
+    dev = new Dev(wire, codebase.sub, project, manager, codebase.url, agent?.access);
+    await dev.open();
+    return dev;
+  } catch (error) {
+    await (dev || wire).close();
+    throw error;
+  }
+}
+
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (submit.disabled || active) return;
+  const file = chooser.files[0];
+  chooser.value = "";
+  submit.disabled = true;
+  status.textContent = "Connecting…";
+  try {
+    if (!file || file.size > 32768) throw problem("invalid", "Choose a small JSON connection file.");
+    const data = profile(await file.text(), location.origin);
+    active = await open(data);
+    workbench.hidden = false;
+    app = mount(workbench, active);
+    login.hidden = true;
+    document.title = data.project + " · Hirsel Dev";
+  } catch (error) {
+    if (active) await active.close();
+    active = undefined;
+    workbench.hidden = true;
+    status.textContent = typeof error.code === "string" && error instanceof Error
+      ? error.message : "The workspace could not open. Check the addresses and issue a fresh file.";
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+window.addEventListener("pagehide", () => {
+  app?.unmount();
+  active?.close();
+  app = active = undefined;
+  form.reset();
+  status.textContent = "";
+  workbench.hidden = true;
+  login.hidden = false;
+  document.title = "Hirsel Dev";
+});

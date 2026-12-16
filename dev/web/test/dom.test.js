@@ -1,0 +1,343 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { Window } from "happy-dom";
+import { makeClient, treeRev, sha } from "./fixture.js";
+
+let win, mount;
+
+before(async () => {
+  win = new Window({ url: "http://localhost/", width: 1400, height: 900 });
+  for (const k of ["document", "Node", "Event", "KeyboardEvent", "MouseEvent", "CSS", "getComputedStyle", "HTMLElement", "requestAnimationFrame", "cancelAnimationFrame", "matchMedia", "localStorage"]) {
+    Object.defineProperty(globalThis, k, { value: typeof win[k] === "function" && /^[a-z]/.test(k) ? win[k].bind(win) : win[k], configurable: true, writable: true });
+  }
+  ({ mount } = await import("../dev.js"));
+});
+after(async () => { if (win) await win.happyDOM.close(); });
+
+async function settle(n = 25) {
+  for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
+}
+
+async function boot(opts, { change = "fix-parser", setup } = {}) {
+  const { client, cb } = makeClient(opts);
+  if (change) cb.openChange(change);
+  if (setup) setup(cb);
+  const el = document.createElement("div");
+  document.body.replaceChildren(el);
+  const app = mount(el, client);
+  await settle();
+  return { el, app, client, cb };
+}
+
+const cmds = (el) => [...el.querySelectorAll("button.cmd")];
+const button = (el, label) => {
+  const b = cmds(el).find((x) => x.querySelector(".cmd-label").firstChild.textContent.trim() === label);
+  assert.ok(b, `no [${label}] in ${cmds(el).map((x) => x.querySelector(".cmd-label").firstChild.textContent).join(" ")}`);
+  return b;
+};
+const hasButton = (el, label) => cmds(el).some((x) => x.querySelector(".cmd-label").firstChild.textContent.trim() === label);
+const buttonStarting = (el, prefix) => cmds(el).find((x) => x.querySelector(".cmd-label").firstChild.textContent.trim().startsWith(prefix));
+
+async function openChange(el, name) {
+  [...el.querySelectorAll(".change-row")].find((b) => b.querySelector(".change-name").textContent === name).click();
+  await settle();
+}
+async function openFile(el, path) {
+  const row = el.querySelector(`[role=treeitem][data-path="${path}"]`);
+  assert.ok(row, `no tree row ${path}`);
+  row.click();
+  await settle();
+}
+function type(el, text) {
+  const input = el.querySelector(".ed-input");
+  input.focus();
+  input.value = text;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+async function save(el) {
+  // As a browser does: the key event targets the focused element (the editor after typing).
+  (document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
+  await settle();
+}
+const writesOf = (cb) => cb.calls.filter(([m]) => m === "write").map(([, a]) => a);
+const statusText = (el) => el.querySelector(".status").textContent;
+
+const FILES = {
+  "src/parse.hirsel": "fn parse() {\r\n    1\r\n}\r\n",
+  "src/lex.hirsel": "fn lex() {}\n",
+  "README": "one\ntwo\nthree\nfour\nfive\nsix\nseven\n",
+};
+
+// ── boot ─────────────────────────────────────────────────────────────────
+
+test("a failed boot says why and RETRY connects", async () => {
+  const { el, cb } = await boot({ files: FILES }, {
+    setup: (cb) => { cb.faults.session = [{ code: "unavailable", message: "Hub is restarting." }]; },
+  });
+  assert.match(el.querySelector(".boot-fail").textContent, /Hub is restarting\./);
+  button(el, "RETRY").click();
+  await settle();
+  assert.ok(el.querySelector(".boot").hidden);
+  assert.ok([...el.querySelectorAll(".change-name")].some((n) => n.textContent === "fix-parser"));
+  assert.equal(cb.calls.filter(([m]) => m === "session").length, 2);
+});
+
+// ── edit and save ────────────────────────────────────────────────────────
+
+test("saving writes only the edited file, keeps CRLF, and shows the save as verified", async () => {
+  const { el, cb } = await boot({ files: FILES });
+  await openChange(el, "fix-parser");
+  await openFile(el, "src/lex.hirsel");      // opened but untouched: must not be written
+  await openFile(el, "src/parse.hirsel");
+  assert.equal(el.querySelector(".ed-input").value, "fn parse() {\n    1\n}\n");
+  type(el, "fn parse() {\n    2\n}\n");
+  assert.ok(button(el, "SAVE 1"));
+  await save(el);
+
+  const ws = writesOf(cb);
+  assert.equal(ws.length, 1);
+  assert.deepEqual(ws[0].writes.map((w) => w.path), ["src/parse.hirsel"]);
+  assert.equal(new TextDecoder().decode(ws[0].writes[0].bytes), "fn parse() {\r\n    2\r\n}\r\n");
+  const tip = cb.changes.get("fix-parser").tip;
+  assert.equal(cb.text(tip.rev, "src/parse.hirsel"), "fn parse() {\r\n    2\r\n}\r\n");
+  assert.match(statusText(el), new RegExp(`SAVED .* ${tip.rev.slice(0, 8)}`));
+  assert.match(statusText(el), /DIGEST VERIFIED/);
+  assert.ok(hasButton(el, "NO EDITS"), "the buffer is clean after a verified save");
+});
+
+test("a saved reply whose tip does not match the edited tree is not reported as saved", async () => {
+  const { el, cb } = await boot({ files: FILES });
+  await openChange(el, "fix-parser");
+  await openFile(el, "src/lex.hirsel");
+  type(el, "fn lex() { 1 }\n");
+  cb.tipOverride = sha(new TextEncoder().encode("some other tree"));
+  await save(el);
+  assert.match(statusText(el), /NOT SAVED/);
+  assert.doesNotMatch(statusText(el), /SAVED \d/);
+  assert.match(el.querySelector(".center-bar").textContent, /not verified|could not be verified|Nothing is marked saved/i);
+  assert.ok(buttonStarting(el, "SAVE"), "the edit is still unsaved");
+  assert.equal(el.querySelector(".ed-input").value, "fn lex() { 1 }\n");
+});
+
+test("a lost reply to a write that landed reconciles to saved without writing twice", async () => {
+  const { el, cb } = await boot({ files: FILES });
+  await openChange(el, "fix-parser");
+  await openFile(el, "src/lex.hirsel");
+  type(el, "fn lex() { 2 }\n");
+  cb.faults.write = ["apply-then-lose"];
+  await save(el);
+  assert.match(statusText(el), /OUTCOME UNKNOWN/);
+  assert.ok(!hasButton(el, "SAVE 1") || button(el, "SAVE 1").disabled, "no second save while the outcome is unknown");
+  button(el, "RECONCILE").click();
+  await settle();
+  assert.equal(cb.writes, 1);
+  assert.match(statusText(el), /DIGEST VERIFIED/);
+  assert.equal(cb.text(cb.changes.get("fix-parser").tip.rev, "src/lex.hirsel"), "fn lex() { 2 }\n");
+});
+
+test("a lost write that did not land is resent with the same requestId", async () => {
+  const { el, cb } = await boot({ files: FILES });
+  await openChange(el, "fix-parser");
+  await openFile(el, "src/lex.hirsel");
+  type(el, "fn lex() { 3 }\n");
+  cb.faults.write = [new TypeError("socket closed")];
+  await save(el);
+  button(el, "RECONCILE").click();
+  await settle();
+  const ws = writesOf(cb);
+  assert.equal(ws.length, 2);
+  assert.equal(ws[0].requestId, ws[1].requestId);
+  assert.deepEqual(ws[0].expected, ws[1].expected);
+  assert.match(statusText(el), /DIGEST VERIFIED/);
+});
+
+// ── competing writers ────────────────────────────────────────────────────
+
+test("a competing write opens recovery; merging keeps both writers' lines", async () => {
+  const { el, cb } = await boot({ files: FILES });
+  await openChange(el, "fix-parser");
+  await openFile(el, "README");
+  type(el, "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n");
+  // Another writer saves line 7 without an event reaching us first.
+  cb.foreignWrite("fix-parser", [{ path: "README", bytes: "one\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n" }], { event: false });
+  await save(el);
+
+  assert.equal(cb.conflicts.length, 1, "the Codebase retained our tree");
+  assert.equal(el.querySelector("[role=tab][aria-selected=true]").textContent.trim().startsWith("RECOVERY"), true);
+  button(el, "APPLY AS UNSAVED EDITS").click();
+  await settle();
+  assert.equal(el.querySelector(".ed-input").value, "ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n");
+  await save(el);
+  const tip = cb.changes.get("fix-parser").tip;
+  assert.equal(cb.text(tip.rev, "README"), "ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n");
+  assert.match(statusText(el), /DIGEST VERIFIED/);
+});
+
+test("a tip moved by another writer is followed when clean and flagged when there are edits", async () => {
+  const { el, cb } = await boot({ files: FILES });
+  await openChange(el, "fix-parser");
+  await openFile(el, "src/lex.hirsel");
+  cb.foreignWrite("fix-parser", [{ path: "src/lex.hirsel", bytes: "fn lex() { agent }\n" }]);
+  await settle();
+  assert.equal(el.querySelector(".ed-input").value, "fn lex() { agent }\n", "clean view follows");
+
+  type(el, "fn lex() { mine }\n");
+  cb.foreignWrite("fix-parser", [{ path: "README", bytes: "x\n" }]);
+  await settle();
+  assert.equal(el.querySelector(".ed-input").value, "fn lex() { mine }\n", "edits are never replaced");
+  assert.ok(hasButton(el, "MERGE INTO MY EDITS"));
+});
+
+// ── leaving with work ────────────────────────────────────────────────────
+
+test("switching changes with unsaved edits asks first, and STAY keeps them", async () => {
+  const { el } = await boot({ files: FILES }, { setup: (cb) => cb.openChange("other") });
+  await openChange(el, "fix-parser");
+  await openFile(el, "src/lex.hirsel");
+  type(el, "fn lex() { keep }\n");
+  await openChange(el, "other");
+  const dlg = el.querySelector("dialog.dlg");
+  assert.match(dlg.textContent, /1 unsaved file/);
+  button(dlg, "STAY").click();
+  await settle();
+  assert.equal(el.querySelector(".deck-name").textContent, "fix-parser");
+  assert.equal(el.querySelector(".ed-input").value, "fn lex() { keep }\n");
+});
+
+// ── roles ────────────────────────────────────────────────────────────────
+
+test("a reader sees no write, propose or land controls and cannot edit", async () => {
+  const { el } = await boot({ files: FILES, operations: ["codebase.read", "lash.read"] });
+  await openChange(el, "fix-parser");
+  await openFile(el, "src/lex.hirsel");
+  for (const label of ["NO EDITS", "PROPOSE", "NEW FILE", "DELETE"]) assert.ok(!hasButton(el, label), label);
+  assert.ok(!buttonStarting(el, "LAND"));
+  assert.equal(el.querySelector(".ed-input").readOnly, true);
+});
+
+// ── propose and land ─────────────────────────────────────────────────────
+
+test("propose then land moves the target to the saved tip", async () => {
+  const { el, cb } = await boot({ files: FILES });
+  await openChange(el, "fix-parser");
+  await openFile(el, "src/lex.hirsel");
+  type(el, "fn lex() { landed }\n");
+  await save(el);
+  button(el, "PROPOSE").click();
+  await settle();
+  const tip = cb.changes.get("fix-parser").tip;
+  assert.equal(cb.proposals.get(1).tip.rev, tip.rev);
+  buttonStarting(el, "LAND").click();
+  await settle();
+  button(el.querySelector("dialog.dlg"), "LAND → MAIN").click();
+  await settle();
+  assert.equal(cb.targets.get("main").head.rev, tip.rev);
+  assert.equal(cb.changes.get("fix-parser").state, "landed");
+  assert.ok(!buttonStarting(el, "SAVE"), "a landed change offers no save");
+});
+
+test("when the target head moves after proposing, land is replaced by rebase and the head is untouched", async () => {
+  const { el, cb } = await boot({ files: FILES });
+  await openChange(el, "fix-parser");
+  await openFile(el, "src/lex.hirsel");
+  type(el, "fn lex() { p }\n");
+  await save(el);
+  button(el, "PROPOSE").click();
+  await settle();
+  const head = cb.advanceTarget("main", [{ path: "NEWS", bytes: "x\n" }]);
+  await settle();
+  assert.ok(!buttonStarting(el, "LAND"), "no land offer against a moved head");
+  assert.ok(hasButton(el, "REBASE ONTO MAIN"));
+  assert.deepEqual(cb.targets.get("main").head, head);
+});
+
+// ── compiler ─────────────────────────────────────────────────────────────
+
+test("the compiler panel never claims clean without complete coverage", async () => {
+  const none = await boot({ files: FILES, operations: ["codebase.read", "codebase.write"] });
+  await openChange(none.el, "fix-parser");
+  [...none.el.querySelectorAll("[role=tab]")].find((x) => x.textContent.startsWith("COMPILER")).click();
+  await settle();
+  assert.match(none.el.querySelector(".view-compiler").textContent, /not connected/i);
+  none.app.unmount();
+
+  const { el, cb } = await boot({ files: FILES });
+  cb.report = { members: [{ package: "parser", coverage: "complete" }, { package: "lexer", coverage: "unavailable", reason: "lockfile missing" }], diagnostics: [], truncated: false };
+  await openChange(el, "fix-parser");
+  button(el, "CHECK").click();
+  await settle();
+  const text = el.querySelector(".view-compiler").textContent;
+  assert.match(text, /lexer/);
+  assert.match(text, /lockfile missing/);
+  assert.doesNotMatch(el.querySelector(".verdict").textContent, /^\s*clean/i);
+  assert.ok(!el.querySelector(".verdict-ok"));
+});
+
+test("a diagnostic is drawn on a buffer identical to the checked revision, and not after an edit", async () => {
+  const { el, cb } = await boot({ files: FILES });
+  cb.report = {
+    members: [{ package: "parser", coverage: "complete" }],
+    // bytes 10..11 of "fn parse() {\r\n    1\r\n}\r\n" are "{" ... use the literal 1 at byte 18
+    diagnostics: [{ severity: "error", code: "E1", message: "expected u8", path: "src/parse.hirsel", start: 18, end: 19 }],
+    truncated: false,
+  };
+  await openChange(el, "fix-parser");
+  await openFile(el, "src/parse.hirsel");
+  button(el, "CHECK").click();
+  await settle();
+  const mark = el.querySelector(".ed-marks mark.m-error");
+  assert.ok(mark, "range drawn");
+  assert.equal(mark.textContent, "1"); // byte 18 → the "1" after CRLF translation
+  type(el, "fn parse() {\n    x1\n}\n");
+  await settle();
+  assert.ok(!el.querySelector(".ed-marks mark"), "stale ranges are not drawn on edited text");
+});
+
+// ── Lash ─────────────────────────────────────────────────────────────────
+
+test("a Lash message with a lost reply stays in the outbox and retries with the same requestId", async () => {
+  const { el, cb } = await boot({ files: FILES });
+  await openChange(el, "fix-parser");
+  const composer = el.querySelector("#hd-composer");
+  composer.value = "Why does parse return 1?";
+  composer.dispatchEvent(new Event("input", { bubbles: true }));
+  composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await settle();
+  const start = cb.calls.find(([m]) => m === "startThread")[1];
+  assert.equal(start.context.tip.rev, cb.changes.get("fix-parser").tip.rev, "context pins the saved tip");
+
+  composer.value = "And lex?";
+  composer.dispatchEvent(new Event("input", { bubbles: true }));
+  cb.faults.send = [new TypeError("offline")];
+  composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await settle();
+  button(el, "RETRY SAME MESSAGE").click();
+  await settle();
+  const sends = cb.calls.filter(([m]) => m === "send").map(([, a]) => a);
+  assert.equal(sends.length, 2);
+  assert.equal(sends[0].requestId, sends[1].requestId);
+  assert.ok(!hasButton(el, "RETRY SAME MESSAGE"));
+  assert.ok([...el.querySelectorAll(".msg-user .msg-body")].some((b) => b.textContent.includes("And lex?")));
+});
+
+// ── keyboard ─────────────────────────────────────────────────────────────
+
+test("the file tree is operable by keyboard alone", async () => {
+  const { el } = await boot({ files: FILES });
+  await openChange(el, "fix-parser");
+  const first = el.querySelector(".tree [role=treeitem][tabindex='0']");
+  first.focus();
+  const key = (k) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+  key("End");
+  const last = [...el.querySelectorAll(".tree [role=treeitem]")].pop();
+  assert.equal(document.activeElement.dataset.path, last.dataset.path);
+  assert.equal(el.querySelectorAll(".tree [tabindex='0']").length, 1, "one tab stop");
+  key("Enter");
+  await settle();
+  assert.equal(el.querySelector(".crumb-file").textContent, last.dataset.path.split("/").pop());
+});
+
+test("treeRev in the fixture agrees with the spec's empty tree", () => {
+  // Guards the fixture itself: its digest must be the Codebase formula.
+  assert.equal(treeRev([]), "f2d713378755574141937f258ca83888196d54889ed12358a1f29c126c46bf53");
+});

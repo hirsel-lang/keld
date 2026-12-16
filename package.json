@@ -1,0 +1,12 @@
+{
+  "name": "hirsel-os-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test dev/web/test/*.test.js tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "happy-dom": "21.0.4",
+    "playwright-core": "1.65.1"
+  }
+}
