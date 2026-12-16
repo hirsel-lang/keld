@@ -24,6 +24,10 @@ from drive import Refused, Unconfirmed, endpoint
 ROOT = Path(__file__).resolve().parents[1]
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "hirsel-os"
 
+# Pin the reviewed open-class limits even if a future kit changes its defaults.
+PUBLICATION_LIMITS = ("--set", "host.places.image_bytes=67108864",
+                      "--set", "host.places.publish.memory_bytes=1073741824")
+
 
 def b64(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
@@ -208,6 +212,7 @@ def main():
                 cmd = [tool, "dev", *dev_args(state), "--no-reload"]
             else:
                 cmd = [tool, "dev", "."]
+            cmd.extend(PUBLICATION_LIMITS)
             if args.action == "start":
                 if args.port is not None:
                     cmd.extend(["--port", str(args.port)])

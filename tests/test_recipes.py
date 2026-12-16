@@ -114,10 +114,11 @@ class Recipes(unittest.TestCase):
                 move.assert_called_once_with(self.root if "--dev" in args else self.state / "os")
                 return launch.call_args.args[1]
 
-        args = ["/local/hirsel", "dev", *distribution.dev_args(self.state), "--no-reload"]
+        limits = ["--set", "host.places.image_bytes=67108864", "--set", "host.places.publish.memory_bytes=1073741824"]
+        args = ["/local/hirsel", "dev", *distribution.dev_args(self.state), "--no-reload", *limits]
         self.assertEqual(command("--dev"), args)
         self.assertEqual(command("--dev", "--approve-classes", "a" * 64), args + ["--approve-classes", "a" * 64])
-        self.assertEqual(command(), ["/local/hirsel", "dev", "."])
+        self.assertEqual(command(), ["/local/hirsel", "dev", ".", *limits])
         review = ["--json", "--approve-classes", "a" * 64]
         for name in ("hub/agents", "hub/compilers", "hub/sessions"):
             with self.subTest(name=name):

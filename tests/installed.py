@@ -56,7 +56,7 @@ def as_owner(state, url, operations):
 
 def fixture(args):
     workspace = owner.prepare(args.state, dev=args.dev)
-    flags = ["--port", str(args.port)]
+    flags = [*owner.PUBLICATION_LIMITS, "--port", str(args.port)]
     if args.approve_classes:
         flags.extend(["--approve-classes", args.approve_classes])
     log = args.state / f"installed-{os.getpid()}.log"

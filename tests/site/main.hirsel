@@ -18,7 +18,8 @@ fn place_setup(
     args: Args,
 ) -> Result[runner.HostedConfig[(), (), (), ()], Exit] {
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
-    session.n_pool = 16777216u64
+    // Leave room for the Directory Store to open under the 128 MiB root.
+    session.n_pool = 8388608u64
     Ok(runner.HostedConfig(
         directory: dir,
         sizes: store.default_settings(),
