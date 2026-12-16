@@ -114,6 +114,57 @@ class Workbench(unittest.TestCase):
                                            workbench.desktop_digest(public), True)
             target.unlink()
 
+    def test_prepared_clients_bind_sources_compiler_and_the_modules_released(self):
+        def generate(cmd, **kwargs):
+            package = Path(cmd[cmd.index("--output") + 1])
+            for path, modules in ((package, ["entries.js"]), (package.parent / "client", ["live.js", "memory.js"])):
+                path.mkdir(parents=True)
+                (path / "modules.json").write_text(json.dumps(modules + ["modules.json"]))
+                for module in modules:
+                    (path / module).write_bytes(b"// original " + module.encode())
+
+        clients, dest = self.root / "clients", self.root / "bundle"
+        with patch.object(workbench, "compiler_digest", return_value="compiler") as compiler, \
+                patch.object(workbench.subprocess, "run", side_effect=generate) as build:
+            for c in workbench.CLIENTS:
+                workbench.prepare_client(c, clients, self.root)
+            with self.assertRaises(FileExistsError):
+                workbench.prepare_client("agent", clients, self.root)
+            workbench.desktop(dest, None, True, sdk=clients)
+            self.assertEqual(build.call_count, 3)
+            self.assertEqual((dest / "sdk/agent/entries.js").read_bytes(), b"// original entries.js")
+            self.assertFalse(any(dest.rglob("receipt.json")))
+            other = self.root / "different"
+            compiler.return_value = "other"
+            with self.assertRaisesRegex(ValueError, "Rebuild the codebase"):
+                workbench.desktop(other, None, True, sdk=clients)
+            compiler.return_value = "compiler"
+            with patch.object(workbench, "client_input", return_value="changed"), \
+                    self.assertRaisesRegex(ValueError, "Rebuild the codebase"):
+                workbench.desktop(other, None, True, sdk=clients)
+            (clients / "agent/sdk/agent/entries.js").write_bytes(b"// changed")
+            with self.assertRaisesRegex(ValueError, "Rebuild the agent"):
+                workbench.desktop(other, None, True, sdk=clients)
+            self.assertFalse(other.exists())
+            self.assertEqual(build.call_count, 3)
+
+    def test_clients_disagreeing_on_shared_code_or_missing_entry_are_refused(self):
+        sdk = self.root / "clients"
+        bindings = {"codebase": sdk / "one", "agent": sdk / "two"}
+        for component, path in bindings.items():
+            for name in (component, "client"):
+                directory = path / name
+                directory.mkdir(parents=True)
+                modules = ["memory.js", "live.js"] if name == "client" else ["entries.js"]
+                for module in modules:
+                    (directory / module).write_text("// " + component)
+                (directory / "modules.json").write_text(json.dumps(modules + ["modules.json"]))
+        with self.assertRaisesRegex(ValueError, "did not agree"):
+            workbench.public_files(bindings)
+        (sdk / "two/agent/modules.json").write_text(json.dumps(["modules.json"]))
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            workbench.public_files(bindings)
+
     def test_bundle_requires_an_empty_destination_outside_the_checkout(self):
         with patch.object(workbench, "generate") as generate:
             with self.assertRaises(FileExistsError):

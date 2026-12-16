@@ -158,12 +158,19 @@ receives its own process. Once approved, start with the reviewed Dev digest.
 ./run --state "$DEV" start --dev --port 31247 --approve-classes "$DEV_DIGEST"
 ~~~
 
-From the second terminal, assemble the browser files and generated SDKs. Review
-the bundle, keep the printed SHA-256 digest and use it in the first setup stage.
+From the second terminal, generate each browser client once into a new private
+directory. `bundle` checks the compiler, workspace and exact module bytes against
+each generation receipt. If any of those have changed, use a fresh directory.
+Review the bundle, keep the printed SHA-256 digest and use it in the first
+setup stage.
 
 ~~~sh
 export HUB_URL=ws://127.0.0.1:31247/hirsel
-./run bundle --dev --out "$DEV/release"
+for client in codebase agent compiler
+do
+  ./run sdk "$client" --out "$DEV/clients" --store "$STORE" || exit 1
+done
+./run bundle --dev --sdk "$DEV/clients" --out "$DEV/release"
 ./run --state "$DEV" setup --dev --bundle "$DEV/release" "$BUNDLE_SHA" --through desktop
 ./run --state "$DEV" setup --dev --through codebase
 ./run --state "$DEV" setup --dev

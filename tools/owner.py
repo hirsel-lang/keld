@@ -124,6 +124,7 @@ def catalog(state):
 
 def operator():
     from distribution import TEMPLATES
+    from workbench import CLIENTS
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--state", default=STATE, type=Path, help="directory for keys and the local deployment")
     commands = cli.add_subparsers(dest="action")
@@ -153,7 +154,12 @@ def operator():
     desktop = commands.add_parser("bundle", help="assemble the browser files and generated clients for publication")
     desktop.add_argument("--out", type=Path, required=True, help="a new directory outside the source checkout")
     desktop.add_argument("--dev", action="store_true", help="include the pinned manager and compiler clients")
-    for command in (setup, desktop, recipe):
+    sdk = commands.add_parser("sdk", help="generate one browser client for a later bundle")
+    sdk.add_argument("component", choices=CLIENTS)
+    sdk.add_argument("--out", type=Path, required=True, help="directory for the three generated clients")
+    source = desktop.add_mutually_exclusive_group()
+    source.add_argument("--sdk", type=Path, help="use fully generated clients from this private directory")
+    for command in (setup, source, recipe, sdk):
         command.add_argument("--store", default=cache / "packages", type=Path)
     connect = commands.add_parser("connect", help="issue a short-lived sign-in file for this workspace")
     connect.add_argument("--out", type=Path, help="a new file outside the source tree")
@@ -176,10 +182,13 @@ def main():
         if args.action == "catalog":
             print(catalog(state))
             return
-        if args.action in ("setup", "connect", "bundle"):
+        if args.action in ("setup", "connect", "bundle", "sdk"):
             import workbench
+            if args.action == "sdk":
+                print(encoded(workbench.prepare_client(args.component, args.out, args.store)))
+                return
             if args.action == "bundle":
-                workbench.desktop(args.out, args.store, args.dev)
+                workbench.desktop(args.out, args.store, args.dev, sdk=args.sdk)
                 print(encoded({"directory": str(args.out), "sha256": workbench.desktop_digest(args.out)}))
                 return
             if args.action == "connect":

@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -61,12 +62,76 @@ def generate(component, package, scratch, store):
            "--describe-out", str(output / (component + ".describe"))]
     if store:
         cmd.extend(["--package-store", str(store)])
-    output.mkdir()
+    output.mkdir(mode=0o700)
     subprocess.run(cmd, check=True)
     return output / "sdk"
 
 
-def public_files(bindings):
+CLIENTS = {"codebase": "codebase/place", "agent": "agent/manager", "compiler": "analysis/place"}
+
+
+def client_files(component, sdk):
+    if component not in CLIENTS or not stat.S_ISDIR(sdk.lstat().st_mode):
+        raise ValueError(f"Invalid SDK for {component}")
+    files = {}
+    for name in (component, "client"):
+        directory = sdk / name
+        entries = bundle.files_below(directory)
+        modules = json.loads(entries.get("modules.json", b"null"))
+        required = ["modules.json", *(["live.js", "memory.js"] if name == "client" else ["entries.js"])]
+        if (not isinstance(modules, list) or not all(isinstance(m, str) for m in modules)
+                or len(set(modules)) != len(modules) or not set(required).issubset(modules)):
+            raise ValueError(f"Invalid SDK module inventory in {directory}")
+        for module in modules:
+            if bundle.plain(module) not in entries or Path(module).suffix not in {".js", ".json"}:
+                raise ValueError(f"Unexpected module in {directory}")
+            files["sdk/" + name + "/" + module] = entries[module]
+    return files
+
+
+def fingerprint(files):
+    hashes = {name: sha256(data).hexdigest() for name, data in files.items()}
+    return sha256(encoded(hashes).encode()).hexdigest()
+
+
+def compiler_digest():
+    tool = shutil.which(os.environ.get("HIRSEL", "hirsel"))
+    if not tool:
+        raise ValueError("Install Hirsel or set HIRSEL to the path of its executable")
+    digest = sha256()
+    with open(tool, "rb") as stream:
+        while block := stream.read(1024 * 1024):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def client_input(name):
+    workspace, member = CLIENTS[name].split("/")
+    return fingerprint(bundle.capture(ROOT / "dev" / workspace, member))
+
+
+def prepare_client(component, directory, store):
+    if directory.resolve().is_relative_to(ROOT):
+        raise ValueError("Choose an SDK directory outside the project")
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private_path(directory, stat.S_ISDIR)
+    dest = directory / component
+    if dest.exists() or dest.is_symlink():
+        raise FileExistsError(f"Choose a new SDK directory. {dest} exists.")
+    compiler = compiler_digest()
+    before = client_input(component)
+    with tempfile.TemporaryDirectory(dir=directory) as work:
+        sdk = generate(component, ROOT / "dev" / CLIENTS[component], Path(work), store)
+        if before != client_input(component) or compiler != compiler_digest():
+            raise ValueError("The compiler or the workspace changed during SDK generation")
+        record = {"component": component, "compiler": compiler, "source": before,
+                  "output": fingerprint(client_files(component, sdk))}
+        save(sdk.parent / "receipt.json", record)
+        sdk.parent.rename(dest)
+        return record
+
+
+def public_files(bindings, *, prepared=False):
     """Emit the reviewed sources and the generated SDK inventories only."""
     public = {}
     for folder in ("web", "bindings"):
@@ -76,30 +141,29 @@ def public_files(bindings):
                 public["index.html"] = data
             elif not path.startswith("test/") and path.endswith((".js", ".css")):
                 public[folder + "/" + path] = data
+    compiler = compiler_digest() if prepared else None
     for component, sdk in bindings.items():
-        for name in (component, "client"):
-            directory = sdk / bundle.plain(name)
-            modules = json.loads((directory / "modules.json").read_text())
-            if not isinstance(modules, list) or "modules.json" not in modules or len(set(modules)) != len(modules):
-                raise ValueError(f"Invalid SDK module inventory in {directory}")
-            for module in modules:
-                path = directory / bundle.plain(module)
-                if (not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(directory.resolve())
-                        or path.suffix not in {".js", ".json"}):
-                    raise ValueError(f"Unexpected module in {directory}")
-                key = "sdk/" + name + "/" + module
-                body = path.read_bytes()
-                if public.setdefault(key, body) != body:
-                    raise ValueError(f"The SDK generators did not agree on {key}")
-    for required in ("index.html", "web/dev.js", "bindings/entry.js", "sdk/codebase/entries.js",
-                     "sdk/client/live.js", "sdk/client/memory.js"):
+        if prepared:
+            private_path(sdk.parent, stat.S_ISDIR)
+        files = client_files(component, sdk)
+        if prepared:
+            receipt = sdk.parent / "receipt.json"
+            private_path(receipt, stat.S_ISREG)
+            expected = {"component": component, "compiler": compiler, "source": client_input(component),
+                        "output": fingerprint(files)}
+            if json.loads(receipt.read_bytes()) != expected:
+                raise ValueError(f"Rebuild the {component} SDK for this workspace and compiler")
+        for key, body in files.items():
+            if public.setdefault(key, body) != body:
+                raise ValueError(f"The SDK generators did not agree on {key}")
+    for required in ("index.html", "web/dev.js", "bindings/entry.js", "sdk/codebase/entries.js"):
         if required not in public:
             raise ValueError(f"Missing workbench module {required}")
     return public
 
 
-def assemble(dest, bindings):
-    public = public_files(bindings)
+def assemble(dest, bindings, *, prepared=False):
+    public = public_files(bindings, prepared=prepared)
     dest.mkdir()
     for path, body in public.items():
         file = dest / path
@@ -107,19 +171,22 @@ def assemble(dest, bindings):
         file.write_bytes(body)
 
 
-def desktop(dest, store, dev):
+def desktop(dest, store, dev, *, sdk=None):
     """Assemble a publishable directory. No key or running service is required."""
     if dest.resolve().is_relative_to(ROOT):
         raise ValueError("Choose a bundle destination outside the project")
     if dest.exists() or dest.is_symlink():
         raise FileExistsError(f"Choose a new bundle directory. {dest} exists.")
+    components = CLIENTS if dev else ["codebase"]
     with tempfile.TemporaryDirectory(dir=dest.parent) as work:
         root = Path(work)
-        bindings = {"codebase": generate("codebase", ROOT / "dev/codebase/place", root, store)}
-        if dev:
-            bindings["agent"] = generate("agent", ROOT / "dev/agent/manager", root, store)
-            bindings["compiler"] = generate("compiler", ROOT / "dev/analysis/place", root, store)
-        assemble(root / "web", bindings)
+        if sdk is None:
+            bindings = {name: generate(name, ROOT / "dev" / CLIENTS[name], root, store)
+                        for name in components}
+        else:
+            private_path(sdk, stat.S_ISDIR)
+            bindings = {name: sdk / name / "sdk" for name in components}
+        assemble(root / "web", bindings, prepared=sdk is not None)
         (root / "web").rename(dest)
 
 
@@ -131,7 +198,7 @@ def desktop_digest(path):
 def reviewed_desktop(dest, source, digest, dev):
     """Freeze exactly the reviewed SDK inventory and local UI before publishing."""
     files = bundle.files_below(source)
-    components = ["codebase", "agent", "compiler"] if dev else ["codebase"]
+    components = CLIENTS if dev else ["codebase"]
     bindings = {name: source / "sdk" for name in components}
     assemble(dest, bindings)
     if files != bundle.files_below(dest):
