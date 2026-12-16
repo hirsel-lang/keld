@@ -56,3 +56,29 @@ export HIRSEL_PLACE_TEST_HOST="$(dirname "$H")/libexec/hirsel"
 Here H is the installed hirsel binary and B is the bounded consumer wrapper. The first run expects an approval refusal. The second runs the signed MCP assertions, probes the issued child route and stops the local dev process. Use `--package relative/path` for a workspace member. With `--library PATH` also exercise a full upload of an unheld two-level package-store entry.
 
 Use `--refusals` instead of `--trees ONE TWO` to test authorization, missing templates, stale requests, unknown tickets and staging in isolation. This selector leaves the child registry empty. Only the two-tree run tests activation.
+
+## Reproduce the first installation
+
+The [headless test](../tests/headless.py) includes two releases of one
+[query Place](../tests/site/main.hirsel). Its hosted entry is based on the
+MIT-licensed Hirsel supplied-tree fixture. The [license](../tests/site/LICENSE)
+is included. The test materializes the frozen manifest and lock only inside a
+temporary directory. The first release returns `site` from `main/version`.
+The second returns `second` from `main/release`.
+
+From the repository root, use a fresh local Hub with its private state in
+`OS_STATE` and its loopback endpoint in `HUB_URL`. Set `HIRSEL` to the matched
+executable. These commands create and remove test instances. The test expects
+an empty class and requires the ordinary Hub without Dev services.
+
+```sh
+python3 -B tests/headless.py install
+# Stop and restart the Hub on the same port with the same state.
+python3 -B tests/headless.py upgrade
+```
+
+The test calls the issued endpoint after installation, restart, upgrade,
+restoration of the first release and rebirth. It also checks stale requests,
+explicit fates and repeated removal. An alternate pair of clean trees can
+be selected by passing `--tree DIRECTORY` to each step. The release-specific
+query checks apply only to the supplied example.

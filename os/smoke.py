@@ -200,7 +200,7 @@ def install(cli, addr, key, first, library):
         return dict(request=request, reach=reach, activation=seen["activation"])
 
 
-def upgrade(cli, addr, key, saved, second):
+def upgrade(cli, addr, key, saved, second, *, verify=None):
     request = saved["request"]
     original = request["template"]
     name = request["key"]
@@ -211,6 +211,8 @@ def upgrade(cli, addr, key, saved, second):
         assert seen["active"] and seen["activation"] == saved["activation"]
         assert seen["child"]["value"] == dict(key=name, reach=reach)
         status(addr, reach, 200)
+        if verify:
+            verify(reach, False)
         new = publish(call, second)["template"]
         assert new != original
         assert seen["activation"]["tag"] == "Some"
@@ -225,6 +227,8 @@ def upgrade(cli, addr, key, saved, second):
         assert moved["activation"] != seen["activation"]
         assert not call("reconcile", key=name, template=original)["active"]
         status(addr, reach, 200)
+        if verify:
+            verify(reach, True)
         altered = dict(change, fates=dict(all={"tag": "Some", "value": {"tag": "Release"}}, entries=[]))
         assert call("upgrade", expect="Move", **altered)["value"]["tag"] == "Conflict"
         back = dict(change, activation=moved["activation"]["value"], request_id=os.urandom(16).hex(),
@@ -236,6 +240,8 @@ def upgrade(cli, addr, key, saved, second):
         assert call("upgrade", **change)["tag"] == "Current"
         same = call("reconcile", key=name, template=original)
         assert same["active"] and same["activation"] not in (seen["activation"], moved["activation"])
+        if verify:
+            verify(reach, False)
         call("remove", key=name, expected=birth)
         call("remove", key=name, expected=birth)
         status(addr, reach, 404)
@@ -248,6 +254,8 @@ def upgrade(cli, addr, key, saved, second):
         assert call("remove", expect="Registry", key=name, expected=birth)["value"]["tag"] == "Denied"
         live = call("list_apps", after=NONE, limit=1)
         assert live["children"] == [dict(key=name, reach=again["value"])]
+        if verify:
+            verify(again["value"], False)
         call("remove", key=name, expected=again["value"]["place"])
         assert call("list_apps", after=NONE, limit=1)["children"] == []
 
