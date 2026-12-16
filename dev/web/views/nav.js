@@ -283,7 +283,8 @@ function fileTree(ws, ui, paths, marks) {
   const q = ui.filter.trim().toLowerCase();
   let rows;
   if (q) {
-    rows = paths.filter((p) => p.toLowerCase().includes(q)).sort().map((p) => ({ type: "file", path: p, name: p, level: 1 }));
+    const terms = q.split(/\s+/);
+    rows = paths.filter((p) => terms.every(term => p.toLowerCase().includes(term))).sort().map((p) => ({ type: "file", path: p, name: p, level: 1 }));
     if (!rows.length) return h("p", { class: "empty" }, `No files match “${ui.filter}”.`);
   } else {
     if (!ui.expandedFor || ui.expandedFor !== o.name) {

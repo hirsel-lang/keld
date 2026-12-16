@@ -5,7 +5,8 @@ type Page: codec + send {
 
 type Inventory: codec + send {
     revision: Bytes,
-    children: List[places.Child]
+    children: List[places.Child],
+    services: List[String]
 }
 
 type Lookup: codec + send {
@@ -96,12 +97,16 @@ fn consume(random: Random, mut revision: Bytes, expected: Bytes) -> Result[(), R
     Ok(())
 }
 
-fn inventory(apps: places.Places, revision: Bytes, page: Page) -> Result[Inventory, Refusal] waits {
+fn inventory(m: Manager, revision: Bytes, page: Page) -> Result[Inventory, Refusal] waits {
     if page.limit == 0u32 || page.limit > 64u32 {
         return Error(Invalid)
     }
-    let children = places.list(apps, page.after, page.limit) ?=> Registry
-    Ok(Inventory(revision: clone(revision), children: take children))
+    let mut names: List[String] = list.new()
+    for item in m.services {
+        list.push(mut names, clone(item.name))
+    }
+    let children = places.list(m.apps, page.after, page.limit) ?=> Registry
+    Ok(Inventory(revision: clone(revision), children: take children, services: take names))
 }
 
 fn lookup(apps: places.Places, key: Bytes) -> Result[Option[places.Child], Refusal] waits {
@@ -233,7 +238,7 @@ fn manage(take m: Manager) -> () waits {
                 let _ = channel.send(reply, inspect(mut job, receipt))
             },
             ListApps(take p, take reply) => {
-                let _ = channel.send(reply, inventory(m.apps, revision, p))
+                let _ = channel.send(reply, inventory(m, revision, p))
             },
             Describe(take p, take reply) => {
                 let answer = describe_app(m.apps, revision, p.key)

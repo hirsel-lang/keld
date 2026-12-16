@@ -322,6 +322,20 @@ test("a Lash message with a lost reply stays in the outbox and retries with the 
 
 // ── keyboard ─────────────────────────────────────────────────────────────
 
+test("filtering matches every path term regardless of order, case or repeated spaces", async () => {
+  const { el } = await boot({ files: FILES });
+  const search = el.querySelector("#hd-file-filter");
+  const results = async (value) => {
+    search.value = value;
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+    return [...el.querySelectorAll("[role=treeitem]")].map((node) => node.dataset.path);
+  };
+  assert.deepEqual(await results("  Parse   SRC "), ["src/parse.hirsel"]);
+  assert.deepEqual(await results("lex parse"), []);
+  assert.deepEqual(await results("hirsel SRC"), ["src/lex.hirsel", "src/parse.hirsel"]);
+});
+
 test("the file tree is operable by keyboard alone", async () => {
   const { el } = await boot({ files: FILES });
   await openChange(el, "fix-parser");

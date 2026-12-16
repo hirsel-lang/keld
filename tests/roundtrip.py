@@ -38,7 +38,10 @@ def main():
     options.add_argument("--consumer", type=Path, required=True, help="bounded test wrapper")
     options.add_argument("--browser-runner", type=Path, required=True, help="isolated browser wrapper")
     options.add_argument("--resume", action="store_true", help="continue against this work directory's seeded Place")
-    options.add_argument("--desktop", type=Path, required=True, help="start a native desktop from this private fixture")
+    options.add_argument("--desktop", type=Path, help="start a native desktop from this private fixture")
+    options.add_argument("--source", type=Path, help="exercise the self-hosted edits on this clean source export")
+    options.add_argument("--action", choices=["edit", "resume", "verify"], default="edit")
+    options.add_argument("--installed", type=Path, help="use installed Dev services for the self-hosted edits")
     options.add_argument("--desktop-cache", type=Path, help="cache with the verified assets library")
     args = options.parse_args()
     os.umask(0o077)
@@ -48,21 +51,32 @@ def main():
         native.append("--resume")
     output = args.work / f"browser-{os.getpid()}"
     chrome = [args.browser_runner, ROOT / "tests/browser.mjs", args.work / "profile.json", output]
+    if args.source:
+        native = prefix + [ROOT / "tests/selfhost.py", args.work, args.source, "--action", args.action]
+        chrome = [args.browser_runner, ROOT / "tests/selfhost.mjs", args.work / "profile.json", output, args.action]
+    if args.installed:
+        if not args.source:
+            options.error("An installed run requires a clean source snapshot")
+        native += ["--installed", args.installed]
+    elif not args.desktop:
+        options.error("Supply --desktop for a local desktop fixture")
     with ExitStack() as stack:
         repo = stack.enter_context(process(native, os.environ))
-        command = prefix + [ROOT / "tests/desktop.py", args.desktop, args.release, "--port", "31217", "--hold"]
-        if args.desktop.exists():
-            command.append("--resume")
-        env = os.environ.copy()
-        if args.desktop_cache:
-            env["HIRSEL_CACHE_DIR"] = str(args.desktop_cache)
-        desk = stack.enter_context(process(command, env))
-        expect(desk, "Desktop ready http://127.0.0.1:31217")
+        if not args.installed:
+            command = prefix + [ROOT / "tests/desktop.py", args.desktop, args.release, "--port", "31217", "--hold"]
+            if args.desktop.exists():
+                command.append("--resume")
+            env = os.environ.copy()
+            if args.desktop_cache:
+                env["HIRSEL_CACHE_DIR"] = str(args.desktop_cache)
+            desk = stack.enter_context(process(command, env))
+            expect(desk, "Desktop ready http://127.0.0.1:31217")
         expect(repo, "Browser ready")
         print("Screenshots in", output, flush=True)
         subprocess.run(chrome, check=True)
         print("verified", file=repo.stdin, flush=True)
-        print("verified", file=desk.stdin, flush=True)
+        if not args.installed:
+            print("verified", file=desk.stdin, flush=True)
 
 
 if __name__ == "__main__":

@@ -146,7 +146,7 @@ def refusals(cli, addr, key, library):
     absent = {"text": "c" + "a" * 40}
     with bridge(cli, addr, token(key, "admin"), OPS) as call:
         page = call("list_apps", after=NONE, limit=1)
-        assert page["children"] == []
+        assert page["children"] == [] and page["services"] == []
         call("service", name="agent", expect="Denied")
         call("provision", name="sessions", seed="", expect="Denied")
         call("retire_service", name="apps", expected=absent, expect="Denied")
