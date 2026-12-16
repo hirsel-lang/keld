@@ -40,10 +40,11 @@ function place(initial) {
   };
 }
 
-async function setup(t, sub, providerReady, initial) {
+async function setup(t, sub, providerReady, initial, personal = false) {
   const win = new Window({url: "https://accounts.example.test/"});
   t.after(() => win.happyDOM.close());
   const doc = win.document;
+  if (personal) doc.documentElement.dataset.personal = "true";
   const root = doc.createElement("main");
   doc.body.append(root);
   const p = place(initial);
@@ -121,6 +122,23 @@ test("an older read never paints over a newer reply", async t => {
   p.set(status("Enabled", 5, "a/b", 10, 2));
   p.pending[0](); await first;
   assert.match($(".facts").textContent, /7 of 10/);
+});
+
+test("A working OS sign-in grants neither ChatGPT access nor a model allowance", async t => {
+  for (const personal of [true, false]) {
+    const {app, $, root, p} = await setup(t, "viewer", false, status("Disconnected", 0), personal);
+    assert.equal($("#acct-access").textContent, "Signed in through " + (personal ? "your private network" : "a connection file"));
+    assert.equal($(".badge").textContent, "Off");
+    const plan = $("section[aria-labelledby=acct-gpt]");
+    assert.equal(plan.querySelector(".badge").textContent, "Not available");
+    assert.equal(plan.querySelector("a").href, "https://developers.openai.com/siwc/quickstart");
+    assert.equal(plan.querySelector("button"), null);
+    assert.doesNotMatch(root.textContent, /Continue with ChatGPT/);
+    app.link = "closed";
+    app.paint();
+    assert.equal($("#acct-access").textContent, "Sign-in unavailable");
+    assert.ok(p.calls.every(([op]) => op === "status"));
+  }
 });
 
 test("a viewer sees real usage with no controls, and an owner without a provider can only stop spending", async t => {

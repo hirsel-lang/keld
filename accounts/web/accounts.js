@@ -163,7 +163,7 @@ export class Accounts {
         h("div", {class: "title"}, h("p", {class: "eyebrow"}, "Model provider"), h("h2", {id: "acct-or"}, "OpenRouter")),
         this.badge),
       h("div", {class: "card-body"}, this.lede, this.facts, this.meter,
-        h("p", {class: "fine"}, "Counts requests reserved by agents. OpenRouter bills usage directly; costs are not shown here."),
+        h("p", {class: "fine"}, "One message can use several requests. OpenRouter bills you directly."),
         this.controls, this.form, locked));
 
     const plan = h("section", {class: "card side", "aria-labelledby": "acct-gpt"},
@@ -172,16 +172,16 @@ export class Accounts {
         h("div", {class: "title"}, h("p", {class: "eyebrow"}, "Plan"), h("h2", {id: "acct-gpt"}, "ChatGPT")),
         h("span", {class: "badge", "data-tone": "off"}, "Not available")),
       h("div", {class: "card-body"},
-        h("p", {class: "lede"}, "Using a ChatGPT plan needs an official eligible local client that signs in through a browser on the same device (loopback) and has integration approval."),
-        h("p", {class: "lede"}, "No eligible client is enabled on this deployment yet, so there is nothing to sign in to here."),
+        h("p", {class: "lede"}, "ChatGPT sign-in isn’t available on this host. OpenAI requires an eligible app to connect your plan."),
+        h("p", {class: "lede"}, "Signing in to Hirsel OS alone gives agents no access to ChatGPT."),
         h("a", {class: "ghost", href: SETUP_URL, target: "_blank", rel: "noopener noreferrer"},
-          "Sign in with ChatGPT setup guide", h("span", {class: "arrow", "aria-hidden": "true"}, "↗"))));
+          "OpenAI sign-in requirements", h("span", {class: "arrow", "aria-hidden": "true"}, "↗"))));
 
-    const clients = h("section", {class: "card side", "aria-labelledby": "acct-local"},
+    this.signIn = h("h2", {id: "acct-access", class: "small"});
+    const access = h("section", {class: "card side", "aria-labelledby": "acct-access"},
       h("div", {class: "card-body"},
-        h("p", {class: "eyebrow"}, "Local clients"),
-        h("h2", {id: "acct-local", class: "small"}, "None enabled"),
-        h("p", {class: "lede"}, "Agents spend only through Accounts with a short-lived session pass. This browser never holds a provider key."),
+        h("p", {class: "eyebrow"}, "Hirsel OS sign-in"), this.signIn,
+        h("p", {class: "lede"}, "You can create agents, write drafts and fork conversations without a model. Sending a message needs an active allowance."),
         who.agents && h("a", {class: "ghost", href: who.agents, target: "_blank", rel: "noopener noreferrer"},
           "Open Agents", h("span", {class: "arrow", "aria-hidden": "true"}, "↗"))));
 
@@ -191,10 +191,10 @@ export class Accounts {
         this.live, this.refresh)),
       h("div", {class: "page"},
         h("div", {class: "heading"},
-          h("div", {}, h("h1", {}, "Accounts"), h("p", {class: "sub"}, "Model access for your agents. Keys stay on the host.")),
+          h("div", {}, h("h1", {}, "Accounts"), h("p", {class: "sub"}, "Your sign-in and model access for agents.")),
           h("span", {class: "role", "data-owner": who.owner ? "yes" : "no"}, who.owner ? "Owner" : "View only")),
         this.alert, this.notice,
-        h("div", {class: "grid"}, allowance, h("aside", {class: "stack"}, plan, clients)),
+        h("div", {class: "grid"}, allowance, h("aside", {class: "stack"}, plan, access)),
         h("footer", {}, h("span", {}, "HIRSEL OS · ACCOUNTS"), this.checked)));
     this.root.replaceChildren(this.page);
   }
@@ -401,6 +401,9 @@ export class Accounts {
     const s = this.status;
     const label = {open: "Live", reconnecting: "Reconnecting", closed: "Offline", connecting: "Connecting"}[this.link] ?? "Offline";
     this.live.textContent = label;
+    const method = this.doc.documentElement.dataset.personal === "true" ? "your private network" : "a connection file";
+    this.signIn.textContent = this.link === "open" && s ? "Signed in through " + method
+      : this.link === "closed" ? "Sign-in unavailable" : "Checking sign-in…";
     this.live.dataset.live = this.link === "open" ? "yes" : this.link === "closed" ? "no" : "wait";
     this.checked.textContent = this.checkedAt ? "Checked " + clock.format(this.checkedAt) : "";
     if (!s) {
@@ -419,7 +422,7 @@ export class Accounts {
     this.lede.textContent = s.state === "Disconnected"
       ? (this.who.owner
         ? "No allowance. Agents cannot reach OpenRouter through Accounts until you allow a model and a request cap."
-        : "No allowance. The owner has not enabled model access for agents.")
+        : "Sending is off. The owner hasn’t enabled a model for agents.")
       : s.state === "Paused"
         ? "Paused. Agents cannot spend requests until the allowance is resumed."
         : remaining === 0
