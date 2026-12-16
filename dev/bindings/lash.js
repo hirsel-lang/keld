@@ -1,6 +1,6 @@
 import {Codebase} from "./codebase.js";
 import {checkRevision, compilerAttachment, queryRevision} from "./analysis.js";
-import {checkAbort, count, encoder, endpoint, guard, option, optional, principal, problem, word} from "./wire.js";
+import {checkAbort, count, digest, encoder, endpoint, guard, option, optional, principal, problem, word} from "./wire.js";
 import {sha256} from "../web/lib/digest.js";
 
 const PREFIX = "Hirsel Dev saved context ";
@@ -83,7 +83,7 @@ export class Dev extends Codebase {
 
   async session() {
     const session = await super.session();
-    if (this.manager) session.operations.push("lash.read", "lash.send");
+    if (this.manager) session.operations.push("lash.read", "lash.send", "lash.fork", "lash.remove");
     if (this.compiler) session.operations.push("compiler.check", "compiler.query");
     return session;
   }
@@ -104,13 +104,28 @@ export class Dev extends Codebase {
     await Promise.all([this.manager?.close(), this.compiler?.close(), super.close()]);
   }
 
-  row(id, change) {
+  row(id, change, birth) {
     const prior = this.sessions.get(id);
     if (prior && prior.change !== change) throw problem("invalid", "Session belongs to another change.");
-    if (prior) return prior;
-    const value = {id, change, from: 0, messages: [], tools: new Map()};
+    if (prior) {
+      if (birth && prior.birth && prior.birth !== birth) throw problem("stale", "That session was replaced.");
+      prior.birth ??= birth;
+      return prior;
+    }
+    const value = {id, change, birth, from: 0, messages: [], tools: new Map()};
     this.sessions.set(id, value);
     return value;
+  }
+
+  async inspectBirth(id, options) {
+    const found = await this.manager.call("inspect", id, options);
+    if (!found?.place?.text) throw problem("invalid", "The manager did not report a session identity.");
+    return found.place.text;
+  }
+
+  forget(row) {
+    clearTimeout(row.timer);
+    if (this.sessions.get(row.id) === row) this.sessions.delete(row.id);
   }
 
   async threads(change, options) {
@@ -119,7 +134,10 @@ export class Dev extends Codebase {
     const list = [];
     for (const id of names) {
       if (!id.startsWith(prefix)) continue;
-      const row = this.row(id, change);
+      const birth = await this.inspectBirth(id, options);
+      const prior = this.sessions.get(id);
+      if (prior?.birth && prior.birth !== birth) this.forget(prior);
+      const row = this.row(id, change, birth);
       const status = await this.manager.call("status", id, options);
       const info = describe(id, change, status);
       if (row.from === count(status.next_pos) && row.info) {
@@ -133,29 +151,44 @@ export class Dev extends Codebase {
 
   async refresh(row, options) {
     const {id, change} = row;
+    const birth = row.birth ?? await this.inspectBirth(id, options);
     const status = await this.manager.call("status", id, options);
     const end = count(status.next_pos);
     const info = describe(id, change, status);
     if (end < row.from) throw problem("stale", "The session changed. Reopen this workspace.");
     // Page.next_pos is the end of the entire log. The page itself spans
     // exactly the requested window even when some positions are absent.
-    while (row.from < end) {
-      const limit = Math.min(end - row.from, LIMIT);
-      const page = await this.manager.call("transcript", {session: id, from: word(row.from), limit: word(limit)}, options);
+    let from = row.from;
+    const tools = new Map(row.tools), delta = [];
+    while (from < end) {
+      const limit = Math.min(end - from, LIMIT);
+      const page = await this.manager.call("transcript", {session: id, from: word(from), limit: word(limit)}, options);
       if (count(page.next_pos) < end) throw problem("stale", "The transcript moved backwards.");
-      let previous = row.from - 1;
-      const delta = [];
+      let previous = from - 1;
       for (const [pos, entry] of page.entries) {
         const index = count(pos);
-        if (index <= previous || index >= row.from + limit) throw problem("invalid", "Invalid transcript position.");
+        if (index <= previous || index >= from + limit) throw problem("invalid", "Invalid transcript position.");
         previous = index;
-        const message = projectEntry(id, index, entry, row.tools);
+        const message = projectEntry(id, index, entry, tools);
         if (message) delta.push(message);
       }
-      row.from += limit;
-      row.messages.push(...delta);
-      for (const message of delta) this.emit({type: "message", message});
+      from += limit;
     }
+    // A name can be reused. Commit a page to the visible transcript only
+    // while the same birth still owns it, including after a delayed reply.
+    const current = await this.inspectBirth(id, options);
+    if (current !== birth || this.sessions.get(id) !== row) {
+      throw problem("stale", "The session changed. Reload the thread list.");
+    }
+    if (typeof status.version !== "bigint" || status.version < 0n) {
+      throw problem("invalid", "Missing session version.");
+    }
+    info.birth = row.birth = birth;
+    info.version = status.version.toString();
+    row.from = from;
+    row.tools = tools;
+    row.messages.push(...delta);
+    for (const message of delta) this.emit({type: "message", message});
     const first = row.messages.find(m => m.role === "user");
     if (first) info.title = first.text.split("\n")[0].slice(0, 64);
     info.updatedAt = row.messages.findLast(m => m.at)?.at ?? "";
@@ -167,11 +200,11 @@ export class Dev extends Codebase {
 
   follow(row) {
     clearTimeout(row.timer);
-    if (this.lifetime.signal.aborted) return;
+    if (this.lifetime.signal.aborted || this.sessions.get(row.id) !== row) return;
     row.timer = setTimeout(async () => {
       try { await this.thread(row.id, {signal: this.lifetime.signal}); }
       catch (error) {
-        if (this.lifetime.signal.aborted) return;
+        if (this.lifetime.signal.aborted || this.sessions.get(row.id) !== row) return;
         this.emit({type: "threadError", id: row.id, error});
       }
     }, 750);
@@ -190,13 +223,50 @@ export class Dev extends Codebase {
     const hash = await sha256(encoder.encode(input.requestId));
     const name = await scope(this.address, input.change) + hash.slice(0, 32);
     const opened = await this.manager.call("create", {name, system: option(system)}, options);
-    if (opened.name !== name) throw problem("unknown_outcome", "Manager returned a different session.");
-    this.row(name, input.change);
+    if (opened.name !== name || !opened.place) throw problem("unknown_outcome", "Manager returned a different session.");
+    this.row(name, input.change, opened.place);
     await this.send({...input, thread: name}, options);
     try { return await this.thread(name, options); }
     catch {
       throw problem("unknown_outcome", "The turn was accepted. Retry the same message to reload it.");
     }
+  }
+
+  reviewedThread(input) {
+    const row = this.sessions.get(input.thread);
+    if (!row || !input.birth || row.birth !== input.birth) {
+      throw problem("stale", "The reviewed session is no longer open.");
+    }
+    return row;
+  }
+
+  async forkThread(input, options) {
+    const row = this.reviewedThread(input);
+    if (!input.requestId || !/^(0|[1-9][0-9]*)$/.test(input.version) || BigInt(input.version) > 0xffffffffffffffffn) {
+      throw problem("invalid", "Choose a retained session version and request identity.");
+    }
+    const hash = await sha256(encoder.encode("hirsel-dev/fork/1\n" + input.requestId));
+    const name = await scope(this.address, row.change) + hash.slice(0, 32);
+    const branch = await this.manager.call("fork", {
+      from: row.id, name, expected_source: {text: input.birth}, version: BigInt(input.version),
+      request_id: digest(hash).slice(0, 16),
+    }, options);
+    if (branch.name !== name || !branch.place || branch.place === input.birth ||
+        !(branch.cut instanceof Uint8Array) || branch.cut.length !== 101) {
+      throw problem("unknown_outcome", "The manager did not confirm the requested fork.");
+    }
+    // The branch receives fresh access only on its next explicit send.
+    this.row(name, row.change, branch.place);
+    try { return await this.thread(name, options); }
+    catch {
+      throw problem("unknown_outcome", "The fork was accepted. Retry this fork to load it.");
+    }
+  }
+
+  async removeThread(input, options) {
+    const row = this.reviewedThread(input);
+    await this.manager.call("remove", {name: row.id, expected: {text: input.birth}}, options);
+    this.forget(row);
   }
 
   async send(input, options) {

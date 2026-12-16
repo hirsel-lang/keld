@@ -19,6 +19,7 @@ async function settle(n = 25) {
 }
 
 async function boot(opts, { change = "fix-parser", setup } = {}) {
+  win.localStorage.clear(); // A previous test must not reopen its change before setup.
   const { client, cb } = makeClient(opts);
   if (change) cb.openChange(change);
   if (setup) setup(cb);
@@ -538,10 +539,77 @@ test("a Lash message with a lost reply stays in the outbox and retries with the 
   assert.ok([...el.querySelectorAll(".msg-user .msg-body")].some((b) => b.textContent.includes("And lex?")));
 });
 
+test("Lash forks and removes only the reviewed session, including after a lost reply", async () => {
+  const {el, client, cb} = await boot({files: FILES, operations: ["codebase.read", "lash.read", "lash.send", "lash.fork", "lash.remove"]});
+  const parent = {id: "parent", birth: "birth-A", version: "18446744073709551614",
+    state: "idle", change: "fix-parser", title: "Plan", updatedAt: ""};
+  const branch = {...parent, id: "child", birth: "birth-B", version: "42"};
+  const forks = [], removed = [];
+  client.threads = async () => [parent];
+  client.thread = async () => ({thread: parent, messages: []});
+  client.forkThread = async request => {
+    forks.push(structuredClone(request));
+    if (forks.length === 1) throw new TypeError("receipt lost");
+    return {thread: branch, messages: []};
+  };
+  client.removeThread = async request => { removed.push(request); };
+  await openChange(el, "fix-parser");
+  const dialog = el.querySelector("dialog.dlg");
+  button(el, "FORK").click();
+  assert.match(dialog.textContent, /18446744073709551614/);
+  button(dialog, "FORK SESSION").click();
+  await settle();
+  assert.equal(forks.length, 1);
+  assert.equal(forks[0].birth, parent.birth);
+  assert.ok(forks[0].requestId);
+  cb.emit({type: "thread", thread: {...parent, version: "18446744073709551615"}});
+  await settle();
+  button(el, "RETRY SAME FORK").click();
+  await settle();
+  assert.deepEqual(forks[0], forks[1]);
+  assert.match(el.querySelector(".thread-version").textContent, /child.*42/);
+  assert.equal(el.querySelectorAll(".thread-select option").length, 3);
+  button(el, "REMOVE").click();
+  assert.match(dialog.textContent, /birth-B/);
+  button(dialog, "CANCEL").click();
+  assert.deepEqual(removed, []);
+  button(el, "REMOVE").click();
+  button(dialog, "REMOVE SESSION").click();
+  await settle();
+  assert.deepEqual(removed, [{kind: "remove", thread: "child", birth: "birth-B"}]);
+  const options = [...el.querySelectorAll(".thread-select option")].map(opt => opt.value);
+  assert.deepEqual(options, ["parent", ""]);
+  assert.ok(!hasButton(el, "REMOVE"));
+  assert.equal(cb.calls.filter(([name]) => ["send", "startThread"].includes(name)).length, 0);
+});
+
+test("Lash hides ungranted operations and never asks to remove a replacement instance", async () => {
+  const {el, client, cb} = await boot({files: FILES, operations: ["codebase.read", "lash.read", "lash.remove"]});
+  const parent = {id: "test", birth: "initial", version: "1", state: "working",
+    change: "fix-parser", title: "Draft", updatedAt: ""};
+  const removed = [];
+  client.threads = async () => [parent];
+  client.thread = async () => ({thread: parent, messages: []});
+  client.removeThread = async request => removed.push(request);
+  await openChange(el, "fix-parser");
+  assert.ok(!hasButton(el, "FORK"));
+  assert.ok(button(el, "REMOVE").disabled);
+  cb.emit({type: "thread", thread: {...parent, state: "idle"}});
+  await settle();
+  button(el, "REMOVE").click();
+  cb.emit({type: "thread", thread: {...parent, state: "idle", birth: "replacement"}});
+  await settle();
+  button(el.querySelector("dialog.dlg"), "REMOVE SESSION").click();
+  await settle();
+  assert.deepEqual(removed, []);
+  assert.match(el.textContent, /selected session changed/);
+});
+
 // ── keyboard ─────────────────────────────────────────────────────────────
 
 test("filtering matches every path term regardless of order, case or repeated spaces", async () => {
   const { el } = await boot({ files: FILES });
+  await openChange(el, "fix-parser");
   const search = el.querySelector("#hd-file-filter");
   const results = async (value) => {
     search.value = value;

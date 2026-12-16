@@ -120,15 +120,57 @@ async function reviewAgent() {
   console.log("The owner reviewed the two agent edits and landed the pinned proposal");
 }
 
+async function sessions(parent) {
+  await page.locator("#hd-tab-lash").click();
+  const identity = page.locator(".thread-version");
+  const select = page.locator("#hd-thread-select");
+  const dialog = page.locator("dialog.dlg");
+  await identity.waitFor();
+  assert.equal(await identity.getAttribute("title"), parent.birth);
+  assert.equal(await select.inputValue(), parent.name);
+  await btn("FORK").click();
+  assert.ok((await dialog.innerText()).includes(parent.birth));
+  await dialog.getByRole("button", {name: "FORK SESSION", exact: true}).click();
+  await page.waitForFunction(old => {
+    const current = document.querySelector(".thread-version");
+    return current && current.title !== old;
+  }, parent.birth);
+  const fork = await select.inputValue();
+  const birth = await identity.getAttribute("title");
+  assert.ok(fork !== parent.name && fork.startsWith(parent.name.slice(0, -32)));
+  assert.ok(birth && birth !== parent.birth);
+  await screen("session-fork");
+  await page.reload();
+  await page.locator("#profile").setInputFiles(file);
+  await btn("CONNECT").click();
+  await page.locator(".conn-ok").waitFor();
+  await page.locator(".change-row").filter({hasText: parent.change}).click();
+  await page.locator("#hd-tab-lash").click();
+  await select.selectOption({value: fork});
+  await page.waitForFunction(id => document.querySelector(".thread-version")?.title === id, birth);
+  await btn("REMOVE").click();
+  assert.ok((await dialog.innerText()).includes(birth));
+  await screen("confirm-removal");
+  await dialog.getByRole("button", {name: "REMOVE SESSION", exact: true}).click();
+  await page.waitForFunction(id => ![...document.querySelectorAll(".thread-select option")].some(o => o.value === id), fork);
+  await select.selectOption({value: parent.name});
+  await page.waitForFunction(id => document.querySelector(".thread-version")?.title === id, parent.birth);
+  assert.deepEqual(await select.locator("option").evaluateAll(opts => opts.map(o => o.value)), [parent.name, ""]);
+  console.log("The browser forked an installed session, reopened it and removed just that fork");
+}
+
 try {
-  assert.ok(["navigate", "edit", "resume", "verify", "review"].includes(action));
+  assert.ok(["navigate", "edit", "resume", "verify", "review", "sessions"].includes(action));
   await page.goto(config.browser + "/");
   await page.locator("#profile").setInputFiles(file);
   await btn("CONNECT").click();
   await page.locator(".conn-ok").waitFor();
-  const changeName = action === "review" ? "agent-laws" : "improve-discovery";
+  const parent = action === "sessions" ? JSON.parse(await readFile(resolve(dirname(file), "session.json"), "utf8")) : null;
+  const changeName = parent ? parent.change : action === "review" ? "agent-laws" : "improve-discovery";
   await page.locator(".change-row").filter({hasText: changeName}).click();
-  if (action === "review") {
+  if (parent) {
+    await sessions(parent);
+  } else if (action === "review") {
     await reviewAgent();
   } else if (action === "navigate") {
     assert.ok(config.compiler);
@@ -184,7 +226,7 @@ try {
     await screen("landed");
     console.log("Reviewed and landed both source edits through Dev");
   }
-  if (config.compiler && action !== "navigate") {
+  if (config.compiler && action !== "navigate" && !parent) {
     if (action !== "verify") await navigateInventory();
     // The exported snapshot has 14 local rows and 12 non-toolchain libraries.
     await coverage(26, ["dev/agent", "dev/analysis", "dev/codebase", "dev/desktop", "os"]);

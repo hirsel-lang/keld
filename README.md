@@ -167,6 +167,9 @@ Open the URL printed by `connect` and select the generated file. It expires
 after 15 minutes. Keep the file private and delete it when done. Use
 `connect --reader` for a read-only session without agent or compiler access.
 Sending a Lash message uses the configured provider and can incur charges.
+On an idle thread, **Fork** copies the conversation at the displayed version.
+**Remove** retires only that instance. Neither command sends a model request.
+Saving or removing a conversation keeps the project's changes intact.
 
 ## Work on a project
 

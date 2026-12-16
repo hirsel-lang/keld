@@ -1,9 +1,12 @@
 """Check the real delegated session class. No model request is made by this test."""
+import argparse
 from contextlib import contextmanager
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import secrets
+import sys
 
 from installed import drive, owner, workbench
 
@@ -95,5 +98,53 @@ def exercise(state):
         print("Independent branch, same-name replacement and clean removal passed", flush=True)
 
 
+def browser(state, path):
+    from places import access, private_dir
+    from selfhost import read
+
+    work = private_dir(path)
+    places = json.loads((state / "dev.json").read_text())
+    change = "session-check-" + secrets.token_hex(4)
+    profile = workbench.sign_in(state, places)
+    pair = json.dumps([profile["codebase"]["url"], change], separators=(",", ":")).encode()
+    prefix = "dev_" + sha256(pair).hexdigest()[:24] + "_"
+    name = prefix + secrets.token_hex(16)
+    with access(state, places, "owner", ["open_change"]) as project:
+        head = read(project, "head", "main")
+        assert project.call("codebase/open_change", name=change, target="main") == head
+    with manager(state, "dev", ["sessions", "create", "inspect"]) as user:
+        prior = set(user.call("main/sessions"))
+        assert not any(n.startswith(prefix) for n in prior)
+        original = start(user, name)
+    workbench.save(work / "session.json", dict(change=change, name=name, birth=original["text"]))
+    login = work / "profile.json"
+    workbench.save(login, profile)
+    try:
+        print("Browser ready", flush=True)
+        if sys.stdin.readline().rstrip() != "verified":
+            raise RuntimeError("The session check did not complete")
+    finally:
+        login.unlink(missing_ok=True)
+    with manager(state, "dev", ["sessions", "inspect", "status", "remove"]) as user:
+        assert set(user.call("main/sessions")) == prior | {name}
+        assert birth(user, name) == original
+        status = user.call("main/status", arg=name)
+        assert status["last"] == NONE and status["active"] == NONE
+        user.call("main/remove", name=name, expected=original)
+        assert set(user.call("main/sessions")) == prior
+    with access(state, places, "owner", []) as project:
+        assert read(project, "head", "main") == head
+        assert read(project, "change", change)["tip"] == head
+    print("MCP confirmed the surviving parent, original project and no model turn", flush=True)
+
+
 if __name__ == "__main__":
-    exercise(Path(os.environ["OS_STATE"]))
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--browser", type=Path, help="directory for the session check and temporary login")
+    cli.add_argument("--installed", type=Path)
+    args = cli.parse_args()
+    state = args.installed or Path(os.environ["OS_STATE"])
+    if args.browser:
+        browser(state, args.browser)
+    else:
+        exercise(state)

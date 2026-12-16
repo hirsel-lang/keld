@@ -74,6 +74,7 @@ export function mount(element, client) {
     },
     showKeys,
     confirmLand,
+    confirmSession,
     confirmDiscard,
     side(tab) { ui.sideTab = tab; if (narrow()) ui.pane("side"); paint(new Set(["side", "check", "lash"])); },
     pane(name) {
@@ -292,6 +293,28 @@ export function mount(element, client) {
       (close) => [
         cmd(`LAND → ${t.name.toUpperCase()}`, () => { close(); ws.land(review); }, { tone: "primary", key: "dlg-land" }),
         cmd("CANCEL", close, { key: "dlg-cancel" }),
+      ],
+    );
+  }
+
+  function confirmSession(kind) {
+    const intent = ws.sessionIntent(kind);
+    if (!intent) return;
+    const fork = kind === "fork";
+    const title = ws.state.open.lash.convo.thread.title;
+    openDialog(
+      fork ? "Fork this session?" : "Remove this session?",
+      [
+        h("p", null, title),
+        h("p", { class: "quiet-note" }, "Session ", intent.thread.slice(-8), " · Instance ", intent.birth),
+        h("p", null, fork
+          ? `Start a separate conversation at version ${intent.version}. The original stays open. The fork gets project access when you send its first message.`
+          : "This removes the conversation from Lash. Project changes and other sessions are kept."),
+      ],
+      (close) => [
+        cmd("CANCEL", close, { key: "dlg-cancel" }),
+        cmd(fork ? "FORK SESSION" : "REMOVE SESSION", () => { close(); ws.manageSession(intent); },
+          { tone: fork ? "primary" : "danger", key: "dlg-session" }),
       ],
     );
   }

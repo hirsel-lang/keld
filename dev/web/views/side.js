@@ -17,7 +17,7 @@ export function createSide(ws, ui) {
     if (all) renderSideTabs(ws, ui, tabs);
     lash.hidden = ui.sideTab !== "lash";
     compiler.hidden = ui.sideTab !== "compiler";
-    if (ui.sideTab === "lash" && (all || regions.has("lash"))) lashParts.render();
+    if (ui.sideTab === "lash" && (all || regions.has("lash") || regions.has("center"))) lashParts.render();
     if (ui.sideTab === "compiler" && (all || regions.has("check") || regions.has("center") || regions.has("center-head"))) renderCompiler(ws, ui, compiler);
   }
   return { el, render };
@@ -108,7 +108,7 @@ function createLash(ws, ui, el) {
   });
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    if (!input.value.trim()) return;
+    if (!input.value.trim() || sendBtn.disabled || form.hidden) return;
     ws.send();
     input.value = "";
     input.style.height = "auto";
@@ -132,6 +132,8 @@ function createLash(ws, ui, el) {
     threads.hidden = log.hidden = false;
     form.hidden = !canSend || o.change.state === "landed";
     const l = o.lash;
+    const op = l.operation;
+    sendBtn.disabled = Boolean(op);
 
     // threads strip
     const strip = [];
@@ -149,7 +151,7 @@ function createLash(ws, ui, el) {
                 "select",
                 {
                   class: "field thread-select",
-                  id: "hd-thread-select",
+                  id: "hd-thread-select", disabled: Boolean(op),
                   dataset: { focusKey: "thread-select" },
                   onChange: (e) => (e.target.value === "" ? ws.newThread() : ws.openThread(e.target.value)),
                 },
@@ -157,9 +159,28 @@ function createLash(ws, ui, el) {
                 canSend ? h("option", { value: "", selected: l.activeId ? undefined : "" }, "+ new thread") : null,
               )
             : h("span", { class: "thread-none" }, "No threads for this change yet."),
-          canSend && l.activeId ? cmd("NEW", () => { ws.newThread(); input.focus(); }, { key: "thread-new" }) : null,
+          canSend && l.activeId && !op && o.change.state !== "landed" ? cmd("NEW", () => { ws.newThread(); input.focus(); }, { key: "thread-new" }) : null,
         ),
       );
+    }
+    const selected = l.convo?.thread;
+    if (op) {
+      const fork = op.intent.kind === "fork";
+      strip.push(op.status === "pending"
+        ? h("p", { class: "pending", role: "status" }, fork ? "Opening fork" : "Removing session")
+        : h("div", { class: "fail", role: "alert" },
+          h("p", null, op.error.message),
+          op.status === "unknown" || op.error.code === "unavailable"
+            ? cmd(fork ? "RETRY SAME FORK" : "RETRY REMOVAL", () => ws.manageSession(op.intent), { key: "thread-retry-op" }) : null,
+          cmd("RELOAD LIST", () => ws.dismissSessionAction(), { key: "thread-reload" })));
+    } else if (selected?.birth && l.convo?.status === "ready" && (ws.can("lash.fork") || ws.can("lash.remove"))) {
+      const disabled = selected.state === "working" || l.outbox.length > 0;
+      strip.push(h("div", { class: "thread-actions" },
+        h("span", { class: "thread-version", title: selected.birth }, selected.id.slice(-8), " · v", selected.version),
+        ws.can("lash.fork") && o.change.state !== "landed"
+          ? cmd("FORK", () => ui.confirmSession("fork"), { disabled, key: "thread-fork" }) : null,
+        ws.can("lash.remove")
+          ? cmd("REMOVE", () => ui.confirmSession("remove"), { disabled, key: "thread-remove" }) : null));
     }
     swap(threads, ...strip);
 

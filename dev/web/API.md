@@ -77,6 +77,8 @@ and an agent role sees no land control.
 | `compiler.query` | `query` |
 | `lash.read` | `threads`, `thread` |
 | `lash.send` | `startThread`, `send`, `interrupt` |
+| `lash.fork` | `forkThread` |
+| `lash.remove` | `removeThread` |
 
 ## Codebase
 
@@ -185,7 +187,10 @@ The UI applies the following rules to a report.
 ## Lash
 
 ```ts
-type Thread  = { id: string, change: string, title: string, state: "idle" | "working" | "failed", updatedAt: string }
+type Thread = {
+  id: string, change: string, title: string, state: "idle" | "working" | "failed",
+  updatedAt: string, birth?: string, version?: string
+}
 type Message = {
   id: string, thread: string, role: "user" | "agent" | "tool",
   state: "pending" | "streaming" | "done" | "failed", text: string, at: string,
@@ -199,11 +204,19 @@ client.thread(id: string)                               → { thread: Thread, me
 client.startThread({ change, text, context, requestId }) → { thread: Thread, messages: Message[] }
 client.send({ thread, text, context, requestId })        → Message       // the accepted user message
 client.interrupt(id: string)                            → void
+client.forkThread({ thread, birth, version, requestId }) → { thread: Thread, messages: Message[] }
+client.removeThread({ thread, birth })                  → void
 ```
 
 `context.tip` is always a saved tip, the one the UI shows. Selections are byte ranges at that tip.
 The UI does not attach a selection from a file with unsaved edits. When the agent writes, it uses
 the same Codebase `write`, so its work arrives as a `change` event.
+
+An open managed thread has a birth and an exact decimal Store version. The version
+shown for a fork stays fixed across retries, even if the source advances. A retry sends
+the same two session names, birth and 16-byte request identity. A fork receives fresh
+project access on its first explicit message. Removal always names the reviewed birth.
+A reused name cannot supply pages for the previous conversation.
 
 ## Events
 

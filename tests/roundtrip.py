@@ -34,13 +34,13 @@ def expect(proc, event):
 def main():
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument("work", type=Path)
-    options.add_argument("release", type=Path)
+    options.add_argument("release", type=Path, nargs="?", help="local desktop release when starting a fixture")
     options.add_argument("--consumer", type=Path, required=True, help="bounded test wrapper")
     options.add_argument("--browser-runner", type=Path, required=True, help="isolated browser wrapper")
     options.add_argument("--resume", action="store_true", help="continue against this work directory's seeded Place")
     options.add_argument("--desktop", type=Path, help="start a native desktop from this private fixture")
     options.add_argument("--source", type=Path, help="exercise the self-hosted edits on this clean source export")
-    options.add_argument("--action", choices=["edit", "resume", "verify", "review"], default="edit")
+    options.add_argument("--action", choices=["edit", "resume", "verify", "review", "sessions"], default="edit")
     options.add_argument("--installed", type=Path, help="use installed Dev services for the self-hosted edits")
     options.add_argument("--desktop-cache", type=Path, help="cache with the verified assets library")
     args = options.parse_args()
@@ -54,12 +54,17 @@ def main():
     if args.source:
         native = prefix + [ROOT / "tests/selfhost.py", args.work, args.source, "--action", args.action]
         chrome = [args.browser_runner, ROOT / "tests/selfhost.mjs", args.work / "profile.json", output, args.action]
-    if args.installed:
+    if args.action == "sessions":
+        if not args.installed or args.source:
+            options.error("The delegated session test needs --installed and no --source")
+        native = prefix + [ROOT / "tests/agent.py", "--browser", args.work, "--installed", args.installed]
+        chrome = [args.browser_runner, ROOT / "tests/selfhost.mjs", args.work / "profile.json", output, args.action]
+    elif args.installed:
         if not args.source:
             options.error("An installed run requires a clean source snapshot")
         native += ["--installed", args.installed]
-    elif not args.desktop:
-        options.error("Supply --desktop for a local desktop fixture")
+    elif not args.desktop or not args.release:
+        options.error("Supply a release and --desktop for a local desktop fixture")
     with ExitStack() as stack:
         repo = stack.enter_context(process(native, os.environ))
         if not args.installed:

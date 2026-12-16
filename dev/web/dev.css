@@ -561,6 +561,8 @@
 .hd .view-compiler:focus { outline: none; }
 .hd .threads { padding: 12px 20px 8px; border-bottom: 1px solid var(--rule); flex: none; }
 .hd .thread-row { display: flex; align-items: center; gap: 10px; }
+.hd .thread-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 9px; }
+.hd .thread-version { flex: 1; min-width: 9ch; font-size: 11px; color: var(--ink-3); overflow-wrap: anywhere; }
 .hd .thread-select { flex: 1; min-width: 0; }
 .hd .thread-none { flex: 1; color: var(--ink-3); }
 .hd .log { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 18px; }

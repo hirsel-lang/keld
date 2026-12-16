@@ -5,7 +5,7 @@ import { decode, encode, bytesEqual, blankDoc, pathProblem, ByteMap } from "./li
 import { sha256, treeDigest, applyWrites, sortEntries, sameRef, hasDigest } from "./lib/digest.js";
 import { merge3, splitLines } from "./lib/diff.js";
 
-const EFFECTFUL = new Set(["openChange", "write", "propose", "land", "startThread", "send"]);
+const EFFECTFUL = new Set(["openChange", "write", "propose", "land", "startThread", "send", "forkThread", "removeThread"]);
 const KNOWN = new Set(["forbidden", "invalid", "missing", "exists", "moved", "stale", "too_large", "unavailable", "unknown_outcome", "cancelled"]);
 const CACHE_LIMIT = 96 * 1024 * 1024;
 
@@ -325,6 +325,8 @@ export class Workspace {
     if (o.write && o.write.status === "unknown") parts.push("a save whose outcome is unknown");
     const unsent = o.lash.outbox.length;
     if (unsent) parts.push(`${unsent} unsent Lash message${unsent === 1 ? "" : "s"}`);
+    if (o.lash.operation?.status === "pending") parts.push("a Lash session operation in flight");
+    if (o.lash.operation?.status === "unknown") parts.push("an unconfirmed Lash session operation");
     return parts.length ? parts : null;
   }
 
@@ -1075,6 +1077,7 @@ export class Workspace {
       const list = await this.call("threads", o.name);
       if (this.state.open !== o) return;
       o.lash.threads = { status: "ready", list: list.slice().sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)) };
+      if (o.lash.activeId && !list.some(t => t.id === o.lash.activeId)) this.newThread();
       if (!o.lash.activeId && list.length) await this.openThread(o.lash.threads.list[0].id);
     } catch (e) {
       if (e.code === "cancelled" || this.state.open !== o) return;
@@ -1087,14 +1090,14 @@ export class Workspace {
     const o = this.state.open;
     const l = o.lash;
     l.activeId = id;
-    l.convo = { status: "pending", thread: (l.threads.list || []).find((t) => t.id === id) || null, messages: [] };
+    const loading = l.convo = { status: "pending", thread: (l.threads.list || []).find((t) => t.id === id) || null, messages: [] };
     this.emit("lash");
     try {
       const { thread, messages } = await this.call("thread", id);
-      if (l.activeId !== id) return;
+      if (l.convo !== loading) return;
       l.convo = { status: "ready", thread, messages };
     } catch (e) {
-      if (e.code === "cancelled" || l.activeId !== id) return;
+      if (e.code === "cancelled" || l.convo !== loading) return;
       l.convo = { status: "error", error: e, thread: l.convo.thread, messages: [] };
     }
     this.emit("lash");
@@ -1105,6 +1108,62 @@ export class Workspace {
     l.activeId = null;
     l.convo = null;
     this.emit("lash");
+  }
+
+  sessionIntent(kind) {
+    const o = this.state.open;
+    const l = o?.lash, current = l?.convo?.thread;
+    if (!current?.birth || current.id !== l.activeId || l.convo.status !== "ready"
+        || current.state === "working" || l.operation || l.outbox.length || !this.can("lash." + kind)) return null;
+    if (kind === "fork" && (o.change.state === "landed" || !current.version)) return null;
+    return {
+      kind, thread: current.id, birth: current.birth,
+      ...(kind === "fork" ? {version: current.version, requestId: uuid()} : {}),
+    };
+  }
+
+  async manageSession(intent) {
+    const o = this.state.open;
+    const l = o?.lash, current = l?.convo?.thread;
+    if (!l || l.operation?.status === "pending") return;
+    if (!current || l.activeId !== intent.thread || current.birth !== intent.birth
+        || current.state === "working" || l.outbox.length || !this.can("lash." + intent.kind)) {
+      this.notify("bad", "The selected session changed. Review it again.");
+      return;
+    }
+    const op = l.operation = { intent, status: "pending" };
+    this.emit("lash");
+    try {
+      if (intent.kind === "fork") {
+        const { thread, messages } = await this.call("forkThread", intent);
+        l.activeId = thread.id;
+        l.convo = { status: "ready", thread, messages };
+        const others = (l.threads.list || []).filter(t => t.id !== thread.id);
+        l.threads = { status: "ready", list: [thread, ...others] };
+      } else {
+        await this.call("removeThread", intent);
+        const others = (l.threads.list || []).filter(t => t.id !== intent.thread);
+        l.threads = { status: "ready", list: others };
+        l.activeId = l.convo = null;
+      }
+      l.operation = null;
+      if (this.state.open !== o) return;
+      this.say(intent.kind === "fork" ? "Fork opened." : "Session removed.");
+      this.emit("lash");
+    } catch (e) {
+      if (this.state.open !== o || l.operation !== op) return;
+      op.status = e.code === "unknown_outcome" ? "unknown" : "failed";
+      op.error = e;
+      this.emit("lash");
+    }
+  }
+
+  dismissSessionAction() {
+    const l = this.state.open?.lash;
+    if (!l?.operation || l.operation.status === "pending") return;
+    l.operation = null;
+    this.newThread();
+    this.loadThreads();
   }
 
   upsertMessage(m) {
@@ -1136,6 +1195,7 @@ export class Workspace {
   async send(retryLocalId = null) {
     const o = this.state.open;
     const l = o.lash;
+    if (l.operation || o.change.state === "landed") return;
     let item;
     if (retryLocalId) {
       item = l.outbox.find((x) => x.localId === retryLocalId);

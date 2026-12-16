@@ -42,4 +42,6 @@
 
 **A session proposes, an owner lands.** The authoring exercise uses a deterministic model to choose real Lash tools. With only agent access, it added a Hub law for an empty fate override and a desktop law for equivalent entry paths. Each workspace returned complete diagnostics for the proposed revision. The head stayed unchanged through proposal and an independent test run. The browser then showed the exact two-file diff to the owner. After landing, the exported revision matched the proposal byte for byte. The services ran independently on loopback.
 
+**Sessions in Dev.** Fork an idle conversation at its displayed Store version. A retry after a lost reply preserves that version, the original birth and both names. Check the birth again before showing transcript pages. Removing a session does not remove its proposals or other sessions.
+
 **Confirm exactly the displayed work.** A proposal can change while its confirmation dialog is open. Capture the proposal, saved tip and head generation when opening it. Reject a replacement, even if a newer head has the same digest. Require explicit review again. A retry of an unchanged operation retains its identity. The editor stays read only while landing.

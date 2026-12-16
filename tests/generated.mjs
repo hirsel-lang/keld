@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 import {Codebase} from "../dev/bindings/codebase.js";
+import {Dev} from "../dev/bindings/lash.js";
 import {Wire, digest, option, guard} from "../dev/bindings/wire.js";
 
 const sdk = resolve(process.argv[2]);
@@ -75,7 +76,48 @@ if (process.argv.includes("--agent")) {
     cancel: {session: "dev", run: 2n},
   });
   assert.equal(new Wire(client, agent.bind(client), "main").state(), "open");
-  console.log("Agent passed generated call codecs");
+  const sourceBirth = "p" + "0".repeat(40), childBirth = "s" + "1".repeat(40);
+  let name = null;
+  const peer = {
+    state: "Ready", async close() {},
+    async call(want, bytes, decode) {
+      const entry = agent.stub.find(s => s.want === want);
+      const arg = entry.args.decode(bytes);
+      let value;
+      switch (entry.name) {
+        case "inspect":
+          value = {place: {text: arg === "parent" ? sourceBirth : childBirth}, activation: 0n};
+          break;
+        case "status":
+          value = {version: 0xffffffffffffffffn, next_pos: 0n, active: option(null), last: option(null), plan: []};
+          break;
+        case "fork":
+          assert.equal(arg.version, 0xffffffffffffffffn);
+          assert.deepEqual(arg.expected_source, {text: sourceBirth});
+          assert.equal(arg.request_id.length, 16);
+          name = arg.name;
+          value = {name, place: childBirth, cut: new Uint8Array(101)};
+          break;
+        case "remove":
+          assert.deepEqual(arg, {name, expected: {text: childBirth}});
+          name = null;
+          break;
+        default: assert.fail(entry.name);
+      }
+      return {tag: "Returned", value: decode(entry.result.encode({tag: "Ok", value}))};
+    },
+  };
+  const manager = new Wire(peer, agent.bind(peer), "main");
+  const dev = new Dev({state: () => "open", close() {}}, "owner", "Hirsel", manager, "ws://localhost:9000/hirsel");
+  dev.row("parent", "parser");
+  const {thread} = await dev.thread("parent");
+  const fork = await dev.forkThread({thread: thread.id, birth: thread.birth, version: thread.version, requestId: "copy"});
+  assert.equal(fork.thread.birth, childBirth);
+  assert.equal(fork.thread.id, name);
+  await dev.removeThread({thread: fork.thread.id, birth: fork.thread.birth});
+  assert.equal(name, null);
+  await dev.close();
+  console.log("Agent passed generated call codecs, exact version, fork and removal");
 }
 if (process.argv.includes("--compiler")) {
   const compiler = await load("compiler");
