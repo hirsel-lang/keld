@@ -193,7 +193,6 @@ input::-webkit-search-cancel-button { display: none }
 @media (max-width: 760px) {
   .bar { gap: 8px; height: 50px; left: 8px; right: 8px; top: max(8px, env(safe-area-inset-top)); padding: 0 6px 0 8px }
   .back .word, .divider { display: none }
-  .back img { width: 26px }
   h1 { font-size: 16px }
   .find { width: auto; flex: 1; min-width: 0; height: 34px }
   .find kbd { display: none }

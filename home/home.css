@@ -1,6 +1,6 @@
 :root {
   --bg: #f5f4ef; --sheet: #fffefa; --ink: #1c1d1b; --dim: #686962; --rule: #cecfc5;
-  --accent: #c64014; --active: #ffede2; --tone: #e8e7de; --grid: #cdccc0; --green: #15714b;
+  --accent: #c64014; --active: #ffede2; --tone: #e8e7de; --grid: #cdccc0; --green: #15714b; --ram: #cb271f;
   --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   color-scheme: light dark;
   color: var(--ink); background: var(--bg);
@@ -9,7 +9,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #111113; --sheet: #19191b; --ink: #edede7; --dim: #acaca7; --rule: #39393b;
-    --accent: #ff7547; --active: #2e201c; --tone: #232325; --grid: #414145; --green: #68cd9a;
+    --accent: #ff7547; --active: #2e201c; --tone: #232325; --grid: #414145; --green: #68cd9a; --ram: #ec5a3f;
   }
 }
 * { box-sizing: border-box }
@@ -23,7 +23,7 @@ header { border-bottom: 1px solid var(--rule) }
 .top,main { margin-inline: auto; width: min(1112px, 91%) }
 .top { height: 66px; display:flex; align-items:center; gap:18px }
 .brand { display:inline-flex; align-items:center; font: bold 15px var(--mono); letter-spacing:.12em }
-.brand img { margin-right:12px }
+.brand img { width:26px; height:26px; margin-right:12px }
 .brand span { color:var(--accent); margin:0 2px }
 .divider { height:16px; width:1px; background:var(--rule) }
 .location { font: 14px var(--mono); color:var(--dim) }
@@ -44,6 +44,39 @@ header { border-bottom: 1px solid var(--rule) }
 #refresh { display:grid; place-items:center; width:34px; height:34px }
 #refresh:hover,.copy:hover { background:var(--tone); border-color:var(--dim) }
 #refresh:disabled { cursor:wait }
+.catalog:has(.loading) { grid-column:1/-1 }
+@media (scripting:none) { #results .loading, #state, #refresh { display:none } }
+.loading { display:grid; justify-items:center; gap:14px; padding:26px 0 40px; color:var(--dim); font:13px var(--mono) }
+/* The ram is the Hirsel mark grazing as hirsel-site 037c762c draws it (site/home-hill.js MARK, HEAD, BODY,
+   HULL and sheep(), head-down curve from crop(), 60 ticks/s, one 245-tick stand sampled every 15 ticks).
+   Each pose was rasterised offline and every 0.6em x 1em cell took the printable glyph nearest its coverage. */
+.ram { display:grid; margin:0 4ch 0 0; color:var(--ram); font:bold 8px/1 var(--mono); white-space:pre; pointer-events:none; user-select:none }
+.ram > span { grid-area:1/1 }
+.ram > span + span { visibility:hidden }
+.trot { width:18px; height:18px; border-radius:4px; pointer-events:none }
+.trot:not([hidden]) + svg { display:none }
+@media (prefers-reduced-motion:no-preference) {
+  /* Start just before the first dip so short loads see motion too. */
+  .ram > span { animation:4.25s step-end -2.1s infinite }
+  .ram > span:nth-child(1) { animation-name:ram0 }
+  .ram > span:nth-child(2) { animation-name:ram1 }
+  .ram > span:nth-child(3) { animation-name:ram2 }
+  .ram > span:nth-child(4) { animation-name:ram3 }
+  .ram > span:nth-child(5) { animation-name:ram4 }
+  .ram > span:nth-child(6) { animation-name:ram5 }
+  .ram > span:nth-child(7) { animation-name:ram6 }
+  .ram > span:nth-child(8) { animation-name:ram7 }
+  .trot { animation:graze 1.2s ease-in-out infinite alternate }
+}
+@keyframes ram0 { 0% { visibility:visible } 52.94% { visibility:hidden } }
+@keyframes ram1 { 0% { visibility:hidden } 52.94% { visibility:visible } 58.82% { visibility:hidden } }
+@keyframes ram2 { 0% { visibility:hidden } 58.82% { visibility:visible } 64.71% { visibility:hidden } }
+@keyframes ram3 { 0% { visibility:hidden } 64.71% { visibility:visible } 70.59% { visibility:hidden } }
+@keyframes ram4 { 0% { visibility:hidden } 70.59% { visibility:visible } 76.47% { visibility:hidden } }
+@keyframes ram5 { 0% { visibility:hidden } 76.47% { visibility:visible } 82.35% { visibility:hidden } }
+@keyframes ram6 { 0% { visibility:hidden } 82.35% { visibility:visible } 94.12% { visibility:hidden } }
+@keyframes ram7 { 0% { visibility:hidden } 94.12% { visibility:visible } }
+@keyframes graze { from { transform:none } to { transform:translate(-1px,1.5px) rotate(-9deg) } }
 main { min-height:calc(100svh - 67px); display:flex; flex-direction:column }
 .heading { display:flex; gap:24px; align-items:center; justify-content:space-between; margin:clamp(38px, 7.2vh, 85px) 0 42px }
 h1 { font-size:clamp(34px,4vw,48px); line-height:1.08; letter-spacing:-.05em; font-weight:620 }
@@ -116,7 +149,7 @@ footer { margin-top:auto; padding:18px 0 24px; border-top:1px solid var(--rule);
   .heading{align-items:flex-start; flex-direction:column; gap:18px; margin:30px 0 24px}
   .filter{width:100%} .visual{height:142px} .visual img{width:172px} .details {padding:19px}
   nav{gap:12px 20px} .row{min-height:72px; padding:10px 16px; gap:14px}
-  .tab{font-size:13px; gap:5px; padding-bottom:9px} .brand{font-size:13px} .brand img{width:29px; margin-right:8px}
+  .tab{font-size:13px; gap:5px; padding-bottom:9px} .brand{font-size:13px} .brand img{width:24px; height:24px; margin-right:8px}
   #state{font-size:11px; gap:6px} .name strong{font-size:16px} #results{margin-top:12px}
 }
 @media (max-width:410px) { nav{gap:11px} .actions {font-size:13px} .open,.copy{padding-inline:11px} .copy{min-width:88px} }

@@ -80,6 +80,7 @@ test("A failed read clears old launches, independent links survive a Hub outage 
     assert.equal(byId("refresh").disabled,false);
   }
   await settle();
+  assert.equal(doc.querySelector(".ram"), null);
   assert.equal(byId("state").dataset.live,"yes");
   assert.equal(doc.querySelector(".canvas-link").href, home.origin + "/canvas/");
   assert.equal(doc.querySelector("#inspector h2").textContent,label);
@@ -135,4 +136,69 @@ test("A failed read clears old launches, independent links survive a Hub outage 
   assert.equal(byId("state").dataset.live,"yes");
   assert.equal(byId("error").hidden,true);
   assert.equal(byId("results").textContent,"No apps installed on this Hub.");
+});
+
+test("The ram shows from the first HTML, leaves with the first answer and the mark grazes only for a slow manual check", async t => {
+  const win = new Window({url:home.href, settings:{disableJavaScriptEvaluation:true, disableCSSFileLoading:true,
+    disableJavaScriptFileLoading:true, disableIframePageLoading:true}});
+  t.after(() => win.happyDOM.close());
+  const doc = win.document;
+  doc.body.innerHTML = (await readFile(new URL("../home/index.html", import.meta.url), "utf8"))
+    .split("<body>")[1].split("</body>")[0];
+  const byId = id => doc.getElementById(id);
+  const ram = doc.querySelector("#results .ram");
+  assert.equal(ram.getAttribute("aria-hidden"), "true");
+  const frames = Array.from(ram.children, frame => frame.textContent);
+  assert.ok(new Set(frames).size > 1);
+  for (const frame of frames) {
+    assert.match(frame, /^[\x20-\x7e\n]+$/);
+    assert.equal(frame.split("\n").length, frames[0].split("\n").length);
+  }
+  assert.equal(doc.querySelector("#results .loading p").textContent, "Reading the Hub…");
+  assert.equal(byId("trot").getAttribute("src"), "mark.svg");
+  assert.equal(byId("trot").getAttribute("alt"), "");
+  assert.equal(byId("trot").hidden, true);
+  let reply;
+  Object.assign(globalThis, {document:doc, window:win, location:win.location,
+    fetch:() => new Promise((resolve, reject) => { reply = {resolve, reject}; })});
+  const answer = feed => reply.resolve({ok:true, json:async () => feed});
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.enable({apis:["setTimeout"]});
+  await import("../home/home.js?ram");
+  byId("search").value = "dev";
+  byId("search").dispatchEvent(new win.Event("input"));
+  assert.ok(byId("results").contains(ram));
+  byId("search").value = "";
+  t.mock.timers.tick(1000);
+  assert.equal(byId("trot").hidden, true);
+  assert.ok(byId("results").contains(ram));
+  reply.reject(new TypeError("offline"));
+  await settle();
+  assert.equal(doc.querySelector(".ram"), null);
+  assert.match(byId("results").textContent, /Cannot load/);
+
+  byId("refresh").click();
+  t.mock.timers.tick(349);
+  assert.equal(byId("trot").hidden, true);
+  t.mock.timers.tick(1);
+  assert.equal(byId("trot").hidden, false);
+  assert.match(byId("results").textContent, /Cannot load/);
+  answer({hub, links:[dev]});
+  await settle();
+  assert.equal(byId("trot").hidden, true);
+  assert.equal(doc.querySelectorAll(".row").length, 4);
+
+  byId("refresh").click();
+  answer({hub, links:[dev]});
+  await settle();
+  t.mock.timers.tick(1000);
+  assert.equal(byId("trot").hidden, true);
+
+  win.dispatchEvent(new win.Event("focus"));
+  t.mock.timers.tick(1000);
+  assert.equal(byId("trot").hidden, true);
+  assert.equal(doc.querySelectorAll(".row").length, 4);
+  answer({hub, links:[]});
+  await settle();
+  assert.equal(doc.querySelectorAll(".row").length, 3);
 });

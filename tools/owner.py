@@ -29,6 +29,36 @@ PUBLICATION_LIMITS = ("--set", "host.places.image_bytes=67108864",
                       "--set", "host.places.publish.memory_bytes=1073741824")
 
 
+# The official Hirsel mark: the favicon.svg path of hirsel-site 037c762c (site/home-hill.js MARK),
+# area-sampled offline onto 16x9 cells of 1:2 aspect. Regenerate by sampling; never redraw by hand.
+MARK = ("  .=*%*=",
+        "+%@@*=*%@-",
+        "@@# :* *@=",
+        "@@# -#%*-  :-",
+        "=%@@*-  -+%@@@#=",
+        "  :@@@@@@@@@@@@@",
+        "   @@#@@@@%*- @%",
+        "   ## .@@:    +-",
+        "       %%")
+# The terminal blinks the dots (SGR 5) itself, so the wait keeps moving after execv with no helper.
+WAIT = "Waiting for Hirsel to start the Hub"
+RAM = "\n".join(MARK) + f"\n{WAIT}\x1b[5m...\x1b[25m\n"
+
+
+def greet(stdout, stderr, environ):
+    """The mark on stderr for a person at a wide enough terminal. Pipes, --json and MCP see nothing."""
+    if not (stdout.isatty() and stderr.isatty()) or (environ.get("TERM") or "dumb") == "dumb" \
+            or "NO_COLOR" in environ:
+        return
+    try:
+        columns = os.get_terminal_size(stderr.fileno()).columns
+    except (AttributeError, OSError, ValueError):
+        return
+    if columns >= max(map(len, (*MARK, WAIT + "..."))):
+        stderr.write(RAM)
+        stderr.flush()
+
+
 def launch_limits(dev):
     if dev:
         from analysis import WORKER_LIMITS
@@ -260,6 +290,8 @@ def main():
         if args.action == "mcp":
             os.execve(executable, cmd, {**os.environ, "HUB_JWT_HEX": token})
         else:
+            if args.action == "start" and not args.json and not args.prepare_class:
+                greet(sys.stdout, sys.stderr, os.environ)
             os.execv(executable, cmd)
     except Unconfirmed as exc:
         print(f"{exc}. Inspect the operation before retrying.", file=sys.stderr)

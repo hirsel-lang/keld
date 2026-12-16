@@ -197,6 +197,49 @@ class Bridge(unittest.TestCase):
                     self.assertEqual((claims["aud"], claims["sub"], claims["exp"] - claims["iat"]),
                                      ("hub", "admin", 900))
 
+    def test_only_an_interactive_start_shows_the_ram_and_only_on_stderr(self):
+        class Terminal(io.StringIO):
+            def __init__(self, tty):
+                super().__init__()
+                self.tty = tty
+
+            def isatty(self):
+                return self.tty
+
+            def fileno(self):
+                return 2
+
+        with tempfile.TemporaryDirectory() as work:
+            state = Path(work).resolve() / "operator"
+            cases = [(["start"], True, True, {"TERM": "xterm"}, 80, True),
+                     (["start"], True, True, {"TERM": "xterm"}, 38, True),
+                     (["start"], True, True, {"TERM": "xterm"}, 37, False),
+                     (["start", "--json"], True, True, {"TERM": "xterm"}, 80, False),
+                     (["start"], False, True, {"TERM": "xterm"}, 80, False),
+                     (["start"], True, False, {"TERM": "xterm"}, 80, False),
+                     (["start"], True, True, {"TERM": "dumb"}, 80, False),
+                     (["start"], True, True, {"TERM": ""}, 80, False),
+                     (["start"], True, True, {}, 80, False),
+                     (["start"], True, True, {"TERM": "xterm", "NO_COLOR": "1"}, 80, False),
+                     (["prepare"], True, True, {"TERM": "xterm"}, 80, False)]
+            for argv, out_tty, err_tty, env, columns, shown in cases:
+                out, err = Terminal(out_tty), Terminal(err_tty)
+                with self.subTest(argv=argv, out=out_tty, err=err_tty, env=env, columns=columns), \
+                        patch.object(sys, "argv", ["run", "--state", str(state), *argv]), \
+                        patch.dict(os.environ, env, clear=True), patch.object(sys, "stdout", out), \
+                        patch.object(sys, "stderr", err), patch("owner.os.chdir"), \
+                        patch("owner.shutil.which", return_value="/local/hirsel"), \
+                        patch("owner.os.get_terminal_size", return_value=os.terminal_size((columns, 24))), \
+                        patch("owner.os.execv") as execute:
+                    owner.main()
+                    self.assertEqual(err.getvalue(), owner.RAM if shown else "")
+                    if argv == ["prepare"]:
+                        execute.assert_not_called()
+                    else:
+                        self.assertEqual(out.getvalue(), "")
+                        execute.assert_called_once()
+                        self.assertEqual("--json" in execute.call_args.args[1], "--json" in argv)
+
     def test_credential_destinations(self):
         for bad in ["https://place", "ws://remote.invalid", "ws://localhost.attacker",
                     "wss://user@host", "wss://host?a", "ws://local host", "wss://host#fragment",

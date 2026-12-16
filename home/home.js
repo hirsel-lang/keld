@@ -3,10 +3,11 @@ import {catalog, matching} from "./catalog.js";
 const byId = id => document.getElementById(id);
 const search = byId("search");
 const refresh = byId("refresh");
+const trot = byId("trot");
 const results = byId("results");
 const inspector = byId("inspector");
 const filters = byId("filters");
-let rows = [], category = "All", current, online = false, available = false;
+let rows = [], category = "All", current, previous, online = false, available = false;
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -88,6 +89,8 @@ function select(item) {
   detail(item);
 }
 function render() {
+  // A search typed during startup applies as soon as the first result arrives.
+  if (previous === undefined) return;
   const visible = matching(rows, category, search.value);
   const items = [];
   for (const item of visible) {
@@ -173,10 +176,11 @@ function launcher(info) {
   if (session.hidden) toggleSession(false);
 }
 
-let previous;
 async function load(quiet = false) {
   if (refresh.disabled) return;
   refresh.disabled = true;
+  // The first read already shows the large ram. A manual check that is still waiting shows the small one.
+  const waiting = quiet || previous === undefined ? undefined : setTimeout(() => { trot.hidden = false; }, 350);
   if (!quiet) {
     byId("state").textContent = "Checking Hub";
     delete byId("state").dataset.live;
@@ -198,6 +202,8 @@ async function load(quiet = false) {
     online = false;
   } finally {
     refresh.disabled = false;
+    clearTimeout(waiting);
+    trot.hidden = true;
   }
   error.hidden = online;
   error.textContent = online ? "" : available ? "Hub inventory unavailable. Refresh to check again." :
