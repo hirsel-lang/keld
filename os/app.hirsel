@@ -5,16 +5,23 @@ pub fn compose() -> app.App {
         "os",
         [
             app.host(hub),
+            http.publish(http.site("hub.os.test", hub)),
+            http.publish(http.site("*.apps.os.test", hub)),
             app.limits(hub, 1073741824u64),
             app.class(
                 hub,
                 "apps",
                 app.published(ceiling, 16u64),
-                8u64,
-                536870912u64,
-                app.Keep,
-                app.Process,
-                false,
+                app.ClassPolicy(
+                    children: 8u64,
+                    memory: 805306368u64,
+                    retire: app.Keep,
+                    room: app.Process,
+                    fork: false,
+                    origin: Some(app.Suffix("*.apps.os.test")),
+                    asset_bytes: 16777216u64,
+                    net_allowances: None,
+                ),
             ),
         ],
     )

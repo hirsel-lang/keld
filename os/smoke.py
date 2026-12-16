@@ -119,9 +119,11 @@ def publish(call, source):
 
 
 def stage(call, library):
-    refusal = call("begin_assets", expect="Full", roots=["site"],
-                   files=[dict(path="site/index.html", digest="00" * 32, len=1)])
-    assert refusal["value"] == {"tag": "AssetBytes", "value": 0}, refusal
+    refusal = call("begin_assets", expect="Full", roots=["web"],
+                   files=[dict(path="web/index.html", digest="00" * 32, len=16777217)])
+    assert refusal["value"] == {"tag": "AssetBytes", "value": 16777216}, refusal
+    call("begin_assets", expect="Denied", roots=["site"],
+         files=[dict(path="site/index.html", digest="00" * 32, len=1)])
     call("begin_packages", expect="Invalid", roots=[dict(root="00", len=1)])
     if not library:
         return

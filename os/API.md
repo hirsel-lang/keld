@@ -29,7 +29,9 @@ On a lost reply inspect the birth and reconcile the target before deciding what 
 
 The checked-in trust set is empty. Serving fails closed until an operator replaces ADMIN_JWKS with an Ed25519 public key set specific to that Hub. Use one issuer key per deployment. The issuer number is 2. JWT expiry is required and at most one hour ahead, with zero clock skew allowance. A signed non-admin subject fails at session binding. The CLI allow list limits tool exposure, while the Hub checks caller authority.
 
-The application ceiling grants a child its own directory, clock, random and tasks. No provider, network or manager binding passes to it. The class uses separate processes, keeps retired data and allows eight concurrent births and sixteen templates. The current composition API cannot set an isolated hosted origin or a positive asset allowance. Keep this class headless. A non-empty asset upload must fail with Full(AssetBytes(0)) on this pin. Package staging is independent. Use sorted manifests, 32-byte digests and ordered 64 KiB chunks with a short final chunk. Stage canonical library entries before publishing a tree that requires them.
+Each child can request its own directory, clock, randomness, tasks, stderr and the read-only directory `web`. The ceiling includes `jwtbind` and the pinned assets library. No provider, network or manager binding passes to an application. The class allows eight births and sixteen templates, gives each birth a separate process with up to 768 MiB and keeps retired data.
+
+The Hub remains headless. Its apps publish up to 16 MiB per asset generation under `web`. The hosted wildcard is `*.apps.os.test`. Use the exact origin in the returned reach for that birth. A new incarnation needs a new origin. Never derive it from a display name. Package staging is independent. Use sorted manifests, 32-byte digests and ordered 64 KiB chunks with a short final chunk. Stage canonical library entries before publishing a tree that requires them.
 
 ## Loopback check
 

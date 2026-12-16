@@ -6,6 +6,16 @@ pkg_v1.Package(
     sources: [],
     dependencies: [
         (
+            "assets",
+            Published(
+                package: "hirsel.ai/assets",
+                major: 1,
+                root: "sha256:824d5d896962e61293cae8f05f16106e01997a035622d4f466f833f6cee25465",
+                locator: Store,
+                authority: [Dir, Stderr],
+            ),
+        ),
+        (
             "pin_0",
             Published(
                 package: "hirsel.ai/aws_sigv4",
@@ -78,8 +88,9 @@ pkg_v1.Package(
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Toolchain(package: "store", major: 1, authority: [])),
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+        ("jwtbind", Toolchain(package: "jwtbind", major: 1, authority: [])),
     ],
-    program: Some(Program(grants: Some([Dir("."), Clock, Random, Tasks]))),
-    build: Some(Build(root_limit: Some(536870912))),
-    place: Some(Place(n_place: Some(16777216))),
+    program: Some(Program(grants: Some([Dir("."), ReadOnlyDir("web"), Clock, Random, Tasks, Stderr]))),
+    build: Some(Build(root_limit: Some(805306368))),
+    place: Some(Place(n_place: Some(67108864))),
 )
