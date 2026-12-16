@@ -1,13 +1,14 @@
 import {catalog, matching} from "./catalog.js";
+import {kindOf} from "./canvas/model.js";
 
 const byId = id => document.getElementById(id);
 const search = byId("search");
 const refresh = byId("refresh");
 const trot = byId("trot");
 const results = byId("results");
-const inspector = byId("inspector");
 const filters = byId("filters");
-let rows = [], category = "All", current, previous, online = false, available = false;
+const expanded = new Set();
+let rows = [], category = "All", previous, online = false, available = false;
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -20,120 +21,127 @@ function button(label, style, onClick) {
   node.addEventListener("click", onClick);
   return node;
 }
-function openLink(item, label) {
-  const a = el("a", "open", label);
-  a.href = item.view;
-  a.target = "_blank";
-  a.rel = "noopener noreferrer";
-  a.append(el("span", "arrow", "↗"));
-  return a;
+const glyphs = {dev: ">_", agents: "✳", accounts: "◎", loops: "♫", mosaic: "▦", service: "::"};
+function mark(item, kind) {
+  const node = el("span", "mark", glyphs[kind] ?? [...item.name.replace(/^0x/, "")][0]?.toUpperCase() ?? "·");
+  node.dataset.kind = kind;
+  node.setAttribute("aria-hidden", "true");
+  return node;
 }
-const marks = new Map([
-  ["dev", ">_"], ["agents", "✳"], ["accounts", "◎"], ["loops", "♫"], ["mosaic", "▦"], ["canvas", "◫"],
-]);
-function icon(item) {
-  const mark = el("span", "icon " + (marks.has(item.icon) ? item.icon : "app"));
-  mark.setAttribute("aria-hidden", "true");
-  mark.textContent = marks.get(item.icon) ?? (item.type === "Services" ? "::" : [...item.name.toUpperCase()].slice(0, 2).join(""));
-  return mark;
+function status(item) {
+  if (item.type === "Linked") return item.access || "Linked";
+  if (item.view) return "Installed";
+  return !item.birth ? "Not provisioned" : item.remoteLocal ? "Local to the Hub machine" : "No browser view";
 }
-const illustrations = new Map([
-  ["dev", "workstation.svg"], ["agents", "canvas/art/agents.svg"], ["accounts", "canvas/art/accounts.svg"],
-  ["loops", "canvas/art/loops.svg"], ["mosaic", "canvas/art/mosaic.svg"],
-]);
-function detail(item) {
-  inspector.replaceChildren();
-  inspector.hidden = !item;
-  if (!item) return;
-  const visual = el("div", "visual");
-  const art = illustrations.get(item.icon);
-  if (art) {
-    const illustration = el("img");
-    illustration.src = art;
-    illustration.alt = "";
-    visual.append(illustration);
-  } else visual.append(icon(item));
-  const body = el("div", "details");
-  body.append(el("div", "eyebrow", item.type === "Services" ? "Pinned service" : item.type + " app"),
-    el("h2", "", item.name));
-  if (item.description) body.append(el("p", "summary", item.description));
+function details(item, id) {
+  const panel = el("div", "details");
+  panel.id = id;
+  panel.hidden = !expanded.has(item.id);
+  if (item.description) panel.append(el("p", "", item.description));
   const facts = el("dl");
   for (const [label, value] of [
-    ["Access", item.access], ["Address", item.view && new URL(item.view).host],
-    ["Instance", item.birth], ["Activation", item.activation], ["Endpoint", item.endpoint],
-    ["Key", item.key],
+    ["Address", item.view && new URL(item.view).host], ["Instance", item.birth],
+    ["Activation", item.activation], ["Endpoint", item.endpoint], ["Key", item.key],
   ]) {
     if (value) facts.append(el("dt", "", label), el("dd", "", value));
   }
-  if (facts.childElementCount) body.append(facts);
+  if (facts.childElementCount) panel.append(facts);
   if (item.view) {
-    const actions = el("div", "actions");
     const copy = button("Copy link", "copy", async () => {
       try { await navigator.clipboard.writeText(item.view); copy.textContent = "Copied"; }
       catch { copy.textContent = "Copy failed"; }
       setTimeout(() => { copy.textContent = "Copy link"; }, 1800);
     });
-    const launch = openLink(item, "Open " + item.name);
-    launch.title = "Open in a new tab";
-    actions.append(launch, copy);
-    body.append(actions);
-  } else {
-    body.append(el("p", "explain", !item.birth ? "This service has not been provisioned." :
-      item.remoteLocal ? "This address is local to the Hub machine." : "This service has no browser view."));
+    panel.append(copy);
   }
-  inspector.append(visual, body);
+  return panel;
 }
-function select(item) {
-  current = item.id;
-  for (const row of results.querySelectorAll(".row")) row.setAttribute("aria-pressed", row.dataset.id === current);
-  detail(item);
+function entry(item, index) {
+  const kind = kindOf(item);
+  const li = el("li", "item");
+  li.dataset.id = item.id;
+  const head = el("div", "head");
+  const name = item.view ? el("a", "go", item.name) : el("span", "name", item.name);
+  if (item.view) {
+    name.href = item.view;
+    name.target = "_blank";
+    name.rel = "noopener noreferrer";
+    name.title = "Open in a new tab";
+  }
+  const text = el("div", "text");
+  text.append(name, el("span", "status", status(item)));
+  const panel = details(item, "details-" + index);
+  const more = button("", item.view ? "more" : "more go", () => {
+    const open = panel.hidden;
+    panel.hidden = !open;
+    more.setAttribute("aria-expanded", String(open));
+    if (open) expanded.add(item.id); else expanded.delete(item.id);
+  });
+  more.setAttribute("aria-expanded", String(!panel.hidden));
+  more.setAttribute("aria-controls", panel.id);
+  more.setAttribute("aria-label", "Details for " + item.name);
+  more.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>';
+  if (item.view) {
+    const arrow = el("span", "arrow", "↗");
+    arrow.setAttribute("aria-hidden", "true");
+    name.append(arrow);
+  }
+  head.append(mark(item, kind), text, more);
+  li.append(head, panel);
+  return li;
+}
+function empty() {
+  // A failed read already shows its alert above the list.
+  if (search.value.trim()) return [el("p", "empty", "No apps match this search.")];
+  return online ? [el("p", "empty", "No apps installed on this Hub.")] : [];
 }
 function render() {
   // A search typed during startup applies as soon as the first result arrives.
   if (previous === undefined) return;
   const visible = matching(rows, category, search.value);
-  const items = [];
-  for (const item of visible) {
-    const row = button("", "row", () => {
-      select(item);
-      if (inspector.getBoundingClientRect().top > window.innerHeight * 0.6) {
-        inspector.scrollIntoView({block: "start"});
-      }
-    });
-    row.dataset.id = item.id;
-    row.title = "Inspect " + item.name;
-    const name = el("span", "name");
-    name.append(el("strong", "", item.name), el("small", "", item.type === "Services"
-      ? item.birth ? "Provisioned service" : "Available service" : item.access || item.type + " app"));
-    const caret = el("span", "caret", "›");
-    caret.setAttribute("aria-hidden", "true");
-    row.append(icon(item), name, caret);
-    items.push(row);
+  const focused = document.activeElement?.closest?.("#results .item");
+  const focusRole = focused && ["copy", "more", "go"].find(role => document.activeElement.classList.contains(role));
+  if (visible.length) {
+    const list = el("ul", "apps");
+    list.append(...visible.map(entry));
+    results.replaceChildren(list);
+  } else results.replaceChildren(...empty());
+  if (focused) {
+    const again = [...results.querySelectorAll(".item")].find(node => node.dataset.id === focused.dataset.id);
+    (again?.querySelector("." + focusRole) ?? search).focus();
   }
-  if (!items.length) {
-    const text = !available ? "Cannot load the catalog." :
-      !online && category !== "Linked" ? "The Hub could not be reached." :
-      search.value.trim() ? "No apps match this search." : category === "Linked" ? "No linked apps." :
-      category === "Services" ? "No pinned services." : "No apps installed on this Hub.";
-    items.push(el("p", "empty", text));
-  }
-  results.replaceChildren(...items);
-  const active = visible.find(item => item.id === current) || visible[0];
-  if (active) select(active); else detail(null);
   for (const btn of filters.children) btn.setAttribute("aria-pressed", btn.dataset.category === category);
 }
 function tabs() {
-  const buttons = [];
-  for (const type of ["All", "Installed", "Linked", "Services"]) {
-    const count = type === "All" ? rows.length : rows.filter(r => r.type === type).length;
-    if (type === "Services" && !count && category !== type) continue;
-    const btn = button(type, "tab", () => { category = type; render(); });
+  const counts = new Map(["Installed", "Linked", "Services"].map(type => [type, rows.filter(r => r.type === type).length]));
+  const present = [...counts].filter(([, count]) => count);
+  filters.hidden = present.length < 2;
+  if (filters.hidden || !counts.get(category)) category = "All";
+  filters.replaceChildren(...(filters.hidden ? [] : [["All", rows.length], ...present]).map(([type, count]) => {
+    const btn = button(type, "pill", () => { category = type; render(); });
     btn.dataset.category = type;
-    btn.append(el("span", "", online || (available && type === "Linked") ? String(count) : "–"));
-    buttons.push(btn);
-  }
-  filters.replaceChildren(...buttons);
+    btn.append(el("span", "", String(count)));
+    return btn;
+  }));
 }
+const targets = () => [...results.querySelectorAll(".head .go")];
+document.addEventListener("keydown", event => {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp" || event.altKey || event.ctrlKey || event.metaKey) return;
+  const list = targets();
+  const at = list.indexOf(document.activeElement);
+  if (document.activeElement === search && event.key === "ArrowDown" && list.length) {
+    event.preventDefault();
+    list[0].focus();
+  } else if (at >= 0) {
+    event.preventDefault();
+    const next = at + (event.key === "ArrowDown" ? 1 : -1);
+    (next < 0 ? search : list[Math.min(next, list.length - 1)]).focus();
+  }
+});
+search.addEventListener("keydown", event => {
+  if (event.key === "Enter" && targets().length) targets()[0].focus();
+});
+
 const session = byId("session");
 const connection = byId("connection");
 const identity = byId("identity");
@@ -151,25 +159,13 @@ document.addEventListener("keydown", event => {
     identity.focus();
   }
 });
-
-function launcher(info) {
-  const quick = byId("launch");
-  const apps = rows.filter(row => row.view);
-  quick.hidden = !apps.length;
-  quick.replaceChildren(...apps.map(item => {
-    const link = openLink(item, "");
-    link.className = "shortcut";
-    link.removeAttribute("target");
-    link.setAttribute("aria-label", "Launch " + item.name);
-    link.replaceChildren(icon(item), el("span", "", item.name));
-    return link;
-  }));
+function signedIn(info) {
   session.hidden = !info || typeof info.label !== "string" || typeof info.method !== "string";
   byId("access").textContent = session.hidden ? "" : info.label;
   byId("principal").textContent = session.hidden ? "" : info.name;
   byId("method").textContent = session.hidden ? "" : info.method;
   const accounts = byId("accounts");
-  const account = apps.find(item => item.icon === "accounts" && item.type === "Linked");
+  const account = rows.find(item => item.view && item.icon === "accounts" && item.type === "Linked");
   accounts.hidden = !account;
   if (account) accounts.href = account.view;
   else accounts.removeAttribute("href");
@@ -214,7 +210,7 @@ async function load(quiet = false) {
   const fingerprint = JSON.stringify([rows, info, online, available]);
   if (previous !== fingerprint) {
     previous = fingerprint;
-    launcher(info);
+    signedIn(info);
     tabs();
     render();
   }

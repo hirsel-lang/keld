@@ -13,15 +13,13 @@
 <body>
   <header>
     <div class="top">
-      <a class="brand" href="./" aria-label="Hirsel OS home"><img src="mark.svg" alt="" width="26" height="26"> HIRSEL<span>/</span>OS</a>
-      <span class="divider"></span><span class="location">Home</span>
+      <a class="brand" href="./" aria-label="Hirsel OS home"><img src="mark.svg" alt="" width="24" height="24"> HIRSEL<span>/</span>OS</a>
       <div class="session" hidden id="session">
-        <button id="identity" aria-expanded="false" aria-controls="connection">
-          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="6" r="3.3"/><path d="M3 17c0-6.7 14-6.7 14 0"/></svg>
+        <button id="identity" type="button" aria-expanded="false" aria-controls="connection">
+          <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="6" r="3.3"/><path d="M3 17c0-6.7 14-6.7 14 0"/></svg>
           <span id="access"></span>
         </button>
         <section id="connection" hidden aria-label="Your session">
-          <div class="eyebrow">Your session</div>
           <strong id="principal"></strong>
           <p id="method"></p>
           <a id="accounts" hidden target="_blank" rel="noopener noreferrer">Open Accounts ↗</a>
@@ -36,25 +34,22 @@
   </header>
   <main>
     <div class="heading">
-      <div class="title">
-        <h1>Applications</h1>
-        <a class="canvas-link" href="./canvas/">
-          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="3" width="7" height="6" rx="1"/><rect x="11" y="11" width="7" height="6" rx="1"/><path d="M5 11v3h4m2-8h4v3"/></svg>
-          Canvas
-        </a>
-      </div>
+      <h1>Applications</h1>
+      <a class="canvas-link" href="./canvas/">
+        <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="3" width="7" height="6" rx="1"/><rect x="11" y="11" width="7" height="6" rx="1"/><path d="M5 11v3h4m2-8h4v3"/></svg>
+        Canvas
+      </a>
+    </div>
+    <div class="tools">
       <label class="filter">
-        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m12.25 12.25 6 6"/></svg>
-        <input id="search" type="search" placeholder="Find an app" aria-label="Find an app" autocomplete="off" spellcheck="false">
+        <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m12.25 12.25 6 6"/></svg>
+        <input id="search" type="search" placeholder="Find an app" aria-label="Find an app" autocomplete="off" spellcheck="false" aria-controls="results">
         <kbd>/</kbd>
       </label>
+      <nav aria-label="Filter applications" id="filters" hidden></nav>
     </div>
-    <div class="launch" id="launch" aria-label="Quick launch" hidden></div>
     <div id="error" hidden role="alert"></div>
-    <div class="grid">
-      <div class="catalog">
-        <nav aria-label="Filter applications" id="filters"></nav>
-        <div id="results" aria-label="Applications" aria-live="polite"><div class="loading"><!-- Ram frames sampled offline from hirsel-site 037c762c site/home-hill.js (MARK, HEAD, BODY, HULL, sheep(), crop()); see home.css. --><pre class="ram" aria-hidden="true"><span>                 .@%~
+    <div id="results" aria-label="Applications" aria-live="polite"><div class="loading"><!-- Ram frames sampled offline from hirsel-site 037c762c site/home-hill.js (MARK, HEAD, BODY, HULL, sheep(), crop()); see home.css. --><pre class="ram" aria-hidden="true"><span>                 .@%~
               .~@@@@@@%.
            .~@@@@@@@@@@@@%.
          ~@@@@@@@@""*@@@@@%
@@ -215,10 +210,7 @@
                  "    @@@@
                       @@@@
                        **"</span></pre><p>Reading the Hub…</p></div></div>
-      </div>
-      <aside id="inspector" aria-label="App details" hidden></aside>
-    </div>
-    <footer><span>HIRSEL OS</span><span id="checked"></span></footer>
+    <footer><span id="checked"></span></footer>
     <noscript>Enable JavaScript to browse applications.</noscript>
   </main>
 </body>

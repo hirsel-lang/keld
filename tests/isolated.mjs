@@ -15,23 +15,33 @@ assert.equal(inventory.apps.length, 2);
 async function openFromHome(profile) {
   // Only Home uses the test transport. Both children still serve their own HTTP responses.
   const home = await profile.newPage();
-  const assets = new Set(["index.html", "home.css", "home.js", "catalog.js", "mark.svg", "workstation.svg"]);
+  const assets = new Set([
+    "index.html", "home.css", "home.js", "catalog.js", "canvas/model.js", "mark.svg",
+    "fonts/archivo-black-latin.woff2", "fonts/inter-latin.woff2",
+  ]);
   await home.route("http://home.localhost/**", route => {
     const file = new URL(route.request().url()).pathname.slice(1) || "index.html";
     if (file === "catalog.json") return route.fulfill({json: {hub: inventory, links: []}});
     assert.ok(assets.has(file));
-    return route.fulfill({path: resolve(import.meta.dirname, "../home", file)});
+    const contentType = file.endsWith(".woff2") ? "font/woff2" : undefined;
+    return route.fulfill({path: resolve(import.meta.dirname, "../home", file), ...(contentType ? {contentType} : {})});
   });
   await home.goto("http://home.localhost/");
-  await home.getByRole("navigation").getByRole("button", {name: /Installed/}).click();
-  assert.equal(await home.locator(".row").count(), 2);
+  const entries = home.locator("#results .item");
+  await entries.first().waitFor();
+  assert.equal(await entries.count(), 2);
+  assert.equal(await home.locator("#filters").isHidden(), true);
   for (const [site, origin] of Object.entries(pair)) {
     const entry = inventory.apps.find(item => item.key === Buffer.from(site).toString("hex"));
     assert.equal(entry.reach.base, origin + "/hirsel");
-    await home.locator(".row").filter({hasText: site}).click();
-    const facts = await home.locator("#inspector dd").allTextContents();
+    const row = entries.filter({hasText: site});
+    const more = row.getByRole("button", {name: "Details for " + site});
+    await more.click();
+    const facts = await row.locator(".details dd").allTextContents();
     assert.ok(facts.includes(entry.reach.place.text) && facts.includes(entry.activation));
-    const open = home.getByRole("link", {name: new RegExp("^Open " + site)});
+    await more.click();
+    assert.equal(await row.locator(".details").isHidden(), true);
+    const open = row.getByRole("link", {name: site, exact: true});
     assert.equal(await open.getAttribute("href"), origin + "/");
     const popup = home.waitForEvent("popup");
     await open.click();
@@ -45,7 +55,7 @@ async function openFromHome(profile) {
     await child.close();
   }
   await home.close();
-  console.log("Home inspected and opened both live sites at the exact issued origins");
+  console.log("Home listed, inspected and opened both live sites at the exact issued origins");
 }
 const browser = await chromium.launch({
   headless: true, chromiumSandbox: true,
