@@ -1,0 +1,97 @@
+@test
+fn operations_fit_the_wire() {
+    let mut registry: runner.Registry[inference.main.Grant, ()] = runner.registry()
+    result.unwrap(place(mut registry))
+    let mut description: Bytes = list.new()
+    result.unwrap(runner.describe(registry, mut description))
+    assert(!list.is_empty(description))
+}
+
+fn change(n: u64, take action: inference.main.Action) -> inference.main.Command {
+    Edit(inference.main.Change(expected: n, action: take action))
+}
+
+fn attempt(status: inference.main.Status, n: u8) -> inference.main.Command {
+    let mut tag: Bytes = list.new()
+    for _i in 0u64 .. 32u64 {
+        list.push(mut tag, n)
+    }
+    Claim(clone(status.offer), take tag)
+}
+
+@test
+fn allowance_survives_reopen(dir: Dir) waits {
+    let initial = result.unwrap(decide(dir, Read))
+    assert(initial.state == Disconnected)
+    let Error(Disabled) = decide(dir, attempt(initial, 0)) else { fail("silent enrollment") }
+    for model in ["", "model", "vendor/", "/model", "org/name/tag", "org/anything?x=1"] {
+        let Error(Invalid(_)) = decide(dir, change(0, Allow(model: clone(model), calls: 1))) else { fail("model name") }
+    }
+    for n in [0u64, 1001u64] {
+        let Error(Invalid(_)) = decide(dir, change(0, Allow(model: "org/test", calls: n))) else { fail("invalid allowance") }
+    }
+    let linked = result.unwrap(decide(dir, change(0, Allow(model: "org/test", calls: 2))))
+    assert(linked.state == Enabled && linked.used == 0 && linked.limit == 2)
+    assert(linked.offer.generation == 1 && linked.offer.model == "org/test")
+    let Error(Conflict) = decide(dir, change(0, Disconnect)) else { fail("stale edit") }
+    let Error(Conflict) = decide(dir, attempt(initial, 1)) else { fail("stale grant") }
+    let mut other = clone(linked)
+    other.offer.model = "other/test"
+    let Error(Conflict) = decide(dir, attempt(other, 1)) else { fail("substituted payer") }
+    let spent = result.unwrap(decide(dir, attempt(linked, 1)))
+    assert(spent.used == 1)
+    let Error(Duplicate) = decide(dir, attempt(linked, 1)) else { fail("repeat reserved twice") }
+    let paused = result.unwrap(decide(dir, change(1, Pause)))
+    assert(paused.state == Paused && paused.used == 1)
+    let Error(Disabled) = decide(dir, attempt(paused, 2)) else { fail("paused") }
+    let resumed = result.unwrap(decide(dir, change(2, Resume)))
+    let Error(Conflict) = decide(dir, attempt(linked, 2)) else { fail("old grant revived") }
+    let Error(Duplicate) = decide(dir, attempt(resumed, 1)) else { fail("resume lost a reservation") }
+    assert(result.unwrap(decide(dir, attempt(resumed, 2))).used == 2)
+    let Error(Exhausted) = decide(dir, attempt(resumed, 3)) else { fail("allowed over limit") }
+    let off = result.unwrap(decide(dir, change(3, Disconnect)))
+    assert(off.state == Disconnected && off.limit == 0)
+    let Error(Conflict) = decide(dir, attempt(resumed, 4)) else { fail("old registration") }
+    result.unwrap(std.file.replace(dir, FILE, b"damaged"))
+    let Error(Unavailable(_)) = decide(dir, Read) else { fail("corruption reset the allowance") }
+}
+
+fn signer(random: Random) -> (String, std.jwt.Signer) {
+    let mut public: Bytes = list.with_capacity(32u64)
+    let key = result.unwrap(secret.sign_key(Ed25519, random, "sign(ed25519)", mut public))
+    let mut keys = string.from("{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",\"x\":\"")
+    std.base64.encode_url(mut keys, public, false)
+    string.push(mut keys, "\"}]}")
+    (take keys, std.jwt.signer(EdDsa, random, take key))
+}
+
+fn ticket(k: std.jwt.Signer, issuer: String, sub: String, end: u64) -> Bytes {
+    let mut jwt = string.new()
+    let claims = "{\"iss\":\"\(issuer)\",\"aud\":\"accounts\",\"sub\":\"\(sub)\",\"exp\":\(end)}"
+    result.unwrap(std.jwt.sign_jwt(k, mut jwt, claims))
+    string.into_bytes(take jwt)
+}
+
+@test
+fn session_issuer_cannot_manage_the_account(clock: Clock, random: Random) {
+    let (a, admin) = signer(random)
+    let (b, agent) = signer(random)
+    let owner = result.unwrap(verifier(clock, "hirsel-os", 2u8, a))
+    let delegate = result.unwrap(verifier(clock, "hirsel-agents", 3u8, b))
+    let g: inference.main.Grant = Verify(jwtbind.public_grant(owner), jwtbind.public_grant(delegate))
+    let end = host.wall_ms(clock) / 1000 + 60
+    let writer = "agent:0011223344556677889900112233445566778899"
+    for credential in [
+        ticket(agent, "hirsel-agents", "owner", end),
+        ticket(agent, "hirsel-os", "owner", end),
+        ticket(admin, "hirsel-os", writer, end),
+        ticket(agent, "hirsel-agents", writer, end + 180),
+        ticket(agent, "hirsel-agents", "agent:dev", end),
+        ticket(agent, "hirsel-agents", "agent:001122334455667788990011223344556677889x", end),
+    ] {
+        let Error(Rejected) = verify(g, credential) else { fail("credential crossed roles") }
+    }
+    let Ok(Named(payer)) = verify(g, ticket(admin, "hirsel-os", "owner", end)) else { fail("owner") }
+    let Ok(Named(user)) = verify(g, ticket(agent, "hirsel-agents", writer, end)) else { fail("session") }
+    assert(payer.caller.issuer == 2u8 && user.caller.issuer == 3u8)
+}

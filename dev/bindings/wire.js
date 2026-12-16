@@ -186,7 +186,7 @@ export async function connect(bindings, module, address, token) {
     import("../sdk/client/live.js"), import("../sdk/client/memory.js"),
   ]);
   const client = await Client.open({
-    url, storage: new MemoryStorage(), credential: async () => encoder.encode(token),
+    url, storage: new MemoryStorage(), credential: async () => encoder.encode(typeof token === "function" ? await token() : token),
     identity: bindings.identity, kinds: bindings.kind, wants: bindings.want, stubs: bindings.stub,
   });
   let deadline;

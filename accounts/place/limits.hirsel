@@ -1,0 +1,121 @@
+// Exactly one owner serializes the small allowance. A reservation is durable
+// before the provider runs. Ambiguous sends consume a slot and never replay.
+const LIMIT: u64 = 1000u64
+const FILE: String = "model-allowance"
+
+type Ledger: codec + send {
+    status: inference.main.Status,
+    attempts: List[Bytes],
+}
+
+fn empty() -> Ledger {
+    Ledger(
+        status: inference.main.Status(
+            state: Disconnected,
+            offer: inference.main.Offer(generation: 0, model: inference.main.DEFAULT_MODEL),
+            limit: 0,
+            used: 0,
+        ),
+        attempts: [],
+    )
+}
+
+fn step(mut row: Ledger, action: inference.main.Command) -> Result[(), inference.main.Failure] {
+    match action {
+        Read => (),
+        Edit(change) => {
+            if change.expected != row.status.offer.generation {
+                return Error(Conflict)
+            }
+            match change.action {
+                Allow(model, calls) => {
+                    if !inference.main.valid_model(model) || calls == 0 || calls > LIMIT {
+                        return Error(Invalid("Choose a provider/model and 1 to 1000 requests"))
+                    }
+                    row.status.offer.model = clone(model)
+                    row.status.limit = calls
+                    row.status.used = 0
+                    row.attempts = []
+                    row.status.state = Enabled
+                },
+                Pause if row.status.state == Enabled => { row.status.state = Paused },
+                Resume if row.status.state == Paused => { row.status.state = Enabled },
+                Disconnect => {
+                    row.status.state = Disconnected
+                    row.status.limit = 0
+                    row.status.used = 0
+                    row.attempts = []
+                },
+                _ => return Error(Conflict),
+            }
+            row.status.offer.generation += 1
+        },
+        Claim(offer, attempt) => {
+            if row.status.offer.generation != offer.generation || row.status.offer.model != offer.model {
+                return Error(Conflict)
+            }
+            if row.status.state != Enabled {
+                return Error(Disabled)
+            }
+            if list.len(attempt) != 32 {
+                return Error(Invalid("Expected a request fingerprint"))
+            }
+            for prior in row.attempts {
+                if prior == attempt {
+                    return Error(Duplicate)
+                }
+            }
+            if row.status.used >= row.status.limit {
+                return Error(Exhausted)
+            }
+            list.push(mut row.attempts, clone(attempt))
+            row.status.used += 1
+        },
+    }
+    Ok(())
+}
+
+fn load(d: Dir) -> Result[Ledger, inference.main.Failure] waits {
+    let mut raw: Bytes = list.new()
+    match std.file.read_bounded(d, mut raw, FILE, 65536) {
+        Error(ReadError(Io(NotFound))) => return Ok(empty()),
+        Error(_) => return Error(Unavailable("Cannot read the account allowance")),
+        Ok(()) => (),
+    }
+    let codec: std.codec.Codec[Ledger] = std.codec.of()
+    let row = std.codec.decode(codec, raw) ?=> |_| Unavailable("The account allowance is damaged")
+    if row.status.used != list.len(row.attempts) || row.status.used > row.status.limit
+        || row.status.limit > LIMIT || !inference.main.valid_model(row.status.offer.model) {
+        return Error(Unavailable("The account allowance is inconsistent"))
+    }
+    Ok(take row)
+}
+
+// Reload before each command, including after an indeterminate directory
+// sync. No later caller can spend from stale in-memory counters.
+fn decide(
+    d: Dir,
+    action: inference.main.Command,
+) -> Result[inference.main.Status, inference.main.Failure] waits {
+    let mut row = load(d)?
+    step(mut row, action)?
+    if let Read = action {
+        return Ok(clone(row.status))
+    }
+    let codec: std.codec.Codec[Ledger] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    std.codec.encode(codec, mut raw, row) ?=> |_| Unavailable("Cannot encode the account allowance")
+    std.file.replace(d, FILE, raw) ?=> |_| Unavailable("The account change is unconfirmed")
+    Ok(clone(row.status))
+}
+
+type Owner: send {
+    dir: Dir,
+    inbox: Receiver[inference.main.Work],
+}
+
+fn control(take owner: Owner) waits {
+    while let Ok(take item) = channel.receive(owner.inbox) {
+        let _ = channel.send(item.reply, decide(owner.dir, item.command))
+    }
+}

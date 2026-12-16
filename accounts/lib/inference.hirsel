@@ -1,0 +1,173 @@
+// Only Accounts has a provider key. A browser credential can inspect or
+// administer consent. Only a pinned session can spend an allowance.
+pub const PROVIDER: String = "openrouter.ai"
+pub const DEFAULT_MODEL: String = "deepseek/deepseek-v4.1-flash-1214"
+
+pub fn valid_model(model: String) -> bool {
+    if string.byte_len(model) > 160 || string.starts_with(model, "/") || string.ends_with(model, "/") {
+        return false
+    }
+    let mut separators = 0u64
+    for b in string.as_bytes(model) {
+        if b == b'/' {
+            separators += 1
+        } else if !(int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'.' || b == b'-' || b == b'_') {
+            return false
+        }
+    }
+    separators == 1
+}
+
+pub fn session_subject(subject: Bytes, prefix: Bytes) -> bool {
+    if list.len(subject) != list.len(prefix) + 40 || !list.starts_with(subject, prefix) {
+        return false
+    }
+    for i in list.len(prefix) .. list.len(subject) {
+        let c = subject[i]
+        if !int.is_ascii_digit(c) && !(c >= b'a' && c <= b'f') {
+            return false
+        }
+    }
+    true
+}
+
+pub type State: codec + key + send = Disconnected | Enabled | Paused
+
+pub type Offer: codec + key + send {
+    generation: u64,
+    model: String,
+}
+
+pub type Status: codec + send {
+    state: State,
+    offer: Offer,
+    limit: u64,
+    used: u64,
+}
+
+pub type Action: codec + send = Allow(model: String, calls: u64) | Pause | Resume | Disconnect
+
+pub type Change: codec + send {
+    expected: u64,
+    action: Action,
+}
+
+pub type Generation: codec + send {
+    offer: Offer,
+    request: lash.Request,
+}
+
+pub type Failure: codec + send = Unauthorized | Invalid(String) | Conflict | Unavailable(String)
+    | Disabled | Exhausted | Duplicate
+
+pub type Command: send = Read | Edit(Change) | Claim(Offer, Bytes)
+
+pub type Work: send {
+    command: Command,
+    reply: Sender[Result[Status, Failure]],
+}
+
+pub type Grant: send =
+    Verify(jwtbind.PublicGrant, jwtbind.PublicGrant)
+    | Inspect(Sender[Work])
+    | Serve(Sender[Work], Net, Clock, Secret)
+
+fn ask(g: Grant, take action: Command) -> Result[Status, Failure] waits {
+    let queue = match view g {
+        Serve(sender, _, _, _) => channel.sender(sender),
+        Inspect(sender) => {
+            if let Read = action { channel.sender(sender) } else { return Error(Disabled) }
+        },
+        Verify(_, _) => return Error(Unauthorized),
+    }
+    let (take send, take from): (Sender[Result[Status, Failure]], Receiver[Result[Status, Failure]]) = channel.new(1u64)
+    let Ok(()) = channel.send(queue, Work(command: take action, reply: take send)) else {
+        return Error(Unavailable("Accounts is offline"))
+    }
+    match channel.receive(from) {
+        Ok(take response) => take response,
+        Error(_) => Error(Unavailable("Accounts did not confirm the request")),
+    }
+}
+
+pub fn status(g: Grant, caller: runner.Caller, take _input: ()) -> Result[Result[Status, Failure], Capacity] waits {
+    if caller.issuer != 2u8 || (caller.subject != b"owner" && caller.subject != b"viewer") {
+        return Ok(Error(Unauthorized))
+    }
+    Ok(ask(g, Read))
+}
+
+pub fn configure(g: Grant, caller: runner.Caller, take change: Change) -> Result[Result[Status, Failure], Capacity] waits {
+    if caller.issuer != 2u8 || caller.subject != b"owner" {
+        return Ok(Error(Unauthorized))
+    }
+    Ok(ask(g, Edit(take change)))
+}
+
+fn provider_address(net: Net, clock: Clock) -> Result[Addr, lash.ModelFault] waits {
+    let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64))
+    let mut ips: List[Ip] = list.new()
+    std.net.lookup(net, mut ips, PROVIDER, until) ?=> |_| Rejected("provider lookup failed")
+    for ip in ips {
+        if let V4(..) = ip {
+            return Ok(Addr(ip: ip, port: 443u16))
+        }
+    }
+    Error(Rejected("no IPv4 route to the provider"))
+}
+
+fn run(g: Grant, caller: runner.Caller, take input: Generation) -> Result[lash.Answer, lash.ModelFault] waits {
+    let Serve(_, net, clock, key) = view g else {
+        return Error(Rejected("no provider grant"))
+    }
+    if caller.issuer != 3u8 || !session_subject(caller.subject, b"agent:") || input.request.warm || list.is_empty(input.request.key) {
+        return Error(Rejected("this client cannot spend an allowance"))
+    }
+    // A Lash effect key is unique within one session Store. Neither prompt
+    // nor answer is written to the account ledger.
+    let mut raw = clone(caller.subject)
+    list.append(mut raw, input.request.key)
+    let fingerprint = std.sha256.hash(raw)
+    let mut turn: Bytes = list.new()
+    for i in 0u64 .. 32u64 {
+        list.push(mut turn, fingerprint[i])
+    }
+    let approval = ask(g, Claim(clone(input.offer), take turn)) ?=> |reason| match reason {
+        Exhausted => Rejected("account allowance exhausted"),
+        Duplicate => Rejected("request already reserved"),
+        Conflict => Rejected("account changed"),
+        _ => Rejected("account access unavailable"),
+    }
+    let provider = lash.provider.Provider(
+        model: lash.provider.Model(
+            dialect: OpenAi,
+            name: clone(approval.offer.model),
+            max_tokens: 8192u64,
+            cache_control: Off,
+            reasoning_enabled: None,
+        ),
+        endpoint: lash.provider.Endpoint(
+            address: provider_address(net, clock)?,
+            authority: PROVIDER,
+            prefix: "/api",
+            security: Https(PROVIDER, System),
+        ),
+        key: secret.share(key),
+        bounds: lash.provider.bounds(),
+        deadline_ms: 100000u64,
+    )
+    let Generation(request: take request, ..) = take input
+    lash.provider.ask(net, clock, provider, take request)
+}
+
+pub fn generate(
+    g: Grant,
+    caller: runner.Caller,
+    take input: Generation,
+) -> Result[Result[lash.Answer, lash.ModelFault], Capacity] waits {
+    Ok(run(g, caller, take input))
+}
+
+pub fn generate_entry() -> runner.client.Callee[Generation, Result[lash.Answer, lash.ModelFault]] {
+    runner.client.granted_entry(code.describe(generate))
+}
