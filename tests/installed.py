@@ -18,6 +18,31 @@ import owner
 from roundtrip import expect, process
 
 
+TEMPLATES = {"hub/agents": "agent", "hub/sessions": "session", "hub/compilers": "analysis"}
+
+
+def prepared(output, target, recipe):
+    hub_key, param = target.split("/")
+    rows = [json.loads(line)["payload"] for line in output.splitlines()]
+    assert rows and rows[-1]["outcome"]["kind"] == "ClassPrepared", rows
+    assert not any(row.get("state") or row.get("event") in ("child", "address") for row in rows)
+    events = [row for row in rows if row.get("event") == "class-prepared"]
+    assert events == [{"event": "class-prepared", "member": hub_key, "class": param, "recipe": recipe}], events
+
+
+def prepare(args):
+    template = TEMPLATES[args.prepare_class]
+    receipt = json.loads((args.state / f"{template}.recipe.json").read_bytes())
+    assert receipt["template"] == template
+    command = [ROOT / "run", "--state", args.state, "start", "--dev", "--json", "--port", str(args.port),
+               "--approve-classes", args.approve_classes, "--prepare-class", args.prepare_class]
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+    print(result.stdout, end="", flush=True)
+    result.check_returncode()
+    prepared(result.stdout, args.prepare_class, receipt["recipe"])
+    print("Confirmed only", args.prepare_class, "was prepared. No process served.", flush=True)
+
+
 @contextmanager
 def as_owner(state, url, operations):
     key = owner.issuer(state, "hub")
@@ -55,6 +80,7 @@ def main():
     parser.add_argument("--dev", action="store_true")
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--approve-classes")
+    parser.add_argument("--prepare-class", choices=TEMPLATES)
     parser.add_argument("--host-only", action="store_true")
     parser.add_argument("--consumer", type=Path)
     argv = sys.argv[1:]
@@ -63,6 +89,10 @@ def main():
     args.command = argv[split+1:]
     args.state = args.state.absolute()
     os.umask(0o077)
+    if args.prepare_class:
+        if not (args.dev and args.approve_classes) or args.host_only or args.command:
+            parser.error("Class preparation needs --dev, --approve-classes and no launch or client")
+        return prepare(args)
     if args.host_only:
         return fixture(args)
     if not args.consumer or not args.command:

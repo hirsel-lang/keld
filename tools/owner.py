@@ -132,6 +132,8 @@ def operator():
     start.add_argument("--port", type=int)
     start.add_argument("--json", action="store_true")
     start.add_argument("--approve-classes", metavar="DIGEST")
+    start.add_argument("--prepare-class", choices=("hub/agents", "hub/sessions", "hub/compilers"),
+                       help="prepare one approved Dev class and exit without starting the Hub")
     prepare = commands.add_parser("prepare", help="prepare a pinned Hub tree for hirsel deploy and print its path")
     for command in (start, prepare):
         command.add_argument("--dev", action="store_true", help="include the pinned Dev services and sessions")
@@ -176,6 +178,8 @@ def main():
     os.umask(0o077)
     cli = operator()
     args = cli.parse_args()
+    if args.action == "start" and args.prepare_class and not (args.dev and args.approve_classes):
+        cli.error("--prepare-class requires --dev and the reviewed --approve-classes digest")
     tool = os.environ.get("HIRSEL", "hirsel")
     state = args.state.absolute()
     try:
@@ -231,6 +235,8 @@ def main():
                     cmd.append("--json")
                 if args.approve_classes:
                     cmd.extend(["--approve-classes", args.approve_classes])
+                if args.prepare_class:
+                    cmd.extend(["--prepare-class", args.prepare_class])
             if host := os.environ.get("HIRSEL_PLACE_TEST_HOST"):
                 cmd.extend(["--platform-host", str((Path(host) / "platform_main").resolve(strict=True))])
             os.chdir(root)

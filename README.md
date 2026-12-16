@@ -23,8 +23,8 @@ A session can open and propose a change. The project owner decides what lands.
 Use a matched Hirsel installation with the CLI, platform host, compiler worker,
 standard library, checked toolchain packages and images. The CLI must support
 typed class policy, guarded lifecycle operations and workspace queries. The full Dev
-composition also requires local support for attested pinned classes alongside
-published classes. Older installations refuse this arrangement before approval.
+composition also needs local support for preparing attested pinned classes
+alongside published classes. Check that `hirsel dev` supports `--prepare-class`.
 The examples use a private loopback host and Python 3.10 or later with
 `cryptography`. Node is needed only for the browser tests.
 
@@ -96,7 +96,9 @@ returns a JSON object with the admitted template's hash.
 ~~~
 
 For a web Place, open the origin of `child.value.reach.base` in the install receipt.
-The `/hirsel` path is the service endpoint. To upgrade, publish the next workspace,
+The `/hirsel` path is the service endpoint. Local children use a separate listener.
+Keep the issued hostname and port. Restart the Hub with the same state and fixed
+port to retain each child's address. To upgrade, publish the next workspace,
 review the saved instance and select an explicit fate for pending work.
 This example cancels pending work. Use `Release` only if that is the intended policy.
 
@@ -148,14 +150,25 @@ for template in agent session analysis
 do
   ./run --state "$DEV" recipe "$template" --store "$STORE" || exit 1
 done
-./run --state "$DEV" start --dev --port 31247
+./run --state "$DEV" start --dev --port 31247 --json </dev/null
 ~~~
 
-Check the three recipe hashes against the build output. Review all four classes and their grants. The manager can ensure, list, fork
-and remove sessions. Only a session has the provider binding. The compiler
-receives its own process. Once approved, start with the reviewed Dev digest.
+On the first run the command stops for class approval. Check the three recipe
+hashes against the build output. Review all four classes
+and their grants. The manager can ensure, list, fork and remove sessions.
+Only a session has the provider binding. The compiler receives its own process.
+Set `DEV_DIGEST` to the digest from the reviewed `class-approval` event.
+
+On a cold installation, prepare one pinned class per invocation. Each command
+uses the full review and all three recipes, then exits without starting the Hub.
+Use the same state and port throughout. The final command runs the Hub.
 
 ~~~sh
+for class in hub/agents hub/compilers hub/sessions
+do
+  ./run --state "$DEV" start --dev --port 31247 --approve-classes "$DEV_DIGEST" \
+    --prepare-class "$class" || exit 1
+done
 ./run --state "$DEV" start --dev --port 31247 --approve-classes "$DEV_DIGEST"
 ~~~
 

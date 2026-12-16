@@ -93,9 +93,10 @@ def bridge(cli, addr, jwt, operations):
 
 def status(addr, reach, expected):
     target = urlsplit(reach["base"])
-    assert target.scheme == "http" and target.port == int(addr.rsplit(":", 1)[1]), target
-    assert target.hostname in {"127.0.0.1", "localhost"} or target.hostname.endswith(".localhost")
-    conn = HTTPConnection(addr)
+    assert target.port and target.port != int(addr.rsplit(":", 1)[1]), target
+    host = reach["place"]["text"] + ".localhost"
+    assert reach["base"] == f"http://{host}:{target.port}/hirsel", target
+    conn = HTTPConnection("127.0.0.1", target.port, timeout=10)
     try:
         conn.request("GET", target.path + "/status", headers={"Host": target.netloc})
         response = conn.getresponse()

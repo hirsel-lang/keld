@@ -110,6 +110,31 @@ class Workspace(unittest.TestCase):
                 owner.issuer(private, "hub", create=True)
 
 
+class ChildListener(unittest.TestCase):
+    def test_follow_the_full_issued_origin_and_require_it_to_be_separate(self):
+        import headless
+
+        addr = "127.0.0.1:31249"
+        reach = {"place": {"text": "child"}, "base": "http://child.localhost:31250/hirsel"}
+        with patch.object(headless.smoke, "HTTPConnection") as dial, patch("builtins.print"):
+            http = dial.return_value
+            reply = http.getresponse.return_value
+            reply.read.return_value = b'{"phase":"ready"}'
+            for code in (200, 404):
+                reply.status = code
+                headless.smoke.status(addr, reach, code)
+                dial.assert_called_once_with("127.0.0.1", 31250, timeout=10)
+                http.request.assert_called_once_with("GET", "/hirsel/status", headers={"Host": "child.localhost:31250"})
+                http.close.assert_called_once_with()
+                dial.reset_mock()
+            for base in ("http://child.localhost:31249/hirsel", "http://old.localhost:31250/hirsel",
+                         "http://child.localhost:31250/other", "http://child.example:31250/hirsel",
+                         "http://child.localhost:31250/hirsel?x=1", "http://127.0.0.1:31250/hirsel"):
+                with self.subTest(base=base), self.assertRaises(AssertionError):
+                    headless.smoke.status(addr, dict(reach, base=base), 200)
+                dial.assert_not_called()
+
+
 class Bridge(unittest.TestCase):
     def test_credential_destinations(self):
         for bad in ["https://place", "ws://remote.invalid", "ws://localhost.attacker",

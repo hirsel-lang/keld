@@ -59,6 +59,25 @@ class Recipes(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Rebuild the session"):
             distribution.dev_args(self.state)
 
+    def test_one_prepared_class_matches_the_reviewed_recipe_without_starting_any_place(self):
+        from installed import prepared
+
+        recipe = "a" * 64
+        line = {"event": "class-prepared", "member": "hub", "class": "agents", "recipe": recipe}
+        final = {"outcome": {"kind": "ClassPrepared"}}
+
+        def verify(*rows):
+            output = "\n".join(json.dumps({"payload": row}) for row in rows)
+            prepared(output, "hub/agents", recipe)
+
+        verify(line, final)
+        for rows in ([final], [line, line, final], [dict(line, member="other"), final],
+                     [dict(line, recipe="b"*64), final], [dict(line, **{"class": "compilers"}), final],
+                     [line, {"event": "child"}, final], [line, {"event": "address"}, final],
+                     [line, {"state": "Serving"}, final], [line, {"outcome": {"kind": "ClassesPrepared"}}]):
+            with self.subTest(rows=rows), self.assertRaises(AssertionError):
+                verify(*rows)
+
     def test_only_success_commits_a_receipt(self):
         key = "session"
         self.build(key, lambda cmd, **kw: self.report(cmd, "a" * 64))
@@ -95,3 +114,18 @@ class Recipes(unittest.TestCase):
         self.assertEqual(command("--dev"), args)
         self.assertEqual(command("--dev", "--approve-classes", "a" * 64), args + ["--approve-classes", "a" * 64])
         self.assertEqual(command(), ["/local/hirsel", "dev", "."])
+        review = ["--json", "--approve-classes", "a" * 64]
+        for name in ("hub/agents", "hub/compilers", "hub/sessions"):
+            with self.subTest(name=name):
+                stage = [*review, "--prepare-class", name]
+                self.assertEqual(command("--dev", *stage), args + stage)
+
+    def test_partial_or_open_class_preparation_is_rejected_before_launch(self):
+        for args in (["--dev", "--prepare-class", "hub/agents"],
+                     ["--approve-classes", "a" * 64, "--prepare-class", "hub/sessions"],
+                     ["--dev", "--approve-classes", "a" * 64, "--prepare-class", "hub/apps"]):
+            with self.subTest(args=args), patch.object(sys, "argv", ["run", "start", *args]), \
+                    patch("owner.prepare") as stage, patch("sys.stderr"), self.assertRaises(SystemExit) as exc:
+                owner.main()
+            self.assertEqual(exc.exception.code, 2)
+            stage.assert_not_called()
