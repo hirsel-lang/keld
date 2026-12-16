@@ -186,11 +186,19 @@ export async function connect(bindings, module, address, token) {
     url, storage: new MemoryStorage(), credential: async () => encoder.encode(token),
     identity: bindings.identity, kinds: bindings.kind, wants: bindings.want, stubs: bindings.stub,
   });
+  let deadline;
   try {
-    await client.whenReady();
+    await Promise.race([
+      client.whenReady(),
+      new Promise((_, reject) => {
+        deadline = setTimeout(() => reject(problem("unavailable", "Connection timed out.")), 10000);
+      }),
+    ]);
     return new Wire(client, bindings.bind(client), module);
   } catch {
     await client.close();
     throw problem("unavailable", "Check the Place address, browser origin and sign-in credential.");
+  } finally {
+    clearTimeout(deadline);
   }
 }

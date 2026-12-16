@@ -21,8 +21,18 @@ async function open(data) {
   try {
     const manager = agent && await connect(await import("../sdk/agent/entries.js"), "main", agent.url, agent.token);
     dev = new Dev(wire, codebase.sub, project, manager, codebase.url, agent?.access);
-    await dev.open();
-    return dev;
+    let timer;
+    try {
+      await Promise.race([
+        dev.open(),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(problem("unavailable", "The project did not finish loading.")), 10000);
+        }),
+      ]);
+      return dev;
+    } finally {
+      clearTimeout(timer);
+    }
   } catch (error) {
     await (dev || wire).close();
     throw error;

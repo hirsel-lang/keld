@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import subprocess
 import sys
 import time
 
@@ -17,7 +18,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import bundle
 import hub
-from drive import endpoint
+from drive import Refused, Unconfirmed, endpoint
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -99,6 +100,15 @@ def operator():
     mcp.add_argument("--url", default=os.environ.get("HUB_URL"))
     mcp.add_argument("--allow", action="append", default=[], metavar="main/OPERATION")
     hub.parser(commands.add_parser("apps", help="manage applications with a fresh owner credential"))
+    setup = commands.add_parser("setup", help="install the Hirsel Dev applications through the Hub")
+    setup.add_argument("--url", default=os.environ.get("HUB_URL"))
+    setup.add_argument("--project", default="Hirsel")
+    setup.add_argument("--agent", help="isolated browser origin of the installed agent manager")
+    cache = Path(os.environ.get("HIRSEL_CACHE_DIR", Path.home() / ".cache/hirsel"))
+    setup.add_argument("--store", default=cache / "packages", type=Path)
+    connect = commands.add_parser("connect", help="issue a short-lived sign-in file for this workspace")
+    connect.add_argument("--out", type=Path, help="a new file outside the source tree")
+    connect.add_argument("--reader", action="store_true", help="read-only access without agent credentials")
     return cli
 
 
@@ -109,6 +119,14 @@ def main():
     tool = os.environ.get("HIRSEL", "hirsel")
     state = args.state.absolute()
     try:
+        if args.action in ("setup", "connect"):
+            import workbench
+            if args.action == "connect":
+                target = args.out or state / f"dev-{time.time_ns()}.json"
+                return workbench.connection(state, target, args.reader)
+            if not args.url:
+                cli.error("Supply --url or export HUB_URL")
+            return workbench.setup(state, args)
         if args.action in ("mcp", "apps"):
             key = issuer(state, "hub")
             os.environ["HUB_JWT_HEX"] = issue(key, "hirsel-os", "hub", "admin").encode("ascii").hex()
@@ -139,6 +157,9 @@ def main():
         if not executable:
             raise ValueError("Install Hirsel or set HIRSEL to the path of its executable")
         os.execv(executable, cmd)
-    except (ValueError, OSError) as exc:
+    except Unconfirmed as exc:
+        print(f"{exc}. Inspect the operation before retrying.", file=sys.stderr)
+        return 3
+    except (ValueError, OSError, EOFError, Refused, subprocess.CalledProcessError) as exc:
         print(exc, file=sys.stderr)
         return 1

@@ -1,0 +1,22 @@
+@test
+fn selects_public_modules_and_styles() {
+    let root = option.unwrap(asset(b"/"))
+    assert(root.name == "index.html")
+    let module_file = option.unwrap(asset(b"/bindings/session.js"))
+    assert(module_file.name == "bindings/session.js")
+    assert(module_file.content_type == "text/javascript; charset=utf-8")
+    assert(option.unwrap(asset(b"/web/dev.css")).content_type == "text/css; charset=utf-8")
+    for path in [
+        b"/web/../../server.js",
+        b"/bindings/.//test.js",
+        b"/.env",
+        b"/data/x.js",
+        b"/web/API.md",
+        b"/web/module.ts",
+        b"/sdk/client/live.js",
+    ] {
+        let None = asset(path) else {
+            fail("unexpected application file")
+        }
+    }
+}
