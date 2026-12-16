@@ -193,10 +193,9 @@ class Workbench(unittest.TestCase):
         source = workbench.hub.template("a" * 64)
         reach = {"base": self.places["desktop"] + "/hirsel", "place": {"text": "ui"}}
         live = {"tag": "Some", "value": {"key": name, "reach": reach}}
-        workbench.save(state / "dev-desktop.json",
-                       {"url": args.url, "key": name, "template": source, "child": live})
+        current = {"active": True, "child": live, "activation": workbench.hub.some(17)}
+        workbench.save(state / "dev-desktop.json", dict(current, url=args.url, key=name, template=source))
         services = {"services": ["agent", "compiler"]}
-        current = {"active": True, "child": live}
         client.call.side_effect = [services, current, services, dict(current, active=False), {"services": []}]
         with (patch.object(workbench, "bridge", return_value=nullcontext(client)),
               patch.object(workbench, "desktop") as build, patch("builtins.print")):
@@ -272,3 +271,36 @@ class Workbench(unittest.TestCase):
             with self.assertRaises(ValueError):
                 workbench.provision(service, self.root, url, "agent", changed)
         self.assertEqual(sum(call.args == ("main/provision",) for call in service.call.call_args_list), 1)
+
+    def test_setup_resumes_only_the_reviewed_activation_and_issued_origin(self):
+        hub = workbench.hub
+        url = "ws://localhost:5000/hirsel"
+        key = hub.name("dev-desktop")
+        template = hub.template("a" * 64)
+        reach = {"base": self.places["desktop"] + "/hirsel", "place": {"text": "ui"}}
+        live = hub.some({"key": key, "reach": reach})
+        receipt = {"url": url, "key": key, "active": True, "child": live,
+                   "template": template, "activation": hub.some(17), "revision": "old"}
+        record = self.root / "dev-desktop.json"
+        workbench.save(record, receipt)
+        session = Mock()
+        now = {"active": True, "child": live, "activation": hub.some(17), "revision": "restarted"}
+        def installed():
+            return workbench.install(session, self.root, url, "dev-desktop", None, ".", [], None)
+        session.call.return_value = now
+        self.assertEqual(installed(), self.places["desktop"])
+        moved = dict(reach, base="http://ui.localhost:4001/hirsel")
+        changed = dict(reach, place={"text": "other"}, base="http://other.localhost:4000/hirsel")
+        for update in ({"activation": hub.some(19)}, {"activation": hub.NONE},
+                       {"child": hub.some({"key": key, "reach": moved})},
+                       {"child": hub.some({"key": key, "reach": changed})}, {"child": hub.NONE}):
+            session.call.return_value = dict(now, **update)
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                installed()
+        self.assertEqual(json.loads(record.read_text()), receipt)
+        session.call.return_value = now
+        for stale in (dict(receipt, activation=hub.NONE), dict(receipt, active=False)):
+            workbench.save(record, stale, replace=True)
+            with self.subTest(receipt=stale), self.assertRaises(ValueError):
+                installed()
+        self.assertTrue(all(call.args == ("main/reconcile",) for call in session.call.call_args_list))

@@ -133,15 +133,20 @@ def predecessor(path, url, key):
     return receipt, receipt["child"]["value"]["reach"]["place"]
 
 
-def upgrade_intent(observed, expected, target, held):
-    if observed.get("active") is not True or not observed["template"]:
-        raise ValueError("Inspect with --template set to the current template before upgrading")
+def activation_of(observed):
+    if observed.get("active") is not True or not observed.get("template"):
+        raise ValueError("Inspect with --template set to the current active template")
     seen = observed.get("activation")
     if not isinstance(seen, dict) or seen.get("tag") != "Some":
-        raise ValueError("Inspect the current activation before upgrading")
+        raise ValueError("Inspect the current activation before continuing")
     activation = seen.get("value")
     if type(activation) is not int or not 0 <= activation < (1 << 64):
         raise ValueError("Invalid activation")
+    return activation
+
+
+def upgrade_intent(observed, expected, target, held):
+    activation = activation_of(observed)
     operation = {
         "key": observed["key"], "expected": expected, "activation": activation, "template": target,
         "fates": {"all": some({"tag": held}), "entries": []},

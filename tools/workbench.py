@@ -288,18 +288,24 @@ def install(session, state, url, key, workspace, package, directories, store):
     record = state / (key + ".json")
     if record.exists():
         private_path(record, stat.S_ISREG)
-        prior, birth = hub.predecessor(record, url, hub.name(key))
+        prior, _ = hub.predecessor(record, url, hub.name(key))
+        activation = hub.activation_of(prior)
         current = hub.observe(session, url, hub.name(key), prior["template"])
-        if current["child"] == hub.NONE or current["child"]["value"]["reach"]["place"] != birth:
-            raise ValueError(f"The installed birth of {key} has changed. Inspect it before continuing.")
-        return require_origin(current)
+        if current["child"] != prior["child"]:
+            raise ValueError(f"The birth or address of {key} has changed. Inspect it before continuing.")
+        origin = require_origin(current)
+        if hub.activation_of(current) != activation:
+            raise ValueError(f"The activation of {key} has changed. Review it before continuing.")
+        return origin
     if hub.observe(session, url, hub.name(key))["child"] != hub.NONE:
         raise ValueError(f"{key} already exists without a local receipt. Inspect it before continuing.")
     publication = hub.publish(session, workspace, package, [], directories, store)
     args = hub.parser().parse_args(["--url", url, "install", key, "--template", publication["template"]["hash"]])
     receipt = hub.run(session, args)
+    origin = require_origin(receipt)
+    hub.activation_of(receipt)
     save(record, receipt)
-    return require_origin(receipt)
+    return origin
 
 
 def provision(session, state, url, name, ui):
