@@ -44,6 +44,11 @@ pub fn grants(
     runner.Grants(attempt: None, call: None, claim: None, bind: Some(take for_bind))
 }
 
+// Leave room for the durable Store and Front as well as the eight wire sessions.
+pub fn session(take origin: std.http_origin.OriginPolicy) -> Result[runner.WireConfig, Exit] {
+    Ok(runner.wire_for_root(805306368u64, 8u64, 1048576u64, take origin) ?=> |_| Exit(status: 3u8))
+}
+
 fn hosted[S: send](
     dir: Dir,
     clock: Clock,
@@ -60,7 +65,7 @@ fn hosted[S: send](
         place: code.describe(codebase.register),
         n_place: codebase.PLACE_BYTES,
         schema: code.describe(codebase.schema),
-        session: runner.wire_defaults(1048576u64, take origin),
+        session: session(take origin)?,
         max_sessions: 8u64,
         proxies: list.new(),
         publisher_bytes: Some(33554432u64),

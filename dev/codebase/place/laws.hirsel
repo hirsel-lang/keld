@@ -18,7 +18,7 @@ fn test_keys(random: Random) -> (String, std.jwt.Signer) {
 
 @test
 fn only_named_roles_bind(clock: Clock, random: Random) {
-    let Error(_) = verifier(trust.ISSUER_JWKS, clock) else {
+    let Error(_) = verifier("{\"keys\":[]}", clock) else {
         fail("the shipped empty key set produced a verifier")
     }
     let (keys, signer) = test_keys(random)

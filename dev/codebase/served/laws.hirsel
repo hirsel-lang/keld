@@ -12,7 +12,7 @@ fn setup(
         place: code.describe(codebase.register),
         n_place: codebase.PLACE_BYTES,
         schema: code.describe(codebase.schema),
-        session: runner.wire_defaults(1048576u64, std.http_origin.native_origin()),
+        session: result.unwrap(place.main.session(std.http_origin.native_origin())),
         max_sessions: 8u64,
         proxies: list.new(),
         publisher_bytes: Some(33554432u64),

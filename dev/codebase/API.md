@@ -280,10 +280,10 @@ argument.
 - A capture of more than 256 edits is several guarded writes, so intermediate tips
   exist; each is a complete tree.
 - Parts staged for a file that is never sealed stay in the Store.
-- The Place runs with 64 MiB of Place memory (`PLACE_BYTES`) and needs about
-  705 MB of root at the program's 768 MiB `build.root_limit`. A view's registered
-  read bound is taken from Place room while a subscription is open: 1 MiB for the
+- The Place uses 64 MiB of Place memory (`PLACE_BYTES`). `runner.wire_for_root`
+  sizes eight sessions inside the 768 MiB program limit. A subscription reserves
+  its registered read bound from Place room while open. It reserves 1 MiB for the
   covered tables and every lookup, and 2 MiB for `read_tree`. That 2 MiB is why a
   tree is capped at 1 MiB. The covered tables list at most 1 MiB of rows.
-- The packages depend on `jwtbind`, which the Hub's current `apps` ceiling does not
-  list.
+- The Hub allows `jwtbind`. An installation still needs a deployment-specific
+  public key set and the precise browser origin for that project.
