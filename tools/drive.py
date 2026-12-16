@@ -107,11 +107,13 @@ class Session:
 
 
 @contextmanager
-def bridge(url, credential_env, allowed, *, credential=None):
+def bridge(url, credential_env, allowed, *, credential=None, timeout_ms=None):
     if not (os.environ.get(credential_env) if credential is None else credential):
         raise ValueError(f"{credential_env} must contain a hex-encoded Place credential")
     command = [os.environ.get("HIRSEL", "hirsel"), "mcp", "--url", endpoint(url),
                "--credential-env", credential_env]
+    if timeout_ms is not None:
+        command.extend(["--set", f"cli.call_timeout_ms={timeout_ms}"])
     for entry in sorted(set(allowed)):
         command.extend(["--allow", entry])
     env = None if credential is None else {**os.environ, credential_env: credential}

@@ -3,7 +3,7 @@ import base64
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -57,6 +57,40 @@ class CompilerInputs(unittest.TestCase):
                         dict(row, revision="different"), dict(row, compiler_id="different"),
                         dict(row, include_tests=False)]:
             self.assertFalse(analysis.complete(body, [row, changed]))
+
+    def test_installed_queries_pin_the_mcp_timeout(self):
+        import analysis_wire
+
+        with tempfile.TemporaryDirectory() as work, patch("drive.subprocess.Popen") as launch:
+            state = Path(work)
+            analysis_wire.owner.issuer(state, "compiler", create=True)
+            process = launch.return_value.__enter__.return_value
+            process.wait.return_value = 0
+            process.stdout = ['{"id":1,"jsonrpc":"2.0","result":{"protocolVersion":"2025-11-25"}}']
+            with analysis_wire.connection(state, "http://worker.localhost:3133", "dev"):
+                command = launch.call_args.args[0]
+                self.assertEqual(command[1:4], ["mcp", "--url", "ws://worker.localhost:3133/hirsel"])
+                self.assertEqual(command.count("--set"), 1)
+                self.assertEqual(command[command.index("--set") + 1], "cli.call_timeout_ms=10000")
+
+    def test_installed_query_keeps_its_own_ten_second_deadline(self):
+        import analysis_wire
+
+        query = {"members": [{"directory": "ws"}], "roots": [], "queries": [{"tag": "Diagnostics"}]}
+        answer = {"revision": "rev", "compiler_id": "id", "include_tests": True, "target": "host",
+                  "members": [{"directory": "ws", "coverage": {"tag": "Complete"},
+                               "dropped": 0, "diagnostics": []}]}
+        client = Mock()
+        client.call.return_value = [answer]
+        for elapsed in (9_999_999_999, 10_000_000_001):
+            with self.subTest(ns=elapsed), patch.object(analysis_wire, "scope_cpu", return_value=None), \
+                    patch("builtins.print"), patch("time.monotonic_ns", side_effect=[1, 1 + elapsed]):
+                if elapsed < 10_000_000_000:
+                    self.assertEqual(analysis_wire.analyze(client, "os", query), [answer])
+                else:
+                    with self.assertRaisesRegex(AssertionError, "exceeded"):
+                        analysis_wire.analyze(client, "os", query)
+        self.assertEqual(client.call.call_count, 2)
 
     def test_canonical_chunk_sizes_and_confirmation(self):
         contents = b"q" * 65536 + b"\x00tail"

@@ -53,8 +53,13 @@ The Hub pins the [analysis Place](place/main.hirsel) in its own process. It acce
 Run `python3 tests/compiler.py` for direct native calls against a two-package fixture and `hirsel test dev/analysis/place --frozen` for registration and package integrity. To check an installed worker against a real project, pass the workspace directories and `--store PATH` to the Python test.
 
 The [wire check](../../tests/analysis_wire.py) runs after Dev setup with
-`OS_STATE` set to the private deployment directory. It submits the actual Hub and
-desktop sources, verifies byte ranges and the full coverage inventory, and confirms
-that query subjects cannot deposit libraries and the installer cannot query.
+`OS_STATE` set to the private deployment directory and `HIRSEL_CACHE_DIR` set to
+the installation cache. It submits the Hub, desktop, analysis, Codebase and agent
+workspaces including tests. Each request records elapsed time and the returned
+snapshot or refusal. The test sets the MCP deadline to 10 seconds and checks
+the elapsed time independently. The CPU measurement, when available, covers the
+client cgroup. The test verifies complete coverage, checks the Hub symbol's byte
+ranges and confirms that query subjects cannot deposit libraries and the
+installer cannot query.
 The browser's self-hosting check follows the same Hub symbol from its use to its
 definition and then opens one of the callers in another source file.

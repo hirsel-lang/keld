@@ -4,10 +4,14 @@ from base64 import b64decode
 import json
 import os
 from pathlib import Path
+import time
 
 from installed import ROOT, drive, owner, workbench
 import analysis
 import bundle
+
+
+CALL_MS = 10_000
 
 
 @contextmanager
@@ -18,7 +22,8 @@ def connection(state, url, subject):
     assert name not in os.environ
     os.environ[name] = token.encode().hex()
     try:
-        with drive.bridge(workbench.wire(url), name, ["main/analyze", "main/deposit"]) as client:
+        with drive.bridge(workbench.wire(url), name, ["main/analyze", "main/deposit"],
+                          timeout_ms=CALL_MS) as client:
             yield client
     finally:
         del os.environ[name]
@@ -59,6 +64,48 @@ def complete(body, answers):
             assert not row["diagnostics"], row["diagnostics"][:1]
 
 
+def scope_cpu():
+    try:
+        scope = Path("/proc/self/cgroup").read_text().split("0::", 1)[1].splitlines()[0]
+        counters = Path("/sys/fs/cgroup", scope.lstrip("/"), "cpu.stat").read_text()
+        return int(dict(row.split() for row in counters.splitlines())["usage_usec"])
+    except (OSError, KeyError, ValueError, IndexError):
+        return None
+
+
+def analyze(client, directory, body):
+    report = {"workspace": directory, "inputs": len(body["members"]), "pins": len(body["roots"]),
+              "limit_ms": CALL_MS}
+    answers = None
+    cpu = scope_cpu()
+    start = time.monotonic_ns()
+    try:
+        answers = client.call("main/analyze", **body)
+    except drive.Refused as error:
+        report["refusal"] = error.outcome
+        raise
+    except drive.Unconfirmed as error:
+        report["unconfirmed"] = str(error)
+        raise
+    finally:
+        elapsed = time.monotonic_ns() - start
+        after = scope_cpu()
+        report["elapsed_ms"] = elapsed / 1_000_000
+        if cpu is not None and after is not None:
+            report["client_scope_cpu_ms"] = (after - cpu) // 1000
+        if answers:
+            result = answers[0]
+            rows = result["members"]
+            report.update(snapshot=result["revision"], compiler=result["compiler_id"], rows=len(rows),
+                          complete=sum(m["coverage"] == {"tag": "Complete"} for m in rows),
+                          dropped=sum(m["dropped"] for m in rows),
+                          diagnostics=sum(len(m["diagnostics"]) for m in rows))
+        print(json.dumps(report, sort_keys=True), flush=True)
+    assert elapsed <= CALL_MS * 1_000_000, f"{directory} exceeded {CALL_MS} ms"
+    complete(body, answers)
+    return answers
+
+
 def exercise(state, url):
     path = "hub/lifecycle.hirsel"
     source = (ROOT / "os" / path).read_bytes()
@@ -77,8 +124,7 @@ def exercise(state, url):
         refused(installer, "analyze", "Not authorized", **body)
     with connection(state, url, "agent:dev") as agent:
         refused(agent, "deposit", "Not authorized", root="0"*64, total=1, offset=0, part="00")
-        answers = agent.call("main/analyze", **body)
-        complete(body, answers)
+        answers = analyze(agent, "os", body)
         _, definition, references, dependents, authority = answers
         for a in (definition, references, dependents, authority):
             assert a["resolution"] == {"tag": "Resolved"}
@@ -94,10 +140,14 @@ def exercise(state, url):
     assert len(desktop["roots"]) == 1
     with connection(state, url, "dev") as browser:
         refused(browser, "deposit", "Not authorized", root="0"*64, total=1, offset=0, part="00")
-        reply = browser.call("main/analyze", **desktop)
-        complete(desktop, reply)
+        reply = analyze(browser, "dev/desktop", desktop)
         assert len(reply[0]["sites"]) == 2, reply[0]["sites"]
         print("Browser role resolved both desktop references using the installed package", flush=True)
+        for directory in ("dev/analysis", "dev/codebase", "dev/agent"):
+            query = request(ROOT / directory, [{"tag": "Diagnostics"}])
+            if directory == "dev/agent":
+                assert len(query["roots"]) == 12
+            analyze(browser, directory, query)
 
 
 if __name__ == "__main__":
