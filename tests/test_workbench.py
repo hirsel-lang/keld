@@ -5,6 +5,8 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import owner
@@ -26,7 +28,8 @@ class Workbench(unittest.TestCase):
             owner.issuer(self.root, label, create=True)
 
     def test_shipped_verifiers_have_no_issuers(self):
-        for path in ["dev/codebase/place/trust.hirsel", "dev/agent/manager/trust.hirsel", "os/hub/trust.hirsel"]:
+        for path in ["dev/codebase/place/trust.hirsel", "dev/agent/manager/trust.hirsel",
+                     "dev/analysis/place/trust.hirsel", "os/hub/trust.hirsel"]:
             with self.subTest(path=path):
                 data = (owner.ROOT / path).read_text()
                 self.assertIn(json.dumps('{"keys":[]}'), data)
@@ -82,6 +85,72 @@ class Workbench(unittest.TestCase):
         (sdk / "client/modules.json").write_text(json.dumps(["modules.json", "../secret.js"]))
         with self.assertRaises(ValueError):
             workbench.public_files({"codebase": sdk})
+
+    def test_install_checks_the_reviewed_inventory_and_freezes_the_exact_bytes(self):
+        sdk = self.root / "sdk"
+        for name in ("client", "codebase", "agent", "compiler"):
+            directory = sdk / name
+            directory.mkdir(parents=True)
+            modules = ["memory.js", "live.js"] if name == "client" else ["entries.js"]
+            for module in modules:
+                (directory / module).write_bytes(b"// original")
+            (directory / "modules.json").write_text(json.dumps(modules + ["modules.json"]))
+        public = self.root / "release"
+        workbench.assemble(public, {key: sdk for key in ("codebase", "agent", "compiler")})
+        digest = workbench.desktop_digest(public)
+        frozen = self.root / "staged"
+        workbench.reviewed_desktop(frozen, public, digest, True)
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            workbench.reviewed_desktop(self.root / "wrong-mode", public, digest, False)
+        (public / "sdk/agent/entries.js").write_bytes(b"// changed")
+        self.assertEqual((frozen / "sdk/agent/entries.js").read_bytes(), b"// original")
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            workbench.reviewed_desktop(self.root / "changed", public, digest, True)
+        for filename in ("extra.js", "web/dev.js"):
+            target = public / filename
+            target.write_bytes(b"// changed")
+            with self.assertRaisesRegex(ValueError, "inventory"):
+                workbench.reviewed_desktop(self.root / filename.replace("/", "-"), public,
+                                           workbench.desktop_digest(public), True)
+            target.unlink()
+
+    def test_bundle_requires_an_empty_destination_outside_the_checkout(self):
+        with patch.object(workbench, "generate") as generate:
+            with self.assertRaises(FileExistsError):
+                workbench.desktop(self.root, self.root, False)
+            with self.assertRaises(ValueError):
+                workbench.desktop(owner.ROOT / "bundle", self.root, False)
+            generate.assert_not_called()
+
+    def test_setup_resumes_from_a_reviewed_desktop_without_rebuilding_it(self):
+        state = self.root / "private"
+        owner.prepare(state, dev=True)
+        args = owner.operator().parse_args(["setup", "--through", "desktop", "--dev",
+                                            "--url", "ws://localhost:5000/hirsel"])
+        client = Mock()
+        name = workbench.hub.name("dev-desktop")
+        source = workbench.hub.template("a" * 64)
+        reach = {"base": self.places["desktop"], "place": {"text": "first"}}
+        live = {"tag": "Some", "value": {"key": name, "reach": reach}}
+        workbench.save(state / "dev-desktop.json",
+                       {"url": args.url, "key": name, "template": source, "child": live})
+        services = {"services": ["agent", "compiler"]}
+        current = {"active": True, "child": live}
+        client.call.side_effect = [services, current, services, dict(current, active=False), {"services": []}]
+        with (patch.object(workbench, "bridge", return_value=nullcontext(client)),
+              patch.object(workbench, "desktop") as build, patch("builtins.print")):
+            workbench.setup(state, args)
+            with self.assertRaisesRegex(ValueError, "no longer active"):
+                workbench.setup(state, args)
+            with self.assertRaisesRegex(ValueError, "does not have"):
+                workbench.setup(state, args)
+            args.bundle = [str(self.root / "sdk"), "0" * 64]
+            with self.assertRaisesRegex(ValueError, "already installed"):
+                workbench.setup(state, args)
+            build.assert_not_called()
+        self.assertFalse((state / "dev.json").exists())
+        self.assertEqual([c.args[0] for c in client.call.call_args_list],
+                         ["main/list_apps", "main/reconcile"] * 2 + ["main/list_apps"])
 
     def test_pinned_distribution(self):
         import distribution

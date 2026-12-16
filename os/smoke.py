@@ -29,7 +29,7 @@ def b64(data):
 
 def token(key, subject):
     now = int(time.time())
-    header = dict(alg="EdDSA", kid="test", typ="JWT")
+    header = dict(alg="EdDSA", kid="local", typ="JWT")
     claims = dict(iss="hirsel-os", aud="hub", sub=subject, iat=now, exp=now + 600)
     data = ".".join(b64(json.dumps(x).encode()) for x in (header, claims)).encode()
     return (data + b"." + b64(key.sign(data)).encode()).hex()
@@ -172,11 +172,11 @@ def refusals(cli, addr, key, library):
         assert call("list_apps", after=NONE, limit=1)["children"] == []
 
 
-def exercise(cli, addr, key, first, second, library):
+def install(cli, addr, key, first, library):
     name = os.urandom(16).hex()
     with bridge(cli, addr, token(key, "admin"), OPS) as call:
         page = call("list_apps", after=NONE, limit=1)
-        assert page["children"] == []
+        assert page["children"] == [] and page["services"] == []
         with bridge(cli, addr, token(key, "reader"), ["publish"]) as wrong:
             wrong("publish", expect="Unauthorized", **first)
         assert call("list_apps", after=NONE, limit=1) == page
@@ -197,6 +197,20 @@ def exercise(cli, addr, key, first, second, library):
         seen = call("reconcile", key=name, template=original)
         assert seen["active"] and seen["child"]["value"] == dict(key=name, reach=reach)
         assert call("list_apps", after={"tag": "Some", "value": birth}, limit=1)["children"] == []
+        return dict(request=request, reach=reach, activation=seen["activation"])
+
+
+def upgrade(cli, addr, key, saved, second):
+    request = saved["request"]
+    original = request["template"]
+    name = request["key"]
+    reach = saved["reach"]
+    birth = reach["place"]
+    with bridge(cli, addr, token(key, "admin"), OPS) as call:
+        seen = call("reconcile", key=name, template=original)
+        assert seen["active"] and seen["activation"] == saved["activation"]
+        assert seen["child"]["value"] == dict(key=name, reach=reach)
+        status(addr, reach, 200)
         new = publish(call, second)["template"]
         assert new != original
         assert seen["activation"]["tag"] == "Some"
@@ -238,6 +252,11 @@ def exercise(cli, addr, key, first, second, library):
         assert call("list_apps", after=NONE, limit=1)["children"] == []
 
 
+def exercise(cli, addr, key, first, second, library):
+    saved = install(cli, addr, key, first, library)
+    upgrade(cli, addr, key, saved, second)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("hirsel", type=Path)
@@ -259,7 +278,7 @@ def main():
         shutil.copyfile(ROOT / name, root / name)
     key = Ed25519PrivateKey.generate()
     x = b64(key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
-    jwks = dict(keys=[dict(kty="OKP", crv="Ed25519", kid="test", alg="EdDSA", x=x)])
+    jwks = dict(keys=[dict(kty="OKP", crv="Ed25519", kid="local", alg="EdDSA", x=x)])
     (root / "hub/trust.hirsel").write_text(f'const ADMIN_JWKS: String = {json.dumps(json.dumps(jwks))}\n')
     host = Path(os.environ["HIRSEL_PLACE_TEST_HOST"]) / "platform_main"
     args = [cli, "dev", ".", "--json", "--platform-host", host.resolve(strict=True)]

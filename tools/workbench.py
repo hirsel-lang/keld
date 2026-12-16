@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -104,6 +105,39 @@ def assemble(dest, bindings):
         file = dest / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(body)
+
+
+def desktop(dest, store, dev):
+    """Assemble a publishable directory. No key or running service is required."""
+    if dest.resolve().is_relative_to(ROOT):
+        raise ValueError("Choose a bundle destination outside the project")
+    if dest.exists() or dest.is_symlink():
+        raise FileExistsError(f"Choose a new bundle directory. {dest} exists.")
+    with tempfile.TemporaryDirectory(dir=dest.parent) as work:
+        root = Path(work)
+        bindings = {"codebase": generate("codebase", ROOT / "dev/codebase/place", root, store)}
+        if dev:
+            bindings["agent"] = generate("agent", ROOT / "dev/agent/manager", root, store)
+            bindings["compiler"] = generate("compiler", ROOT / "dev/analysis/place", root, store)
+        assemble(root / "web", bindings)
+        (root / "web").rename(dest)
+
+
+def desktop_digest(path):
+    manifest, _ = bundle.assets([("web", path)])
+    return sha256(encoded(manifest).encode()).hexdigest()
+
+
+def reviewed_desktop(dest, source, digest, dev):
+    """Freeze exactly the reviewed SDK inventory and local UI before publishing."""
+    files = bundle.files_below(source)
+    components = ["codebase", "agent", "compiler"] if dev else ["codebase"]
+    bindings = {name: source / "sdk" for name in components}
+    assemble(dest, bindings)
+    if files != bundle.files_below(dest):
+        raise ValueError("The bundle does not match the application sources and SDK inventory")
+    if desktop_digest(dest) != digest:
+        raise ValueError("The bundle does not match the reviewed SHA-256")
 
 
 def save(path, data, *, replace=False):
@@ -247,28 +281,43 @@ def setup(state, args):
     admin = issuer(state, "hub")
     codebase = issuer(state, "codebase", create=not (state / "dev-codebase.json").exists())
     store = args.store
-    actions = ("describe", "reconcile", "install", "begin_packages", "finish_packages",
+    actions = ("list_apps", "describe", "reconcile", "install", "begin_packages", "finish_packages",
                "begin_assets", "finish_assets", "need", "put", "publish", "publication")
     with tempfile.TemporaryDirectory(dir=state) as work:
         root = Path(work)
-        bindings = {"codebase": generate("codebase", ROOT / "dev/codebase/place", root, store)}
         services = {}
         if args.dev:
             for name in ("agent", "compiler"):
                 issuer(state, name)
             actions += ("provision", "service")
-            bindings["agent"] = generate("agent", ROOT / "dev/agent/manager", root, store)
-            bindings["compiler"] = generate("compiler", ROOT / "dev/analysis/place", root, store)
         web = root / "web"
-        assemble(web, bindings)
+        if (state / "dev-desktop.json").exists():
+            if args.bundle:
+                raise ValueError("The desktop is already installed. Inspect it before changing the release.")
+        elif args.bundle:
+            source, digest = args.bundle
+            reviewed_desktop(web, Path(source), digest, args.dev)
+        else:
+            desktop(web, store, args.dev)
         os.environ["HUB_JWT_HEX"] = issue(admin, "hirsel-os", "hub", "admin").encode().hex()
         try:
             with bridge(url, "HUB_JWT_HEX", ["main/" + op for op in actions]) as s:
+                services_here = s.call("main/list_apps", after=hub.NONE, limit=1)["services"]
+                if args.dev and set(services_here) != {"agent", "compiler"}:
+                    raise ValueError("This Hub does not have the Dev services")
+                if not args.dev and services_here:
+                    raise ValueError("Use setup --dev with the Dev composition")
                 ui = install(s, state, url, "dev-desktop", ROOT / "dev/desktop", ".",
                              [("web", web)], store)
+                if args.through == "desktop":
+                    print(f"Installed the desktop at {ui}")
+                    return
                 repo = stage(ROOT / "dev/codebase", root / "project",
                              {"place/trust.hirsel": trust(codebase, ui)})
                 source = install(s, state, url, "dev-codebase", repo, "place", [], store)
+                if args.through == "codebase":
+                    print(f"Installed Codebase at {source}")
+                    return
                 if args.dev:
                     for name in ("agent", "compiler"):
                         services[name] = provision(s, state, url, name, ui)

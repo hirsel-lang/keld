@@ -1,0 +1,70 @@
+"""Opt-in operator test for one synthetic model turn. Never part of the default suite."""
+import argparse
+from hashlib import sha256
+import os
+from pathlib import Path
+import time
+
+from agent import manager, NONE, birth
+from installed import workbench
+
+SYSTEM = "Answer the arithmetic question with only the decimal integer. Do not call any tools."
+QUESTION = "What is 23 times 17?"
+IDENTITY = "check-provider"
+NAME = "synthetic"
+KEY = sha256((SYSTEM + "\n" + QUESTION).encode()).hexdigest()[:32]
+
+
+def verify(status, page):
+    assert status["active"] == NONE and status["last"]["tag"] == "Some"
+    run, phase = status["last"]["value"]
+    assert run == 0 and phase["tag"] == "Finished"
+    finish = phase["value"]["tag"]
+    if finish != "Answered":
+        raise RuntimeError(f"Provider turn ended with {finish}")
+    assert page["next_pos"] == status["next_pos"]
+    entries = [item for _, item in page["entries"]]
+    questions = [e["value"] for e in entries if e["tag"] == "User"]
+    answers = [e["value"] for e in entries if e["tag"] == "Assistant"]
+    assert questions == [QUESTION] and len(answers) == 1
+    answer, = answers
+    assert not answer["calls"] and answer["text"].strip() == str(23 * 17)
+    assert answer["usage"]["input"] > 0 and answer["usage"]["output"] > 0
+    return answer["usage"]
+
+
+def exercise(state, submit):
+    record = state / "synthetic-provider.json"
+    if submit:
+        if record.exists():
+            raise SystemExit("The one-turn intent already exists. Use --observe to check it.")
+        with manager(state, IDENTITY, ["create", "inspect", "status", "submit"]) as agent:
+            opened = agent.call("main/create", name=NAME, system={"tag": "Some", "value": SYSTEM})
+            observed = birth(agent, NAME)
+            assert opened["place"] == observed["text"]
+            status = agent.call("main/status", arg=NAME)
+            assert status["active"] == NONE and status["last"] == NONE
+            workbench.save(record, {"place": observed, "request": KEY})
+            result = agent.call("main/submit", session=NAME, client_key=KEY, text=QUESTION)
+            assert result["run"] == 0
+            print("Submitted one synthetic turn with no project attached", flush=True)
+    import json
+    saved = json.loads(record.read_text())
+    with manager(state, IDENTITY, ["inspect", "status", "transcript"]) as reader:
+        assert birth(reader, NAME) == saved["place"] and saved["request"] == KEY
+        status = reader.call("main/status", arg=NAME)
+        while status["active"] != NONE:
+            time.sleep(1)
+            status = reader.call("main/status", arg=NAME)
+        page = reader.call("main/transcript", session=NAME, limit=64, **{"from": 0})
+        usage = verify(status, page)
+        print("Independent transcript read confirmed 391 and no tool calls. Usage", usage, flush=True)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    mode = cli.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--one-live-turn", action="store_true", help="send a real billable model request")
+    mode.add_argument("--observe", action="store_true", help="only inspect an existing result")
+    args = cli.parse_args()
+    exercise(Path(os.environ["OS_STATE"]), args.one_live_turn)

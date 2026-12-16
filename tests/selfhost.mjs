@@ -88,6 +88,17 @@ try {
     await screen("landed");
     console.log("Reviewed and landed both source edits through Dev");
   }
+  if (config.compiler) {
+    await page.locator("#hd-tab-compiler").click();
+    await btn("CHECK SAVED TIP").click();
+    const report = page.locator("#hd-view-compiler");
+    await report.locator(".verdict, [role=alert]").first().waitFor();
+    await screen("compiler");
+    assert.equal(await report.locator(".verdict-ok").count(), 1, await report.innerText());
+    // Four workspace declarations, nine member packages and one standalone desktop.
+    assert.equal(await report.locator(".coverage .cov-complete").count(), 14, await report.innerText());
+    console.log("The installed Compiler returned complete coverage for all five source roots");
+  }
   assert.deepEqual(errors, []);
 } catch (error) {
   await screen("failure").catch(() => {});

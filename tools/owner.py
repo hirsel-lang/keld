@@ -143,7 +143,15 @@ def operator():
     setup.add_argument("--project", default="Hirsel")
     setup.add_argument("--dev", action="store_true", help="provision the pinned compiler and Lash manager")
     cache = Path(os.environ.get("HIRSEL_CACHE_DIR", Path.home() / ".cache/hirsel"))
-    setup.add_argument("--store", default=cache / "packages", type=Path)
+    setup.add_argument("--through", choices=["desktop", "codebase"],
+                       help="stop after installing the named app and saving its receipt")
+    setup.add_argument("--bundle", nargs=2, metavar=("DIRECTORY", "SHA256"),
+                       help="use the reviewed browser files from the bundle command")
+    desktop = commands.add_parser("bundle", help="assemble the browser files and generated clients for publication")
+    desktop.add_argument("--out", type=Path, required=True, help="a new directory outside the source checkout")
+    desktop.add_argument("--dev", action="store_true", help="include the pinned manager and compiler clients")
+    for command in (setup, desktop):
+        command.add_argument("--store", default=cache / "packages", type=Path)
     connect = commands.add_parser("connect", help="issue a short-lived sign-in file for this workspace")
     connect.add_argument("--out", type=Path, help="a new file outside the source tree")
     connect.add_argument("--reader", action="store_true", help="read-only access without agent credentials")
@@ -160,8 +168,12 @@ def main():
         if args.action == "catalog":
             print(catalog(state))
             return
-        if args.action in ("setup", "connect"):
+        if args.action in ("setup", "connect", "bundle"):
             import workbench
+            if args.action == "bundle":
+                workbench.desktop(args.out, args.store, args.dev)
+                print(encoded({"directory": str(args.out), "sha256": workbench.desktop_digest(args.out)}))
+                return
             if args.action == "connect":
                 target = args.out or state / f"dev-{time.time_ns()}.json"
                 return workbench.connection(state, target, args.reader)

@@ -31,3 +31,5 @@
 **Workspace evidence.** Supply the actual workspace declaration, member files and exact bytes of non-toolchain libraries. The compiler resolves the installed toolchain. Treat error recovery, incomplete coverage and a row limit as visible facts. Only a complete result for every member can establish absence.
 
 **Editing the workbench with itself.** Use a clean Git export and an independent file hash and mode check. The first pair of edits exposed the Hub service inventory and added multiword path search. After landing through the browser, the exported desktop found its own changed navigator with that search. The exported Hub ran its own tests.
+
+**Boot in stages.** Build the browser bundle before publishing it. The review digest includes every public path, byte length and content hash. Setup freezes the checked inventory in a private directory. It records the installed instances after each successful stage and checks their current identities before resuming on the same Hub.
