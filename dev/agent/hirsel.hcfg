@@ -18,8 +18,8 @@ pkg_v1.Workspace(
         ("lash", Published(
             package: "hirsel.ai/lash",
             major: 1,
-            root: "sha256:1515c704f47cde746fcc081be59463f82a2df711232e3575d751c287e5fd3f0d",
-            locator: Archive("vendor/lash-c666fd1ba7e9.hpkg"),
+            root: "sha256:afc2171d0228705d2dcffc9c8da41808f6aad88606bb0c442985a3d18b749370",
+            locator: Archive("vendor/lash-aef32201474b.hpkg"),
             authority: [Dir, Net, Clock, Random, Telemetry, Tasks, Stdout, Secret, Cred, Places, Seed],
         )),
     ]),

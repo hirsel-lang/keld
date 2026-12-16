@@ -158,7 +158,13 @@ pub fn live_agent(t: Tables) -> lash.Agent[Grants, Tables] {
 }
 
 fn openrouter() -> lash.provider.Model {
-    lash.provider.Model(dialect: OpenAi, name: MODEL, max_tokens: 8192u64, cache_control: Off)
+    lash.provider.Model(
+        dialect: OpenAi,
+        name: MODEL,
+        max_tokens: 8192u64,
+        cache_control: Off,
+        reasoning_enabled: None,
+    )
 }
 
 // Opening, inspecting and forking a session require no contact with the provider.
