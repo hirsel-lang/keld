@@ -686,6 +686,7 @@
 }
 
 /* ── narrow: one pane at a time ──────────────────────────────────────── */
+.hd .work.reader { grid-template-columns: min(var(--nav-w), 34%) 9px minmax(0, 1fr); }
 .hd[data-narrow] .work { grid-template-columns: minmax(0, 1fr); }
 .hd[data-narrow] .split { display: none; }
 .hd[data-narrow] .pane { display: none; }

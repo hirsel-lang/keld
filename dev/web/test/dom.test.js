@@ -233,8 +233,29 @@ test("switching changes with unsaved edits asks first, and STAY keeps them", asy
 
 // ── roles ────────────────────────────────────────────────────────────────
 
+test("a Codebase-only reader has room for source and only relevant keyboard hints", async () => {
+  const { el, app } = await boot({ files: FILES, operations: ["codebase.read"] });
+  assert.equal(el.querySelector("#hd-pane-side").hidden, true);
+  assert.equal(el.querySelector('[aria-controls="hd-pane-side"]').hidden, true);
+  assert.doesNotMatch(el.querySelector(".deck-lede").textContent, /open a new/i);
+  assert.doesNotMatch(el.querySelector(".keys-inline").textContent, /save|side pane/i);
+  assert.doesNotMatch(el.querySelector(".switcher").textContent, /LASH|CHECK/);
+  button(el, "KEYS").click();
+  assert.doesNotMatch(el.querySelector(".keys").textContent, /save|Lash|side pane|indent/i);
+  button(el, "CLOSE").click();
+  await openChange(el, "fix-parser");
+  await openFile(el, "src/lex.hirsel");
+  const editor = el.querySelector(".ed-input");
+  assert.ok(editor.readOnly);
+  editor.focus();
+  editor.dispatchEvent(new KeyboardEvent("keydown", {key: "3", altKey: true, bubbles: true}));
+  assert.equal(document.activeElement, editor);
+  app.unmount();
+});
+
 test("a reader sees no write, propose or land controls and cannot edit", async () => {
   const { el } = await boot({ files: FILES, operations: ["codebase.read", "lash.read"] });
+  assert.equal(el.querySelector("#hd-pane-side").hidden, false);
   await openChange(el, "fix-parser");
   await openFile(el, "src/lex.hirsel");
   for (const label of ["NO EDITS", "PROPOSE", "NEW FILE", "DELETE"]) assert.ok(!hasButton(el, label), label);

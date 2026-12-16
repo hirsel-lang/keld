@@ -63,7 +63,8 @@ export function renderMast(ws, el, ui) {
       "div",
       { class: "mast-deck mast-deck-empty" },
       h("div", { class: "deck-title" }, h("span", { class: "eyebrow" }, "WORKBENCH"), h("h1", { class: "deck-name" }, s.session ? s.session.project : "Hirsel Dev")),
-      h("p", { class: "deck-lede" }, s.boot.status === "ready" ? "Choose a change, or open a new one against a target." : " "),
+      h("p", { class: "deck-lede" }, s.boot.status !== "ready" ? " " : ws.can("codebase.open_change")
+        ? "Choose a change, or open a new one against a target." : "Choose a change to read its source and review its edits."),
     );
   } else {
     const c = o.change;

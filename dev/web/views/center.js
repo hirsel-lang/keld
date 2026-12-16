@@ -235,7 +235,7 @@ function renderFileHead(ws, ui, head, note, empty) {
   else if (buf.doc.kind === "binary") notes.push(h("div", { class: "binary-note" }, h("p", { class: "binary-big" }, formatBytes(buf.doc.size ?? (buf.original ? buf.original.length : 0))), h("p", null, `${buf.doc.reason}. Shown as bytes only; it is kept exactly.`)));
   else if (buf.doc.kind === "mixed") notes.push(banner("info", "Read only.", `${buf.doc.reason}. Editing would change bytes you did not touch.`, canWrite && buf.kind !== "symlink" ? cmd("NORMALIZE TO LF", () => ws.normalize(buf.path), { key: "normalize" }) : null));
   else if (!buf.doc.editable) notes.push(banner("info", "Read only.", buf.doc.reason));
-  else if (!ws.can("codebase.write")) notes.push(h("p", { class: "quiet-note" }, "Read only: this principal cannot write."));
+  else if (!ws.can("codebase.write") && o.change.state !== "landed") notes.push(h("p", { class: "quiet-note" }, "Read only. You can review this change."));
 
   if (o.check.status === "ready" && buf.status === "ready" && isTextDoc(buf.doc)) {
     const count = o.check.report.diagnostics.filter((d) => d.path === buf.path).length;
@@ -257,11 +257,18 @@ function renderSourceEmpty(ws, ui, el) {
         { class: "hero" },
         h("p", { class: "hero-orn", "aria-hidden": "true" }, "─── ✳ ───"),
         h("h2", { class: "hero-title" }, "Open a change to start."),
-        h("p", { class: "hero-text" }, "A change is a named draft against a target. Every save is an exact, content-addressed tree; landing moves the target only if its head is still the one you built on."),
+        h("p", { class: "hero-text" }, ws.can("codebase.write")
+          ? "Each change has its own draft. Save a revision, then review the edits before landing them."
+          : "Select a change in Files to browse its saved source or compare it with its base revision."),
         h(
           "dl",
           { class: "keys-inline" },
-          [[`${modKey()}S`, "save the open change"], [`${modKey()}K`, "filter files"], ["Alt+1 2 3", "files · editor · side pane"], ["?", "all keys"]].map(([k, v]) => [h("dt", null, h("kbd", null, k)), h("dd", null, v)]),
+          [
+            ...(ws.can("codebase.write") ? [[`${modKey()}S`, "save the open change"]] : []),
+            [`${modKey()}K`, "filter files"],
+            ws.readerOnly ? ["Alt+1 2", "files · source"] : ["Alt+1 2 3", "files · editor · side pane"],
+            ["?", "all keys"],
+          ].map(([k, v]) => [h("dt", null, h("kbd", null, k)), h("dd", null, v)]),
         ),
       ),
     );

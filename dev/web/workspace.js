@@ -91,6 +91,7 @@ export class Workspace {
   }
 
   can(op) { return Boolean(this.state.session && this.state.session.operations.has(op)); }
+  get readerOnly() { return this.can("codebase.read") && this.state.session.operations.size === 1; }
 
   dispose() {
     this.state.open?.check.controller?.abort();

@@ -164,7 +164,8 @@ export function mount(element, client) {
   function paintSwitcher() {
     const o = ws.state.open;
     const dirty = o ? ws.dirtyPaths().length : 0;
-    const items = [["nav", "FILES"], ["code", dirty ? `CODE ●${dirty}` : "CODE"], ["side", ui.sideTab === "compiler" ? "CHECK" : "LASH"]];
+    const items = [["nav", "FILES"], ["code", dirty ? `CODE ●${dirty}` : "CODE"]];
+    if (!ws.readerOnly) items.push(["side", ui.sideTab === "compiler" ? "CHECK" : "LASH"]);
     swap(
       switcher,
       ...items.map(([id, label]) =>
@@ -234,11 +235,17 @@ export function mount(element, client) {
   // ── paint ──
   function paint(regions) {
     const all = regions.has("all");
-    if (all) { paintBoot(); applyNarrow(); }
+    if (all) {
+      side.hidden = splitB.hidden = ws.readerOnly;
+      work.classList.toggle("reader", ws.readerOnly);
+      if (ws.readerOnly && ui.activePane === "side") ui.activePane = "code";
+      paintBoot();
+      applyNarrow();
+    }
     if (all || regions.has("mast")) renderMast(ws, mast, ui);
     if (all || regions.has("nav")) renderNav(ws, nav, ui);
     if (ws.state.boot.status === "ready") center.render(regions);
-    sidePane.render(regions);
+    if (!side.hidden) sidePane.render(regions);
     if (all || regions.has("status") || regions.has("center-head") || regions.has("editor") || regions.has("cursor")) paintStatus();
     if (regions.has("nav") || regions.has("status")) paintSwitcher();
     if (regions.has("announce")) { live.textContent = ""; live.textContent = ws.state.announce; }
@@ -265,13 +272,13 @@ export function mount(element, client) {
 
   function showKeys() {
     const rows = [
-      [`${modKey()}S`, "Save unsaved edits as a guarded write"],
+      ...(ws.can("codebase.write") ? [[`${modKey()}S`, "Save unsaved edits as a guarded write"]] : []),
       [`${modKey()}K`, "Filter files"],
-      ["Alt+1 / 2 / 3", "Focus navigator, editor, side pane"],
+      ws.readerOnly ? ["Alt+1 / 2", "Focus navigator or source"] : ["Alt+1 / 2 / 3", "Focus navigator, editor, side pane"],
       ["↑ ↓ ← → Home End", "Move in the file tree; open and close folders"],
-      ["Tab · Shift+Tab", "Indent or outdent in the editor"],
+      ...(ws.can("codebase.write") ? [["Tab · Shift+Tab", "Indent or outdent in the editor"]] : []),
       ["Esc then Tab", "Leave the editor with the keyboard"],
-      ["Enter · Shift+Enter", "Send to Lash · new line"],
+      ...(ws.can("lash.send") ? [["Enter · Shift+Enter", "Send to Lash · new line"]] : []),
       ["← → on a divider", "Resize panes (Shift for larger steps)"],
       ["?", "This list"],
     ];
@@ -402,6 +409,7 @@ export function mount(element, client) {
       return;
     }
     if (e.altKey && !mod && ["1", "2", "3"].includes(e.key)) {
+      if (e.key === "3" && side.hidden) return;
       e.preventDefault();
       if (e.key === "1") { ui.pane("nav"); (nav.querySelector(".tree [tabindex='0']") || nav.querySelector("button, input") || nav).focus(); }
       if (e.key === "2") { ui.pane("code"); if (!center.editor.el.hidden && ws.state.open && ws.state.open.view === "source") center.editor.focus(); else main.focus(); }
