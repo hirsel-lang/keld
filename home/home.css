@@ -109,8 +109,8 @@ footer { margin-top:auto; padding:18px 0 24px; border-top:1px solid var(--rule);
 @media (max-width:760px) {
   .session { position:static } #connection { right:4.5%; top:53px } #identity { padding:7px }
   .session:not([hidden]) + #state { font-size:0; gap:0 }
-  .launch { gap:8px; margin:0 0 25px; display:grid; grid-template-columns:repeat(auto-fit,minmax(78px,1fr)) }
-  .shortcut { min-width:0; font-size:12px } .shortcut .icon{ width:47px; height:47px }
+  .launch { gap:10px 4px; margin:0 0 25px; display:grid; grid-template-columns:repeat(auto-fit,minmax(60px,1fr)) }
+  .shortcut { min-width:0; padding:6px 0; font-size:12px; line-height:1.25 } .shortcut .icon{ width:47px; height:47px }
   .top{ height:58px; gap:12px } .location,.divider{display:none} main{min-height:calc(100svh - 59px)}
   .grid{display:flex; flex-direction:column; gap:22px; margin-bottom:32px} .catalog,aside{width:100%}
   .heading{align-items:flex-start; flex-direction:column; gap:18px; margin:30px 0 24px}
@@ -120,4 +120,4 @@ footer { margin-top:auto; padding:18px 0 24px; border-top:1px solid var(--rule);
   #state{font-size:11px; gap:6px} .name strong{font-size:16px} #results{margin-top:12px}
 }
 @media (max-width:410px) { nav{gap:11px} .actions {font-size:13px} .open,.copy{padding-inline:11px} .copy{min-width:88px} }
-@media (max-width:350px) { .top{gap:8px} .brand{font-size:12px} .brand img{margin-right:4px} #state{gap:4px; font-size:10px} }
+@media (max-width:350px) { .launch { grid-template-columns:repeat(auto-fit,minmax(54px,1fr)) } .shortcut{font-size:11px} .top{gap:8px} .brand{font-size:12px} .brand img{margin-right:4px} #state{gap:4px; font-size:10px} }

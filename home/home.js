@@ -36,14 +36,19 @@ function icon(item) {
   mark.textContent = marks.get(item.icon) ?? (item.type === "Services" ? "::" : [...item.name.toUpperCase()].slice(0, 2).join(""));
   return mark;
 }
+const illustrations = new Map([
+  ["dev", "workstation.svg"], ["agents", "canvas/art/agents.svg"], ["accounts", "canvas/art/accounts.svg"],
+  ["loops", "canvas/art/loops.svg"], ["mosaic", "canvas/art/mosaic.svg"],
+]);
 function detail(item) {
   inspector.replaceChildren();
   inspector.hidden = !item;
   if (!item) return;
   const visual = el("div", "visual");
-  if (item.icon === "dev") {
+  const art = illustrations.get(item.icon);
+  if (art) {
     const illustration = el("img");
-    illustration.src = "workstation.svg";
+    illustration.src = art;
     illustration.alt = "";
     visual.append(illustration);
   } else visual.append(icon(item));
@@ -96,7 +101,7 @@ function render() {
     row.title = "Inspect " + item.name;
     const name = el("span", "name");
     name.append(el("strong", "", item.name), el("small", "", item.type === "Services"
-      ? item.birth ? "Provisioned service" : "Available service" : item.type + " app"));
+      ? item.birth ? "Provisioned service" : "Available service" : item.access || item.type + " app"));
     const caret = el("span", "caret", "›");
     caret.setAttribute("aria-hidden", "true");
     row.append(icon(item), name, caret);
@@ -214,6 +219,7 @@ function sync() {
   if (!document.hidden) load(true);
 }
 document.addEventListener("visibilitychange", sync);
+window.addEventListener("focus", sync);
 window.addEventListener("pageshow", event => { if (event.persisted) sync(); });
 const updates = window.setInterval(sync, 30000);
 window.addEventListener("pagehide", event => {
