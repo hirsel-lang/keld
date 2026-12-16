@@ -10,7 +10,38 @@ import subprocess
 import sys
 from urllib.parse import urlsplit
 
-from places import ROOT, private_dir, serving, workbench
+from places import ROOT, bundle, private_dir, serving, workbench
+
+
+def verify_release(url, directory):
+    address = urlsplit(url)
+    assert address.scheme == "http" and address.port
+    assert address.hostname == "127.0.0.1" or address.hostname.endswith(".localhost")
+    title(url, "Hirsel Dev")
+    files = bundle.files_below(directory)
+    expected = {"index.html", "web/views/nav.js", "bindings/entry.js", "web/dev.css",
+                "sdk/codebase/entries.js", "sdk/client/live.js", "sdk/client/protocol/codec.js"}
+    assert expected <= files.keys(), expected - files.keys()
+    routes = {"/" + name: body for name, body in files.items()}
+    routes["/"] = files["index.html"]
+    for path in ("/.env", "/hirsel.hcfg", "/web/test/unit.test.js", "/sdk/client/fake.js"):
+        assert path not in routes
+        routes[path] = None
+    for path, data in routes.items():
+        connection = http.client.HTTPConnection("127.0.0.1", address.port, timeout=10)
+        try:
+            connection.request("GET", path, headers={"Host": address.netloc})
+            reply = connection.getresponse()
+            body = reply.read()
+            if data is None:
+                assert reply.status == 404, (path, reply.status)
+            else:
+                assert reply.status == 200 and body == data, (path, reply.status, len(body))
+                assert reply.getheader("Referrer-Policy") == "no-referrer"
+                assert "frame-ancestors 'none'" in reply.getheader("Content-Security-Policy", "")
+        finally:
+            connection.close()
+    print("Verified native title, both entry routes,", len(files), "files, response policies and four exclusions", flush=True)
 
 
 def title(origin, expected):
@@ -29,25 +60,7 @@ def desktop(state, release, port):
     with serving(source, state / f"desktop-{os.getpid()}.log", "--port", str(port)) as url:
         origin = urlsplit(url)
         assert origin.hostname == "127.0.0.1" and (not port or origin.port == port)
-        for path in ["/", "/bindings/entry.js", "/web/dev.css", "/sdk/codebase/entries.js",
-                     "/sdk/client/live.js", "/sdk/client/protocol/codec.js",
-                     "/.env", "/hirsel.hcfg", "/web/test/unit.test.js", "/sdk/client/fake.js"]:
-            expected = release / (path[1:] or "index.html")
-            connection = http.client.HTTPConnection(origin.netloc)
-            try:
-                connection.request("GET", path)
-                reply = connection.getresponse()
-                body = reply.read()
-                if not expected.is_file():
-                    assert reply.status == 404, (path, reply.status)
-                else:
-                    assert reply.status == 200 and body == expected.read_bytes(), (path, reply.status, len(body))
-                    assert reply.getheader("Referrer-Policy") == "no-referrer"
-                    assert "frame-ancestors 'none'" in reply.getheader("Content-Security-Policy", "")
-            finally:
-                connection.close()
-        title(url, "Hirsel Dev")
-        print("Native desktop title, routes, exact bytes and response policies passed", flush=True)
+        verify_release(url, release)
         yield url
 
 
