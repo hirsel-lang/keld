@@ -81,10 +81,15 @@ async function navigateInventory() {
   console.log("The editor followed the saved reference, definition and transitive callers");
 }
 
-async function coverage(count) {
+async function coverage(count, roots) {
   await page.locator("#hd-tab-compiler").click();
-  await btn("CHECK SAVED TIP").click();
   const report = page.locator("#hd-view-compiler");
+  await btn("CHECK SAVED TIP").click();
+  for (const [i, root] of roots.entries()) {
+    const row = report.locator('.check-progress[data-index="' + (i + 1) + '"]');
+    await row.waitFor();
+    assert.equal((await row.textContent()).trim(), "· " + (i + 1) + " of " + roots.length + " · " + root);
+  }
   await report.locator(".verdict, [role=alert]").first().waitFor();
   await screen("compiler");
   assert.equal(await report.locator(".verdict-ok").count(), 1, await report.innerText());
@@ -131,7 +136,12 @@ try {
     await btn("AUTHORITY").click();
     await page.locator(".symbol-result").getByText("AUTHORITY", {exact: true}).waitFor();
     assert.match(await page.locator(".symbol-result").innerText(), /No authority information/);
-    await coverage(4); // Hub workspace plus the desktop and its library.
+    await btn("CHECK SAVED TIP").click();
+    await page.locator(".check-progress").waitFor();
+    await btn("STOP CHECK").click();
+    await page.getByText("Check stopped.", {exact: false}).first().waitFor();
+    assert.equal(await page.locator(".verdict").count(), 0);
+    await coverage(4, ["dev/desktop", "os"]);
     console.log("The focused Hub and desktop project returned all four coverage rows");
   } else if (action === "verify") {
     await page.locator(".deck-title .state-landed").waitFor();
@@ -177,7 +187,7 @@ try {
   if (config.compiler && action !== "navigate") {
     if (action !== "verify") await navigateInventory();
     // The exported snapshot has 14 local rows and 12 non-toolchain libraries.
-    await coverage(26);
+    await coverage(26, ["dev/agent", "dev/analysis", "dev/codebase", "dev/desktop", "os"]);
     console.log("The installed Compiler returned complete coverage for all five source roots");
   }
   assert.deepEqual(errors, []);

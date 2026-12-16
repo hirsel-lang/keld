@@ -18,7 +18,11 @@ The shapes follow the Codebase entries closely so the binding is a thin translat
 UI works against one Codebase (one project).
 
 Every method is `async`. Any method may take a final `{ signal }` (`AbortSignal`). The UI
-aborts on unmount, when it leaves a change and when the user cancels.
+aborts on unmount. An in-progress workspace check also receives a dedicated signal
+when the user stops the check or leaves its change. The optional `progress` callback
+receives `{ index, total, workspace }` as each workspace starts, counting from one.
+An in-flight remote call may finish after a stop. Its result is discarded and no
+further workspaces are submitted.
 
 ## Values
 

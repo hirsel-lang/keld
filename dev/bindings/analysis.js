@@ -117,6 +117,7 @@ function diagnostic(files, member, d) {
 async function workspace(client, compiler, entries, base, lock, options, question) {
   const read = async entry => {
     if (entry.kind === "symlink") throw problem("invalid", "A compiler input is a symbolic link.");
+    checkAbort(options);
     return client.file(entry.file, options);
   };
   const {dirs, roots} = layout(await read(lock));
@@ -141,6 +142,7 @@ async function workspace(client, compiler, entries, base, lock, options, questio
   }
   const members = [...parts.keys()].sort().map(d => ({directory: directory(d), files: parts.get(d)}));
   const query = question ? namedQuery(question, files, base) : {tag: "Diagnostics"};
+  checkAbort(options);
   const reply = await compiler.call("analyze", {
     members, roots, include_tests: true, changes: [], queries: [query], max_rows: 2000n,
   }, options);
@@ -222,15 +224,17 @@ export async function checkRevision(client, compiler, rev, options) {
   const locks = tree.filter(e => /(^|\/)hirsel\.lock$/.test(e.path));
   if (!locks.length) throw problem("missing", "This revision contains no frozen Hirsel workspace.");
   const result = {rev, members: [], diagnostics: [], truncated: false};
-  for (const lock of locks) {
+  for (const [index, lock] of locks.entries()) {
     checkAbort(options);
     const base = lock.path.slice(0, -"hirsel.lock".length);
+    options?.progress?.({index: index + 1, total: locks.length, workspace: base.slice(0, -1) || "."});
     try {
       const report = await workspace(client, compiler, tree, base, lock, options);
       result.members.push(...report.members);
       result.diagnostics.push(...report.diagnostics);
       result.truncated ||= report.truncated;
     } catch (error) {
+      checkAbort(options);
       if (error.code === "cancelled") throw error;
       result.members.push({package: base || ".", coverage: "unavailable", reason: error.message});
     }

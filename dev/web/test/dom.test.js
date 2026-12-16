@@ -190,6 +190,32 @@ test("a tip moved by another writer is followed when clean and flagged when ther
 
 // ── leaving with work ────────────────────────────────────────────────────
 
+test("a delayed tree cannot replace a newer tip or expose stale text as editable", async () => {
+  const { el, cb } = await boot({ files: FILES, operations: ["codebase.read", "codebase.write", "compiler.check", "compiler.query"] });
+  await openChange(el, "fix-parser");
+  await openFile(el, "src/lex.hirsel");
+  el.querySelector("#hd-tab-compiler").click();
+  let release;
+  cb.faults.revision = [() => new Promise(resolve => { release = resolve; })];
+  const change = value => cb.foreignWrite("fix-parser", [{path: "src/lex.hirsel", bytes: "fn lex() { " + value + " }\n"}]);
+  change("earlier");
+  await settle();
+  assert.ok(el.querySelector(".ed-input").readOnly);
+  assert.ok(!hasButton(el, "DEFINITION HERE"));
+  change("later");
+  await settle();
+  assert.equal(el.querySelector(".ed-input").value, "fn lex() { later }\n");
+  assert.ok(!el.querySelector(".ed-input").readOnly);
+  assert.ok(hasButton(el, "DEFINITION HERE"));
+  release();
+  await settle();
+  assert.equal(el.querySelector(".ed-input").value, "fn lex() { later }\n");
+  type(el, "fn lex() { latest }\n");
+  await save(el);
+  const tip = cb.changes.get("fix-parser").tip;
+  assert.equal(cb.text(tip.rev, "src/lex.hirsel"), "fn lex() { latest }\n");
+});
+
 test("switching changes with unsaved edits asks first, and STAY keeps them", async () => {
   const { el } = await boot({ files: FILES }, { setup: (cb) => cb.openChange("other") });
   await openChange(el, "fix-parser");
@@ -252,6 +278,34 @@ test("when the target head moves after proposing, land is replaced by rebase and
 });
 
 // ── compiler ─────────────────────────────────────────────────────────────
+
+test("compiler progress can be stopped and a late verdict cannot replace a fresh check", async () => {
+  const { el, client } = await boot({files: FILES});
+  await openChange(el, "fix-parser");
+  let release, signal;
+  client.check = (rev, options) => {
+    signal = options.signal;
+    options.progress({index: 2, total: 5, workspace: "dev/agent"});
+    return new Promise(resolve => {
+      release = () => resolve({rev, diagnostics: [], truncated: false, members: [{package: "ok", coverage: "complete"}]});
+    });
+  };
+  button(el, "CHECK").click();
+  await settle();
+  assert.match(el.querySelector(".check-progress").textContent, /2 of 5 · dev\/agent/);
+  button(el, "STOP CHECK").click();
+  await settle();
+  assert.equal(signal.aborted, true);
+  assert.match(el.querySelector(".view-compiler").textContent, /Check stopped/);
+  assert.ok(!el.querySelector(".verdict"));
+  client.check = async () => ({rev: "other", members: [], diagnostics: [], truncated: false});
+  button(el, "CHECK SAVED TIP").click();
+  await settle();
+  release();
+  await settle();
+  assert.match(el.querySelector(".view-compiler [role=alert]").textContent, /another revision/);
+  assert.ok(!el.querySelector(".verdict-ok"));
+});
 
 test("the compiler panel never claims clean without complete coverage", async () => {
   const none = await boot({ files: FILES, operations: ["codebase.read", "codebase.write"] });

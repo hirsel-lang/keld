@@ -69,12 +69,16 @@ export class Workspace {
   say(text) { this.state.announce = text; this.emit("announce"); }
   notify(tone, text) { this.state.notice = text ? { tone, text, at: Date.now() } : null; this.emit("status", "mast"); if (text) this.say(text); }
 
-  async call(method, ...args) {
+  call(method, ...args) {
+    return this.request(method, args, { signal: this.abort.signal });
+  }
+
+  async request(method, args, options) {
     if (typeof this.client[method] !== "function") {
       throw { code: "unavailable", message: `The workspace client does not provide ${method}.` };
     }
     try {
-      return await this.client[method](...args, { signal: this.abort.signal });
+      return await this.client[method](...args, options);
     } catch (e) {
       throw normError(e, method);
     }
@@ -83,6 +87,7 @@ export class Workspace {
   can(op) { return Boolean(this.state.session && this.state.session.operations.has(op)); }
 
   dispose() {
+    this.state.open?.check.controller?.abort();
     this.abort.abort();
     if (this.unsubscribe) try { this.unsubscribe(); } catch { /* ignore */ }
     this.listeners.clear();
@@ -228,6 +233,7 @@ export class Workspace {
     o.moved = null;
     o.pinned = tip;
     await this.loadTrees();
+    if (o !== this.state.open || o.pinned !== tip || o.tree.status !== "ready") return;
     this.say(`Following the new tip ${tip.rev.slice(0, 8)}.`);
   }
 
@@ -237,6 +243,7 @@ export class Workspace {
     const rec = s.changes.get(name);
     if (!rec) return;
     if (s.open && s.open.name === name) return;
+    s.open?.check.controller?.abort();
     s.open = {
       name,
       change: rec,
@@ -267,6 +274,7 @@ export class Workspace {
   closeChange() {
     const s = this.state;
     if (!s.open) return;
+    s.open.check.controller?.abort();
     s.open = null;
     this.remember("change", "");
     this.emit("all");
@@ -277,14 +285,14 @@ export class Workspace {
     if (!o) return;
     const ref = o.onto || o.pinned;
     o.treeRef = ref;
-    o.tree = { status: "pending", entries: [] };
+    const pending = o.tree = { status: "pending", entries: [] };
     o.baseTree = { status: "pending", entries: [] };
-    this.emit("nav", "center");
-    const mine = o;
+    this.emit("nav", "center", "editor");
+    const current = () => this.state.open === o && o.tree === pending;
     const load = async (rev) => sortEntries(await this.call("revision", rev));
     try {
       const [tipEntries, baseEntries] = await Promise.all([load(ref.rev), load(o.change.base.rev)]);
-      if (this.state.open !== mine) return;
+      if (!current()) return;
       o.tree = { status: "ready", entries: tipEntries };
       o.baseTree = { status: "ready", entries: baseEntries };
       // Drop clean buffers whose entry changed; keep dirty ones (they are re-based explicitly).
@@ -297,7 +305,7 @@ export class Workspace {
       if (o.active && !byPath.has(o.active) && !o.buffers.has(o.active)) o.active = null;
       if (o.active && !o.buffers.has(o.active)) await this.openFile(o.active, { keepView: true });
     } catch (e) {
-      if (e.code === "cancelled" || this.state.open !== mine) return;
+      if (e.code === "cancelled" || !current()) return;
       o.tree = { status: "error", entries: [], error: e };
       o.baseTree = { status: "error", entries: [], error: e };
     }
@@ -911,20 +919,38 @@ export class Workspace {
   }
 
   // ── compiler ───────────────────────────────────────────────────────────
+  stopCheck() {
+    const o = this.state.open;
+    if (o?.check.status !== "pending") return;
+    o.check.controller.abort();
+    o.check = { status: "stopped", rev: o.check.rev };
+    this.emit("check", "status", "editor");
+    this.say("Check stopped.");
+  }
+
   async check() {
     const o = this.state.open;
-    if (!o || !this.can("compiler.check")) return;
+    if (!o || o.check.status === "pending" || !this.can("compiler.check")) return;
     const rev = o.pinned.rev;
-    const mine = (o.check = { status: "pending", rev, excluded: this.dirtyPaths().length, startedAt: Date.now() });
+    const controller = new AbortController();
+    const mine = (o.check = { status: "pending", rev, controller, excluded: this.dirtyPaths().length, startedAt: Date.now() });
     this.emit("check", "status");
     try {
-      const report = await this.call("check", rev);
-      if (o.check !== mine) return;
+      const report = await this.request("check", [rev], {
+        signal: controller.signal,
+        progress: value => {
+          if (controller.signal.aborted || this.state.open !== o || o.check !== mine) return;
+          mine.progress = value;
+          this.emit("check");
+        },
+      });
+      if (controller.signal.aborted || this.state.open !== o || o.check !== mine) return;
+      if (report.rev !== rev) throw { code: "stale", message: "The check returned another revision." };
       o.check = { status: "ready", rev, report, excluded: mine.excluded, at: new Date() };
       const errs = report.diagnostics.filter((d) => d.severity === "error").length;
       this.say(`Check finished: ${errs} error${errs === 1 ? "" : "s"}, ${report.diagnostics.length} diagnostics.`);
     } catch (e) {
-      if (e.code === "cancelled" || o.check !== mine) return;
+      if (controller.signal.aborted || this.state.open !== o || o.check !== mine) return;
       o.check = { status: "error", rev, error: e };
     }
     this.emit("check", "status", "editor");
@@ -952,7 +978,7 @@ export class Workspace {
       o.lookup = { status: "ready", rev, question, report };
       this.say(kind + " returned " + report.sites.length + " sites.");
     } catch (e) {
-      if (e.code === "cancelled" || o.lookup !== mine || this.state.open !== o) return;
+      if (this.abort.signal.aborted || o.lookup !== mine || this.state.open !== o) return;
       o.lookup = { status: "error", rev, question, error: e };
     }
     this.emit("check");
@@ -960,7 +986,7 @@ export class Workspace {
 
   canLocate(path, rev) {
     const o = this.state.open;
-    if (!o || o.onto || o.treeRef.rev !== rev) return false;
+    if (!o || o.onto || o.tree.status !== "ready" || o.treeRef.rev !== rev) return false;
     const buf = o.buffers.get(path);
     return Boolean(buf && buf.status === "ready" && !buf.deleted && !this.isDirty(buf) && isTextDoc(buf.doc));
   }

@@ -96,6 +96,32 @@ test("saved workspace check preserves inputs and maps diagnostics and safe fixes
   assert.equal(d.notes[0].path, d.path);
 });
 
+test("a stopped check never reads the next workspace or returns a partial verdict", async () => {
+  const {client, data} = await fixture();
+  data.set("other/hirsel.lock", await locked("os"));
+  const progress = [], controller = new AbortController();
+  const options = {signal: controller.signal, progress: status => progress.push(status)};
+  let calls = 0;
+  const compiler = {async call() {
+    calls++;
+    controller.abort();
+    return answer([member("ws"), member("ws/hub")]);
+  }};
+  await assert.rejects(checkRevision(client, compiler, "saved", options), {code: "cancelled"});
+  assert.deepEqual(progress, [{index: 1, total: 2, workspace: "os"}]);
+  assert.equal(calls, 1);
+});
+
+test("stopping the last workspace wins over a simultaneous connection failure", async () => {
+  const {client} = await fixture();
+  const controller = new AbortController();
+  const compiler = {async call() {
+    controller.abort();
+    throw new Error("closed");
+  }};
+  await assert.rejects(checkRevision(client, compiler, "saved", {signal: controller.signal}), {code: "cancelled"});
+});
+
 test("a missing member, a failed workspace or a malformed file cannot produce a clean report", async () => {
   const {client, data} = await fixture();
   const report = await checkRevision(client, {call: async () => answer([member("ws")])}, "saved");

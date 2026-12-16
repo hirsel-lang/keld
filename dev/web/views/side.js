@@ -276,14 +276,21 @@ function renderCompiler(ws, ui, el) {
     h(
       "div",
       { class: "check-head" },
-      cmd(c.status === "pending" ? "CHECKING" : "CHECK SAVED TIP", () => ws.check(), { tone: "primary", disabled: c.status === "pending", key: "run-check" }),
+      c.status === "pending"
+        ? cmd("STOP CHECK", () => ws.stopCheck(), { key: "run-check" })
+        : cmd("CHECK SAVED TIP", () => ws.check(), { tone: "primary", key: "run-check" }),
       revChip(o.pinned),
     ),
   ];
   if (ws.can("compiler.query")) parts.push(symbolLookup(ws, ui, o));
   if (dirty) parts.push(h("p", { class: "quiet-note" }, `${dirty} unsaved file${dirty === 1 ? "" : "s"} not included. Checks read saved revisions only.`));
   if (c.status === "idle") parts.push(h("p", { class: "empty" }, "No check has run for this change in this session."));
-  else if (c.status === "pending") parts.push(h("p", { class: "pending" }, "Checking ", revChip(c.rev)));
+  else if (c.status === "pending") {
+    const p = c.progress;
+    parts.push(h("p", { class: "pending", role: "status" }, "Checking ", revChip(c.rev),
+      p ? h("span", { class: "check-progress", dataset: { index: p.index } },
+        " · " + p.index + " of " + p.total + " · " + p.workspace) : null));
+  } else if (c.status === "stopped") parts.push(h("p", { class: "quiet-note" }, "Check stopped. No verdict for ", revChip(c.rev), "."));
   else if (c.status === "error") parts.push(h("div", { class: "fail", role: "alert" }, h("p", null, c.error.message), cmd("RETRY", () => ws.check(), { key: "check-retry" })));
   else parts.push(...reportView(ws, ui, c));
   swap(el, ...parts);

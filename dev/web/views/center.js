@@ -43,7 +43,7 @@ export function createCenter(ws, ui) {
     if (!showEditor) { state.path = null; state.buf = null; return; }
     if (force || state.buf !== buf || state.doc !== buf.doc || editor.value() !== buf.text) {
       const samePath = state.path === buf.path;
-      const readOnly = !buf.doc.editable || !ws.can("codebase.write") || o.change.state === "landed" || Boolean(o.recovery);
+      const readOnly = o.tree.status !== "ready" || !buf.doc.editable || !ws.can("codebase.write") || o.change.state === "landed" || Boolean(o.recovery);
       state.path = buf.path; state.buf = buf; state.doc = buf.doc;
       editor.setDoc({ text: buf.text, readOnly, language: languageOf(buf.path), label: `Source of ${buf.path}${readOnly ? ", read only" : ""}`, keepScroll: samePath });
     }
@@ -196,7 +196,7 @@ function renderFileHead(ws, ui, head, note, empty) {
   }
   head.hidden = false;
   const dirty = ws.isDirty(buf);
-  const canWrite = ws.can("codebase.write") && o.change.state !== "landed" && !o.recovery;
+  const canWrite = o.tree.status === "ready" && ws.can("codebase.write") && o.change.state !== "landed" && !o.recovery;
   const badges = [];
   if (buf.status === "ready" && buf.doc) {
     if (isTextDoc(buf.doc)) badges.push(`UTF-8${buf.doc.bom ? "+BOM" : ""}`, buf.doc.eol.toUpperCase());
