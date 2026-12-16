@@ -29,7 +29,7 @@ pub type Fork: codec + send {
     request_id: Bytes
 }
 
-pub type Remove: codec + send {
+pub type Instance: codec + send {
     name: String,
     expected: places.PlaceKey
 }
@@ -41,24 +41,24 @@ pub type Branch: codec + send {
 }
 
 pub type Say: codec + send {
-    session: String,
+    session: Instance,
     client_key: String,
     text: String
 }
 
 pub type Attach: codec + send {
-    session: String,
+    session: Instance,
     access: session.dev.Access
 }
 
 pub type Read: codec + send {
-    session: String,
+    session: Instance,
     from: u64,
     limit: u64
 }
 
 pub type Cancel: codec + send {
-    session: String,
+    session: Instance,
     run: u64
 }
 
@@ -276,14 +276,17 @@ fn open(
 fn relay[A: codec, R: codec](
     g: Grants,
     caller: runner.Caller,
-    name: String,
+    target: Instance,
     e: runner.client.Callee[A, Result[R, lash.Refused]],
     take a: A,
 ) -> Result[R, Failure] waits {
-    valid_name(name)?
+    valid_name(target.name)?
     let tenant = tenant_of(caller)?
+    let reach = find(g, tenant, target.name)?
+    if reach.place != target.expected {
+        return Error(Conflict)
+    }
     let cred = credential(g, tenant)?
-    let reach = find(g, tenant, name)?
     let mut c = connect(g, reach, lash.gateway.bearer_token(cred))?
     let reply = runner.client.call(mut c, e, take a, int.truncate(CALL_MS))
     runner.client.close(take c)
@@ -380,7 +383,7 @@ fn forked(g: Grants, caller: runner.Caller, take ask: Fork) -> Result[Branch, Fa
     ))
 }
 
-fn removed(g: Grants, caller: runner.Caller, take ask: Remove) -> Result[(), Failure] waits {
+fn removed(g: Grants, caller: runner.Caller, take ask: Instance) -> Result[(), Failure] waits {
     valid_name(ask.name)?
     let tenant = tenant_of(caller)?
     lash.remove_class_session(g.sessions, identity(tenant, ask.name), ask.expected)
@@ -426,7 +429,7 @@ fn fork(
 fn remove(
     g: Grants,
     caller: runner.Caller,
-    take ask: Remove,
+    take ask: Instance,
 ) -> Result[Result[(), Failure], Capacity] waits {
     Ok(removed(g, caller, take ask))
 }
@@ -444,9 +447,9 @@ fn submit(
     caller: runner.Caller,
     take say: Say,
 ) -> Result[Result[session.dev.Turn, Failure], Capacity] waits {
-    let Say(session: take name, client_key: take client_key, text: take text) = take say
+    let Say(session: take target, client_key: take client_key, text: take text) = take say
     let m = lash.Submit(client_key: take client_key, text: take text)
-    Ok(relay(g, caller, name, session.main.submit_entry(), take m))
+    Ok(relay(g, caller, target, session.main.submit_entry(), take m))
 }
 
 fn attach(
@@ -454,16 +457,16 @@ fn attach(
     caller: runner.Caller,
     take ask: Attach,
 ) -> Result[Result[(), Failure], Capacity] waits {
-    let Attach(session: take name, access: take access) = take ask
-    Ok(relay(g, caller, name, session.main.attach_entry(), take access))
+    let Attach(session: take target, access: take access) = take ask
+    Ok(relay(g, caller, target, session.main.attach_entry(), take access))
 }
 
 fn status(
     g: Grants,
     caller: runner.Caller,
-    take name: String,
+    take target: Instance,
 ) -> Result[Result[session.dev.Status, Failure], Capacity] waits {
-    Ok(relay(g, caller, name, session.main.status_entry(), ()))
+    Ok(relay(g, caller, target, session.main.status_entry(), ()))
 }
 
 fn transcript(
@@ -533,7 +536,7 @@ pub fn fork_entry() -> runner.client.Callee[Fork, Result[Branch, Failure]] {
     runner.client.granted_entry(code.describe(fork))
 }
 
-pub fn remove_entry() -> runner.client.Callee[Remove, Result[(), Failure]] {
+pub fn remove_entry() -> runner.client.Callee[Instance, Result[(), Failure]] {
     runner.client.granted_entry(code.describe(remove))
 }
 
@@ -549,7 +552,7 @@ pub fn attach_entry() -> runner.client.Callee[Attach, Result[(), Failure]] {
     runner.client.granted_entry(code.describe(attach))
 }
 
-pub fn status_entry() -> runner.client.Callee[String, Result[session.dev.Status, Failure]] {
+pub fn status_entry() -> runner.client.Callee[Instance, Result[session.dev.Status, Failure]] {
     runner.client.granted_entry(code.describe(status))
 }
 

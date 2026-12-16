@@ -20,13 +20,13 @@ The manager serves typed Granted entries on its wire. A caller presents a bearer
 | `main/create` | `Create{name: String, system: Option[String]}` | `Result[Opened, Failure]` |
 | `main/inspect` | `String` (session name) | `Result[places.Inspection, Failure]` |
 | `main/fork` | `Fork{from: String, name: String, expected_source: places.PlaceKey, version: u64, request_id: Bytes}` | `Result[Branch, Failure]` |
-| `main/remove` | `Remove{name: String, expected: places.PlaceKey}` | `Result[(), Failure]` |
+| `main/remove` | `Instance{name: String, expected: places.PlaceKey}` | `Result[(), Failure]` |
 | `main/sessions` | `()` | `Result[List[String], Failure]` |
-| `main/submit` | `Say{session: String, client_key: String, text: String}` | `Result[dev.Turn, Failure]` |
-| `main/attach` | `Attach{session: String, access: dev.Access}` | `Result[(), Failure]` |
-| `main/status` | `String` (session name) | `Result[dev.Status, Failure]` |
-| `main/transcript` | `Read{session: String, from: u64, limit: u64}` | `Result[dev.Page, Failure]` |
-| `main/cancel` | `Cancel{session: String, run: u64}` | `Result[lash.Finish, Failure]` |
+| `main/submit` | `Say{session: Instance, client_key: String, text: String}` | `Result[dev.Turn, Failure]` |
+| `main/attach` | `Attach{session: Instance, access: dev.Access}` | `Result[(), Failure]` |
+| `main/status` | `Instance` | `Result[dev.Status, Failure]` |
+| `main/transcript` | `Read{session: Instance, from: u64, limit: u64}` | `Result[dev.Page, Failure]` |
+| `main/cancel` | `Cancel{session: Instance, run: u64}` | `Result[lash.Finish, Failure]` |
 
 `Failure` is `Unauthorized | NotFound | Conflict | Busy | TooLarge | InDoubt | Invalid(String) |
 Unavailable(String)`.
@@ -39,6 +39,11 @@ Unavailable(String)`.
 - **fork** takes the source birth from inspection and a Store version from `Status.version` or `Turn.before`. The latter selects the point before that turn. Supply a fresh 16-byte request ID. The manager resolves a retained cut and passes that exact cut into the fork. The receipt contains the new session name, birth and cut. On an uncertain reply keep the original ID, birth, version and both names. A replacement parent cannot satisfy the old request.
 - **remove** is guarded by birth. An absent session succeeds. A replacement with the same name is protected.
 - **sessions** answers the names of all of the caller's sessions.
+The manager requires the expected birth for each relay, including status and
+transcript reads. Use the same `Instance` for attaching project access, sending
+a message and following it. If the name now belongs to another birth the relay
+returns `Conflict` before connecting to the child.
+
 - **submit** starts a turn. `client_key` makes it idempotent: a retry with the same key
   and the same `text` answers the first `Turn{run, before, user_pos}` and starts nothing.
   The same key with different text answers `Conflict`. A second turn while one is

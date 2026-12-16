@@ -11,7 +11,7 @@ import sys
 from installed import drive, owner, workbench
 from receipts import lose_reply
 
-OPERATIONS = ["create", "inspect", "fork", "remove", "sessions", "status", "transcript", "attach"]
+OPERATIONS = ["create", "inspect", "fork", "remove", "sessions", "status", "transcript", "attach", "cancel"]
 NONE = {"tag": "None"}
 
 
@@ -68,7 +68,8 @@ def exercise(state):
         assert birth(other, "work") == neighbor
         print("Tenant partition, inspected birth, replayed create and guarded remove passed", flush=True)
 
-        status = first.call("main/status", arg="work")
+        source = {"name": "work", "expected": original}
+        status = first.call("main/status", **source)
         assert status["active"] == NONE
         branch = {"from": "work", "name": "branch", "expected_source": original,
                   "version": status["version"], "request_id": secrets.token_hex(16)}
@@ -84,7 +85,7 @@ def exercise(state):
         assert first.call("main/fork", **branch) == receipt
         assert set(first.call("main/sessions")) == {"work", "branch"}
         assert other.call("main/sessions") == ["work"]
-        copy = first.call("main/status", arg="branch")
+        copy = first.call("main/status", name="branch", expected=child)
         assert copy["active"] == NONE and copy["next_pos"] == status["next_pos"]
         denied(first, {"Conflict"}, "fork", **dict(branch, name="different"))
         print("Retained cut, stable fork receipt, changed intent and visible child passed", flush=True)
@@ -94,6 +95,12 @@ def exercise(state):
         replacement = start(first, "work")
         assert replacement != original and replacement != child
         denied(first, {"Unauthorized"}, "remove", name="work", expected=original)
+        denied(first, {"Conflict"}, "status", **source)
+        denied(first, {"Conflict"}, "transcript", session=source, limit=1, **{"from": 0})
+        denied(first, {"Conflict"}, "cancel", session=source, run=0)
+        denied(first, {"Conflict"}, "attach", session=source,
+               access={"url": "ws://localhost:9000/hirsel", "token": "00", "compiler": NONE})
+        assert first.call("main/status", name="work", expected=replacement)["last"] == NONE
         assert birth(first, "work") == replacement
         assert birth(first, "branch") == child and birth(other, "work") == neighbor
         first.call("main/remove", name="work", expected=replacement)
@@ -133,7 +140,7 @@ def browser(state, path):
     with manager(state, "dev", ["sessions", "inspect", "status", "remove"]) as user:
         assert set(user.call("main/sessions")) == prior | {name}
         assert birth(user, name) == original
-        status = user.call("main/status", arg=name)
+        status = user.call("main/status", name=name, expected=original)
         assert status["last"] == NONE and status["active"] == NONE
         user.call("main/remove", name=name, expected=original)
         assert set(user.call("main/sessions")) == prior

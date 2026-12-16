@@ -191,7 +191,7 @@ The UI applies the following rules to a report.
 ```ts
 type Thread = {
   id: string, change: string, title: string, state: "idle" | "working" | "failed",
-  updatedAt: string, birth?: string, version?: string
+  updatedAt: string, birth: string, version?: string
 }
 type Message = {
   id: string, thread: string, role: "user" | "agent" | "tool",
@@ -204,21 +204,24 @@ type Context = { change: string, tip: Ref, sentAt: string, selections: { path: s
 client.threads(change: string)                          → Thread[]
 client.thread(id: string)                               → { thread: Thread, messages: Message[] }
 client.startThread({ change, text, context, requestId }) → { thread: Thread, messages: Message[] }
-client.send({ thread, text, context, requestId })        → Message       // the accepted user message
-client.interrupt(id: string)                            → void
+client.send({ thread, birth, text, context, requestId })        → Message       // the accepted user message
+client.interrupt({ thread, birth })                            → void
 client.forkThread({ thread, birth, version, requestId }) → { thread: Thread, messages: Message[] }
 client.removeThread({ thread, birth })                  → void
 ```
 
 `context.tip` is always a saved tip, the one the UI shows. Selections are byte ranges at that tip.
-The UI does not attach a selection from a file with unsaved edits. When the agent writes, it uses
+The UI only attaches selections from clean saved files. A tip change blocks sending until
+the author removes the old ranges. A retry preserves the original ranges, tip, session birth,
+timestamp, text and request identity. When the agent writes, it uses
 the same Codebase `write`, so its work arrives as a `change` event.
 
 An open managed thread has a birth and an exact decimal Store version. The version
 shown for a fork stays fixed across retries, even if the source advances. A retry sends
 the same two session names, birth and 16-byte request identity. A fork receives fresh
 project access on its first explicit message. Removal always names the reviewed birth.
-A reused name cannot supply pages for the previous conversation.
+The manager requires the same birth for status, access grants, turns, stops and
+transcript reads. A reused name cannot supply pages for the previous conversation.
 
 ## Events
 
@@ -233,7 +236,8 @@ const unsubscribe = client.subscribe((event) => { ... });
 | `{ type: "change", change: Change }` | A change was opened or its tip, base, state or proposal moved, whoever moved it. |
 | `{ type: "proposal", proposal: Proposal }` / `{ type: "conflict", conflict: Conflict }` | New or updated rows. |
 | `{ type: "thread", thread: Thread }` | A thread was created or changed state. |
-| `{ type: "message", message: Message }` | A message was added or replaced. A message with the same `id` replaces the old one. While streaming, `text` holds the full text so far. |
+| `{ type: "threadError", id: string, birth: string, error }` | The session could not be refreshed. |
+| `{ type: "message", birth: string, message: Message }` | A message was added or replaced. A message with the same `id` replaces the old one. While streaming, `text` holds the full text so far. |
 
 Events are hints, not proof. When the UI opens a change, it resolves the tip once and pins it.
 If an event names a newer tip, it shows a "moved" notice. It follows the new tip automatically

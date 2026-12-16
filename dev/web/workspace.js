@@ -189,7 +189,7 @@ export class Workspace {
         this.emit("center", "nav");
         break;
       case "threadError":
-        if (s.open?.lash.activeId === ev.id && s.open.lash.convo) {
+        if (s.open?.lash.activeId === ev.id && ev.birth && s.open.lash.convo?.thread?.birth === ev.birth) {
           s.open.lash.convo.status = "error";
           s.open.lash.convo.error = ev.error;
           this.emit("lash");
@@ -200,12 +200,18 @@ export class Workspace {
           const l = s.open.lash;
           const list = (l.threads.list || []).filter((t) => t.id !== ev.thread.id);
           l.threads = { status: "ready", list: [ev.thread, ...list] };
-          if (l.convo && l.convo.thread && l.convo.thread.id === ev.thread.id) l.convo.thread = ev.thread;
+          if (l.convo?.thread?.id === ev.thread.id) {
+            if (l.convo.thread.birth !== ev.thread.birth) {
+              l.convo = { status: "error", thread: ev.thread, messages: [],
+                error: { code: "stale", message: "This session was replaced. Open it again before sending." } };
+            } else l.convo.thread = ev.thread;
+          }
           this.emit("lash");
         }
         break;
       case "message":
-        if (s.open && s.open.lash.convo && s.open.lash.convo.thread && s.open.lash.convo.thread.id === ev.message.thread) {
+        const selected = s.open?.lash.convo?.thread;
+        if (ev.birth && selected?.birth === ev.birth && selected.id === ev.message.thread) {
           this.upsertMessage(ev.message);
           this.emit("lash");
         }
@@ -238,6 +244,7 @@ export class Workspace {
     const o = this.state.open;
     o.moved = null;
     o.pinned = tip;
+    this.emit("lash");
     await this.loadTrees();
     if (o !== this.state.open || o.pinned !== tip || o.tree.status !== "ready") return;
     this.say(`Following the new tip ${tip.rev.slice(0, 8)}.`);
@@ -329,6 +336,8 @@ export class Workspace {
     if (o.recovery) parts.push("an unfinished recovery");
     if (o.write && o.write.status === "pending") parts.push("a save in flight");
     if (o.write && o.write.status === "unknown") parts.push("a save whose outcome is unknown");
+    const draft = o.lash.composer;
+    if (draft.text.trim() || draft.selections.length) parts.push("an unsent Lash draft");
     const unsent = o.lash.outbox.length;
     if (unsent) parts.push(`${unsent} unsent Lash message${unsent === 1 ? "" : "s"}`);
     if (o.lash.operation?.status === "pending") parts.push("a Lash session operation in flight");
@@ -1132,7 +1141,7 @@ export class Workspace {
     const o = this.state.open;
     const l = o?.lash, current = l?.convo?.thread;
     if (!l || l.operation?.status === "pending") return;
-    if (!current || l.activeId !== intent.thread || current.birth !== intent.birth
+    if (!current || l.convo.status !== "ready" || l.activeId !== intent.thread || current.birth !== intent.birth
         || current.state === "working" || l.outbox.length || !this.can("lash." + intent.kind)) {
       this.notify("bad", "The selected session changed. Review it again.");
       return;
@@ -1181,13 +1190,27 @@ export class Workspace {
 
   setComposer(text) { this.state.open.lash.composer.text = text; }
 
+  staleSelections() {
+    const o = this.state.open;
+    const c = o.lash.composer;
+    return c.selections.length > 0 && !sameRef(c.tip, o.pinned);
+  }
+
+  canSend() {
+    const o = this.state.open, l = o?.lash;
+    if (!l || !this.can("lash.send") || l.operation || o.change.state === "landed" || this.staleSelections()) return false;
+    if (!l.activeId) return l.threads.status === "ready" && !l.outbox.some(x => !x.thread && x.status === "sending");
+    return l.convo?.status === "ready" && l.convo.thread?.id === l.activeId && Boolean(l.convo.thread.birth);
+  }
+
   /** Attach a byte range of a clean file at the pinned tip. Returns an error string or null. */
   attachSelection(path, start, end) {
     const o = this.state.open;
-    const buf = o.buffers.get(path);
-    if (!buf || this.isDirty(buf) || o.onto) return "Save this file first; Lash only sees saved revisions.";
+    if (!this.canLocate(path, o.pinned.rev)) return "Save this file first. Lash only sees saved revisions.";
+    if (this.staleSelections()) return "Remove ranges from the previous tip before attaching new ones.";
     if (start === end) return "Select some text first.";
     const sel = o.lash.composer.selections;
+    if (!sel.length) o.lash.composer.tip = o.pinned;
     if (!sel.some((s) => s.path === path && s.start === start && s.end === end)) sel.push({ path, start, end });
     this.emit("lash");
     return null;
@@ -1201,17 +1224,18 @@ export class Workspace {
   async send(retryLocalId = null) {
     const o = this.state.open;
     const l = o.lash;
-    if (l.operation || o.change.state === "landed") return;
+    if (!this.can("lash.send") || l.operation || o.change.state === "landed") return;
     let item;
     if (retryLocalId) {
       item = l.outbox.find((x) => x.localId === retryLocalId);
-      if (!item) return;
+      if (!item || item.status !== "unknown") return;
     } else {
+      if (!this.canSend()) return;
       const text = l.composer.text.trim();
       if (!text) return;
       item = {
         localId: uuid(), requestId: uuid(), text,
-        thread: l.activeId,
+        thread: l.activeId, birth: l.convo?.thread?.birth,
         context: { change: o.name, tip: o.pinned, selections: l.composer.selections.slice(), sentAt: new Date().toISOString() },
       };
       l.outbox.push(item);
@@ -1222,12 +1246,16 @@ export class Workspace {
     this.emit("lash");
     try {
       if (item.thread) {
-        const msg = await this.call("send", { thread: item.thread, text: item.text, context: item.context, requestId: item.requestId });
-        if (l.convo && l.convo.thread && l.convo.thread.id === item.thread) this.upsertMessage(msg);
+        const msg = await this.call("send", { thread: item.thread, birth: item.birth, text: item.text, context: item.context, requestId: item.requestId });
+        if (this.state.open === o && l.convo?.thread?.id === item.thread && l.convo.thread.birth === item.birth) {
+          this.upsertMessage(msg);
+        }
       } else {
         const { thread, messages } = await this.call("startThread", { change: o.name, text: item.text, context: item.context, requestId: item.requestId });
-        l.activeId = thread.id;
-        l.convo = { status: "ready", thread, messages };
+        if (!l.activeId) {
+          l.activeId = thread.id;
+          l.convo = { status: "ready", thread, messages };
+        }
         const list = (l.threads.list || []).filter((t) => t.id !== thread.id);
         l.threads = { status: "ready", list: [thread, ...list] };
       }
@@ -1243,16 +1271,22 @@ export class Workspace {
   discardOutbox(localId, restore) {
     const l = this.state.open.lash;
     const item = l.outbox.find((x) => x.localId === localId);
+    if (!item || item.status === "sending") return;
+    if (restore && (l.composer.text.trim() || l.composer.selections.length)) {
+      this.notify("warn", "Clear the current draft before editing an earlier message.");
+      return;
+    }
     l.outbox = l.outbox.filter((x) => x.localId !== localId);
-    if (restore && item) l.composer = { text: item.text, selections: item.context.selections };
+    if (restore) l.composer = { text: item.text, selections: item.context.selections, tip: item.context.tip };
     this.emit("lash");
   }
 
   async interrupt() {
     const l = this.state.open.lash;
-    if (!l.activeId) return;
+    const t = l.convo?.thread;
+    if (!t?.birth || l.convo.status !== "ready" || t.id !== l.activeId || !this.can("lash.send")) return;
     try {
-      await this.call("interrupt", l.activeId);
+      await this.call("interrupt", { thread: t.id, birth: t.birth });
       this.say("Stop requested.");
     } catch (e) {
       if (e.code !== "cancelled") this.notify("bad", `Could not stop the thread: ${e.message}`);

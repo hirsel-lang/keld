@@ -110,7 +110,6 @@ function createLash(ws, ui, el) {
     e.preventDefault();
     if (!input.value.trim() || sendBtn.disabled || form.hidden) return;
     ws.send();
-    input.value = "";
     input.style.height = "auto";
   });
 
@@ -133,7 +132,11 @@ function createLash(ws, ui, el) {
     form.hidden = !canSend || o.change.state === "landed";
     const l = o.lash;
     const op = l.operation;
-    sendBtn.disabled = Boolean(op);
+    sendBtn.disabled = !ws.canSend();
+    const stale = ws.staleSelections();
+    composerHint.textContent = stale
+      ? "Remove or reselect ranges from the previous tip."
+      : "Enter sends · Shift+Enter new line";
 
     // threads strip
     const strip = [];
@@ -209,12 +212,12 @@ function createLash(ws, ui, el) {
         h(
           "span",
           { class: "ctx-chip" },
-          `${sel.path} ${rangeLabel(ws, sel)}`,
+          `${sel.path} ${stale || !ws.canLocate(sel.path, o.pinned.rev) ? `bytes ${sel.start}–${sel.end}` : rangeLabel(ws, sel)}`,
           h("button", { type: "button", class: "ctx-x", "aria-label": `Remove ${sel.path} range`, onClick: () => ws.detachSelection(i) }, "×"),
         ),
       ),
     );
-    const working = c && c.thread && c.thread.state === "working";
+    const working = c?.status === "ready" && c.thread?.state === "working";
     swap(stopSlot, working && canSend ? cmd("STOP", () => ws.interrupt(), { tone: "danger", key: "stop" }) : null);
   }
   return { render };

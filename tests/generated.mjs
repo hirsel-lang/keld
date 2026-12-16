@@ -60,20 +60,21 @@ exercise(base, queries);
 console.log("Codebase passed generated call and query codecs");
 if (process.argv.includes("--agent")) {
   const agent = await load("agent");
+  const session = {name: "dev", expected: {text: "c" + "a".repeat(40)}};
   exercise(agent, {
-    sessions: undefined, create: {name: "dev", system: option("Task")}, status: "dev",
+    sessions: undefined, create: {name: "dev", system: option("Task")}, status: session,
     inspect: "dev",
     fork: {from: "dev", name: "next", version: 3n, expected_source: {text: "c" + "a".repeat(40)},
            request_id: new Uint8Array(16)},
     remove: {name: "next", expected: {text: "c" + "b".repeat(40)}},
-    transcript: {session: "dev", from: 0n, limit: 64n},
-    attach: {session: "dev", access: {
+    transcript: {session, from: 0n, limit: 64n},
+    attach: {session, access: {
       url: "ws://localhost:9000/hirsel", token: digest("f".repeat(64)),
       compiler: option({url: "ws://compiler.localhost:9000/hirsel", token: digest("a".repeat(64)),
                         workspaces: [{directory: "os", lock: raw, dirs: ["hub"], roots: []}]}),
     }},
-    submit: {session: "dev", client_key: "a", text: "hello"},
-    cancel: {session: "dev", run: 2n},
+    submit: {session, client_key: "a", text: "hello"},
+    cancel: {session, run: 2n},
   });
   assert.equal(new Wire(client, agent.bind(client), "main").state(), "open");
   const sourceBirth = "p" + "0".repeat(40), childBirth = "s" + "1".repeat(40);
@@ -89,6 +90,7 @@ if (process.argv.includes("--agent")) {
           value = {place: {text: arg === "parent" ? sourceBirth : childBirth}, activation: 0n};
           break;
         case "status":
+          assert.deepEqual(arg, {name: arg.name, expected: {text: arg.name === "parent" ? sourceBirth : childBirth}});
           value = {version: 0xffffffffffffffffn, next_pos: 0n, active: option(null), last: option(null), plan: []};
           break;
         case "fork":

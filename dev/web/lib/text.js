@@ -14,7 +14,7 @@ export const EDIT_LIMIT = 4 * 1024 * 1024; // bytes; larger text opens read-only
  * @param {Uint8Array} bytes
  * @param {{preserveEndings?:boolean}} options Keep original line breaks for review.
  * @returns {{kind:"text", text:string, bom:boolean, eol:"lf"|"crlf", editable:boolean, reason?:string}
- *         | {kind:"mixed", text:string, bom:boolean, eol:"mixed", editable:false, reason:string}
+ *         | {kind:"mixed", text:string, bom:boolean, eol:"mixed", editable:false, reason:string, lineWidths?:Uint8Array}
  *         | {kind:"binary", size:number, editable:false, reason:string}}
  */
 export function decode(bytes, { preserveEndings = false } = {}) {
@@ -35,7 +35,16 @@ export function decode(bytes, { preserveEndings = false } = {}) {
   }
   if (cr > 0 || (crlf > 0 && lf > 0)) {
     const why = cr > 0 ? "Contains bare CR line breaks" : "Mixes CRLF and LF line breaks";
-    return { kind: "mixed", text: preserveEndings ? raw : raw.replace(/\r\n?/g, "\n"), bom, eol: "mixed", editable: false, reason: why };
+    const doc = { kind: "mixed", text: raw, bom, eol: "mixed", editable: false, reason: why };
+    if (!preserveEndings) {
+      doc.lineWidths = new Uint8Array(crlf + lf + cr);
+      let line = 0;
+      doc.text = raw.replace(/\r\n?|\n/g, (ending) => {
+        doc.lineWidths[line++] = ending.length;
+        return "\n";
+      });
+    }
+    return doc;
   }
   const eol = crlf > 0 ? "crlf" : "lf";
   const text = !preserveEndings && eol === "crlf" ? raw.replace(/\r\n/g, "\n") : raw;
@@ -82,11 +91,11 @@ export class ByteMap {
     this.nl = doc.eol === "crlf" ? 2 : 1;
     this.lineIndex = [0];
     this.lineByte = [this.lead];
-    let byte = this.lead;
+    let byte = this.lead, line = 0;
     for (let i = 0; i < text.length; i++) {
       const c = text.codePointAt(i);
       if (c > 0xffff) i++;
-      byte += c === 10 ? this.nl : utf8Len(c);
+      byte += c === 10 ? (doc.lineWidths?.[line++] ?? this.nl) : utf8Len(c);
       if (c === 10) {
         this.lineIndex.push(i + 1);
         this.lineByte.push(byte);

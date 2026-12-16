@@ -42,21 +42,23 @@ def exercise(state, submit):
             opened = agent.call("main/create", name=NAME, system={"tag": "Some", "value": SYSTEM})
             observed = birth(agent, NAME)
             assert opened["place"] == observed["text"]
-            status = agent.call("main/status", arg=NAME)
+            session = {"name": NAME, "expected": observed}
+            status = agent.call("main/status", **session)
             assert status["active"] == NONE and status["last"] == NONE
             workbench.save(record, {"place": observed, "request": KEY})
-            result = agent.call("main/submit", session=NAME, client_key=KEY, text=QUESTION)
+            result = agent.call("main/submit", session=session, client_key=KEY, text=QUESTION)
             assert result["run"] == 0
             print("Submitted one synthetic turn with no project attached", flush=True)
     import json
     saved = json.loads(record.read_text())
     with manager(state, IDENTITY, ["inspect", "status", "transcript"]) as reader:
         assert birth(reader, NAME) == saved["place"] and saved["request"] == KEY
-        status = reader.call("main/status", arg=NAME)
+        session = {"name": NAME, "expected": saved["place"]}
+        status = reader.call("main/status", **session)
         while status["active"] != NONE:
             time.sleep(1)
-            status = reader.call("main/status", arg=NAME)
-        page = reader.call("main/transcript", session=NAME, limit=64, **{"from": 0})
+            status = reader.call("main/status", **session)
+        page = reader.call("main/transcript", session=session, limit=64, **{"from": 0})
         usage = verify(status, page)
         print("Independent transcript read confirmed 391 and no tool calls. Usage", usage, flush=True)
 

@@ -48,6 +48,19 @@ test("invalid UTF-8 and NUL bytes open as binary, never as lossy text", () => {
 
 // ── byte offsets: compiler ranges and Lash selections are byte offsets ───────
 
+test("mixed line endings stay aligned to the saved bytes in read-only selections", () => {
+  const doc = decode(u8("é\r\na\nb\rc\r\nd"));
+  assert.equal(doc.text, "é\na\nb\nc\nd");
+  const map = new ByteMap(doc, doc.text);
+  const bytes = [0, 2, 4, 5, 6, 7, 8, 9, 11, 12];
+  for (const [index, byte] of bytes.entries()) {
+    assert.equal(map.byte(index), byte);
+    assert.equal(map.index(byte), index);
+  }
+  assert.equal(map.index(10), 8);
+  assert.equal(map.totalBytes, 12);
+});
+
 test("ByteMap converts hand-computed offsets across multibyte text, BOM and CRLF", () => {
   // bytes: EF BB BF | 'a' | C3 A9 (é) | 0D 0A | F0 9F 98 80 (😀) | 'b'
   //        0..2       3     4..5        6..7    8..11              12

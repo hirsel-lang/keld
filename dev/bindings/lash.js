@@ -37,6 +37,11 @@ function prompt(text) {
   return {text, at: ""};
 }
 
+function instance(name, birth) {
+  if (!birth) throw problem("stale", "Open the session before acting on it.");
+  return {name, expected: {text: birth}};
+}
+
 function describe(id, change, status) {
   const phase = optional(status.last)?.[1];
   const finish = phase?.tag === "Finished" ? phase.value.tag : null;
@@ -138,8 +143,8 @@ export class Dev extends Codebase {
       const prior = this.sessions.get(id);
       if (prior?.birth && prior.birth !== birth) this.forget(prior);
       const row = this.row(id, change, birth);
-      const status = await this.manager.call("status", id, options);
-      const info = describe(id, change, status);
+      const status = await this.manager.call("status", instance(id, birth), options);
+      const info = {...describe(id, change, status), birth};
       if (row.from === count(status.next_pos) && row.info) {
         info.title = row.info.title;
         info.updatedAt = row.info.updatedAt;
@@ -152,7 +157,7 @@ export class Dev extends Codebase {
   async refresh(row, options) {
     const {id, change} = row;
     const birth = row.birth ?? await this.inspectBirth(id, options);
-    const status = await this.manager.call("status", id, options);
+    const status = await this.manager.call("status", instance(id, birth), options);
     const end = count(status.next_pos);
     const info = describe(id, change, status);
     if (end < row.from) throw problem("stale", "The session changed. Reopen this workspace.");
@@ -162,7 +167,7 @@ export class Dev extends Codebase {
     const tools = new Map(row.tools), delta = [];
     while (from < end) {
       const limit = Math.min(end - from, LIMIT);
-      const page = await this.manager.call("transcript", {session: id, from: word(from), limit: word(limit)}, options);
+      const page = await this.manager.call("transcript", {session: instance(id, birth), from: word(from), limit: word(limit)}, options);
       if (count(page.next_pos) < end) throw problem("stale", "The transcript moved backwards.");
       let previous = from - 1;
       for (const [pos, entry] of page.entries) {
@@ -188,7 +193,7 @@ export class Dev extends Codebase {
     row.from = from;
     row.tools = tools;
     row.messages.push(...delta);
-    for (const message of delta) this.emit({type: "message", message});
+    for (const message of delta) this.emit({type: "message", birth, message});
     const first = row.messages.find(m => m.role === "user");
     if (first) info.title = first.text.split("\n")[0].slice(0, 64);
     info.updatedAt = row.messages.findLast(m => m.at)?.at ?? "";
@@ -205,7 +210,7 @@ export class Dev extends Codebase {
       try { await this.thread(row.id, {signal: this.lifetime.signal}); }
       catch (error) {
         if (this.lifetime.signal.aborted || this.sessions.get(row.id) !== row) return;
-        this.emit({type: "threadError", id: row.id, error});
+        this.emit({type: "threadError", id: row.id, birth: row.birth, error});
       }
     }, 750);
   }
@@ -225,7 +230,7 @@ export class Dev extends Codebase {
     const opened = await this.manager.call("create", {name, system: option(system)}, options);
     if (opened.name !== name || !opened.place) throw problem("unknown_outcome", "Manager returned a different session.");
     this.row(name, input.change, opened.place);
-    await this.send({...input, thread: name}, options);
+    await this.send({...input, thread: name, birth: opened.place}, options);
     try { return await this.thread(name, options); }
     catch {
       throw problem("unknown_outcome", "The turn was accepted. Retry the same message to reload it.");
@@ -265,7 +270,7 @@ export class Dev extends Codebase {
 
   async removeThread(input, options) {
     const row = this.reviewedThread(input);
-    await this.manager.call("remove", {name: row.id, expected: {text: input.birth}}, options);
+    await this.manager.call("remove", instance(row.id, input.birth), options);
     this.forget(row);
   }
 
@@ -273,25 +278,27 @@ export class Dev extends Codebase {
     const {thread: id, requestId, context} = input;
     const row = this.sessions.get(id);
     if (!row || row.change !== context.change) throw problem("invalid", "Choose a session for this change.");
+    this.reviewedThread(input);
+    const session = instance(id, input.birth);
     if (!principal(this.access, "codebase").startsWith("agent:")) {
       throw problem("forbidden", "The session needs a separate Codebase agent credential.");
     }
     const text = body(input);
     const compiler = this.service && await compilerAttachment(this, this.service, context.tip.rev, options);
     const access = {url: this.address, token: encoder.encode(this.access), compiler: option(compiler)};
-    await this.manager.call("attach", {session: id, access}, options);
-    const receipt = await this.manager.call("submit", {session: id, client_key: requestId, text}, options);
+    await this.manager.call("attach", {session, access}, options);
+    const receipt = await this.manager.call("submit", {session, client_key: requestId, text}, options);
     count(receipt.run);
     this.follow(row);
     return projectEntry(id, count(receipt.user_pos), {tag: "User", value: text}, row.tools);
   }
 
-  async interrupt(id, options) {
-    const row = this.sessions.get(id);
-    if (!row) throw problem("missing", "Choose a session.");
-    const status = await this.manager.call("status", id, options);
+  async interrupt(input, options) {
+    const row = this.reviewedThread(input);
+    const session = instance(row.id, input.birth);
+    const status = await this.manager.call("status", session, options);
     const run = optional(status.active);
-    if (run != null) await this.manager.call("cancel", {session: id, run}, options);
+    if (run != null) await this.manager.call("cancel", {session, run}, options);
     this.follow(row);
   }
 }

@@ -71,6 +71,9 @@ test("retries reuse the same session, saved tip, message, and request id without
   assert.equal(thread.updatedAt, request.context.sentAt);
   assert.deepEqual(creates[0], creates[1]);
   assert.deepEqual(submits[0], submits[1]);
+  assert.deepEqual(submits[0].session, {name: thread.id, expected: {text: "first"}});
+  assert.deepEqual(attaches[0].session, submits[0].session);
+  assert.deepEqual(attaches[1].session, submits[0].session);
   assert.equal(submits[0].client_key, request.requestId);
   assert.ok(submits[0].text.includes("f".repeat(64) + ":7"));
   assert.match(submits[0].text, /src\/lex.hirsel/);
@@ -105,7 +108,7 @@ test("only the session's query credential and verified lock inventories cross th
   const dev = new Dev(wire, "owner", "Hirsel", manager, codebase.url, agent.access, null,
                       {url: compiler.url, token: compiler.access});
   t.after(() => dev.close());
-  dev.row("active", request.change);
+  dev.row("active", request.change, "known");
   dev.follow = () => {};
   const root = "a".repeat(64);
   dev.revision = async rev => {
@@ -122,7 +125,7 @@ test("only the session's query credential and verified lock inventories cross th
     assert.equal(id, "b".repeat(64));
     return new TextEncoder().encode("broken lock");
   };
-  await dev.send({...request, thread: "active"});
+  await dev.send({...request, thread: "active", birth: "known"});
   const service = attached.compiler.value;
   assert.equal(service.url, compiler.url);
   assert.equal(new TextDecoder().decode(service.token), compiler.access);
@@ -147,8 +150,13 @@ test("sparse transcript pages advance by the requested window and cancellation n
   assert.equal(thread.state, "working");
   assert.equal(messages.length, 2);
   assert.deepEqual(calls.filter(([name]) => name === "transcript").map(([, args]) => [args.from, args.limit]), [[0n,64n],[64n,64n],[128n,8n]]);
-  await dev.interrupt("active");
-  assert.deepEqual(calls.at(-1), ["cancel", {session: "active", run: 0n}]);
+  await dev.interrupt({thread: "active", birth: thread.birth});
+  const session = {name: "active", expected: {text: "started"}};
+  assert.deepEqual(calls.at(-1), ["cancel", {session, run: 0n}]);
+  for (const [name, arg] of calls) {
+    if (name === "status") assert.deepEqual(arg, session);
+    if (name === "transcript") assert.deepEqual(arg.session, session);
+  }
   await assert.rejects(dev.send({...request, thread: "active"}), {code: "invalid"});
 });
 
@@ -222,6 +230,8 @@ test("a reused session name cannot inherit a transcript or authorize an old remo
   assert.equal(dev.sessions.get("one"), row);
   dev.forget(row);
   dev.row("one", request.change, "replacement");
+  await assert.rejects(dev.send({...request, thread: "one", birth: "old"}), {code: "stale"});
+  await assert.rejects(dev.interrupt({thread: "one", birth: "old"}), {code: "stale"});
   await assert.rejects(dev.removeThread({thread: "one", birth: "old"}), {code: "stale"});
   assert.equal(removals.length, 1);
   await dev.removeThread({thread: "one", birth: "replacement"});
