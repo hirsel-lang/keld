@@ -448,7 +448,7 @@ fn test_codebase_tool_round(
     ] {
         assert(option.is_none(codebase_endpoint(bad)))
     }
-    let access = Access(url: "ws://project.localhost:\(address.port)/hirsel", token: signed(signer, "agent:dev", end))
+    let access = Access(url: "ws://project.localhost:\(address.port)/hirsel", token: signed(signer, "agent:dev", end), compiler: None)
 
     let child = lash.class_session(seed) ?=> |_| "class seed"
     let reader = lash.class_reader(child)
@@ -506,7 +506,9 @@ fn test_codebase_tool_round(
     if list.len(listing.entries) != 1u64 || listing.entries[0u64].path != "src/main.hirsel" || listing.entries[0u64].file != edited {
         return Error("the proposed tree is not the edited file")
     }
-    runner.client.close(take owner)
+    let mut repo = Repo(client: take owner, tasks)
+    verify_compiler_inputs(mut repo)?
+    close(take repo)
     let Ok(Stopped(None)) = runner.fixture.end(take served, 5000u64) else {
         return Error("the codebase did not stop")
     }
@@ -594,6 +596,68 @@ fn test_codebase_tool_round(
     }
     if answered != "done: proposal \(proposal)" {
         return Error("the final answer is not the model's")
+    }
+    Ok(())
+}
+
+@test
+fn workspace_queries_preserve_scope_and_unicode() {
+    assert(before_path("x") == None)
+    assert(before_path("界") == None)
+    assert(before_path("src/π") == Some("src/"))
+    assert(before_path("é🙂") == Some("é"))
+    let ws = Workspace(directory: "app", lock: codebase.digest_of(b"lock"), dirs: ["lib", "lib/deeper"], roots: [])
+    assert(placement(ws, "lib/deeper/main.hirsel") == Some((2u64, "main.hirsel")))
+    assert(placement(ws, "lib/tests/file.hirsel") == Some((1u64, "tests/file.hirsel")))
+    assert(placement(ws, "hirsel.hcfg") == Some((0u64, "hirsel.hcfg")))
+    assert(placement(ws, "lib2/main.hirsel") == None)
+    assert(placement(ws, "build.hirsel") == None)
+    let input = b"{\"rev\":\"tree\",\"workspace\":\"app\",\"operation\":\"definition\",\"path\":\"lib/main.hirsel\",\"offset\":9}"
+    let decoded: Result[QueryArgs, lash.Fault] = args(input, SMALL_ARGS_MAX, "query")
+    let Ok(query) = decoded else { fail("query shape") }
+    let Ok(Definition(path, offset)) = question(query) else { fail("expected definition") }
+    assert(path == "ws/lib/main.hirsel" && offset == 9u64)
+    let mut service = Analyzer(url: "ws://compiler.localhost:4000/hirsel", token: b"one", workspaces: [ws])
+    assert(valid_analyzer(service))
+    service.workspaces[0u64].directory = "../other"
+    assert(!valid_analyzer(service))
+}
+
+// Exercise the exact tree read, digest checks and compiler request used by
+// workspace_query. This is a new change on the same live Codebase fixture.
+fn verify_compiler_inputs(mut repo: Repo) -> Result[(), String] waits {
+    let open = codebase.OpenChange(name: "inputs", target: "main")
+    let tip = call(mut repo, codebase.open_change_entry(), take open) ?=> |_| "open compiler inputs"
+    let declared = "pkg_v1.Package(name: \"local/one\", version: \"1.0.0\", min_hirsel: \"0.6.0\", charge: ChargeV1, sources: [(\"src/main.hirsel\", \"main\")], dependencies: [])\n"
+    let mut ws = Workspace(directory: ".", lock: codebase.digest_of(b"frozen"), dirs: ["."], roots: [])
+    let Error(Refused(_)) = request_at(mut repo, tip.rev, ws, Diagnostics) else {
+        return Error("a missing workspace lock was accepted")
+    }
+    let w = WriteArgs(
+        change: "inputs",
+        expected: ref_text(tip),
+        files: [
+            FileText(path: "hirsel.hcfg", text: clone(declared), executable: false),
+            FileText(path: "hirsel.lock", text: "frozen", executable: false),
+            FileText(path: "notes/🙂", text: "memo", executable: false),
+        ],
+        delete: [],
+    )
+    let _ = write_text(mut repo, take w) ?=> |_| "save compiler inputs"
+    let change = read(mut repo, codebase.read_change_entry(), "inputs", "change") ?=> |_| "verify save"
+    let rev = view change.tip.rev
+    let memo = file_text(mut repo, hex(rev), "notes/🙂") ?=> |_| "UTF-8 lookup"
+    assert(memo == "memo")
+    let request = request_at(mut repo, rev, ws, References("main")) ?=> |_| "read compiler inputs"
+    assert(list.len(request.members) == 1 && request.include_tests)
+    assert(request.members[0].directory == "ws" && list.len(request.members[0].files) == 2)
+    assert(request.members[0].files[0].path == "hirsel.hcfg")
+    assert(request.members[0].files[0].content == string.as_bytes(declared))
+    assert(request.members[0].files[1].path == "src/main.hirsel")
+    assert(request.members[0].files[1].content == string.as_bytes(SEEDED))
+    ws.lock = codebase.digest_of(b"different")
+    let Error(Refused(_)) = request_at(mut repo, rev, ws, Diagnostics) else {
+        return Error("changed lock used the old compiler inventory")
     }
     Ok(())
 }

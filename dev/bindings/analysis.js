@@ -1,4 +1,4 @@
-import {checkAbort, count, decoder, encoder, optional, problem} from "./wire.js";
+import {checkAbort, count, decoder, digest, encoder, optional, principal, problem} from "./wire.js";
 
 // The lock inventories members and published roots. Only the compiler reads
 // declarations, checks authority, resolves dependencies and answers queries.
@@ -39,6 +39,29 @@ export function layout(bytes) {
     }
   }
   return {dirs: [...members.keys()].sort(), roots: [...roots].sort()};
+}
+
+// Bind each inventory to the immutable lock file in the saved revision.
+// The agent can query its own later edits while that lock still matches.
+export async function compilerAttachment(client, service, rev, options) {
+  if (principal(service.token, "compiler") !== "agent:dev") {
+    throw problem("forbidden", "Compiler access must belong to the development agent.");
+  }
+  const workspaces = [];
+  for (const entry of await client.revision(rev, options)) {
+    if (entry.kind === "symlink" || !/(^|\/)hirsel\.lock$/.test(entry.path)) continue;
+    checkAbort(options);
+    const contents = await client.file(entry.file, options);
+    let inventory;
+    try { inventory = layout(contents); }
+    catch {
+      // A damaged lock remains readable and editable with the Codebase tools.
+      continue;
+    }
+    const directory = entry.path === "hirsel.lock" ? "." : entry.path.slice(0, -"/hirsel.lock".length);
+    workspaces.push({directory, lock: digest(entry.file), ...inventory});
+  }
+  return {url: service.url, token: encoder.encode(service.token), workspaces};
 }
 
 // Span columns count Unicode scalars, starting at one. Keep original bytes,
@@ -126,7 +149,7 @@ async function workspace(client, compiler, entries, base, lock, options) {
     throw problem("invalid", "Incomplete workspace reply.");
   }
   const report = {members: [], diagnostics: [], truncated: false};
-  const missing = new Set(members.map(m => m.directory));
+  const missing = new Set([...members.map(m => m.directory), ...roots.map(root => "@" + root)]);
   const seen = new Set();
   for (const member of answer.members) {
     if (seen.has(member.directory)) throw problem("invalid", "Duplicate compiler coverage row.");

@@ -4,10 +4,11 @@ pkg_v1.Package(
     min_hirsel: "0.6.0",
     description: Some("One coding-agent session: a Lash session in its own Place."),
     charge: ChargeV1,
-    sources: [("dev.hirsel", "dev"), ("repo.hirsel", "dev"), ("main.hirsel", "main")],
+    sources: [("dev.hirsel", "dev"), ("repo.hirsel", "dev"), ("workspace.hirsel", "dev"), ("main.hirsel", "main")],
     dependencies: [
         ("lash", Inherit),
         ("codebase", Inherit),
+        ("analysis", Inherit),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Toolchain(package: "store", major: 1, authority: [])),
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),

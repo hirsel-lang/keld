@@ -1,0 +1,252 @@
+// An attachment supplies a separate query-only credential and the inventories
+// read from verified locks. Neither credential is part of the model's prompt.
+pub type Workspace: codec + send {
+    directory: String,
+    lock: codebase.Digest,
+    dirs: List[String],
+    roots: List[String]
+}
+
+pub type Analyzer: codec + send {
+    url: String,
+    token: Bytes,
+    workspaces: List[Workspace]
+}
+
+const SOURCE_BYTES: u64 = 245760u64
+const ENTRY_LIMIT: u64 = 4096u64
+const INVENTORY_BYTES: u64 = 65536u64
+
+fn valid_analyzer(service: Analyzer) -> bool {
+    if string.byte_len(service.url) > REPO_URL_MAX || option.is_none(codebase_endpoint(service.url))
+        || list.len(service.token) == 0 || list.len(service.token) > REPO_TOKEN_MAX
+        || list.len(service.workspaces) > 64 {
+        return false
+    }
+    let mut total = 0u64
+    for w in service.workspaces {
+        if (w.directory != "." && !codebase.valid_path(w.directory)) || list.len(w.lock) != 32
+            || list.len(w.dirs) == 0 || list.len(w.dirs) > 64 || list.len(w.roots) > 128 {
+            return false
+        }
+        total += string.byte_len(w.directory) + 64
+        for d in w.dirs {
+            if d != "." && !codebase.valid_path(d) {
+                return false
+            }
+            total += string.byte_len(d) + 8
+        }
+        for root in w.roots {
+            if string.byte_len(root) != 64 {
+                return false
+            }
+            total += 72
+        }
+        if total > INVENTORY_BYTES {
+            return false
+        }
+    }
+    true
+}
+
+type QueryArgs: codec + send {
+    rev: String,
+    workspace: String,
+    operation: String,
+    symbol: Option[String],
+    path: Option[String],
+    offset: Option[u64],
+    transitive: Option[bool]
+}
+
+fn question(q: QueryArgs) -> Result[analysis.Question, lash.Fault] {
+    if q.operation == "diagnostics" {
+        return Ok(Diagnostics)
+    }
+    if q.operation == "definition" {
+        let (Some(path), Some(offset)) = (view q.path, q.offset) else {
+            return Error(BadArgs("definition requires path and byte offset"))
+        }
+        if !codebase.valid_path(path) {
+            return Error(BadArgs("use a workspace-relative file path"))
+        }
+        return Ok(Definition(path: "ws/\(path)", offset))
+    }
+    let Some(symbol) = view q.symbol else {
+        return Error(BadArgs("supply a symbol"))
+    }
+    match q.operation {
+        "references" => Ok(References(clone(symbol))),
+        "dependents" => Ok(Dependents(name: clone(symbol), transitive: q.transitive == Some(true))),
+        "authority" => Ok(Authority(clone(symbol))),
+        _ => Error(BadArgs("unknown workspace query")),
+    }
+}
+
+// Read all the pages and verify the revision before selecting its files. No
+// truncated page or changed lock can be reported as a successful negative.
+fn checked_tree(mut r: Repo, rev: codebase.Digest) -> Result[List[codebase.Entry], lash.Fault] waits {
+    let mut after: Option[String] = None
+    let mut entries: List[codebase.Entry] = list.new()
+    loop {
+        let page = codebase.Page(rev: clone(rev), after: take after)
+        let listing = read(mut r, codebase.read_tree_entry(), take page, "revision")?
+        if list.len(entries) + list.len(listing.entries) > ENTRY_LIMIT {
+            return Error(TooLarge)
+        }
+        for entry in listing.entries {
+            list.push(mut entries, clone(entry))
+        }
+        let Some(next) = view listing.next else { break }
+        if list.len(listing.entries) == 0 || listing.entries[list.len(listing.entries) - 1].path != next {
+            return Error(Unavailable)
+        }
+        after = Some(clone(next))
+    }
+    if codebase.tree_digest(entries) != rev {
+        return Error(Unavailable)
+    }
+    Ok(take entries)
+}
+
+fn workspace_members(w: Workspace) -> List[analysis.Member] {
+    let mut members: List[analysis.Member] = [analysis.Member(directory: "ws", files: list.new())]
+    for dir in w.dirs {
+        if dir != "." {
+            list.push(mut members, analysis.Member(directory: "ws/\(dir)", files: list.new()))
+        }
+    }
+    take members
+}
+
+// Assign a file to its deepest enclosing member. A workspace-only root
+// contributes its manifest and has no implicit program of its own.
+fn placement(w: Workspace, path: String) -> Option[(u64, String)] {
+    let mut score = 0u64
+    let mut at = 0u64
+    let mut chosen = 0u64
+    let mut package = false
+    for dir in w.dirs {
+        if dir == "." {
+            package = true
+        } else {
+            at += 1
+            let prefix = "\(dir)/"
+            if string.byte_len(prefix) > score && string.starts_with(path, prefix) {
+                score = string.byte_len(prefix)
+                chosen = at
+            }
+        }
+    }
+    let relative = string.from(string.slice(path, score, string.byte_len(path)))
+    if chosen == 0 && !package && relative != "hirsel.hcfg" {
+        return None
+    }
+    if relative == "hirsel.hcfg" || string.ends_with(relative, ".hirsel") {
+        return Some((chosen, take relative))
+    }
+    None
+}
+
+fn request_at(
+    mut r: Repo,
+    rev: codebase.Digest,
+    w: Workspace,
+    take query: analysis.Question,
+) -> Result[analysis.main.Request, lash.Fault] waits {
+    let tree = checked_tree(mut r, rev)?
+    let prefix = if w.directory == "." { "" } else { "\(w.directory)/" }
+    let mut members = workspace_members(w)
+    let mut found = false
+    let mut remaining = SOURCE_BYTES
+    for entry in tree {
+        let Some(name) = string.strip_prefix(entry.path, prefix) else { continue }
+        if name == "hirsel.lock" {
+            if entry.file != w.lock || kind_word(entry.kind) == "symlink" {
+                return Error(Refused("the workspace lock changed; refresh the attachment"))
+            }
+            found = true
+            continue
+        }
+        let Some((at, take path)) = placement(w, name) else { continue }
+        if let Symlink = entry.kind {
+            return Error(Refused("a workspace input is a symbolic link"))
+        }
+        let cost = string.byte_len(name) + 16u64
+        if cost > remaining || entry.size > remaining - cost {
+            return Error(TooLarge)
+        }
+        remaining -= entry.size + cost
+        let content = entry_bytes(mut r, entry)?
+        list.push(mut members[at].files, analysis.File(path: take path, content: take content))
+    }
+    if !found {
+        return Error(Refused("the requested revision has no matching workspace lock"))
+    }
+    Ok(analysis.main.Request(
+        members: take members,
+        roots: clone(w.roots),
+        include_tests: true,
+        changes: list.new(),
+        queries: [take query],
+        max_rows: 128,
+    ))
+}
+
+fn ask_engine(
+    mut r: Repo,
+    take request: analysis.main.Request,
+) -> Result[Bytes, lash.Fault] waits {
+    let callee = analysis.main.analyze_entry()
+    let replied = runner.client.call(mut r.client, callee, take request, int.truncate(REPO_MS))
+        ?=> |_| Unavailable
+    let runner.client.Replied(answer: Returned(take answer), ..) = take replied else {
+        return Error(Unavailable)
+    }
+    let format: std.json.Format[Result[List[analysis.Answer], analysis.Failure]] =
+        std.json.typed() ?=> |_| Unavailable
+    let mut out = string.new()
+    let mut scratch: Bytes = list.new()
+    std.json.push_typed(mut out, format, answer, mut scratch) ?=> |_| Unavailable
+    if string.byte_len(out) > 65536u64 {
+        return Error(TooLarge)
+    }
+    Ok(string.into_bytes(take out))
+}
+
+fn workspace_query(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
+    let parsed: QueryArgs = args(raw, SMALL_ARGS_MAX, "expected rev, workspace and operation")?
+    let rev = digest_arg(parsed.rev)?
+    let q = question(parsed)?
+    let a = access(g)?
+    let Some(service) = view a.compiler else {
+        return Error(Refused("no compiler is attached to this session"))
+    }
+    for w in service.workspaces {
+        if parsed.workspace == w.directory {
+            let mut repo = project_link(g, a)?
+            let result = request_at(mut repo, rev, w, take q)
+            close(take repo)
+            let request = result?
+            let keys: List[Bytes] = [runner.client.entry_key(analysis.main.analyze_entry())]
+            let mut engine = dial(g, service.url, service.token, keys)?
+            let answer = ask_engine(mut engine, take request)
+            close(take engine)
+            return take answer
+        }
+    }
+    Error(BadArgs("choose a workspace with a frozen hirsel.lock in the attached revision"))
+}
+
+fn add_workspace_tool(mut a: lash.Agent[Grants, Tables]) {
+    list.push(
+        mut a.tools,
+        lash.outside(
+            "workspace_query",
+            "Ask the compiler at a saved tree revision. Workspace is the directory containing hirsel.lock, or . for the root. Definition takes a workspace-relative path and zero-based UTF-8 byte offset. References, dependents and authority take a symbol. Check coverage and dropped rows before reporting absence.",
+            "{\"type\":\"object\",\"properties\":{\"rev\":\(REV),\"workspace\":{\"type\":\"string\"},\"operation\":{\"enum\":[\"diagnostics\",\"definition\",\"references\",\"dependents\",\"authority\"]},\"symbol\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"},\"offset\":{\"type\":\"integer\",\"minimum\":0},\"transitive\":{\"type\":\"boolean\"}},\"required\":[\"rev\",\"workspace\",\"operation\"],\"additionalProperties\":false}",
+            Repeatable(2u64),
+            code.describe(workspace_query),
+        ),
+    )
+}

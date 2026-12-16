@@ -41,8 +41,16 @@ both license files. Afterwards:
 
 ## Codebase
 
-The second archive `codebase.hpkg` is the [Codebase library](../../codebase/lib)
+The archive `codebase.hpkg` is the [Codebase library](../../codebase/lib)
 from this repository, packed with `hirsel pack dev/codebase/lib --frozen --output PATH`.
 The package root is pinned in the agent workspace. Refresh both the archive and
 the root after editing the library, then run its session tool law. The browser
 loads generated clients directly from the service packages.
+
+## Compiler interface
+
+`analysis.hpkg` contains the [analysis types and call interface](../../analysis/lib).
+Its package root is `sha256:3d928039511bae6279ec6811255465305a926708176f284732717b3696ef5f8d`.
+The engine that holds the Compiler capability is a separate package.
+Use `hirsel pack dev/analysis/lib --frozen --output PATH` to reproduce the archive.
+The composed App uses the same sources through a workspace binding.

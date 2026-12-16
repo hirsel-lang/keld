@@ -10,7 +10,14 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "lib",
             ),
-            edges: [],
+            edges: ["jwtbind@1", "runner@1"],
+        )),
+        ("hirsel.ai/analysis_engine@1", LockRow(
+            kind: Member(
+                version: "1.0.0",
+                dir: "engine",
+            ),
+            edges: ["hirsel.ai/analysis@1"],
         )),
         ("hirsel.ai/aws_sigv4@1", LockRow(
             kind: Published(
@@ -77,14 +84,14 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "cli",
             ),
-            edges: ["hirsel.ai/analysis@1", "std@1"],
+            edges: ["hirsel.ai/analysis@1", "hirsel.ai/analysis_engine@1", "std@1"],
         )),
         ("local/analysis_place@1", LockRow(
             kind: Member(
                 version: "1.0.0",
                 dir: "place",
             ),
-            edges: ["hirsel.ai/analysis@1", "jwtbind@1", "runner@1", "std@1", "store@1"],
+            edges: ["hirsel.ai/analysis@1", "hirsel.ai/analysis_engine@1", "jwtbind@1", "runner@1", "std@1", "store@1"],
         )),
         ("runner@1", LockRow(
             kind: Toolchain,

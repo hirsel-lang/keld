@@ -95,8 +95,8 @@ try {
     await report.locator(".verdict, [role=alert]").first().waitFor();
     await screen("compiler");
     assert.equal(await report.locator(".verdict-ok").count(), 1, await report.innerText());
-    // Four workspace declarations, nine member packages and one standalone desktop.
-    assert.equal(await report.locator(".coverage .cov-complete").count(), 14, await report.innerText());
+    // The exported snapshot has 14 local rows and 12 non-toolchain libraries.
+    assert.equal(await report.locator(".coverage .cov-complete").count(), 26, await report.innerText());
     console.log("The installed Compiler returned complete coverage for all five source roots");
   }
   assert.deepEqual(errors, []);

@@ -44,11 +44,11 @@ Unavailable(String)`.
   and the same `text` answers the first `Turn{run, before, user_pos}` and starts nothing.
   The same key with different text answers `Conflict`. A second turn while one is
   running answers `Conflict`.
-- **attach** gives a session its Codebase access, `Access{url: String, token: Bytes}`:
+- **attach** gives a session its Codebase access, `Access{url: String, token: Bytes, compiler: Option[Analyzer]}`. Supply
   the Codebase's loopback `ws://HOST:PORT/hirsel` URL (at most 512 bytes) and the agent's
   Codebase JWT (1 to 8192 bytes). The session's network grants reach only loopback
   addresses for the Codebase. The session preserves the birth host in the HTTP upgrade. Attaching again replaces the credential, so attach a fresh token
-  before the current one expires. The session records the access with the identity of
+  before the current one expires. Optional `Analyzer` access is described below. The session records the access with the identity of
   its own Store. A fork and any later session born under a reused name open a new
   Store, so a copied access row never grants anything there. Attach to every session
   you create or fork before its first turn that needs the Codebase.
@@ -92,6 +92,8 @@ attaches. The session presents it as the bearer on its own Codebase wire connect
 the Codebase sees the token's subject as the author of every change. The token never
 enters the model's context or the transcript.
 
+**Compiler.** An optional `Analyzer` contains a separate loopback URL, an `agent:dev` JWT for the compiler audience and a list of workspaces. Each workspace supplies the project-relative directory (`.` at the root), lock file digest, member directories and non-toolchain library roots. A changed lock requires a fresh attachment. A fork drops access to both services. The compiler key cannot install packages. The agent application has no Compiler grant.
+
 **Manager as a child.** The Hub delegates Ensure, List, Fork and Remove at depth one. The manager can create up to eight sessions. It cannot publish a replacement session program, manage applications or pass the class on. Sessions have their own process and provider binding.
 
 **Model.** Every session asks OpenRouter for `deepseek/deepseek-v4.1-flash-1214` over TLS
@@ -122,9 +124,9 @@ Use `./run --state PRIVATE prepare --dev` at the repository root. The private de
   - `propose{change, expected}` proposes the change for the owner to land and answers
     the proposal id.
 
-  Reads may run up to three times. Writes run once. Every tool answers
-  `no codebase is attached to this session` until the caller attaches access in this
-  session's own Store.
+  - `workspace_query{rev, workspace, operation, symbol?, path?, offset?, transitive?}` submits the exact files of one saved workspace to the compiler. Choose `diagnostics`, `references`, `dependents`, `authority` or `definition`. Definition takes a workspace-relative path and a zero-based byte offset. The three symbol queries take a name. Inspect the returned coverage, diagnostics and dropped counts before inferring absence.
+
+  Reads may run up to three times. Compiler queries may run twice. Writes run once. Project operations require access attached to the session's own Store. A query covers at most 4,096 tree entries, 240 KiB of source input, 128 result rows and a 64 KiB encoded answer. Larger inputs require the [standalone compiler](../analysis/API.md).
 
 ## Tests
 
@@ -139,6 +141,9 @@ hand:
 - the finished run and the final answer;
 - a same-key retry answers the same turn, and changed text under that key is refused;
 - a second turn and a stranger's turn and attach are refused;
-- a copied access row grants nothing in another Store.
+- a copied access row grants nothing in another Store
+- the compiler tool captures the same bytes from an immutable change and rejects missing or changed lock inputs.
+
+A separate law covers workspace boundaries, nested members, UTF-8 paths, definition offsets and attachment policy.
 
 No test reaches OpenRouter. The Codebase fixture needs a test root limit of 1.5 GiB.

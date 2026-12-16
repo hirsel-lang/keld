@@ -181,10 +181,13 @@ def sign_in(state, places, *, reader=False):
         compiler = browser_origin(places["compiler"])
         if compiler in (ui, base, places.get("agent")):
             raise ValueError("The compiler needs a dedicated origin")
+        signing = issuer(state, "compiler")
         data["compiler"] = {
             "url": wire(compiler),
-            "token": issue(issuer(state, "compiler"), "hirsel-os", "compiler", "dev"),
+            "token": issue(signing, "hirsel-os", "compiler", "dev"),
         }
+        if "agent" in data:
+            data["compiler"]["access"] = issue(signing, "hirsel-os", "compiler", "agent:dev")
     return data
 
 

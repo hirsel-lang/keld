@@ -1,0 +1,83 @@
+// The installed service and clients use the same typed operations and identities.
+pub type Grant: send = Verify(jwtbind.PublicGrant) | Query(Sender[Work])
+
+pub type Work: send =
+    Stage(Chunk, Sender[Result[bool, analysis.Failure]])
+    | Ask(Request, Sender[Result[List[analysis.Answer], analysis.Failure]])
+
+pub type Chunk: codec + send {
+    root: String,
+    offset: u64,
+    total: u64,
+    part: Bytes
+}
+
+pub type Request: codec + send {
+    members: List[analysis.Member],
+    roots: List[String],
+    include_tests: bool,
+    changes: List[analysis.Change],
+    queries: List[analysis.Question],
+    max_rows: u64
+}
+
+fn receive[T: send](reply: Receiver[Result[T, analysis.Failure]]) -> Result[T, analysis.Failure] waits {
+    match channel.receive(reply) {
+        Ok(take output) => take output,
+        Error(_) => Error(Unavailable("Analysis service closed.")),
+    }
+}
+
+pub fn admitted(caller: runner.Caller) -> bool {
+    caller.issuer == 2u8 && (caller.subject == b"dev" || caller.subject == b"agent:dev")
+}
+
+pub fn installer(caller: runner.Caller) -> bool {
+    caller.issuer == 2u8 && caller.subject == b"installer"
+}
+
+pub fn deposit(
+    g: Grant,
+    caller: runner.Caller,
+    take input: Chunk,
+) -> Result[Result[bool, analysis.Failure], Capacity] waits {
+    let Query(inbox) = view g else {
+        return Ok(Error(Unavailable("No package directory.")))
+    }
+    if !installer(caller) {
+        return Ok(Error(Unavailable("Not authorized.")))
+    }
+    let (take send, take reply): (
+        Sender[Result[bool, analysis.Failure]],
+        Receiver[Result[bool, analysis.Failure]],
+    ) = channel.new(1u64)
+    let Ok(()) = channel.send(inbox, Stage(take input, take send)) else {
+        return Ok(Error(Unavailable("Package staging is offline.")))
+    }
+    Ok(receive(reply))
+}
+
+pub fn analyze(
+    g: Grant,
+    caller: runner.Caller,
+    take input: Request,
+) -> Result[Result[List[analysis.Answer], analysis.Failure], Capacity] waits {
+    let Query(inbox) = view g else {
+        return Ok(Error(Unavailable("No compiler grant.")))
+    }
+    if !admitted(caller) {
+        return Ok(Error(Unavailable("Not authorized.")))
+    }
+    let (take send, take reply): (
+        Sender[Result[List[analysis.Answer], analysis.Failure]],
+        Receiver[Result[List[analysis.Answer], analysis.Failure]],
+    ) = channel.new(1u64)
+    let Ok(()) = channel.send(inbox, Ask(take input, take send)) else {
+        return Ok(Error(Unavailable("Analysis is offline.")))
+    }
+    Ok(receive(reply))
+}
+
+pub fn analyze_entry() -> runner.client.Callee[Request, Result[List[analysis.Answer], analysis.Failure]] {
+    runner.client.granted_entry(code.describe(analyze))
+}

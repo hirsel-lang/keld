@@ -34,12 +34,29 @@ class CompilerInputs(unittest.TestCase):
         agent = (ROOT / "dev/agent/hirsel.lock").read_bytes()
         members, roots = analysis.layout(agent)
         self.assertEqual(members, ["manager", "session"])
-        self.assertEqual(len(roots), 11)
+        self.assertEqual(len(roots), 12)
+        self.assertIn("3d928039511bae6279ec6811255465305a926708176f284732717b3696ef5f8d", roots)
         self.assertEqual(len(analysis.layout((ROOT / "dev/desktop/hirsel.lock").read_bytes())[1]), 1)
         with self.assertRaises(ValueError):
             analysis.layout(agent.replace(b'dir: "manager"', b'dir: "../other"'))
         with self.assertRaises(ValueError):
             analysis.layout(agent[:-100])
+
+    def test_each_answer_requires_the_complete_frozen_inventory(self):
+        pin = "2" * 64
+        body = {"members": [{"directory": "ws"}], "pins": [{"root": pin}],
+                "include_tests": True, "queries": ["Diagnostics", {"Authority": "name"}]}
+        local = {"directory": "ws", "coverage": "Complete", "diagnostics": [], "dropped": "0"}
+        package = dict(local, directory="@" + pin)
+        row = {"compiler_id": "compiler", "revision": "rev", "target": "host",
+               "include_tests": True, "members": [local, package]}
+        self.assertTrue(analysis.complete(body, [row, row]))
+        for changed in [dict(row, members=[local]), dict(row, members=[package, package]),
+                        dict(row, members=[local, dict(package, dropped="1")]),
+                        dict(row, members=[local, dict(package, coverage="Partial")]),
+                        dict(row, revision="different"), dict(row, compiler_id="different"),
+                        dict(row, include_tests=False)]:
+            self.assertFalse(analysis.complete(body, [row, changed]))
 
     def test_canonical_chunk_sizes_and_confirmation(self):
         contents = b"q" * 65536 + b"\x00tail"

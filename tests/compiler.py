@@ -101,7 +101,8 @@ def real(workspace, store):
     report, = checked(check)
     got = {m["directory"] for m in report["members"]}
     needed = {m["directory"] for m in check["members"]}
-    assert needed <= got, (needed, got)
+    needed.update("@" + pin["root"] for pin in check["pins"])
+    assert got == needed and len(got) == len(report["members"]), (needed, got)
     print(workspace, report["revision"], sorted(got), "coverage complete", flush=True)
 
 

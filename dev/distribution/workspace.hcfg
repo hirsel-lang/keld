@@ -1,6 +1,7 @@
 pkg_v1.Workspace(
-    members: ["hub", "session", "manager", "analysis/lib", "analysis/place"],
+    members: ["hub", "session", "manager", "analysis/lib", "analysis/engine", "analysis/place"],
     dependencies: Some([
+        ("analysis", Path(package: "hirsel.ai/analysis", major: 1, path: "analysis/lib", authority: [])),
         ("codebase", Published(
             package: "hirsel.ai/codebase",
             major: 1,

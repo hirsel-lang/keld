@@ -21,7 +21,8 @@ async function open(data) {
   try {
     manager = agent && await connect(await import("../sdk/agent/entries.js"), "main", agent.url, agent.token);
     engine = compiler && await connect(await import("../sdk/compiler/entries.js"), "main", compiler.url, compiler.token);
-    dev = new Dev(wire, codebase.sub, project, manager, codebase.url, agent?.access, engine);
+    const service = compiler?.access && {url: compiler.url, token: compiler.access};
+    dev = new Dev(wire, codebase.sub, project, manager, codebase.url, agent?.access, engine, service);
     let timer;
     try {
       await Promise.race([

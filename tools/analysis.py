@@ -107,6 +107,27 @@ def invoke(body, *, executable=None):
     return json.loads(result.stdout)
 
 
+def complete(request, answers):
+    """A missing member or pinned library cannot provide negative evidence."""
+    expected = {m["directory"] for m in request["members"]}
+    expected.update("@" + pin["root"] for pin in request["pins"])
+    if not answers or len(answers) != len(request["queries"]) or not expected:
+        return False
+    if len({(a["revision"], a["compiler_id"], a["target"]) for a in answers}) != 1:
+        return False
+    for answer in answers:
+        if not answer["compiler_id"] or not answer["revision"] or not answer["target"]:
+            return False
+        if answer["include_tests"] != request["include_tests"]:
+            return False
+        members = answer["members"]
+        if len(members) != len(expected) or {m["directory"] for m in members} != expected:
+            return False
+        if any(m["coverage"] != "Complete" or int(m["dropped"]) or m["diagnostics"] for m in members):
+            return False
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
@@ -136,13 +157,7 @@ def main():
     print(json.dumps(reply, indent=2, ensure_ascii=False))
     if "ok" not in reply:
         return 2
-    answers = reply["ok"]
-    if (len(answers) != len(questions) or len({a["revision"] for a in answers}) != 1
-            or not answers[0]["members"]
-            or any(m["coverage"] != "Complete" or int(m["dropped"]) or m["diagnostics"]
-                   for m in answers[0]["members"])):
-        return 1
-    return 0
+    return 0 if complete(body, reply["ok"]) else 1
 
 
 if __name__ == "__main__":

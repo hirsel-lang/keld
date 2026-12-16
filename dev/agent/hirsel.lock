@@ -5,6 +5,14 @@ pkg_v1.Lock(
             kind: Toolchain,
             edges: ["std@1"],
         )),
+        ("hirsel.ai/analysis@1", LockRow(
+            kind: Published(
+                version: "1.0.0",
+                root: "sha256:3d928039511bae6279ec6811255465305a926708176f284732717b3696ef5f8d",
+                source: Archive("vendor/analysis.hpkg"),
+            ),
+            edges: ["jwtbind@1", "runner@1"],
+        )),
         ("hirsel.ai/analytics@1", LockRow(
             kind: Published(
                 version: "1.0.8",
@@ -149,7 +157,7 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "session",
             ),
-            edges: ["hirsel.ai/codebase@1", "hirsel.ai/lash@1", "jwtbind@1", "runner@1", "std@1", "store@1"],
+            edges: ["hirsel.ai/analysis@1", "hirsel.ai/codebase@1", "hirsel.ai/lash@1", "jwtbind@1", "runner@1", "std@1", "store@1"],
         )),
         ("platform@1", LockRow(
             kind: Toolchain,

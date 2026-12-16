@@ -1,15 +1,9 @@
 // This Place is pinned by the owner. Its analysis operation accepts
 // explicit workspace bytes and the roots of reviewed package contents.
-type Grant: send = Verify(jwtbind.PublicGrant) | Query(Sender[Work])
-
-type Work: send =
-    Stage(Chunk, Sender[Result[bool, analysis.Failure]])
-    | Ask(Request, Sender[Result[List[analysis.Answer], analysis.Failure]])
-
 type Engine: send {
     compiler: Compiler,
     pins: Dir,
-    inbox: Receiver[Work]
+    inbox: Receiver[analysis.main.Work]
 }
 
 // A single compiler owner serializes updates. The wire task holds only the
@@ -27,23 +21,8 @@ fn work(take engine: Engine) -> () waits {
     }
 }
 
-fn receive[T: send](reply: Receiver[Result[T, analysis.Failure]]) -> Result[T, analysis.Failure] waits {
-    match channel.receive(reply) {
-        Ok(take output) => take output,
-        Error(_) => Error(Unavailable("Analysis service closed.")),
-    }
-}
-
-fn admitted(caller: runner.Caller) -> bool {
-    caller.issuer == 2u8 && caller.subject == b"dev"
-}
-
-fn installer(caller: runner.Caller) -> bool {
-    caller.issuer == 2u8 && caller.subject == b"installer"
-}
-
 fn bind(
-    g: Grant,
+    g: analysis.main.Grant,
     credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     let Verify(verifier) = view g else {
@@ -54,7 +33,7 @@ fn bind(
         expires_at_ms: expires,
         claims: _,
     ) = jwtbind.verify_public(verifier, credential)?
-    if !admitted(caller) && !installer(caller) {
+    if !analysis.main.admitted(caller) && !analysis.main.installer(caller) {
         return Error(Rejected)
     }
     Ok(Named(runner.BoundCaller(origin: None, caller: take caller, expires_at_ms: Some(expires))))
@@ -64,54 +43,12 @@ fn schema(mut _d: store.Declare) -> Result[(), store.Error] {
     Ok(())
 }
 
-fn deposit(
-    g: Grant,
-    caller: runner.Caller,
-    take input: Chunk,
-) -> Result[Result[bool, analysis.Failure], Capacity] waits {
-    let Query(inbox) = view g else {
-        return Ok(Error(Unavailable("No package directory.")))
-    }
-    if !installer(caller) {
-        return Ok(Error(Unavailable("Not authorized.")))
-    }
-    let (take send, take reply): (
-        Sender[Result[bool, analysis.Failure]],
-        Receiver[Result[bool, analysis.Failure]],
-    ) = channel.new(1u64)
-    let Ok(()) = channel.send(inbox, Stage(take input, take send)) else {
-        return Ok(Error(Unavailable("Package staging is offline.")))
-    }
-    Ok(receive(reply))
-}
-
-fn analyze(
-    g: Grant,
-    caller: runner.Caller,
-    take input: Request,
-) -> Result[Result[List[analysis.Answer], analysis.Failure], Capacity] waits {
-    let Query(inbox) = view g else {
-        return Ok(Error(Unavailable("No compiler grant.")))
-    }
-    if !admitted(caller) {
-        return Ok(Error(Unavailable("Not authorized.")))
-    }
-    let (take send, take reply): (
-        Sender[Result[List[analysis.Answer], analysis.Failure]],
-        Receiver[Result[List[analysis.Answer], analysis.Failure]],
-    ) = channel.new(1u64)
-    let Ok(()) = channel.send(inbox, Ask(take input, take send)) else {
-        return Ok(Error(Unavailable("Analysis is offline.")))
-    }
-    Ok(receive(reply))
-}
-
 fn run_query(
     c: Compiler,
     d: Dir,
-    take input: Request,
+    take input: analysis.main.Request,
 ) -> Result[List[analysis.Answer], analysis.Failure] waits {
-    let Request(
+    let analysis.main.Request(
         members: take members,
         roots: take roots,
         include_tests,
@@ -128,26 +65,26 @@ fn run_query(
         queries: take queries,
         max_rows,
     )
-    analysis.run(c, request)
+    engine.run(c, request)
 }
 
-fn register(mut reg: runner.Registry[Grant, ()]) -> Result[(), runner.RegisterError] {
-    runner.granted(mut reg, code.describe(deposit), 2097152u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(analyze), 8388608u64, runner.DEFAULT_STEPS)
+fn register(mut reg: runner.Registry[analysis.main.Grant, ()]) -> Result[(), runner.RegisterError] {
+    runner.granted(mut reg, code.describe(analysis.main.deposit), 2097152u64, runner.DEFAULT_STEPS)?
+    runner.granted(mut reg, code.describe(analysis.main.analyze), 8388608u64, runner.DEFAULT_STEPS)
 }
 
-fn place(mut reg: runner.Registry[Grant, ()]) -> Result[(), runner.RegisterError] {
+fn place(mut reg: runner.Registry[analysis.main.Grant, ()]) -> Result[(), runner.RegisterError] {
     runner.with_reply_max(mut reg, runner.REPLY_CEILING, register)
 }
 
-fn mint(seed: Grant, _h: (), _input: ()) -> Result[Grant, Capacity] {
+fn mint(seed: analysis.main.Grant, _h: (), _input: ()) -> Result[analysis.main.Grant, Capacity] {
     match view seed {
         Verify(verifier) => Ok(Verify(jwtbind.share_public(verifier))),
         Query(inbox) => Ok(Query(channel.sender(inbox))),
     }
 }
 
-fn factory(take seed: Grant) -> runner.Mint[Grant, (), (), Grant] {
+fn factory(take seed: analysis.main.Grant) -> runner.Mint[analysis.main.Grant, (), (), analysis.main.Grant] {
     runner.Mint(seed: take seed, mint: mint, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)
 }
 
@@ -158,8 +95,8 @@ fn config[S: send](
     tasks: Tasks,
     args: Args,
     take origin: std.http_origin.OriginPolicy,
-    take grants: Option[runner.Grants[Grant, (), S]],
-) -> Result[runner.HostedConfig[Grant, (), S, ()], Exit] {
+    take grants: Option[runner.Grants[analysis.main.Grant, (), S]],
+) -> Result[runner.HostedConfig[analysis.main.Grant, (), S, ()], Exit] {
     let mut wire = runner.wire_defaults(1048576u64, take origin)
     wire.n_granted = 10485760u64
     wire.n_pool = 134217728u64
@@ -204,7 +141,7 @@ pub fn main(
     )? else {
         return Ok(())
     }
-    let none: Option[runner.Grants[Grant, (), ()]] = None
+    let none: Option[runner.Grants[analysis.main.Grant, (), ()]] = None
     runner.store_hosted(
         config(data, clock, random, tasks, args, std.http_origin.native_origin(), take none)?,
     )
@@ -225,19 +162,19 @@ fn serve(
     let verifier = jwtbind.static_verifier(take issuer, trust.ISSUER_JWKS, clock)
         ?=> |_| Exit(status: 2u8)
     let mut entries = runner.triggers.empty_entries()
-    let call = runner.triggers.granted(code.describe(analyze)) ?=> |_| Exit(status: 2u8)
+    let call = runner.triggers.granted(code.describe(analysis.main.analyze)) ?=> |_| Exit(status: 2u8)
     runner.triggers.allow(mut entries, take call) ?=> |_| Exit(status: 2u8)
-    let upload = runner.triggers.granted(code.describe(deposit)) ?=> |_| Exit(status: 2u8)
+    let upload = runner.triggers.granted(code.describe(analysis.main.deposit)) ?=> |_| Exit(status: 2u8)
     runner.triggers.allow(mut entries, take upload) ?=> |_| Exit(status: 2u8)
     let pins = cache_dir(data)?
-    let (take send, take inbox): (Sender[Work], Receiver[Work]) = channel.new(2u64)
+    let (take send, take inbox): (Sender[analysis.main.Work], Receiver[analysis.main.Work]) = channel.new(2u64)
     let engine = task.spawn(
         tasks,
         bytes 201326592u64,
         Engine(compiler: c, pins, inbox: take inbox),
         work,
     )
-    let issued: runner.Grants[Grant, (), Grant] = runner.Grants(
+    let issued: runner.Grants[analysis.main.Grant, (), analysis.main.Grant] = runner.Grants(
         attempt: None,
         claim: None,
         bind: Some(factory(Verify(jwtbind.public_grant(verifier)))),

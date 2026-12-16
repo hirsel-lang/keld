@@ -5,7 +5,8 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [("main.hirsel", "main"), ("pins.hirsel", "main"), ("trust.hirsel", "trust")],
     dependencies: [
-        ("analysis", Path(package: "hirsel.ai/analysis", major: 1, path: "../lib", authority: [Compiler])),
+        ("analysis", Path(package: "hirsel.ai/analysis", major: 1, path: "../lib", authority: [])),
+        ("engine", Path(package: "hirsel.ai/analysis_engine", major: 1, path: "../engine", authority: [Compiler])),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Toolchain(package: "store", major: 1, authority: [])),
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),

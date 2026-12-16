@@ -1,4 +1,5 @@
 import test from "node:test";
+import {readFile} from "node:fs/promises";
 import assert from "node:assert/strict";
 import {Dev} from "../dev/bindings/lash.js";
 import {profile} from "../dev/bindings/profile.js";
@@ -83,6 +84,49 @@ test("retries reuse the same session, saved tip, message, and request id without
   assert.equal(messages[1].tool.outcome, "ok");
   assert.equal(messages[2].text, "Use the call on line 4.");
   assert.equal((await dev.thread(thread.id)).messages.length, 3);
+});
+
+test("only the session's query credential and verified lock inventories cross the manager", async t => {
+  const grant = {url: "ws://compiler.localhost:4000/hirsel", token: token("compiler", "dev"),
+    access: token("compiler", "agent:dev")};
+  const {compiler} = read({...profileData, compiler: grant});
+  for (const access of [grant.token, token("compiler", "agent:other"), agent.access, codebase.token]) {
+    assert.throws(() => read({...profileData, compiler: {...grant, access}}), {code: "forbidden"});
+  }
+  assert.throws(() => read({...profileData, agent: null, compiler: grant}), {code: "forbidden"});
+  let attached;
+  const manager = {close() {}, async call(name, args) {
+    if (name === "attach") { attached = args.access; return; }
+    assert.equal(name, "submit");
+    assert.ok(!JSON.stringify(args).includes(compiler.access));
+    return {user_pos: 2n, run: 1n};
+  }};
+  const dev = new Dev(wire, "owner", "Hirsel", manager, codebase.url, agent.access, null,
+                      {url: compiler.url, token: compiler.access});
+  t.after(() => dev.close());
+  dev.row("active", request.change);
+  dev.follow = () => {};
+  const root = "a".repeat(64);
+  dev.revision = async rev => {
+    assert.equal(rev, request.context.tip.rev);
+    return [
+      {path: "os/hirsel.lock", file: root, kind: "file"},
+      {path: "broken/hirsel.lock", file: "b".repeat(64), kind: "file"},
+      {path: "other/hirsel.lock", file: "c".repeat(64), kind: "symlink"},
+      {path: "os/hub/main.hirsel", file: "d".repeat(64), kind: "file"},
+    ];
+  };
+  dev.file = async id => {
+    if (id === root) return readFile(new URL("../os/hirsel.lock", import.meta.url));
+    assert.equal(id, "b".repeat(64));
+    return new TextEncoder().encode("broken lock");
+  };
+  await dev.send({...request, thread: "active"});
+  const service = attached.compiler.value;
+  assert.equal(service.url, compiler.url);
+  assert.equal(new TextDecoder().decode(service.token), compiler.access);
+  assert.notEqual(compiler.access, compiler.token);
+  assert.deepEqual(service.workspaces, [{directory: "os", dirs: ["hub"], roots: [], lock: new Uint8Array(32).fill(170)}]);
 });
 
 test("sparse transcript pages advance by the requested window and cancellation names the observed active run", async t => {

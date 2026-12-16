@@ -4,22 +4,6 @@ const CHUNK: u64 = 65536u64
 const ENTRY_LIMIT: u64 = 8388608u64
 const SET_LIMIT: u64 = 16777216u64
 
-type Chunk: codec + send {
-    root: String,
-    offset: u64,
-    total: u64,
-    part: Bytes
-}
-
-type Request: codec + send {
-    members: List[analysis.Member],
-    roots: List[String],
-    include_tests: bool,
-    changes: List[analysis.Change],
-    queries: List[analysis.Question],
-    max_rows: u64
-}
-
 fn valid_root(root: String) -> bool {
     if string.byte_len(root) != 64u64 {
         return false
@@ -61,7 +45,7 @@ fn cache_dir(data: Dir) -> Result[Dir, Exit] waits {
     Ok(std.dir.narrow(data, "compiler-pins") ?=> |_| Exit(status: 2u8))
 }
 
-fn accept_part(d: Dir, item: Chunk) -> Result[bool, analysis.Failure] waits {
+fn accept_part(d: Dir, item: analysis.main.Chunk) -> Result[bool, analysis.Failure] waits {
     if !valid_root(item.root)
         || item.total > ENTRY_LIMIT
         || item.offset >= item.total

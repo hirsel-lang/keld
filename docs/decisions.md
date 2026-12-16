@@ -33,3 +33,7 @@
 **Editing the workbench with itself.** Use a clean Git export and an independent file hash and mode check. The first pair of edits exposed the Hub service inventory and added multiword path search. After landing through the browser, the exported desktop found its own changed navigator with that search. The exported Hub ran its own tests.
 
 **Boot in stages.** Build the browser bundle before publishing it. The review digest includes every public path, byte length and content hash. Setup freezes the checked inventory in a private directory. It records the installed instances after each successful stage and checks their current identities before resuming on the same Hub.
+
+**Queries from a session.** The session uses the compiler's typed query operation under a separate credential. It verifies the Codebase tree and every requested file at the selected revision. The lock digest binds the workspace inventory and package roots. An agent can check its own later edits until it changes the lock. A new lock needs a new attachment. The browser, session and installer use separate credentials.
+
+**Complete coverage.** The compiler returns a row for each explicitly supplied pinned library. Count them alongside packages and workspace manifests. A missing row prevents a clean result even if the remaining packages report no errors.

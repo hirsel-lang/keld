@@ -66,7 +66,11 @@ if (process.argv.includes("--agent")) {
            request_id: new Uint8Array(16)},
     remove: {name: "next", expected: {text: "c" + "b".repeat(40)}},
     transcript: {session: "dev", from: 0n, limit: 64n},
-    attach: {session: "dev", access: {url: "ws://localhost:9000/hirsel", token: digest("f".repeat(64))}},
+    attach: {session: "dev", access: {
+      url: "ws://localhost:9000/hirsel", token: digest("f".repeat(64)),
+      compiler: option({url: "ws://compiler.localhost:9000/hirsel", token: digest("a".repeat(64)),
+                        workspaces: [{directory: "os", lock: raw, dirs: ["hub"], roots: []}]}),
+    }},
     submit: {session: "dev", client_key: "a", text: "hello"},
     cancel: {session: "dev", run: 2n},
   });

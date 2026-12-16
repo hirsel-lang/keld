@@ -1,5 +1,5 @@
 import {Codebase} from "./codebase.js";
-import {checkRevision} from "./analysis.js";
+import {checkRevision, compilerAttachment} from "./analysis.js";
 import {checkAbort, count, encoder, endpoint, guard, option, optional, principal, problem, word} from "./wire.js";
 import {sha256} from "../web/lib/digest.js";
 
@@ -70,10 +70,11 @@ function projectEntry(id, position, entry, tools) {
 }
 
 export class Dev extends Codebase {
-  constructor(wire, user, project, manager, address, access, compiler) {
+  constructor(wire, user, project, manager, address, access, compiler, service) {
     super(wire, user, project);
     this.manager = manager;
     this.compiler = compiler;
+    this.service = service;
     this.address = endpoint(address);
     this.access = access;
     this.sessions = new Map();
@@ -95,7 +96,7 @@ export class Dev extends Codebase {
     this.lifetime.abort();
     for (const row of this.sessions.values()) clearTimeout(row.timer);
     this.sessions.clear();
-    this.access = undefined;
+    this.access = this.service = undefined;
     await Promise.all([this.manager?.close(), this.compiler?.close(), super.close()]);
   }
 
@@ -202,7 +203,9 @@ export class Dev extends Codebase {
       throw problem("forbidden", "The session needs a separate Codebase agent credential.");
     }
     const text = body(input);
-    await this.manager.call("attach", {session: id, access: {url: this.address, token: encoder.encode(this.access)}}, options);
+    const compiler = this.service && await compilerAttachment(this, this.service, context.tip.rev, options);
+    const access = {url: this.address, token: encoder.encode(this.access), compiler: option(compiler)};
+    await this.manager.call("attach", {session: id, access}, options);
     const receipt = await this.manager.call("submit", {session: id, client_key: requestId, text}, options);
     count(receipt.run);
     this.follow(row);

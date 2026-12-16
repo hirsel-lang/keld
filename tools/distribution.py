@@ -22,6 +22,7 @@ def distribution(*, locked=True):
     agent = ROOT / "dev/agent"
     for src, name in [(agent / "session", "session"), (agent / "manager", "manager"),
                       (ROOT / "dev/analysis/lib", "analysis/lib"),
+                      (ROOT / "dev/analysis/engine", "analysis/engine"),
                       (ROOT / "dev/analysis/place", "analysis/place")]:
         for rel, data in bundle.files_below(src, sources=True).items():
             files[name + "/" + rel] = data

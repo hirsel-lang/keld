@@ -20,7 +20,8 @@ const LISTED_MAX: u64 = 200u64
 // replaces it before the token expires.
 pub type Access: codec + send {
     url: String,
-    token: Bytes
+    token: Bytes,
+    compiler: Option[Analyzer]
 }
 
 // The Store a credential was attached in. A fork or a later birth under the same name
@@ -63,6 +64,11 @@ pub fn attach(
     }
     if list.len(a.token) == 0u64 || list.len(a.token) > REPO_TOKEN_MAX {
         return Error(Malformed("token"))
+    }
+    if let Some(service) = view a.compiler {
+        if service.url == a.url || !valid_analyzer(service) {
+            return Error(Malformed("compiler"))
+        }
     }
     let here = store.info(mut tx).id.store
     store.put(mut tx, h.repo, 0u64, Attached(store: here, access: take a)) ?=> |_| Storage
@@ -200,12 +206,21 @@ fn codebase_endpoint(url: String) -> Option[std.websocket.Endpoint] {
 }
 
 fn connect(g: Grants) -> Result[Repo, lash.Fault] waits {
+    let a = access(g)?
+    project_link(g, a)
+}
+
+fn project_link(g: Grants, a: Access) -> Result[Repo, lash.Fault] waits {
+    let keys = runner.client.entry_keys(code.describe(codebase.register)) ?=> |_| Unavailable
+    dial(g, a.url, a.token, keys)
+}
+
+fn dial(g: Grants, url: String, token: Bytes, keys: List[Bytes]) -> Result[Repo, lash.Fault] waits {
     let Some(link) = view g.link else {
         return Error(Unavailable)
     }
-    let a = access(g)?
-    let Some(peer) = codebase_endpoint(a.url) else {
-        return Error(Refused("the attached Codebase is outside this installation"))
+    let Some(peer) = codebase_endpoint(url) else {
+        return Error(Refused("the attached service is outside this installation"))
     }
     let route: runner.wire_client.Route = Tcp(
         link.net,
@@ -213,8 +228,7 @@ fn connect(g: Grants) -> Result[Repo, lash.Fault] waits {
         clone(string.as_bytes(peer.authority)),
         clone(peer.target),
     )
-    let keys = runner.client.entry_keys(code.describe(codebase.register)) ?=> |_| Unavailable
-    let source = runner.credential.fixed(clone(a.token))
+    let source = runner.credential.fixed(clone(token))
     let socket = runner.wire_defaults(SOCKET_BYTES, std.http_origin.native_origin()).socket
     let client = runner.client.open(
         link.tasks,
@@ -229,7 +243,7 @@ fn connect(g: Grants) -> Result[Repo, lash.Fault] waits {
         None,
         REPO_MS,
     )
-        ?=> |_| Refused("the codebase did not admit this session's credential")
+        ?=> |_| Refused("the service did not admit this session's credential")
     Ok(Repo(client: take client, tasks: link.tasks))
 }
 
@@ -294,14 +308,21 @@ fn read_tree(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
     Ok(string.into_bytes(take out))
 }
 
-// The first page that can hold `path` starts after its longest proper prefix.
-fn find_entry(mut r: Repo, rev: codebase.Digest, path: String) -> Result[codebase.Entry, lash.Fault] waits {
-    let n = string.byte_len(path)
-    let mut after: Option[String] = if n > 1u64 {
-        Some(string.from(string.slice(path, 0u64, n - 1u64)))
-    } else {
-        None
+// Start after the longest proper prefix that ends on a UTF-8 scalar boundary.
+fn before_path(path: String) -> Option[String] {
+    let raw = string.as_bytes(path)
+    let mut end = list.len(raw)
+    while end > 0u64 {
+        end -= 1u64
+        if raw[end] < 128u8 || raw[end] >= 192u8 {
+            break
+        }
     }
+    if end == 0u64 { None } else { Some(string.from(string.slice(path, 0, end))) }
+}
+
+fn find_entry(mut r: Repo, rev: codebase.Digest, path: String) -> Result[codebase.Entry, lash.Fault] waits {
+    let mut after = before_path(path)
     let mut seen = 0u64
     loop {
         let listing = read(mut r, codebase.read_tree_entry(), codebase.Page(rev: clone(rev), after: take after), "revision")?
@@ -318,7 +339,8 @@ fn find_entry(mut r: Repo, rev: codebase.Digest, path: String) -> Result[codebas
             Some(take n) if seen < LISTED_MAX => {
                 after = Some(take n)
             },
-            _ => return Error(BadArgs("no such path: \(path)")),
+            Some(_) => return Error(TooLarge),
+            None => return Error(BadArgs("no such path: \(path)")),
         }
     }
 }
@@ -328,6 +350,14 @@ fn file_text(mut r: Repo, rev: String, path: String) -> Result[String, lash.Faul
     if e.size > TEXT_MAX {
         return Error(Refused("\(path) is \(e.size) bytes; at most 262144 are shown"))
     }
+    let data = entry_bytes(mut r, e)?
+    match string.from_utf8(take data) {
+        Ok(take text) => Ok(take text),
+        Error(_) => Error(Refused("\(path) is binary, \(e.size) bytes")),
+    }
+}
+
+fn entry_bytes(mut r: Repo, e: codebase.Entry) -> Result[Bytes, lash.Fault] waits {
     let mut data: Bytes = list.with_capacity(e.size)
     for i in 0u64 .. codebase.part_count(e.size) {
         let part = read(mut r, codebase.read_part_entry(), codebase.Part(file: clone(e.file), index: i), "part")?
@@ -336,10 +366,7 @@ fn file_text(mut r: Repo, rev: String, path: String) -> Result[String, lash.Faul
     if list.len(data) != e.size || codebase.digest_of(data) != e.file {
         return Error(Unavailable)
     }
-    match string.from_utf8(take data) {
-        Ok(take text) => Ok(take text),
-        Error(_) => Error(Refused("\(path) is binary, \(e.size) bytes")),
-    }
+    Ok(take data)
 }
 
 fn read_file(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
@@ -481,6 +508,7 @@ const REV: String = "{\"type\":\"string\",\"pattern\":\"^[0-9a-f]{64}$\"}"
 const REF: String = "{\"type\":\"string\",\"pattern\":\"^[0-9a-f]{64}:[0-9]+$\"}"
 
 pub fn tools(mut a: lash.Agent[Grants, Tables]) {
+    add_workspace_tool(mut a)
     list.push(
         mut a.tools,
         lash.outside(

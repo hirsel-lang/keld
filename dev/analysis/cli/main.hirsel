@@ -18,7 +18,7 @@ fn read(input: Stdin) -> Result[analysis.Request, Exit] waits {
 
 pub fn main(input: Stdin, out: Stdout, c: Compiler) -> Result[(), Exit] waits {
     let request = read(input)?
-    let answers = analysis.run(c, request)
+    let answers = engine.run(c, request)
     let mut line = string.new()
     let mut scratch: Bytes = list.new()
     let format: std.json.Format[

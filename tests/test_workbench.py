@@ -184,6 +184,11 @@ class Workbench(unittest.TestCase):
         profile = workbench.sign_in(self.root, places)
         self.assertEqual(claims(profile["compiler"]["token"])["aud"], "compiler")
         self.assertEqual(claims(profile["compiler"]["token"])["sub"], "dev")
+        self.assertEqual(claims(profile["compiler"]["access"])["sub"], "agent:dev")
+        self.assertNotEqual(profile["compiler"]["access"], profile["agent"]["access"])
+        alone = dict(places)
+        del alone["agent"]
+        self.assertNotIn("access", workbench.sign_in(self.root, alone)["compiler"])
         self.assertNotIn("compiler", workbench.sign_in(self.root, places, reader=True))
         with self.assertRaises(ValueError):
             workbench.sign_in(self.root, dict(places, compiler=places["agent"]))

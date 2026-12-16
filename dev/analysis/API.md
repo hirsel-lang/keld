@@ -1,6 +1,6 @@
 # Hirsel Dev analysis
 
-The [library](lib/analysis.hirsel) takes a Compiler capability and explicit workspace bytes. A batch answers up to sixteen questions on one immutable snapshot. The library opens the base, applies any whole-file puts and deletes together, and queries the resulting snapshot. Callers that need to retain both revisions can call `open`, `edit` and `ask` directly. A refused edit never falls back to querying the base.
+The [engine](engine/engine.hirsel) takes a Compiler capability and explicit workspace bytes. The [data types](lib/analysis.hirsel) and [typed calls](lib/service.hirsel) form a separate library that reaches no capability. A batch answers up to sixteen questions on one immutable snapshot. The library opens the base, applies any whole-file puts and deletes together, and queries the resulting snapshot. Callers that need to retain both revisions can call `open`, `edit` and `ask` directly. A refused edit never falls back to querying the base.
 
 ## Run locally
 
@@ -15,7 +15,7 @@ python3 tools/analysis.py dev/agent --emit | hirsel run dev/analysis/cli --froze
 
 The Python command exits 0 for complete coverage without diagnostics, 1 for an incomplete or diagnostic result and 2 for a refusal or a bad request. The raw program returns a typed result. Inspect the result even when the process exits successfully. The command accepts no more than 32 MiB of JSON. An unset target resolves to the current host triple.
 
-In JSON, byte strings use padded base64, 64-bit integers are decimal strings, and sums follow the standard Hirsel JSON representation. The root directory is `ws`. A workspace manifest occupies its own row, with the original relative member directories under it. A single package at the root uses `ws` directly. A workspace-only row has an empty package identity. A definition position is a zero-based byte offset into the named file. The offset may differ from a displayed column.
+In JSON, byte strings use padded base64, 64-bit integers are decimal strings, and sums follow the standard Hirsel JSON representation. The root directory is `ws`. A workspace manifest occupies its own row, with the original relative member directories under it. A single package at the root uses `ws` directly. A workspace-only row has an empty package identity. Supplied libraries each get a coverage row named `@` followed by the root hash. An omitted library row makes the report incomplete. A definition position is a zero-based byte offset into the named file. The offset may differ from a displayed column.
 
 | Question | Example JSON |
 | --- | --- |
@@ -29,10 +29,10 @@ The answer includes the compiler identity, revision, resolved target, test selec
 
 ## Installed service
 
-The Hub pins the [analysis Place](place/main.hirsel) in its own process. It accepts an issuer key specific to that service. The browser origin comes from the creation seed. Both roles authenticate with issuer `hirsel-os` and audience `compiler`.
+The Hub pins the [analysis Place](place/main.hirsel) in its own process. It accepts an issuer key specific to that service. The browser origin comes from the creation seed. All roles authenticate with issuer `hirsel-os` and audience `compiler`.
 
 - The `installer` role can only deposit canonical library contents. `main/deposit` takes the lowercase root without a prefix, a byte offset, the total length and a 64 KiB part. Only the final part may be shorter. The returned boolean confirms whether the whole package has been verified and atomically stored. The package limit is 8 MiB.
-- The `dev` role can only call `main/analyze`. It submits the library request with `roots` replacing `pins`. The service loads at most 16 MiB of verified dependencies. A single worker owns the compiler and serializes access. Sessions have no authority to name files on the machine. A missing root refuses the request.
+- The browser role `dev` and the session role `agent:dev` can only call `main/analyze`. Each submits the library request with `roots` replacing `pins`. The service loads at most 16 MiB of verified dependencies. A single worker owns the compiler and serializes access. Sessions have no authority to name files on the machine. A missing root refuses the request.
 - The browser checks each frozen workspace found at a saved Codebase revision. The check covers the members in each lock, including test sources. The App composition and undeclared files require their own gates. The browser reports unavailable workspaces when a request or result exceeds a wire limit. Use the local program for a larger report.
 
 Run `python3 tests/compiler.py` for direct native calls against a two-package fixture and `hirsel test dev/analysis/place --frozen` for registration and package integrity. To check an installed worker against a real project, pass the workspace directories and `--store PATH` to the Python test.

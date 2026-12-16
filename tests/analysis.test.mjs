@@ -13,10 +13,21 @@ test("workspace roots stop at toolchain edges and include the actual Lash closur
   assert.deepEqual(layout(await locked("os")), {dirs: ["hub"], roots: []});
   const agent = layout(await locked("dev/agent"));
   assert.deepEqual(agent.dirs, ["manager", "session"]);
-  assert.equal(agent.roots.length, 11);
+  assert.equal(agent.roots.length, 12);
+  assert.ok(agent.roots.includes("3d928039511bae6279ec6811255465305a926708176f284732717b3696ef5f8d"));
   assert.ok(agent.roots.includes("3de1b4276426c00625093d52c0e86b66774e725644687e0bebb11f1d21e9e5f6"));
   assert.deepEqual(layout(await locked("dev/desktop")).dirs, ["."]);
   assert.throws(() => layout(bytes("// unfinished")), /complete/);
+});
+
+test("a missing dependency row keeps a project from reporting complete coverage", async () => {
+  const lock = await locked("dev/desktop");
+  const source = {revision: async () => [{path: "hirsel.lock", file: "lock"}, {path: "hirsel.hcfg", file: "manifest"}],
+                  file: async key => key === "lock" ? lock : bytes("manifest")};
+  const report = await checkRevision(source, {call: async () => answer([member("ws")])}, "saved");
+  assert.equal(report.members.length, 2);
+  assert.equal(report.members.at(-1).coverage, "unavailable");
+  assert.equal(report.members.at(-1).package, "@" + layout(lock).roots[0]);
 });
 
 test("one-based Unicode scalar locations map to the original bytes", () => {

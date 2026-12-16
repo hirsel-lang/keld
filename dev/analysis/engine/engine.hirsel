@@ -1,0 +1,225 @@
+// The CLI and hosted service share the only code that operates a Compiler.
+fn failure(take error: compiler.WorkspaceError) -> analysis.Failure {
+    match error {
+        Cancelled => Cancelled,
+        Evicted => Evicted,
+        WorkspaceRefusal(Rejected(text)) => Invalid(clone(text)),
+        WorkspaceRefusal(Busy) => Busy,
+        WorkspaceRefusal(Unsupported(text)) => Unsupported(clone(text)),
+        WorkspaceRefusal(Minimum(required, actual)) => Minimum(clone(required), clone(actual)),
+        WorkspaceRefusal(Unavailable(text)) => Unavailable(clone(text)),
+        WorkspaceRefusal(Internal(text)) => Internal(clone(text)),
+        WorkspaceRefusal(Limit(ceiling)) => Limited(
+            match ceiling {
+                Input => "input",
+                Output => "output",
+                Memory => "memory",
+                Cpu => "cpu",
+                Wall => "wall",
+            },
+        ),
+    }
+}
+
+fn location(s: compiler.Span) -> analysis.Span {
+    analysis.Span(
+        file: clone(s.file),
+        line: s.line,
+        column: s.column,
+        end_line: s.end_line,
+        end_column: s.end_column,
+    )
+}
+
+fn diagnostic(row: compiler.Diagnostic) -> analysis.Diagnostic {
+    let mut notes: List[analysis.Related] = list.new()
+    for note in row.related {
+        list.push(mut notes, analysis.Related(at: location(note.at), role: clone(note.role)))
+    }
+    let mut fixes: List[analysis.Fix] = list.new()
+    for fix in row.fixes {
+        let mut edits: List[analysis.Edit] = list.new()
+        for edit in fix.edits {
+            list.push(mut edits, analysis.Edit(at: location(edit.at), text: clone(edit.text)))
+        }
+        let applicability: analysis.Applicability = match fix.applicability {
+            Safe => Safe,
+            Maybe => Maybe,
+            Placeholder => Placeholder,
+        }
+        list.push(mut fixes, analysis.Fix(applicability, edits: take edits))
+    }
+    analysis.Diagnostic(
+        rule: clone(row.rule),
+        at: location(row.at),
+        message: clone(row.message),
+        declared: clone(row.declared),
+        required: clone(row.required),
+        related: take notes,
+        fixes: take fixes,
+    )
+}
+
+fn evidence(e: compiler.Evidence) -> analysis.Evidence {
+    let mut witnesses: List[analysis.Witness] = list.new()
+    for w in e.witnesses {
+        list.push(mut witnesses, analysis.Witness(kind: clone(w.kind), path: clone(w.path)))
+    }
+    analysis.Evidence(
+        takes: clone(e.carried.takes),
+        returns: clone(e.carried.returns),
+        kinds: clone(e.reached.kinds),
+        operations: clone(e.reached.operations),
+        provided: clone(e.reached.provided),
+        contained: clone(e.reached.contained),
+        unresolved: clone(e.reached.unresolved),
+        witnesses: take witnesses,
+    )
+}
+
+fn reply(a: compiler.WorkspaceAnswer) -> analysis.Answer {
+    let mut members: List[analysis.MemberResult] = list.new()
+    for m in a.members {
+        let mut rows: List[analysis.Diagnostic] = list.new()
+        for d in m.diagnostics.rows {
+            list.push(mut rows, diagnostic(d))
+        }
+        let coverage: analysis.Coverage = match m.coverage {
+            Complete => Complete,
+            Partial(reason) => Partial(clone(reason)),
+            UnavailableMember(reason) => UnavailableMember(clone(reason)),
+        }
+        list.push(
+            mut members,
+            analysis.MemberResult(
+                directory: clone(m.directory),
+                identity: clone(m.identity),
+                coverage: take coverage,
+                diagnostics: take rows,
+                dropped: m.diagnostics.dropped,
+            ),
+        )
+    }
+    let mut sites: List[analysis.Site] = list.new()
+    for site in a.sites {
+        list.push(
+            mut sites,
+            analysis.Site(
+                definition: clone(site.definition),
+                path: clone(site.path),
+                start: site.start,
+                end: site.end,
+            ),
+        )
+    }
+    analysis.Answer(
+        compiler_id: clone(a.compiler_id),
+        revision: clone(a.revision),
+        target: clone(a.target),
+        include_tests: a.include_tests,
+        members: take members,
+        resolution: match a.resolution {
+            Resolved => Resolved,
+            Unresolved => Unresolved,
+            Ambiguous => Ambiguous,
+        },
+        definition: clone(a.definition),
+        sites: take sites,
+        authority: match view a.authority {
+            None => None,
+            Some(e) => Some(evidence(e)),
+        },
+    )
+}
+
+fn source(f: analysis.File) -> compiler.WorkspaceFile {
+    compiler.WorkspaceFile(path: clone(f.path), content: clone(f.content))
+}
+
+pub fn open(c: Compiler, request: analysis.Request) -> Result[compiler.Snapshot, analysis.Failure] waits {
+    let mut members: List[compiler.WorkspaceMember] = list.new()
+    for m in request.members {
+        let mut files: List[compiler.WorkspaceFile] = list.new()
+        for f in m.files {
+            list.push(mut files, source(f))
+        }
+        list.push(
+            mut members,
+            compiler.WorkspaceMember(directory: clone(m.directory), files: take files),
+        )
+    }
+    let mut pins: List[compiler.LibraryEntry] = list.new()
+    for pin in request.pins {
+        list.push(
+            mut pins,
+            compiler.LibraryEntry(root: clone(pin.root), content: clone(pin.content)),
+        )
+    }
+    let w = compiler.Workspace(
+        members: take members,
+        pins: take pins,
+        target: "host",
+        include_tests: request.include_tests,
+    )
+    Ok(compiler.open_workspace(c, w) ?=> failure)
+}
+
+pub fn edit(
+    base: compiler.Snapshot,
+    changes: List[analysis.Change],
+) -> Result[compiler.Snapshot, analysis.Failure] waits {
+    let mut edits: List[compiler.WorkspaceEdit] = list.new()
+    for change in changes {
+        match change {
+            Put(
+                directory,
+                file,
+            ) => list.push(mut edits, Put(directory: clone(directory), file: source(file))),
+            Delete(
+                directory,
+                path,
+            ) => list.push(mut edits, Delete(directory: clone(directory), path: clone(path))),
+        }
+    }
+    Ok(compiler.edit_workspace(base, edits) ?=> failure)
+}
+
+pub fn ask(
+    snapshot: compiler.Snapshot,
+    q: analysis.Question,
+    max_rows: u64,
+) -> Result[analysis.Answer, analysis.Failure] waits {
+    let query: compiler.WorkspaceQuery = match q {
+        Diagnostics => WorkspaceDiagnostics,
+        Definition(path, offset) => Definition(path: clone(path), offset),
+        References(name) => References(clone(name)),
+        Dependents(name, transitive) => Dependents(name: clone(name), transitive),
+        Authority(name) => Authority(clone(name)),
+    }
+    let answer = compiler.query_workspace(snapshot, query, max_rows) ?=> failure
+    Ok(reply(answer))
+}
+
+fn answer_all(
+    snapshot: compiler.Snapshot,
+    request: analysis.Request,
+) -> Result[List[analysis.Answer], analysis.Failure] waits {
+    let mut answers: List[analysis.Answer] = list.new()
+    for q in request.queries {
+        list.push(mut answers, ask(snapshot, q, request.max_rows)?)
+    }
+    Ok(take answers)
+}
+
+// A batch is atomic. Never answer against the old revision if an edit was refused.
+pub fn run(c: Compiler, request: analysis.Request) -> Result[List[analysis.Answer], analysis.Failure] waits {
+    if list.len(request.queries) == 0u64 || list.len(request.queries) > 16u64 {
+        return Error(Invalid("Supply one to sixteen questions."))
+    }
+    let base = open(c, request)?
+    if list.len(request.changes) == 0u64 {
+        return answer_all(base, request)
+    }
+    let derived = edit(base, request.changes)?
+    answer_all(derived, request)
+}

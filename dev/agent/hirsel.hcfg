@@ -1,6 +1,13 @@
 pkg_v1.Workspace(
     members: ["session", "manager"],
     dependencies: Some([
+        ("analysis", Published(
+            package: "hirsel.ai/analysis",
+            major: 1,
+            root: "sha256:3d928039511bae6279ec6811255465305a926708176f284732717b3696ef5f8d",
+            locator: Archive("vendor/analysis.hpkg"),
+            authority: [],
+        )),
         ("codebase", Published(
             package: "hirsel.ai/codebase",
             major: 1,
