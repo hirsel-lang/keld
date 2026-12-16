@@ -26,6 +26,24 @@ Every row is a granted operation. Add a separate `--allow main/NAME` for each on
 
 Publish the entire supplied workspace including hirsel.hcfg and hirsel.lock. Read publication with the returned ticket until Some. None means the build is pending. A refusal retains the native publication reason under PublicationFailed. The Hub admits one build at a time and retains its result until the next accepted build or restart. A missing receipt is InDoubt. Re-submitting the exact tree goes through the host’s content-addressed admission. Use the resulting template for install or upgrade.
 
+## Home inventory
+
+`./run --state "$STATE" apps catalog` uses only `list_apps`, `describe` and
+`service` through the operator's MCP bridge. It follows the last PlaceKey on
+each full page and rejects duplicate keys, a changed creation revision or an
+instance that no longer matches the listing. The revision guards creation and
+removal. Upgrades and service provisioning have their own lifetimes, so the
+result is a set of observations for display. Review a new observation before
+making a change.
+
+The result contains `apps` with hex `key`, issued `reach` and decimal string
+`activation`, and `services` with `name` and a nullable `reach`. The bridge
+keeps its credential and the creation revision private. A remote Home can
+inspect a loopback endpoint but cannot open it. For web applications Home
+uses the root of the exact issued origin. A headless app may have no page
+there. The registry does not advertise an app's routes. Pinned services are
+inspectable. Independent links come from the operator and appear separately.
+
 ## Reviewed operations
 
 - For a new installation read `describe` immediately before the call. Its class-wide creation revision can be spent once, expires at restart and is invalidated even by an uncertain removal. A separate `reconcile` checks the resulting birth and template.

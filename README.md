@@ -11,6 +11,7 @@ A session can open and propose a change. The project owner decides what lands.
 | Component | Source and contract |
 | --- | --- |
 | Hub and application lifecycle | [Hosted Hub](os/hub), [MCP operations](os/API.md) |
+| Home | [Read-only application browser](home) |
 | Installation policy | [Base classes](os/app.hirsel), [Dev composition](dev/distribution/app.hirsel) |
 | Project storage and review | [Codebase](dev/codebase/API.md) |
 | Compiler queries | [Analysis](dev/analysis/API.md) |
@@ -89,6 +90,38 @@ Use `./run` as the MCP server executable with those arguments. Add one
 `--allow main/OPERATION` per required operation. The operator issues a temporary
 owner credential for the bridge. Do not copy the signing key into a program,
 a connection file or an MCP configuration.
+
+### Browse apps in Home
+
+The optional [Home view](home) lists installed apps, linked views supplied by the
+operator and pinned services. Choose an entry to see its details. Use **Open**
+to visit a view on its own origin. Press `/` to search by name, address or key.
+**Refresh** reads the Hub again. An unavailable Hub leaves a warning and hides
+old instances. Independently configured links can still be opened.
+
+The headless Hub has no web root for Home. Serve the six files in `home/` on a
+private origin separate from all children. The operator on that origin handles
+`GET /catalog.json` using this fixed command with a trusted state and Hub URL.
+
+~~~sh
+./run --state "$STATE" apps catalog
+~~~
+
+Return its parsed result as `hub` alongside a `links` array. Use `hub: null`
+if the read fails. For example, an empty Hub with one independently hosted view
+has this response.
+
+~~~json
+{
+  "hub": {"apps": [], "services": []},
+  "links": [{"name": "Hirsel Dev", "view": "https://dev.example.org/", "icon": "dev"}]
+}
+~~~
+
+Keep the handler private, require the same origin, disable caching, and accept
+no arguments from a browser. Keep the signing key, bridge credential and
+operator state outside the web root. The [catalog contract](os/API.md#home-inventory)
+explains the difference between an app endpoint and a browser view.
 
 ### Publish and upgrade a Place
 

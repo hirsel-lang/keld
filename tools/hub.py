@@ -105,6 +105,8 @@ def operations(args):
             ops = ["publication"]
         case "list":
             ops = ["list_apps"]
+        case "catalog":
+            ops = ["list_apps", "describe", "service"]
         case "inspect":
             ops = ["reconcile" if args.template else "describe"]
         case "install":
@@ -136,6 +138,10 @@ def predecessor(path, url, key):
 def activation_of(observed):
     if observed.get("active") is not True or not observed.get("template"):
         raise ValueError("Inspect with --template set to the current active template")
+    return activation_number(observed)
+
+
+def activation_number(observed):
     seen = observed.get("activation")
     if not isinstance(seen, dict) or seen.get("tag") != "Some":
         raise ValueError("Inspect the current activation before continuing")
@@ -156,7 +162,39 @@ def upgrade_intent(observed, expected, target, held):
     return dict(operation, request_id=sha256(b"hirsel-os/upgrade/1\n" + raw).hexdigest()[:32])
 
 
+def catalog(session):
+    """Read the Hub without exporting an install revision or its caller's authority."""
+    page = session.call("main/list_apps", after=NONE, limit=64)
+    apps, services = [], []
+    seen = set()
+    while True:
+        for child in page["children"]:
+            key = child["key"]
+            current = session.call("main/describe", key=key)
+            if (key in seen or current["revision"] != page["revision"] or current["child"] != some(child)
+                    or current["activation"]["tag"] != "Some"):
+                raise ValueError("The Hub inventory changed during inspection. Refresh the catalog.")
+            seen.add(key)
+            apps.append(dict(key=key, reach=child["reach"], activation=str(activation_number(current))))
+        if len(page["children"]) < 64:
+            break
+        after = some(page["children"][-1]["reach"]["place"])
+        following = session.call("main/list_apps", after=after, limit=64)
+        if following["revision"] != page["revision"] or following["services"] != page["services"]:
+            raise ValueError("The Hub inventory changed between pages. Refresh the catalog.")
+        page = following
+    for name in page["services"]:
+        service = session.call("main/service", name=name)
+        if service != NONE and service["tag"] != "Some":
+            raise ValueError("Invalid service observation")
+        reach = None if service == NONE else service["value"]["reach"]
+        services.append(dict(name=name, reach=reach))
+    return dict(apps=apps, services=services)
+
+
 def run(session, args):
+    if args.command == "catalog":
+        return catalog(session)
     if args.command == "list":
         after = some({"text": args.after}) if args.after is not None else NONE
         return session.call("main/list_apps", after=after, limit=args.limit)
@@ -203,6 +241,7 @@ def parser(cli=None):
         cli.set_defaults(credential_env="HUB_JWT_HEX")
     cli.add_argument("--url", default=os.environ.get("HUB_URL"), help="Hub Place Wire URL (HUB_URL)")
     commands = cli.add_subparsers(dest="command", required=True)
+    commands.add_parser("catalog", help="read all apps, activations and pinned services for Home")
     ls = commands.add_parser("list", help="list one page of instances")
     ls.add_argument("--limit", type=int, default=64)
     ls.add_argument("--after", help="last place.text on the previous page")

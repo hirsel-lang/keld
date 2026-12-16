@@ -212,6 +212,43 @@ class Bridge(unittest.TestCase):
                  for i, f in enumerate(fates, 1)]
         return drive.Session(type("Bridge", (), {"stdin": self.input, "stdout": iter(lines)}))
 
+    def catalog_session(self, *values):
+        return self.session(*({"tag": "Returned", "value": {"tag": "Ok", "value": v}} for v in values))
+
+    def test_home_catalog_exposes_only_inventory(self):
+        args = hub.parser().parse_args(["catalog"])
+        self.assertEqual(hub.operations(args), ["main/list_apps", "main/describe", "main/service"])
+        children = [dict(key=f"{n:02x}", reach={"place": {"text": f"p{n}"},
+                    "base": f"http://p{n}.localhost:31337/hirsel"}) for n in range(65)]
+        page = dict(revision="aa" * 32, children=children[:64], services=["agent", "compiler"])
+        descriptions = [dict(revision=page["revision"], child=hub.some(child),
+                             activation=hub.some((1 << 64) - 1)) for child in children]
+        tail = dict(page, children=children[64:])
+        agent = dict(key=b"primary".hex(), reach={"place": {"text": "a"}, "base": "http://a.localhost:31337/hirsel"})
+        session = self.catalog_session(page, *descriptions[:64], tail, descriptions[-1], hub.some(agent), hub.NONE)
+        self.assertEqual(hub.run(session, args), {
+            "apps": [dict(child, activation="18446744073709551615") for child in children],
+            "services": [dict(name="agent", reach=agent["reach"]), dict(name="compiler", reach=None)]})
+        calls = [json.loads(line)["params"] for line in self.input.getvalue().splitlines()]
+        self.assertEqual(calls[65], {"name": "main.list_apps",
+                                     "arguments": {"after": hub.some(children[63]["reach"]["place"]), "limit": 64}})
+        self.assertEqual({call["name"] for call in calls}, {"main.list_apps", "main.describe", "main.service"})
+        for change in ({"revision": "bb" * 32}, {"services": []}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "between pages"):
+                hub.catalog(self.catalog_session(page, *descriptions[:64], dict(tail, **change)))
+
+    def test_home_catalog_rejects_mixed_observations(self):
+        child = {"key": "ff", "reach": {"place": {"text": "first"}, "base": "http://first.localhost/hirsel"}}
+        page = dict(revision="aa" * 32, children=[child], services=[])
+        seen = dict(revision=page["revision"], child=hub.some(child), activation=hub.some(1))
+        replacement = dict(child, reach={"place": {"text": "next"}, "base": "http://next.localhost/hirsel"})
+        for change in ({"revision": "bb" * 32}, {"child": hub.some(replacement)}, {"child": hub.NONE},
+                       {"activation": hub.NONE}, {"activation": hub.some(1 << 64)}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                hub.catalog(self.catalog_session(page, dict(seen, **change)))
+        with self.assertRaisesRegex(ValueError, "changed"):
+            hub.catalog(self.catalog_session(dict(page, children=[child, child]), seen, seen))
+
     def test_refusal_error_and_lost_reply(self):
         for result in [{"tag": "NotSent"}, {"tag": "Returned", "value": {"tag": "Error", "value": {"tag": "Stale"}}}]:
             with self.subTest(result=result), self.assertRaises(drive.Refused):

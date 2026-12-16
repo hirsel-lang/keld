@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>Home · Hirsel OS</title>
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="home.css">
+  <script type="module" src="home.js"></script>
+</head>
+<body>
+  <header>
+    <div class="top">
+      <a class="brand" href="./" aria-label="Hirsel OS home"><img src="mark.svg" alt="" width="34" height="22"> HIRSEL<span>/</span>OS</a>
+      <span class="divider"></span><span class="location">Home</span>
+      <div id="state" role="status">Connecting</div>
+      <button id="refresh" type="button" aria-label="Refresh catalog" title="Refresh catalog">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 5v6h-6M3 19v-6h6M4 8a9 9 0 0 1 16-1l1 4M3 13l1 4a9 9 0 0 0 16-1"/></svg>
+      </button>
+    </div>
+  </header>
+  <main>
+    <div class="heading">
+      <h1>Applications</h1>
+      <label class="filter">
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m12.25 12.25 6 6"/></svg>
+        <input id="search" type="search" placeholder="Find an app" aria-label="Find an app" autocomplete="off" spellcheck="false">
+        <kbd>/</kbd>
+      </label>
+    </div>
+    <div id="error" hidden role="alert"></div>
+    <div class="grid">
+      <div class="catalog">
+        <nav aria-label="Filter applications" id="filters"></nav>
+        <div id="results" aria-label="Applications" aria-live="polite">Reading the Hub…</div>
+      </div>
+      <aside id="inspector" aria-label="App details"></aside>
+    </div>
+    <footer><span>HIRSEL OS</span><span id="checked"></span></footer>
+    <noscript>Enable JavaScript to browse applications.</noscript>
+  </main>
+</body>
+</html>
