@@ -27,6 +27,18 @@ In JSON, byte strings use padded base64, 64-bit integers are decimal strings, an
 
 The answer includes the compiler identity, revision, resolved target, test selection, coverage per member, diagnostics and omitted rows, resolution, source sites and authority evidence. An absent authority card for a private definition makes no claim about its permissions. A partial or unavailable member, a missing coverage row, or dropped diagnostics prevent a clean result. Diagnostics use one-based line and Unicode scalar column positions. The browser resolves these into UTF-8 byte ranges on the saved tree and offers only safe fixes whose complete ranges can be located.
 
+## Using the workbench
+
+Open a saved Hirsel file and choose **Compiler**. Select a name and use **Definition here**
+to follow it, or use **References** to find uses inside that workspace. A typed name overrides
+the selection for references, transitive dependents and authority. The authority view includes
+capability operations and the supporting paths returned by the compiler. If a short name is
+ambiguous, enter its full name. External library references cannot open an unrelated local file.
+
+**Check saved tip** reads every frozen workspace on the revision. An unsaved buffer is excluded.
+Save the buffer before navigating to a byte range in it. The compiler panel keeps partial results
+visible and lists members whose coverage prevents a definitive answer.
+
 ## Installed service
 
 The Hub pins the [analysis Place](place/main.hirsel) in its own process. It accepts an issuer key specific to that service. The browser origin comes from the creation seed. All roles authenticate with issuer `hirsel-os` and audience `compiler`.

@@ -1,4 +1,4 @@
-import {checkAbort, count, decoder, digest, encoder, optional, principal, problem} from "./wire.js";
+import {checkAbort, count, decoder, digest, encoder, optional, principal, problem, word} from "./wire.js";
 
 // The lock inventories members and published roots. Only the compiler reads
 // declarations, checks authority, resolves dependencies and answers queries.
@@ -114,7 +114,7 @@ function diagnostic(files, member, d) {
           ...primary, notes, fixes};
 }
 
-async function workspace(client, compiler, entries, base, lock, options) {
+async function workspace(client, compiler, entries, base, lock, options, question) {
   const read = async entry => {
     if (entry.kind === "symlink") throw problem("invalid", "A compiler input is a symbolic link.");
     return client.file(entry.file, options);
@@ -140,8 +140,9 @@ async function workspace(client, compiler, entries, base, lock, options) {
     files.set(directory(owner) + "/" + path, {path: entry.path, content});
   }
   const members = [...parts.keys()].sort().map(d => ({directory: directory(d), files: parts.get(d)}));
+  const query = question ? namedQuery(question, files, base) : {tag: "Diagnostics"};
   const reply = await compiler.call("analyze", {
-    members, roots, include_tests: true, changes: [], queries: [{tag: "Diagnostics"}], max_rows: 2000n,
+    members, roots, include_tests: true, changes: [], queries: [query], max_rows: 2000n,
   }, options);
   checkAbort(options);
   const [answer] = reply;
@@ -165,7 +166,54 @@ async function workspace(client, compiler, entries, base, lock, options) {
   for (const dir of missing) {
     report.members.push({package: base + dir, coverage: "unavailable", reason: "Missing compiler coverage."});
   }
+  if (question) {
+    const resolution = answer.resolution?.tag;
+    if (!["Resolved", "Unresolved", "Ambiguous"].includes(resolution) || !Array.isArray(answer.sites)) {
+      throw problem("invalid", "Incomplete symbol answer.");
+    }
+    const sites = answer.sites.map(row => {
+      const file = files.get(row.path);
+      const start = count(row.start), end = count(row.end);
+      if (end < start || (file && (end > file.content.length
+          || (file.content[start] & 192) === 128 || (file.content[end] & 192) === 128))) {
+        throw problem("invalid", "The compiler range falls outside the saved text.");
+      }
+      return {path: file?.path ?? row.path, external: !file, start, end, definition: row.definition};
+    });
+    const authority = optional(answer.authority, a => ({...a, unresolved: optional(a.unresolved)}));
+    return {...report, workspace: base.slice(0, -1) || ".", snapshot: answer.revision,
+            definition: optional(answer.definition), resolution, sites, authority};
+  }
   return report;
+}
+
+function namedQuery(q, files, base) {
+  const path = "ws/" + q.path.slice(base.length);
+  const subject = files.get(path);
+  if (!subject) throw problem("invalid", "Choose a source file in a declared workspace member.");
+  if (q.kind === "Definition") {
+    const offset = word(q.offset);
+    if (q.offset > subject.content.length || (subject.content[q.offset] & 192) === 128) {
+      throw problem("invalid", "Choose a character in the saved file.");
+    }
+    return {tag: q.kind, values: [path, offset]};
+  }
+  const name = q.symbol?.trim();
+  if (!name) throw problem("invalid", "Select a name in the editor or type a symbol.");
+  if (q.kind === "Dependents") return {tag: q.kind, values: [name, Boolean(q.transitive)]};
+  if (q.kind === "Authority" || q.kind === "References") return {tag: q.kind, value: name};
+  throw problem("invalid", "Unknown compiler query.");
+}
+
+export async function queryRevision(client, compiler, rev, question, options) {
+  if (!compiler) throw problem("forbidden", "No compiler is attached.");
+  const tree = await client.revision(rev, options);
+  const locks = tree.filter(e => /(^|\/)hirsel\.lock$/.test(e.path))
+    .map(lock => ({lock, base: lock.path.slice(0, -"hirsel.lock".length)}))
+    .filter(({base}) => question.path.startsWith(base)).sort((a, b) => b.base.length - a.base.length);
+  if (!locks.length) throw problem("missing", "There is no frozen workspace for this file.");
+  const {base, lock} = locks[0];
+  return {rev, ...await workspace(client, compiler, tree, base, lock, options, question)};
 }
 
 export async function checkRevision(client, compiler, rev, options) {

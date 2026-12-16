@@ -599,6 +599,18 @@
 .hd .lash-empty { padding: 20px; }
 
 .hd .check-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 10px; }
+.hd .symbols { margin: 14px 0; min-width: 0; overflow-wrap: anywhere; }
+.hd .symbols .rule { margin: 10px 0 7px; }
+.hd .symbols .rule-aside { max-width: 65%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hd .symbols .field { font-size: 12px; }
+.hd .symbol-actions { display: flex; flex-wrap: wrap; gap: 5px 12px; margin: 10px 0; }
+.hd .symbol-result { font-size: 12px; }
+.hd .symbol-result p { margin: 4px 0; }
+.hd .symbol-site { display: grid; width: 100%; padding: 7px 0; color: var(--ink); background: none;
+  border: 0; border-top: 1px dotted var(--rule); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.hd .symbol-site:hover:not(:disabled) { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.hd .symbol-site:disabled { cursor: default; color: var(--ink-3); }
+.hd .symbol-gap { display: block; }
 .hd .verdict { margin: 12px 0 4px; padding: 10px 12px; border-left: 3px solid var(--ink-3); background: var(--paper-2); }
 .hd .verdict-ok { border-left-color: var(--ok); background: var(--ok-wash); }
 .hd .verdict-warn { border-left-color: var(--warn); background: var(--warn-wash); }

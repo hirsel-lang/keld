@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import test from "node:test";
 
-import {checkRevision, layout, offset} from "../dev/bindings/analysis.js";
+import {checkRevision, layout, offset, queryRevision} from "../dev/bindings/analysis.js";
 import {profile} from "../dev/bindings/profile.js";
 import {encoder, option} from "../dev/bindings/wire.js";
 
@@ -105,6 +105,64 @@ test("a missing member, a failed workspace or a malformed file cannot produce a 
   assert.equal(broken.members.length, 2);
   assert.ok(broken.members.every(m => m.coverage === "unavailable"));
   assert.ok(broken.members.some(m => m.reason === "Missing root"));
+});
+
+test("symbol queries use the nearest saved lock and preserve native site byte offsets", async () => {
+  const {client, data} = await fixture();
+  data.set("hirsel.lock", bytes("invalid outer workspace"));
+  const path = "os/hub/main.hirsel";
+  const name = "main.π";
+  const calls = [];
+  const compiler = {async call(method, request) {
+    assert.equal(method, "analyze");
+    assert.equal(request.include_tests, true);
+    assert.deepEqual(request.changes, []);
+    assert.deepEqual(request.roots, []);
+    assert.deepEqual(request.members.map(m => m.directory), ["ws", "ws/hub"]);
+    calls.push(...request.queries);
+    return [{...answer([member("ws"), member("ws/hub", "local/hub@1")])[0],
+      resolution: {tag: "Resolved"}, definition: option(name),
+      sites: [{path: "ws/hub/main.hirsel", start: 3n, end: 5n, definition: name},
+              {path: "@inert/lib.hirsel", start: 0n, end: 1n, definition: name}],
+      authority: option({kinds: ["Clock"], unresolved: option(null)}),
+    }];
+  }};
+  for (const kind of ["Definition", "References", "Dependents", "Authority"]) {
+    const report = await queryRevision(client, compiler, "saved", {kind, path, offset: 3, symbol: "  π  ", transitive: true});
+    assert.equal(report.rev, "saved");
+    assert.equal(report.workspace, "os");
+    assert.equal(report.definition, name);
+    assert.equal(report.resolution, "Resolved");
+    assert.deepEqual(report.authority, {kinds: ["Clock"], unresolved: null});
+    assert.deepEqual(report.sites[0], {path, definition: name, start: 3, end: 5, external: false});
+    assert.equal(report.sites[1].external, true);
+    assert.equal(report.members.length, 2);
+  }
+  assert.deepEqual(calls, [
+    {tag: "Definition", values: ["ws/hub/main.hirsel", 3n]},
+    {tag: "References", value: "π"},
+    {tag: "Dependents", values: ["π", true]},
+    {tag: "Authority", value: "π"},
+  ]);
+  const query = fields => queryRevision(client, compiler, "saved", {kind: "Definition", offset: 0, path, ...fields});
+  await assert.rejects(query({offset: 4}), /character/);
+  await assert.rejects(query({offset: 99}), /character/);
+  await assert.rejects(query({path: "os/ceiling/main.hirsel"}), /declared/);
+  await assert.rejects(query({kind: "References", symbol: " "}), /name/);
+  assert.equal(calls.length, 4);
+});
+
+test("incomplete symbol answers expose missing members and reject unusable ranges", async () => {
+  const {client} = await fixture();
+  const question = {kind: "References", path: "os/hub/main.hirsel", symbol: "π"};
+  const result = {...answer([member("ws")])[0], resolution: {tag: "Unresolved"},
+                  definition: option(null), sites: [], authority: option(null)};
+  const lookup = () => queryRevision(client, {call: async () => [result]}, "saved", question);
+  assert.equal((await lookup()).members[1].coverage, "unavailable");
+  result.sites.push({path: "ws/hub/main.hirsel", start: 3n, end: 4n});
+  await assert.rejects(lookup(), /range/);
+  result.sites[0].end = 99n;
+  await assert.rejects(lookup(), /range/);
 });
 
 test("the browser cannot use an installer token, read-only account or shared origin for analysis", () => {

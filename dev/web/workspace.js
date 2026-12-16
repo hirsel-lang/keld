@@ -254,6 +254,8 @@ export class Workspace {
       recovery: null,
       action: null, // {kind:"propose"|"land", status, error}
       check: { status: "idle" },
+      lookup: { status: "idle" },
+      symbol: "",
       lash: { threads: { status: "pending" }, activeId: null, convo: null, composer: { text: "", selections: [] }, outbox: [] },
       cursor: null,
     };
@@ -928,12 +930,45 @@ export class Workspace {
     this.emit("check", "status", "editor");
   }
 
+  async lookup(kind, selection) {
+    const o = this.state.open;
+    if (!o || !this.can("compiler.query")) return;
+    const path = o.active, rev = o.pinned.rev;
+    const buf = o.buffers.get(path);
+    if (!path?.endsWith(".hirsel") || !this.canLocate(path, rev)) {
+      o.lookup = { status: "error", error: { message: "Open a saved Hirsel file to look up a symbol." } };
+      this.emit("check");
+      return;
+    }
+    const { start, end } = selection?.path === path ? selection : { start: 0, end: 0 };
+    const symbol = o.symbol.trim() || buf.text.slice(start, end).trim();
+    const question = { kind, path, symbol, offset: new ByteMap(buf.doc, buf.text).byte(start), transitive: true };
+    const mine = (o.lookup = { status: "pending", rev, question });
+    this.emit("check");
+    try {
+      const report = await this.call("query", rev, question);
+      if (o.lookup !== mine || this.state.open !== o) return;
+      if (report.rev !== rev) throw { code: "stale", message: "The result names another revision." };
+      o.lookup = { status: "ready", rev, question, report };
+      this.say(kind + " returned " + report.sites.length + " sites.");
+    } catch (e) {
+      if (e.code === "cancelled" || o.lookup !== mine || this.state.open !== o) return;
+      o.lookup = { status: "error", rev, question, error: e };
+    }
+    this.emit("check");
+  }
+
+  canLocate(path, rev) {
+    const o = this.state.open;
+    if (!o || o.onto || o.treeRef.rev !== rev) return false;
+    const buf = o.buffers.get(path);
+    return Boolean(buf && buf.status === "ready" && !buf.deleted && !this.isDirty(buf) && isTextDoc(buf.doc));
+  }
+
   /** True when diagnostics at report.rev may be drawn on this buffer. */
   diagnosticsApply(path) {
     const o = this.state.open;
-    if (!o || o.check.status !== "ready" || o.onto) return false;
-    const buf = o.buffers.get(path);
-    return Boolean(buf && buf.status === "ready" && o.check.rev === o.treeRef.rev && !this.isDirty(buf) && isTextDoc(buf.doc));
+    return Boolean(o && o.check.status === "ready" && this.canLocate(path, o.check.rev));
   }
 
   async applyFix(fix) {

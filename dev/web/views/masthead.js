@@ -69,7 +69,8 @@ export function renderMast(ws, el, ui) {
     const c = o.change;
     const target = s.targets.get(c.target);
     const dirty = ws.dirtyPaths();
-    const moved = target && !sameRef(target.head, c.base);
+    const landed = c.state === "landed" && target?.head.rev === o.pinned.rev;
+    const moved = target && !landed && !sameRef(target.head, c.base);
     const title = h(
       "div",
       { class: "deck-title" },
@@ -96,7 +97,7 @@ export function renderMast(ws, el, ui) {
             { class: "rail-node rail-head" + (moved ? " is-moved" : "") },
             h("span", { class: "rail-label" }, `${target.name.toUpperCase()} HEAD`),
             revChip(target.head),
-            h("span", { class: "rail-note" }, moved ? "moved since base" : "= base"),
+            h("span", { class: "rail-note" }, landed ? "= landed tip" : moved ? "moved since base" : "= base"),
           )
         : null,
     );

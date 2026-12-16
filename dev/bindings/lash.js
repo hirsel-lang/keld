@@ -1,5 +1,5 @@
 import {Codebase} from "./codebase.js";
-import {checkRevision, compilerAttachment} from "./analysis.js";
+import {checkRevision, compilerAttachment, queryRevision} from "./analysis.js";
 import {checkAbort, count, encoder, endpoint, guard, option, optional, principal, problem, word} from "./wire.js";
 import {sha256} from "../web/lib/digest.js";
 
@@ -84,12 +84,16 @@ export class Dev extends Codebase {
   async session() {
     const session = await super.session();
     if (this.manager) session.operations.push("lash.read", "lash.send");
-    if (this.compiler) session.operations.push("compiler.check");
+    if (this.compiler) session.operations.push("compiler.check", "compiler.query");
     return session;
   }
 
   check(rev, options) {
     return checkRevision(this, this.compiler, rev, options);
+  }
+
+  query(rev, question, options) {
+    return queryRevision(this, this.compiler, rev, question, options);
   }
 
   async close() {

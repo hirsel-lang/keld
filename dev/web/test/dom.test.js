@@ -293,6 +293,82 @@ test("a diagnostic is drawn on a buffer identical to the checked revision, and n
   assert.ok(!el.querySelector(".ed-marks mark"), "stale ranges are not drawn on edited text");
 });
 
+const symbolOps = ["codebase.read", "codebase.write", "compiler.check", "compiler.query"];
+
+test("definition follows a saved CRLF selection and cannot jump into a changed buffer", async () => {
+  const { el, client, cb } = await boot({ files: FILES, operations: symbolOps });
+  await openChange(el, "fix-parser");
+  el.querySelector("#hd-tab-compiler").click();
+  await openFile(el, "src/parse.hirsel");
+  const input = el.querySelector(".ed-input");
+  input.focus();
+  input.setSelectionRange(17, 18);
+  input.dispatchEvent(new Event("select"));
+  const calls = [];
+  client.query = async (rev, q) => {
+    calls.push({rev, q});
+    return {
+      rev, workspace: ".", definition: "parse", resolution: "Resolved", truncated: false,
+      members: [{package: "parser", coverage: "complete"}],
+      sites: [{path: "src/parse.hirsel", start: 3, end: 8, definition: "parse"},
+              {path: "@external", start: 0, end: 3, definition: "lib", external: true}],
+    };
+  };
+  button(el, "DEFINITION HERE").click();
+  await settle();
+  assert.deepEqual(calls, [{rev: cb.changes.get("fix-parser").tip.rev, q: {
+    path: "src/parse.hirsel", kind: "Definition", symbol: "1", offset: 18, transitive: true,
+  }}]);
+  const sites = el.querySelectorAll(".symbol-site");
+  assert.equal(sites.length, 2);
+  assert.ok(sites[1].disabled);
+  sites[0].click();
+  await settle();
+  assert.equal(input.value.slice(input.selectionStart, input.selectionEnd), "parse");
+  type(el, input.value.replace("parse", "parse2"));
+  await settle();
+  assert.ok(!hasButton(el, "DEFINITION HERE"));
+  assert.ok(el.querySelector(".symbol-site").disabled);
+  await save(el);
+  assert.ok(el.querySelector(".symbol-site").disabled);
+  assert.match(el.querySelector(".symbol-result").textContent, /tip moved/);
+});
+
+test("incomplete coverage cannot prove absence and authority reports its witnesses", async () => {
+  const { el, client } = await boot({ files: FILES, operations: symbolOps });
+  await openChange(el, "fix-parser");
+  await openFile(el, "src/parse.hirsel");
+  el.querySelector("#hd-tab-compiler").click();
+  await settle();
+  const symbol = el.querySelector("[aria-label='Symbol name']");
+  symbol.value = " parse ";
+  symbol.dispatchEvent(new Event("input"));
+  const questions = [];
+  client.query = async (rev, q) => {
+    questions.push([q.kind, q.symbol]);
+    return {
+      rev, workspace: "lib", definition: "parse", resolution: "Resolved", truncated: false, sites: [],
+      members: [{package: "parser", coverage: "partial", reason: "dependency unavailable"}],
+      authority: {kinds: ["Clock"], operations: ["now"], takes: [], returns: [], provided: [], contained: [],
+                  witnesses: [{kind: "Clock", path: "parse → now"}]},
+    };
+  };
+  button(el, "REFERENCES").click();
+  await settle();
+  const results = () => el.querySelector(".symbol-result").textContent;
+  assert.match(results(), /Incomplete coverage/);
+  assert.match(results(), /dependency unavailable/);
+  assert.doesNotMatch(results(), /No matching/);
+  button(el, "AUTHORITY").click();
+  await settle();
+  assert.match(results(), /Clock → parse → now/);
+  assert.deepEqual(questions, [["References", "parse"], ["Authority", "parse"]]);
+  client.query = async () => ({rev: "other"});
+  button(el, "DEPENDENTS").click();
+  await settle();
+  assert.match(el.querySelector(".symbols [role=alert]").textContent, /another revision/);
+});
+
 // ── Lash ─────────────────────────────────────────────────────────────────
 
 test("a Lash message with a lost reply stays in the outbox and retries with the same requestId", async () => {

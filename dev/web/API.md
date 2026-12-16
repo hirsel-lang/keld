@@ -70,6 +70,7 @@ and an agent role sees no land control.
 | `codebase.propose` | `propose` |
 | `codebase.land` | `land` |
 | `compiler.check` | `check` |
+| `compiler.query` | `query` |
 | `lash.read` | `threads`, `thread` |
 | `lash.send` | `startThread`, `send`, `interrupt` |
 
@@ -137,10 +138,31 @@ type Diagnostic = {
   notes?: { message: string, path?: string, start?: number, end?: number }[],
   fixes?: { title: string, edits: { path: string, start: number, end: number, replacement: string }[] }[],
 }
+type Question = {
+  kind: "Definition" | "References" | "Dependents" | "Authority",
+  path: string, offset: number, symbol: string, transitive: boolean,
+}
+type SymbolReport = CheckReport & {
+  workspace: string, snapshot: string,
+  resolution: "Resolved" | "Unresolved" | "Ambiguous", definition: string | null,
+  sites: { path: string, definition: string, start: number, end: number, external: boolean }[],
+  authority: {
+    kinds: string[], operations: string[], takes: string[], returns: string[],
+    provided: string[], contained: string[], unresolved: string | null,
+    witnesses: { kind: string, path: string }[],
+  } | null,
+}
 client.check(rev: Digest) → CheckReport
+client.query(rev: Digest, question: Question) → SymbolReport
 ```
 
-The UI applies these rules to a report:
+The current file selects its nearest frozen workspace. Definition uses the byte offset at
+the start of the editor selection. The other queries use the typed symbol or the selected
+text. Dependents includes transitive callers. The workbench keeps a result with its
+saved revision and disables navigation after the tip moves or the destination changes.
+Pinned libraries outside the tree are visible as references only.
+
+The UI applies the following rules to a report.
 
 - It shows "no diagnostics" as clean only when every member is `complete` and `truncated` is
   false. Otherwise it names the members that were not covered and why.

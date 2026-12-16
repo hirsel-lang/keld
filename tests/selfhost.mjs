@@ -35,6 +35,7 @@ async function select(path, expected) {
 async function change(path, expected, transform) {
   const prior = await select(path, expected);
   const updated = transform(prior);
+  if (action === "resume" && prior === updated) return;
   assert.notEqual(prior, updated);
   await editor.fill(updated);
   await btn("SAVE 1").waitFor();
@@ -42,6 +43,40 @@ async function change(path, expected, transform) {
   await btn("NO EDITS").waitFor();
   assert.equal(await editor.inputValue(), updated);
   console.log("Saved through Dev", path);
+}
+
+async function navigateInventory() {
+  const path = "os/hub/lifecycle.hirsel";
+  const code = await select(path, "fn inventory(");
+  const reference = code.lastIndexOf("inventory(m,");
+  const definition = code.indexOf("fn inventory(") + 3;
+  assert.ok(reference > definition && definition > 2);
+  await page.locator("#hd-tab-compiler").click();
+  await page.getByLabel("Symbol name", {exact: true}).fill("inventory");
+  await btn("REFERENCES").click();
+  const result = page.locator(".symbol-result");
+  const site = result.locator(".symbol-site");
+  await site.first().waitFor();
+  assert.equal(await site.count(), 1);
+  assert.match(await result.innerText(), /local\/hub@1\/main\/inventory/);
+  assert.doesNotMatch(await result.innerText(), /Incomplete/);
+  await site.click();
+  const range = () => editor.evaluate(el => [el.selectionStart, el.selectionEnd]);
+  assert.deepEqual(await range(), [reference, reference + 9]);
+  await btn("DEFINITION HERE").click();
+  await result.getByText("DEFINITION", {exact: true}).waitFor();
+  assert.equal(await site.count(), 1);
+  await site.click();
+  assert.deepEqual(await range(), [definition, definition + 9]);
+  await screen("definition");
+  await btn("DEPENDENTS").click();
+  await result.getByText("DEPENDENTS", {exact: true}).waitFor();
+  assert.equal(await site.count(), 4);
+  await site.filter({hasText: "os/hub/boot.hirsel"}).click();
+  await page.waitForFunction(() => document.querySelector(".ed-input")?.value.startsWith("pub fn main("));
+  assert.deepEqual(await range(), [7, 11]);
+  await screen("dependents");
+  console.log("The installed editor followed the saved reference, definition and transitive callers");
 }
 
 try {
@@ -61,24 +96,27 @@ try {
     await page.waitForFunction(() => document.querySelector(".ed-input")?.value.includes("terms.every(term"));
     await screen("rebuilt");
     console.log("Rebuilt Dev searched its own new source using multiple path terms");
-  } else {
-    await change("os/hub/lifecycle.hirsel", "fn inventory(", text => text
-      .replace("children: List[places.Child]\n", "children: List[places.Child],\n    services: List[String]\n")
-      .replace("inventory(apps: places.Places, revision:", "inventory(m: Manager, revision:")
-      .replace("let children = places.list(apps, page.after, page.limit)", [
-        "let mut names: List[String] = list.new()",
-        "    for item in m.services {",
-        "        list.push(mut names, clone(item.name))",
-        "    }",
-        "    let children = places.list(m.apps, page.after, page.limit)",
-      ].join("\n"))
-      .replace("), children: take children))", "), children: take children, services: take names))")
-      .replace("inventory(m.apps, revision, p)", "inventory(m, revision, p)"));
-    await change("dev/web/views/nav.js", "function fileTree(", text => text
-      .replace("rows = paths.filter((p) => p.toLowerCase().includes(q)).sort()",
-               "const terms = q.split(/\\s+/);\n    rows = paths.filter((p) => terms.every(term => p.toLowerCase().includes(term))).sort()"));
-    await btn("PROPOSE").click();
-    await page.locator(".deck-title .state-proposed").waitFor();
+  } else if (action !== "resume" || !(await page.locator(".deck-title .state-landed").count())) {
+    const proposed = action === "resume" && await page.locator(".deck-title .state-proposed").count();
+    if (!proposed) {
+      await change("os/hub/lifecycle.hirsel", "fn inventory(", text => text
+        .replace("children: List[places.Child]\n", "children: List[places.Child],\n    services: List[String]\n")
+        .replace("inventory(apps: places.Places, revision:", "inventory(m: Manager, revision:")
+        .replace("let children = places.list(apps, page.after, page.limit)", [
+          "let mut names: List[String] = list.new()",
+          "    for item in m.services {",
+          "        list.push(mut names, clone(item.name))",
+          "    }",
+          "    let children = places.list(m.apps, page.after, page.limit)",
+        ].join("\n"))
+        .replace("), children: take children))", "), children: take children, services: take names))")
+        .replace("inventory(m.apps, revision, p)", "inventory(m, revision, p)"));
+      await change("dev/web/views/nav.js", "function fileTree(", text => text
+        .replace("rows = paths.filter((p) => p.toLowerCase().includes(q)).sort()",
+                 "const terms = q.split(/\\s+/);\n    rows = paths.filter((p) => terms.every(term => p.toLowerCase().includes(term))).sort()"));
+      await btn("PROPOSE").click();
+      await page.locator(".deck-title .state-proposed").waitFor();
+    }
     await page.getByRole("tab", {name: /REVIEW/}).click();
     await page.getByText("os/hub/lifecycle.hirsel", {exact: true}).first().waitFor();
     await screen("proposal");
@@ -89,6 +127,7 @@ try {
     console.log("Reviewed and landed both source edits through Dev");
   }
   if (config.compiler) {
+    if (action !== "verify") await navigateInventory();
     await page.locator("#hd-tab-compiler").click();
     await btn("CHECK SAVED TIP").click();
     const report = page.locator("#hd-view-compiler");

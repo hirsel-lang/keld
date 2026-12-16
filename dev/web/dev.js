@@ -346,13 +346,15 @@ export function mount(element, client) {
     ui.focusLater("composer");
   }
 
-  async function jumpTo(d) {
+  async function jumpTo(d, rev = ws.state.open?.check.rev) {
+    const opened = ws.state.open;
     await ws.openFile(d.path);
+    if (!opened || ws.state.open !== opened || opened.active !== d.path) return;
     ui.pane("code");
     paint(new Set(["center", "editor"]));
     const o = ws.state.open;
     const buf = o.buffers.get(d.path);
-    if (buf && ws.diagnosticsApply(d.path)) {
+    if (buf && ws.canLocate(d.path, rev)) {
       const map = new ByteMap(buf.doc, buf.text);
       center.editor.reveal(map.index(d.start), map.index(d.end));
     } else {

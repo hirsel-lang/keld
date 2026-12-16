@@ -18,7 +18,7 @@ export function createSide(ws, ui) {
     lash.hidden = ui.sideTab !== "lash";
     compiler.hidden = ui.sideTab !== "compiler";
     if (ui.sideTab === "lash" && (all || regions.has("lash"))) lashParts.render();
-    if (ui.sideTab === "compiler" && (all || regions.has("check") || regions.has("center-head"))) renderCompiler(ws, ui, compiler);
+    if (ui.sideTab === "compiler" && (all || regions.has("check") || regions.has("center") || regions.has("center-head"))) renderCompiler(ws, ui, compiler);
   }
   return { el, render };
 }
@@ -125,7 +125,7 @@ function createLash(ws, ui, el) {
     if (!o || !canRead) {
       threads.hidden = log.hidden = form.hidden = true;
       empty.hidden = false;
-      swap(empty, h("p", { class: "empty" }, !canRead && s.session ? "Lash is not available to this principal." : "Open a change to work on it with Lash."));
+      swap(empty, h("p", { class: "empty" }, !canRead && s.session ? "This sign-in does not include Lash." : "Open a change to work on it with Lash."));
       return;
     }
     empty.hidden = true;
@@ -280,12 +280,90 @@ function renderCompiler(ws, ui, el) {
       revChip(o.pinned),
     ),
   ];
+  if (ws.can("compiler.query")) parts.push(symbolLookup(ws, ui, o));
   if (dirty) parts.push(h("p", { class: "quiet-note" }, `${dirty} unsaved file${dirty === 1 ? "" : "s"} not included. Checks read saved revisions only.`));
   if (c.status === "idle") parts.push(h("p", { class: "empty" }, "No check has run for this change in this session."));
   else if (c.status === "pending") parts.push(h("p", { class: "pending" }, "Checking ", revChip(c.rev)));
   else if (c.status === "error") parts.push(h("div", { class: "fail", role: "alert" }, h("p", null, c.error.message), cmd("RETRY", () => ws.check(), { key: "check-retry" })));
   else parts.push(...reportView(ws, ui, c));
   swap(el, ...parts);
+}
+
+function symbolLookup(ws, ui, o) {
+  const q = o.lookup;
+  const path = o.active;
+  const ready = path?.endsWith(".hirsel") && ws.canLocate(path, o.pinned.rev);
+  const input = h("input", {
+    type: "search", class: "field", value: o.symbol, "aria-label": "Symbol name",
+    placeholder: "Type a name or select it in the editor",
+    dataset: { focusKey: "symbol-search" },
+    onInput: event => { o.symbol = event.target.value; },
+    onKeydown: event => {
+      if (event.key === "Enter" && ready && q.status !== "pending") {
+        event.preventDefault();
+        ws.lookup("References", ui.selection);
+      }
+    },
+  });
+  const commands = [["Definition", "DEFINITION HERE"], ["References", "REFERENCES"],
+                    ["Dependents", "DEPENDENTS"], ["Authority", "AUTHORITY"]];
+  const box = h("section", { class: "symbols", "aria-label": "Look up a symbol" },
+    rule("SYMBOL", ready ? path.split("/").at(-1) : null),
+    ready ? [
+      input,
+      h("div", { class: "symbol-actions" }, commands.map(([kind, label]) =>
+        cmd(label, () => ws.lookup(kind, ui.selection), {
+          key: "lookup-" + kind, disabled: q.status === "pending",
+          title: kind === "Definition" ? "Find the definition at the editor cursor"
+            : kind === "Dependents" ? "Find direct and transitive dependents" : undefined,
+        }))),
+    ] : h("p", { class: "quiet-note" }, "Open a saved .hirsel file to look up symbols in its workspace."),
+  );
+  if (q.status === "pending") box.append(h("p", { class: "pending", role: "status" }, "Looking up ", q.question.kind.toLowerCase(), "…"));
+  if (q.status === "error") box.append(h("p", { class: "fail", role: "alert" }, q.error.message));
+  if (q.status !== "ready") return box;
+
+  const r = q.report;
+  const current = o.pinned.rev === q.rev && o.treeRef.rev === q.rev && !o.onto;
+  const gaps = r.members.filter(m => m.coverage !== "complete");
+  const complete = r.members.length > 0 && !gaps.length && !r.truncated;
+  const label = q.question.kind === "Definition" ? q.question.path + " · byte " + q.question.offset : q.question.symbol;
+  const results = h("div", { class: "symbol-result" },
+    rule(q.question.kind.toUpperCase(), q.rev.slice(0, 8)),
+    h("strong", null, r.definition || label),
+    h("p", { class: "quiet-note" }, r.workspace + " · " + r.resolution.toLowerCase()),
+  );
+  if (!current) results.append(h("p", { class: "quiet-note warn" }, "The saved tip moved. Run the query again."));
+  if (!complete) results.append(h("p", { class: "quiet-note warn" },
+    "Incomplete coverage. There may be more results.",
+    gaps.map(m => h("span", { class: "symbol-gap" }, m.package + " · " + (m.reason || m.coverage)))));
+  if (r.resolution === "Ambiguous") results.append(h("p", null, "Several definitions match. Use the full name."));
+  if (q.question.kind === "Authority" && r.resolution === "Resolved") {
+    if (!r.authority) results.append(h("p", null, "No authority information is available for this definition."));
+    else {
+      const a = r.authority;
+      if (a.unresolved) results.append(h("p", { class: "quiet-note warn" }, a.unresolved));
+      for (const [field, title] of [["kinds", "Reaches"], ["operations", "Operations"], ["takes", "Takes"],
+        ["returns", "Returns"], ["provided", "Provides"], ["contained", "Contains"]]) {
+        if (a[field].length) results.append(h("p", null, h("b", null, title + " "), a[field].join(", ")));
+      }
+      for (const w of a.witnesses) results.append(h("p", {class: "quiet-note"}, w.kind + " → " + w.path));
+      if (!a.kinds.length && complete && !a.unresolved) results.append(h("p", null, "No capability operations reached."));
+    }
+  } else if (r.sites.length === 0 && r.resolution === "Resolved" && complete) {
+    results.append(h("p", null, "No matching sites in this workspace."));
+  }
+  r.sites.forEach((site, index) => {
+    const canJump = current && !site.external && (!o.buffers.has(site.path) || ws.canLocate(site.path, q.rev));
+    results.append(h("button", {
+      type: "button", class: "symbol-site", disabled: !canJump, dataset: {focusKey: "site-" + index},
+      onClick: () => ui.jumpTo(site, q.rev),
+    }, site.definition !== r.definition ? h("strong", null, site.definition) : null,
+    h("span", null, site.path + " · byte " + site.start),
+    site.external ? h("span", {class: "quiet-note"}, "Pinned library") : null));
+  });
+  box.append(results);
+  return box;
 }
 
 function reportView(ws, ui, c) {
