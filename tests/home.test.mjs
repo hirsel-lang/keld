@@ -93,7 +93,12 @@ test("A failed read clears old launches, independent links survive a Hub outage 
   doc.querySelectorAll(".row")[1].click();
   assert.match(byId("inspector").textContent, /not been provisioned/);
   tab("All").click();
-  await refresh({hub:null,links:[dev]});
+  await refresh({hub:null,links:[dev],session:{name:"Personal",label:"Signed in",method:"Your own device."}});
+  byId("identity").click();
+  assert.equal(byId("connection").hidden, false);
+  assert.equal(byId("principal").textContent, "Personal");
+  assert.equal(doc.querySelector(".shortcut").href, dev.view);
+  assert.equal(doc.querySelector(".shortcut").rel, "noopener noreferrer");
   assert.equal(byId("state").dataset.live,"no");
   assert.equal(tab("Installed").lastChild.textContent,"–");
   assert.equal(doc.querySelector(".open").href,dev.view);
@@ -106,6 +111,8 @@ test("A failed read clears old launches, independent links survive a Hub outage 
   await refresh(null);
   assert.equal(doc.querySelector(".open"),null);
   assert.equal(tab("Linked").lastChild.textContent,"–");
+  assert.equal(byId("session").hidden, true);
+  assert.equal(byId("launch").childElementCount, 0);
   assert.match(byId("results").textContent,/Cannot load/);
   await refresh({hub:{apps:[],services:[]},links:[]});
   tab("Installed").click();

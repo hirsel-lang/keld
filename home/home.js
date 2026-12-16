@@ -27,10 +27,13 @@ function openLink(item, label) {
   a.append(el("span", "arrow", "↗"));
   return a;
 }
+const marks = new Map([
+  ["dev", ">_"], ["agents", "✳"], ["accounts", "◎"], ["loops", "♫"], ["mosaic", "▦"], ["canvas", "◫"],
+]);
 function icon(item) {
-  const mark = el("span", "icon " + (item.icon === "dev" ? "dev" : "app"));
+  const mark = el("span", "icon " + (marks.has(item.icon) ? item.icon : "app"));
   mark.setAttribute("aria-hidden", "true");
-  mark.textContent = item.icon === "dev" ? ">_" : item.type === "Services" ? "::" : [...item.name.toUpperCase()].slice(0, 2).join("");
+  mark.textContent = marks.get(item.icon) ?? (item.type === "Services" ? "::" : [...item.name.toUpperCase()].slice(0, 2).join(""));
   return mark;
 }
 function detail(item) {
@@ -121,17 +124,63 @@ function tabs() {
   }
   filters.replaceChildren(...buttons);
 }
-async function load() {
+const session = byId("session");
+const connection = byId("connection");
+const identity = byId("identity");
+function toggleSession(open) {
+  connection.hidden = !open;
+  identity.setAttribute("aria-expanded", String(open));
+}
+identity.addEventListener("click", () => toggleSession(connection.hidden));
+document.addEventListener("click", event => {
+  if (!session.contains(event.target)) toggleSession(false);
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !connection.hidden) {
+    toggleSession(false);
+    identity.focus();
+  }
+});
+
+function launcher(info) {
+  const quick = byId("launch");
+  const apps = rows.filter(row => row.view);
+  quick.hidden = !apps.length;
+  quick.replaceChildren(...apps.map(item => {
+    const link = openLink(item, "");
+    link.className = "shortcut";
+    link.setAttribute("aria-label", "Launch " + item.name);
+    link.replaceChildren(icon(item), el("span", "", item.name));
+    return link;
+  }));
+  session.hidden = !info || typeof info.label !== "string" || typeof info.method !== "string";
+  byId("access").textContent = session.hidden ? "" : info.label;
+  byId("principal").textContent = session.hidden ? "" : info.name;
+  byId("method").textContent = session.hidden ? "" : info.method;
+  const accounts = byId("accounts");
+  const account = apps.find(item => item.icon === "accounts" && item.type === "Linked");
+  accounts.hidden = !account;
+  if (account) accounts.href = account.view;
+  else accounts.removeAttribute("href");
+  if (session.hidden) toggleSession(false);
+}
+
+let previous;
+async function load(quiet = false) {
   if (refresh.disabled) return;
   refresh.disabled = true;
-  byId("state").textContent = "Checking Hub";
-  delete byId("state").dataset.live;
+  if (!quiet) {
+    byId("state").textContent = "Checking Hub";
+    delete byId("state").dataset.live;
+  }
+  let info;
   const error = byId("error");
   try {
     const reply = await fetch("./catalog.json", {cache: "no-store", signal: AbortSignal.timeout(15000)});
     if (!reply.ok) throw new Error("Catalog unavailable");
     const data = await reply.json();
     rows = catalog(data, location);
+    info = data.session;
     available = true;
     online = data.hub !== null;
   } catch {
@@ -148,11 +197,25 @@ async function load() {
   byId("state").dataset.live = online ? "yes" : "no";
   byId("state").textContent = online ? "Hub connected" : "Hub unavailable";
   byId("checked").textContent = "Last checked " + new Date().toLocaleTimeString();
-  tabs();
-  render();
+  const fingerprint = JSON.stringify([rows, info, online, available]);
+  if (previous !== fingerprint) {
+    previous = fingerprint;
+    launcher(info);
+    tabs();
+    render();
+  }
 }
 search.addEventListener("input", render);
-refresh.addEventListener("click", load);
+refresh.addEventListener("click", () => load());
+function sync() {
+  if (!document.hidden) load(true);
+}
+document.addEventListener("visibilitychange", sync);
+window.addEventListener("pageshow", event => { if (event.persisted) sync(); });
+const updates = window.setInterval(sync, 30000);
+window.addEventListener("pagehide", event => {
+  if (!event.persisted) window.clearInterval(updates);
+});
 document.addEventListener("keydown", event => {
   if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey && event.target !== search) {
     event.preventDefault();

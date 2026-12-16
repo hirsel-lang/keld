@@ -15,6 +15,18 @@
     <div class="top">
       <a class="brand" href="./" aria-label="Hirsel OS home"><img src="mark.svg" alt="" width="34" height="22"> HIRSEL<span>/</span>OS</a>
       <span class="divider"></span><span class="location">Home</span>
+      <div class="session" hidden id="session">
+        <button id="identity" aria-expanded="false" aria-controls="connection">
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="6" r="3.3"/><path d="M3 17c0-6.7 14-6.7 14 0"/></svg>
+          <span id="access"></span>
+        </button>
+        <section id="connection" hidden aria-label="Your session">
+          <div class="eyebrow">Your session</div>
+          <strong id="principal"></strong>
+          <p id="method"></p>
+          <a id="accounts" hidden target="_blank" rel="noopener noreferrer">Open Accounts ↗</a>
+        </section>
+      </div>
       <div id="state" role="status">Connecting</div>
       <button id="refresh" type="button" aria-label="Refresh catalog" title="Refresh catalog">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 5v6h-6M3 19v-6h6M4 8a9 9 0 0 1 16-1l1 4M3 13l1 4a9 9 0 0 0 16-1"/></svg>
@@ -30,6 +42,7 @@
         <kbd>/</kbd>
       </label>
     </div>
+    <div class="launch" id="launch" aria-label="Quick launch" hidden></div>
     <div id="error" hidden role="alert"></div>
     <div class="grid">
       <div class="catalog">
