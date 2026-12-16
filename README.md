@@ -1,0 +1,199 @@
+# HirselOS
+
+HirselOS starts as one headless Hub. An owner uses Hirsel's MCP bridge to publish a
+Place, create an instance, inspect it, upgrade it or remove it. Each web application
+gets a separate origin. The Hub has no desktop dependency.
+
+Hirsel Dev is an optional installation. The workbench edits projects held by Codebase,
+asks a separate compiler service about saved revisions and sends work to Lash sessions.
+A session can open and propose a change. The project owner decides what lands.
+
+| Component | Source and contract |
+| --- | --- |
+| Hub and application lifecycle | [Hosted Hub](os/hub), [MCP operations](os/API.md) |
+| Installation policy | [Base classes](os/app.hirsel), [Dev composition](dev/distribution/app.hirsel) |
+| Project storage and review | [Codebase](dev/codebase/API.md) |
+| Compiler queries | [Analysis](dev/analysis/API.md) |
+| Manager, sessions and tools | [Lash integration](dev/agent/API.md) |
+| Workbench | [Browser UI](dev/web/README.md), [client API](dev/web/API.md) |
+| Design history | [Decisions](docs/decisions.md) |
+
+## Local prerequisites
+
+Use a matched Hirsel installation with the CLI, platform host, compiler worker,
+standard library, checked toolchain packages and images. The CLI must support
+typed class policy, guarded lifecycle operations and workspace queries. The full Dev
+composition also requires local support for attested pinned classes alongside
+published classes. Older installations refuse this arrangement before approval.
+The examples use a private loopback host and Python 3.10 or later with
+`cryptography`. Node is needed only for the browser tests.
+
+Run the commands from this repository. Put the installed CLI on `PATH`, or set
+`HIRSEL` to its absolute path. If the matching `platform_main` is separate, set
+`HIRSEL_PLACE_TEST_HOST` to the directory containing it. Keep state outside the
+source tree and restrict it to your user.
+
+~~~sh
+umask 077
+export HIRSEL="${HIRSEL:-hirsel}"
+export HIRSEL_CACHE_DIR="${HIRSEL_CACHE_DIR:-$HOME/.cache/hirsel}"
+export STORE="$HIRSEL_CACHE_DIR/packages"
+export STATE="$HOME/.local/state/hirsel-os"
+mkdir -p "$STATE" "$STORE"
+"$HIRSEL" vendor import dev/desktop --archive dev/desktop/vendor/desktop.hpkg-set --package-store "$STORE"
+"$HIRSEL" fetch dev/agent --locked --package-store "$STORE"
+for project in os dev/desktop dev/agent dev/analysis dev/codebase
+do
+  "$HIRSEL" fetch "$project" --frozen --package-store "$STORE" || exit 1
+done
+~~~
+
+The first fetch reads the [local agent archives](dev/agent/vendor/ORIGIN.md).
+The [desktop package set](dev/desktop/vendor/ORIGIN.md) supplies the frozen
+libraries used by the application class. Preserve the package store between runs.
+
+## Run the headless Hub
+
+~~~sh
+./run --state "$STATE" start --port 31249
+~~~
+
+Review the requested class, its code and its limits. On a new deployment the
+first command stops and prints a review digest. Once you approve that exact
+policy, use the displayed digest in the next command.
+
+~~~sh
+./run --state "$STATE" start --port 31249 --approve-classes "$DIGEST"
+~~~
+
+Keep that process running. In another terminal with the same environment, set
+the Hub address. The first example lists the applications. The second runs an
+MCP server over stdio with a single operation exposed.
+
+~~~sh
+export HUB_URL=ws://127.0.0.1:31249/hirsel
+./run --state "$STATE" apps list
+./run --state "$STATE" mcp --allow main/list_apps
+~~~
+
+Use `./run` as the MCP server executable with those arguments. Add one
+`--allow main/OPERATION` per required operation. The operator issues a temporary
+owner credential for the bridge. Do not copy the signing key into a program,
+a connection file or an MCP configuration.
+
+### Publish and upgrade a Place
+
+Choose a frozen workspace and a member directory relative to it. For a single
+package use `.`. A web release maps a local directory to the approved read-only
+`web` root. Omit the assets option for a headless Place. Publication can take
+longer than a single MCP call. The operator prints the ticket on stderr and
+returns a JSON object with the admitted template's hash.
+
+~~~sh
+./run --state "$STATE" apps publish "$WORKSPACE" --package "$MEMBER" --assets "web=$PUBLIC"
+./run --state "$STATE" apps install sample --template "$HASH" > "$STATE/sample.json"
+./run --state "$STATE" apps inspect sample --template "$HASH"
+~~~
+
+Open the returned instance address. To upgrade, publish the next workspace,
+review the saved instance and select an explicit fate for pending work.
+This example cancels pending work. Use `Release` only if that is the intended policy.
+
+~~~sh
+./run --state "$STATE" apps upgrade sample --template "$NEXT_HASH" \
+  --observation "$STATE/sample.json" --held Cancel > "$STATE/updated.json"
+~~~
+
+A retry uses the same observation, target and fate. After an uncertain reply,
+inspect the instance before sending another write. A pending build can be
+queried with `apps publication "$TICKET"`. Keep observations in separate files.
+Removing an instance requires an observation of that birth. See the [Hub
+contract](os/API.md) for staging, limits and recovery.
+
+## Install Hirsel Dev
+
+Use a separate state directory and port for the Dev composition. It contains
+the same application class plus a pinned manager, session class and compiler.
+The preparation command writes public verification keys into a private
+deployment copy. The checked-in keys authorize nobody.
+
+~~~sh
+export DEV="$HOME/.local/state/hirsel-dev"
+./run --state "$DEV" prepare --dev
+CATALOG=$(./run --state "$DEV" catalog)
+~~~
+
+Initialize the local seal once. Keep a random 32-byte recovery key in private
+storage separate from the deployment. Set `RECOVERY_KEY` to that file's path.
+Record the public recipient printed by the initialization command. The manager
+key is random. The provider command prompts for a value with terminal echo off.
+
+~~~sh
+recipient=$("$HIRSEL" secret recovery-public < "$RECOVERY_KEY")
+"$HIRSEL" secret init --recovery-recipient "$recipient" --state "$CATALOG"
+python3 -c 'import secrets,sys; sys.stdout.buffer.write(secrets.token_bytes(32))' |
+  "$HIRSEL" secret set dev_agent_manager_key --state "$CATALOG"
+"$HIRSEL" secret set dev_agent_openrouter_key --state "$CATALOG"
+"$HIRSEL" secret status --manifest "$DEV/dev" --state "$CATALOG"
+./run --state "$DEV" start --dev --port 31247
+~~~
+
+Review all four classes and their grants. The manager can ensure, list, fork
+and remove sessions. Only a session has the provider binding. The compiler
+receives its own process. Once approved, start with the reviewed Dev digest.
+
+~~~sh
+./run --state "$DEV" start --dev --port 31247 --approve-classes "$DEV_DIGEST"
+~~~
+
+From the second terminal, assemble the browser files and generated SDKs. Review
+the bundle, keep the printed SHA-256 digest and use it in the first setup stage.
+
+~~~sh
+export HUB_URL=ws://127.0.0.1:31247/hirsel
+./run bundle --dev --out "$DEV/release"
+./run --state "$DEV" setup --dev --bundle "$DEV/release" "$BUNDLE_SHA" --through desktop
+./run --state "$DEV" setup --dev --through codebase
+./run --state "$DEV" setup --dev
+./run --state "$DEV" connect
+~~~
+
+Each completed stage saves an installation receipt. Continue with the next
+stage using the same Hub address and state. A changed birth needs explicit
+review. The final setup provisions the services, loads the compiler's library
+inputs and creates the project target `main`.
+
+Open the URL printed by `connect` and select the generated file. It expires
+after 15 minutes. Keep the file private and delete it when done. Use
+`connect --reader` for a read-only session without agent or compiler access.
+Sending a Lash message uses the configured provider and can incur charges.
+
+## Work on a project
+
+Start with a change against `main`. Save edits to the change, then review the
+diff and propose it. The owner can land the proposal against the reviewed head.
+If another writer moved the tip, recovery leaves the merged edits unsaved.
+[Codebase](dev/codebase/API.md) also supports capturing and exporting complete
+trees, including binary files and executable modes.
+
+In a saved Hirsel file, choose **Compiler** and select a name. Follow the
+definition, references or transitive callers, or inspect its authority. A missing
+member or a truncated answer stays visible. To use the compiler directly, run
+
+~~~sh
+python3 tools/analysis.py os --references inventory --dependents inventory --transitive
+~~~
+
+## Local checks
+
+~~~sh
+python3 -B -m unittest discover -s tests -p 'test_*.py'
+npm ci
+npm test
+python3 -B tests/compiler.py
+~~~
+
+The [installed tests](tests/installed.py) run against local private state.
+[The self-hosting test](tests/roundtrip.py) uses a clean source export, a
+real browser and independent byte and file-mode checks. The provider smoke
+requires an explicit live invocation and is excluded from the test commands above.

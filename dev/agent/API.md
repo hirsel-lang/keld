@@ -6,9 +6,8 @@ The [Dev composition](../distribution/app.hirsel) pins two packages built on Las
 - `session/` (`local/dev_agent_session`) runs one Lash session. Its own Store holds the transcript, runs, effects and plan.
 
 The harness is Hirsel's Lash library at revision `c413526fb07c`, vendored as a pinned
-package archive ([vendor/ORIGIN.md](vendor/ORIGIN.md)). The session's Codebase tools
-depend on the library packed from [Codebase](../codebase/lib). The [workspace](hirsel.hcfg)
-pins both archives. The manager and session build from this directory without
+package archive ([vendor/ORIGIN.md](vendor/ORIGIN.md)). The session's tools use the packed libraries from [Codebase](../codebase/lib)
+and [Analysis](../analysis/lib). The [workspace](hirsel.hcfg) pins all three archives. The manager and session build from this directory without
 a checkout of the Codebase service or the Lash repository.
 
 ## Calling the manager

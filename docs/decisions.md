@@ -37,3 +37,5 @@
 **Queries from a session.** The session uses the compiler's typed query operation under a separate credential. It verifies the Codebase tree and every requested file at the selected revision. The lock digest binds the workspace inventory and package roots. An agent can check its own later edits until it changes the lock. A new lock needs a new attachment. The browser, session and installer use separate credentials.
 
 **Complete coverage.** The compiler returns a row for each explicitly supplied pinned library. Count them alongside packages and workspace manifests. A missing row prevents a clean result even if the remaining packages report no errors.
+
+**Navigation through source.** Keep the compiler's byte positions and map them through the editor's saved line endings. A visible result has a revision. Disable jumps into a changed buffer or after a tip moves. A library outside the project can contribute references without supplying a local file.

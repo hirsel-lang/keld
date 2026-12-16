@@ -4,8 +4,7 @@ The Codebase is an ordinary, optional Hirsel Place, published under the Hub's
 `apps` class like any other application. It owns exact source trees, named changes
 against project targets, guarded writes, proposals and landing. Web clients,
 `hirsel call`, `hirsel mcp` and a Lash agent all use the same typed Runner entries
-below. Nothing here parses or compiles source. Compiler queries (diagnostics,
-definitions, dependents) arrive later as a separate service over the same
+below. Nothing here parses or compiles source. The [analysis service](../analysis/API.md) answers compiler queries about those
 immutable revisions.
 
 ## Packages
@@ -79,11 +78,14 @@ workspace and child. The subject decides the role:
 Any other subject, issuer or audience is refused at bind, before any entry runs.
 Agents never land. Each entry checks the role again, so a refusal commits nothing.
 
-An agent session gets its own `agent:NAME` token, minted fresh each time the
-session is born or forked. The token is passed only to `client_at` through
-`runner.credential.fixed` and is never written into session state, a transcript,
-or anything else that a fork copies. A forked session attaches with a new token
-under its own NAME and never reuses its parent's.
+An owner connection includes a short-lived `agent:dev` credential for the session
+tools. The browser sends that credential separately from the owner's access.
+The session stores it with the identity of the Store in which it was attached.
+A fork can copy this private row, but the session checks the Store identity
+before dialing a service. A fork or a new birth needs its own attachment.
+Credentials do not belong in prompts or transcripts. The project groups changes
+by the signed agent subject, so sessions attached as `agent:dev` share that
+subject's change permissions.
 
 `--credential-env VAR` takes the token as hex:
 `printf %s "$TOKEN" | xxd -p | tr -d '\n'`.
