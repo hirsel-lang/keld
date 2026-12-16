@@ -1,0 +1,111 @@
+// Every session binds an EdDSA JWT: issuer hirsel-os, audience mosaic, subject
+// artist, exp required, at most eight hours of life and no clock leeway.
+const CREDENTIAL_MAX_LIFE_S: u64 = 28800u64
+
+pub fn verifier(keys: String, clock: Clock) -> Result[jwtbind.PublicVerifier, jwtbind.ConfigError] {
+    let mut issuer = jwtbind.issuer_defaults(
+        mosaic.ISSUER_URL,
+        mosaic.AUDIENCE,
+        mosaic.ISSUER,
+        std.jwt.allow(EdDsa),
+    )
+    issuer.max_life_s = CREDENTIAL_MAX_LIFE_S
+    issuer.leeway_s = 0u64
+    jwtbind.static_verifier(take issuer, keys, clock)
+}
+
+fn mint(
+    seed: jwtbind.PublicGrant,
+    _tables: mosaic.Tables,
+    _input: (),
+) -> Result[jwtbind.PublicGrant, Capacity] {
+    Ok(jwtbind.share_public(seed))
+}
+
+pub fn bind(
+    grant: jwtbind.PublicGrant,
+    credential: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
+    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, claims: _) =
+        jwtbind.verify_public(grant, credential)?
+    if !mosaic.is_artist(caller) {
+        return Error(Rejected)
+    }
+    Ok(Named(runner.BoundCaller(origin: None, caller: take caller, expires_at_ms: Some(expires))))
+}
+
+fn grants(
+    verifier: jwtbind.PublicVerifier,
+) -> runner.Grants[jwtbind.PublicGrant, mosaic.Tables, jwtbind.PublicGrant] {
+    let for_bind = runner.Mint(
+        seed: jwtbind.public_grant(verifier),
+        mint: mint,
+        mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS,
+    )
+    runner.Grants(attempt: None, call: None, claim: None, bind: Some(take for_bind))
+}
+
+fn hosted[S: send](
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    take origin: std.http_origin.OriginPolicy,
+    take issued: Option[runner.Grants[jwtbind.PublicGrant, mosaic.Tables, S]],
+) -> Result[runner.HostedConfig[jwtbind.PublicGrant, mosaic.Tables, S, ()], Exit] {
+    let session = runner.wire_for_root(805306368u64, 8u64, 1048576u64, take origin) ?=> |_| Exit(status: 3u8)
+    Ok(runner.HostedConfig(
+        directory: dir,
+        sizes: store.default_settings(),
+        selection: runner.launch_selection(args)?,
+        place: code.describe(mosaic.register),
+        n_place: mosaic.PLACE_BYTES,
+        schema: code.describe(mosaic.schema),
+        session: take session,
+        max_sessions: 8u64,
+        proxies: list.new(),
+        publisher_bytes: Some(4194304u64),
+        tasks,
+        clock,
+        random,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
+        wire: Some(runner.wire(code.describe(bind), 2u64 * jwtbind.BIND_BYTES, 2u64 * jwtbind.BIND_STEPS)),
+        grants: take issued,
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    ))
+}
+
+pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Result[(), Exit] waits {
+    let Some(_) = runner.launch_factory(
+        clock,
+        code.describe(mosaic.register),
+        code.describe(mosaic.schema),
+        code.describe(serve),
+    )? else {
+        return Ok(())
+    }
+    let none: Option[runner.Grants[jwtbind.PublicGrant, mosaic.Tables, ()]] = None
+    runner.store_hosted(hosted(dir, clock, random, tasks, args, std.http_origin.native_origin(), take none)?)
+}
+
+// Default deny: the checked-in empty key set and empty origin list refuse to serve
+// any credential and admit no browser origin.
+fn serve(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    entry: places.ServingEntry,
+) -> Result[(), Exit] waits {
+    let refused = Exit(status: 2u8)
+    let verifier = verifier(trust.ISSUER_JWKS, clock) ?=> |_| refused
+    let origin = std.http_origin.origin_policy(trust.trusted_origins(), false) ?=> |_| refused
+    let config = hosted(dir, clock, random, tasks, args, take origin, Some(grants(verifier)))?
+    runner.serve_hosted(entry, args, take config)
+}

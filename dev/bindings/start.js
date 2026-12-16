@@ -13,7 +13,7 @@ function view(raw) {
   let u;
   try { u = new URL(raw); }
   catch { throw problem("forbidden", "Choose a connection file with trusted application links."); }
-  if (typeof raw !== "string" || /[\s\\]/.test(raw) || u.port === "0" || u.username || u.password || u.search || u.hash || u.pathname !== "/" ||
+  if (typeof raw !== "string" || /[?#\s\\]/.test(raw) || u.port === "0" || u.username || u.password || u.search || u.hash || u.pathname !== "/" ||
       (u.protocol !== "https:" && !(u.protocol === "http:" &&
         (["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) || u.hostname.endsWith(".localhost"))))) {
     throw problem("forbidden", "Choose a connection file with trusted application links.");
@@ -52,6 +52,7 @@ export function connections(input, app, origin) {
     if (input[key] == null) continue;
     const link = view(input[key]);
     if (uses.has(new URL(link).host)) throw problem("forbidden", "Each app needs a separate address.");
+    uses.add(new URL(link).host);
     links[key] = link;
   }
   if (typeof input.project === "string" && input.project.trim() && app === "agents") {

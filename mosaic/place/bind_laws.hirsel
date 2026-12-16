@@ -1,0 +1,49 @@
+fn signed(signer: std.jwt.Signer, iss: String, aud: String, sub: String, end: u64) -> Bytes {
+    let claims = "{\"iss\":\"\(iss)\",\"aud\":\"\(aud)\",\"sub\":\"\(sub)\",\"exp\":\(end)}"
+    let mut jwt = string.new()
+    result.unwrap(std.jwt.sign_jwt(signer, mut jwt, claims))
+    string.into_bytes(take jwt)
+}
+
+fn test_keys(random: Random) -> (String, std.jwt.Signer) {
+    let mut public: Bytes = list.with_capacity(32u64)
+    let Ok(key) = secret.sign_key(Ed25519, random, "sign(ed25519)", mut public) else {
+        fail("key generation failed")
+    }
+    let mut jwks = string.from("{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",\"x\":\"")
+    std.base64.encode_url(mut jwks, public, false)
+    string.push(mut jwks, "\"}]}")
+    (take jwks, std.jwt.signer(EdDsa, random, take key))
+}
+
+// Only an artist credential from the deployment's own key, issuer and audience binds.
+@test
+fn only_the_artist_binds(clock: Clock, random: Random) {
+    let Error(_) = verifier(trust.ISSUER_JWKS, clock) else {
+        fail("the shipped empty key set produced a verifier")
+    }
+    let (keys, signer) = test_keys(random)
+    let (_, stranger) = test_keys(random)
+    let g = jwtbind.public_grant(result.unwrap(verifier(keys, clock)))
+    let now = host.wall_ms(clock) / 1000u64
+    let end = now + 600u64
+    for bad in [
+        signed(signer, "hirsel-os", "mosaic", "owner", end),
+        signed(signer, "hirsel-os", "mosaic", "Artist", end),
+        signed(signer, "hirsel-os", "mosaic", "artist:x", end),
+        signed(signer, "hirsel-os", "codebase", "artist", end),
+        signed(signer, "hirsel-agents", "mosaic", "artist", end),
+        signed(signer, "hirsel-os", "mosaic", "artist", now - 1u64),
+        signed(signer, "hirsel-os", "mosaic", "artist", now + 28801u64 + 60u64),
+        signed(stranger, "hirsel-os", "mosaic", "artist", end),
+        b"",
+    ] {
+        let Error(Rejected) = bind(g, bad) else {
+            fail("bound a credential that is not this deployment's artist")
+        }
+    }
+    let Ok(Named(bound)) = bind(g, signed(signer, "hirsel-os", "mosaic", "artist", end)) else {
+        fail("refused the deployment's artist credential")
+    }
+    assert(bound.caller.issuer == 2u8 && bound.caller.subject == b"artist")
+}
