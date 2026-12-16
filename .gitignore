@@ -1,0 +1,12 @@
+.hirsel/
+.hirsel-dev/
+.dev-issuer.jwk
+.env
+.env.*
+*.pem
+*.key
+*.log
+*.pyc
+__pycache__/
+node_modules/
+.DS_Store
