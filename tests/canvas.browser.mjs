@@ -164,6 +164,20 @@ try {
   const d1 = await dev.boundingBox();
   assert.ok(d1.x - d0.x > 20, "Shift+Arrow did not move the tile");
 
+  // Returning from another app picks up the latest catalog. No change keeps keyboard focus.
+  const resume = async () => {
+    const read = page.waitForResponse(r => r.url().endsWith("/catalog.json"));
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await read;
+    await page.waitForFunction(() => !document.querySelector("#refresh").disabled);
+  };
+  await resume();
+  assert.ok(await dev.evaluate(tile => tile === document.activeElement));
+  feed = {hub, links: [...links, {name: "New view", view: "https://new.example.test/"}]};
+  await resume();
+  await page.locator(".tile", {hasText: "New view"}).waitFor();
+  assert.deepEqual(await dev.boundingBox(), d1);
+
   // A failed read removes every launch target; a Hub outage leaves only operator links.
   await refresh(page, null, 0);
   assert.equal(await page.locator("a[href*='example.test']").count(), 0);

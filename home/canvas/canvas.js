@@ -237,12 +237,14 @@ function reveal_(id) {
 
 // ---------- catalog ----------
 
-async function load() {
+async function load(quiet = false) {
   if (refresh.disabled) return;
   refresh.disabled = true;
   const ticket = ++sequence;
-  state.textContent = "Checking Hub";
-  delete state.dataset.live;
+  if (!quiet) {
+    state.textContent = "Checking Hub";
+    delete state.dataset.live;
+  }
   let next = [], reachable = false, readable = false;
   try {
     const reply = await fetch("../catalog.json", {cache: "no-store", signal: AbortSignal.timeout(15000)});
@@ -258,6 +260,14 @@ async function load() {
     refresh.disabled = false;
   }
   if (ticket !== sequence) return;
+  state.title = "Last checked " + new Date().toLocaleTimeString();
+  if (quiet && available === readable && online === reachable && JSON.stringify(next) === JSON.stringify(rows)) return;
+  if (gesture) {
+    // A changed catalog may have removed the tile under the pointer.
+    pointers.clear();
+    gesture = null;
+    viewport.classList.remove("dragging", "panning");
+  }
   rows = next; available = readable; online = reachable;
   if (online) {
     // A complete read is authoritative: forget layout for items that no longer exist.
@@ -273,7 +283,6 @@ async function load() {
     "Catalog unavailable. Refresh to check again.";
   state.dataset.live = online ? "yes" : "no";
   state.textContent = online ? "Hub connected" : "Hub unavailable";
-  state.title = "Last checked " + new Date().toLocaleTimeString();
   render();
   if (!touched) fitAll(false);
   if (online) persist();
@@ -446,7 +455,16 @@ search.addEventListener("keydown", event => {
   fly(centreOn({...view, z: Math.max(view.z, 0.8)}, positions.get(next.id), area()));
 });
 
-refresh.addEventListener("click", load);
+refresh.addEventListener("click", () => load());
+function sync() {
+  if (!document.hidden && !gesture) load(true);
+}
+document.addEventListener("visibilitychange", sync);
+addEventListener("pageshow", event => { if (event.persisted) sync(); });
+const updates = window.setInterval(sync, 30000);
+addEventListener("pagehide", event => {
+  if (!event.persisted) window.clearInterval(updates);
+});
 byId("zoom-in").addEventListener("click", () => zoomBy(1.25));
 byId("zoom-out").addEventListener("click", () => zoomBy(0.8));
 byId("zoom-level").addEventListener("click", () => zoomBy(1 / view.z));
