@@ -33,7 +33,7 @@ pkg_v1.Package(
     )),
     place: Some(Place(n_place: Some(1048576))),
     tests: Some(Tests(
-        sources: [("tests.hirsel", "dev")],
+        sources: [("driver.hirsel", "dev"), ("tests.hirsel", "dev")],
         root_limit: Some(1610612736),
         grants: [
             Clock,

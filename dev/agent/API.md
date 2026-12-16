@@ -159,6 +159,14 @@ A separate law covers workspace boundaries, nested members, UTF-8 paths, definit
 
 The session laws use a scripted model. The Codebase fixture needs a test root limit of 1.5 GiB.
 
+The [installed authoring exercise](../../tests/author.py) stages the complete
+[authoring scenario](../../tests/author.hirsel) in a private copy of the session
+package. It shares the ordinary [test driver](session/driver.hirsel), test name,
+manifest and seed. The test receives short-lived agent access through a private
+read-only directory passed as `--fixture credentials=DIR`. The operator deletes
+the fixture after the run. A separate reader checks the proposed tree against
+the expected bytes and confirms that the main head stayed fixed.
+
 The [installed lifecycle test](../../tests/agent.py) uses a real session class without
 sending a model request. Set `OS_STATE` to the private Dev installation and
 `HUB_URL` to its loopback endpoint. Run each command against a separate boot

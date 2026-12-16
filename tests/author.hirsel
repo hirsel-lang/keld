@@ -99,7 +99,7 @@ fn script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
 }
 
 @test
-fn author_with_services(
+fn test_codebase_tool_round(
     parent: Dir,
     clock: Clock,
     random: Random,
@@ -107,14 +107,13 @@ fn author_with_services(
     net: Net,
     telemetry: Telemetry,
     seed: places.Seed,
-    credentials: Env,
+    credentials: Dir,
 ) -> Result[(), String] waits {
-    let Ok(Some(value)) = env.get(credentials, "DEV_TEST_ATTACHMENT") else {
-        return Error("missing fixture attachment")
-    }
+    let mut value: Bytes = list.new()
+    std.file.read_bounded(credentials, mut value, "attachment.json", 1048576u64) ?=> |_| "fixture input"
     let format: std.json.Format[FixtureAccess] = std.json.typed() ?=> |_| "fixture format"
     let FixtureAccess(url: take url, token: take token, analyzer: take analyzer) =
-        std.json.decode_typed(format, clone(string.as_bytes(value)), 1048576u64) ?=> |_| "fixture attachment"
+        std.json.decode_typed(format, take value, 1048576u64) ?=> |_| "fixture attachment"
     let access = Access(url: take url, token: take token, compiler: Some(take analyzer))
     let child = lash.class_session(seed) ?=> |_| "session seed"
     let reader = lash.class_reader(child)

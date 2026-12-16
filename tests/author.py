@@ -14,7 +14,7 @@ from places import access, codebase
 from selfhost import read
 import analysis
 
-SELECTOR = "local/dev_agent_session@1/dev/author_with_services"
+SELECTOR = "local/dev_agent_session@1/dev/test_codebase_tool_round"
 CHANGE = "agent-laws"
 
 # Independent byte oracle for the two files written by the tools.
@@ -42,22 +42,10 @@ fn desktop_entry_routes_match() {
 
 
 def stage(directory):
-    """Select the alternative test driver in a private copy. Keep production files intact."""
+    """Run the integration scenario with the ordinary session driver and test grants."""
     shutil.copytree(ROOT / "dev/agent", directory, ignore=shutil.ignore_patterns(".*"))
     package = directory / "session"
-    path = package / "tests.hirsel"
-    common = path.read_text()
-    # Share the session wiring and runner with the offline test. This test has its
-    # own script and connects to an independent Codebase instead of seeding one.
-    prelude = common[:common.index("// Each round asks")]
-    runner = common[common.index("fn scripted("):common.index("fn signed(")]
-    path.write_text(prelude + runner + (ROOT / "tests/author.hirsel").read_text())
-    manifest = package / "hirsel.hcfg"
-    program, tests = manifest.read_text().split("    tests: Some(Tests(")
-    assert tests.count("test_codebase_tool_round") == 1 and tests.count("grants: [") == 1
-    tests = tests.replace("test_codebase_tool_round", "author_with_services")
-    tests = tests.replace("grants: [", 'grants: [\n            Env(["DEV_TEST_ATTACHMENT"]),')
-    manifest.write_text(program + "    tests: Some(Tests(" + tests)
+    shutil.copyfile(ROOT / "tests/author.hirsel", package / "tests.hirsel")
     return package
 
 
@@ -96,10 +84,13 @@ def exercise(state, places, source, output):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         package = stage(root / "agent")
-        env = dict(os.environ, DEV_TEST_ATTACHMENT=json.dumps(attachment(state, places, source), separators=(",", ":")))
-        command = [env.get("HIRSEL", "hirsel"), "test", str(package), "--frozen",
-                   "--exact", SELECTOR, "--test-cache", str(root / "test-cache")]
-        subprocess.run(command, env=env, check=True)
+        credentials = root / "input"
+        credentials.mkdir(mode=0o700)
+        workbench.save(credentials / "attachment.json", attachment(state, places, source))
+        command = [os.environ.get("HIRSEL", "hirsel"), "test", str(package), "--frozen",
+                   "--exact", SELECTOR, "--fixture", f"credentials={credentials}",
+                   "--test-cache", str(root / "test-cache")]
+        subprocess.run(command, check=True)
     with access(state, places, "owner", []) as client:
         change = read(client, "change", CHANGE)
         assert change["base"] == before and change["state"]["tag"] == "Proposed"
