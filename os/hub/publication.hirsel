@@ -1,0 +1,259 @@
+type Pin: codec + send {
+    id: String,
+    root: Bytes,
+    usage: places.PinUse
+}
+
+type Publication: codec + send {
+    template: places.Template,
+    describe: Bytes,
+    pins: List[Pin]
+}
+
+type File: codec + send {
+    path: String,
+    digest: Bytes,
+    len: u64
+}
+
+type Assets: codec + send {
+    roots: List[String],
+    files: List[File]
+}
+
+type Package: codec + send {
+    root: Bytes,
+    len: u64
+}
+
+type Packages: codec + send {
+    roots: List[Package]
+}
+
+type Need: codec + send {
+    upload: places.Upload,
+    cursor: u64
+}
+
+type Needed: codec + send {
+    digests: List[Bytes],
+    next: Option[u64]
+}
+
+type Put: codec + send {
+    upload: places.Upload,
+    digest: Bytes,
+    offset: u64,
+    chunk: Bytes
+}
+
+type Finish: codec + send {
+    upload: places.Upload
+}
+
+fn authorized(g: Grant, caller: runner.Caller) -> Option[places.Places] {
+    if !administrator(caller) {
+        return None
+    }
+    match view g {
+        Operate(apps, _) => Some(apps),
+        Verify(_) => None,
+    }
+}
+
+type Receipt: codec + send {
+    ticket: Bytes
+}
+
+type Build: send {
+    apps: places.Places,
+    tree: places.Tree
+}
+
+type Job =
+    Idle
+    | Running(Bytes, Task[Result[Publication, Refusal]])
+    | Finished(Bytes, Result[Publication, Refusal])
+
+fn settle(mut job: Job) {
+    let prior = replace(mut job, Idle)
+    job = match take prior {
+        Running(take id, take worker) => match task.try_join(take worker) {
+            Error(take live) => Running(take id, take live),
+            Ok(Ok(take answer)) => Finished(take id, take answer),
+            Ok(Error(_)) => Finished(take id, Error(InDoubt)),
+        },
+        take other => take other,
+    }
+}
+
+fn submit(m: Manager, mut job: Job, take tree: places.Tree) -> Result[Bytes, Refusal] {
+    settle(mut job)
+    if let Running(_, _) = view job {
+        return Error(Busy)
+    }
+    let id = nonce(m.random)
+    let Ok(
+        take worker,
+    ) = task.try_spawn(
+        m.tasks,
+        bytes 33554432u64,
+        Build(apps: m.apps, tree: take tree),
+        admit,
+    ) else {
+        return Error(Busy)
+    }
+    job = Running(clone(id), take worker)
+    Ok(take id)
+}
+
+fn inspect(mut job: Job, receipt: Receipt) -> Result[Option[Publication], Refusal] {
+    settle(mut job)
+    match view job {
+        Running(id, _) if id == receipt.ticket => Ok(None),
+        Finished(id, answer) if id == receipt.ticket => Ok(Some(clone(answer)?)),
+        _ => Error(InDoubt),
+    }
+}
+
+fn publish(
+    g: Grant,
+    caller: runner.Caller,
+    take tree: places.Tree,
+) -> Result[Result[Bytes, Refusal], Capacity] waits {
+    let (
+        take send,
+        take reply,
+    ): (Sender[Result[Bytes, Refusal]], Receiver[Result[Bytes, Refusal]]) = channel.new(1u64)
+    dispatch(g, caller, Submit(take tree, take send), take reply)
+}
+
+fn publication(
+    g: Grant,
+    caller: runner.Caller,
+    take input: Receipt,
+) -> Result[Result[Option[Publication], Refusal], Capacity] waits {
+    let (
+        take send,
+        take reply,
+    ): (
+        Sender[Result[Option[Publication], Refusal]],
+        Receiver[Result[Option[Publication], Refusal]],
+    ) = channel.new(1u64)
+    dispatch(g, caller, Inspect(take input, take send), take reply)
+}
+
+fn admit(take build: Build) -> Result[Publication, Refusal] waits {
+    match places.publish(build.apps, build.tree) {
+        Error(take why) => Error(PublicationFailed(take why)),
+        Ok(places.Published(template: take template, describe: take data, pins: take checked)) => {
+            let mut pins: List[Pin] = list.new()
+            for row in checked {
+                list.push(
+                    mut pins,
+                    Pin(
+                        id: clone(row.id),
+                        root: clone(bytebuf.view_inline(row.root, 0, 32)),
+                        usage: clone(row.usage),
+                    ),
+                )
+            }
+            Ok(Publication(template: take template, describe: take data, pins: take pins))
+        },
+    }
+}
+
+fn begin_assets(
+    g: Grant,
+    caller: runner.Caller,
+    take input: Assets,
+) -> Result[Result[places.Upload, places.PublishRefused], Capacity] waits {
+    let Some(apps) = authorized(g, caller) else {
+        return Ok(Error(Denied("administrator required")))
+    }
+    let mut files: List[places.AssetFile] = list.new()
+    for file in input.files {
+        let Some(digest) = (inline.from_bytes(file.digest) : Option[Inline[u8, 32]]) else {
+            return Ok(Error(Invalid("expected a 32-byte asset digest")))
+        }
+        list.push(mut files, places.AssetFile(path: clone(file.path), digest, len: file.len))
+    }
+    Ok(places.begin_assets(
+        apps,
+        places.AssetManifest(roots: clone(input.roots), files: take files),
+    ))
+}
+
+fn begin_packages(
+    g: Grant,
+    caller: runner.Caller,
+    take input: Packages,
+) -> Result[Result[places.Upload, places.PublishRefused], Capacity] waits {
+    let Some(apps) = authorized(g, caller) else {
+        return Ok(Error(Denied("administrator required")))
+    }
+    let mut roots: List[places.PackageRoot] = list.new()
+    for package in input.roots {
+        let Some(root) = (inline.from_bytes(package.root) : Option[Inline[u8, 32]]) else {
+            return Ok(Error(Invalid("expected a 32-byte package root")))
+        }
+        list.push(mut roots, places.PackageRoot(root, len: package.len))
+    }
+    Ok(places.begin_packages(apps, roots))
+}
+
+fn need(
+    g: Grant,
+    caller: runner.Caller,
+    take input: Need,
+) -> Result[Result[Needed, places.PublishRefused], Capacity] waits {
+    let Some(apps) = authorized(g, caller) else {
+        return Ok(Error(Denied("administrator required")))
+    }
+    match places.need(apps, input.upload, input.cursor) {
+        Error(take why) => Ok(Error(take why)),
+        Ok(page) => {
+            let mut digests: List[Bytes] = list.new()
+            for hash in page.digests {
+                list.push(mut digests, clone(bytebuf.view_inline(hash, 0, 32)))
+            }
+            Ok(Ok(Needed(digests: take digests, next: clone(page.next))))
+        },
+    }
+}
+
+fn put(
+    g: Grant,
+    caller: runner.Caller,
+    take input: Put,
+) -> Result[Result[(), places.PublishRefused], Capacity] waits {
+    let Some(apps) = authorized(g, caller) else {
+        return Ok(Error(Denied("administrator required")))
+    }
+    let Some(digest) = (inline.from_bytes(input.digest) : Option[Inline[u8, 32]]) else {
+        return Ok(Error(Invalid("expected a 32-byte digest")))
+    }
+    Ok(places.put(apps, input.upload, digest, input.offset, input.chunk))
+}
+
+fn finish_assets(
+    g: Grant,
+    caller: runner.Caller,
+    take input: Finish,
+) -> Result[Result[places.AssetSet, places.PublishRefused], Capacity] waits {
+    let Some(apps) = authorized(g, caller) else {
+        return Ok(Error(Denied("administrator required")))
+    }
+    Ok(places.finish_assets(apps, input.upload))
+}
+
+fn finish_packages(
+    g: Grant,
+    caller: runner.Caller,
+    take input: Finish,
+) -> Result[Result[(), places.PublishRefused], Capacity] waits {
+    let Some(apps) = authorized(g, caller) else {
+        return Ok(Error(Denied("administrator required")))
+    }
+    Ok(places.finish_packages(apps, input.upload))
+}

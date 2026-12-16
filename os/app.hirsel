@@ -1,0 +1,21 @@
+pub fn compose() -> app.App {
+    let hub = app.place("hub", "hub")
+    let ceiling = app.template("application", "ceiling")
+    app.new(
+        "os",
+        [
+            app.host(hub),
+            app.limits(hub, 1073741824u64),
+            app.class(
+                hub,
+                "apps",
+                app.published(ceiling, 16u64),
+                8u64,
+                536870912u64,
+                app.Keep,
+                app.Process,
+                false,
+            ),
+        ],
+    )
+}

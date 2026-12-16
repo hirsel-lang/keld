@@ -1,0 +1,67 @@
+@test
+fn stale_after_consumption(random: Random) {
+    let mut current = nonce(random)
+    let before = clone(current)
+    result.unwrap(consume(random, mut current, before))
+    let successor = clone(current)
+    let Error(Stale) = consume(random, mut current, before) else {
+        fail("reused a spent revision")
+    }
+    assert(current == successor)
+    result.unwrap(consume(random, mut current, successor))
+}
+
+@test
+fn unambiguous_fates() {
+    let mut fates = places.Fates(all: None, entries: [])
+    assert(!explicit(fates))
+    fates.all = Some(Cancel)
+    list.push(mut fates.entries, places.EntryFate(path: b"app/task", fate: Release))
+    assert(explicit(fates))
+    list.push(mut fates.entries, places.EntryFate(path: b"app/task", fate: Cancel))
+    assert(!explicit(fates))
+    fates.entries[1u64].path = b"app/first"
+    assert(!explicit(fates))
+    fates.entries[1u64].path = b"app/update"
+    assert(explicit(fates))
+}
+
+fn signed(signer: std.jwt.Signer, sub: String, aud: String, end: u64) -> Bytes {
+    let claims = "{\"iss\":\"hirsel-os\",\"aud\":\"\(aud)\",\"sub\":\"\(sub)\",\"exp\":\(end)}"
+    let mut jwt = string.new()
+    result.unwrap(std.jwt.sign_jwt(signer, mut jwt, claims))
+    string.into_bytes(take jwt)
+}
+
+@test
+fn scoped_admin(clock: Clock, random: Random) {
+    let mut public: Bytes = list.with_capacity(32u64)
+    let Ok(key) = secret.sign_key(Ed25519, random, "sign(ed25519)", mut public) else {
+        fail("key generation failed")
+    }
+    let mut jwks = string.from(
+        "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",\"x\":\"",
+    )
+    std.base64.encode_url(mut jwks, public, false)
+    string.push(mut jwks, "\"}]}")
+    let verifier = result.unwrap(trust(jwks, clock))
+    let g: Grant = Verify(jwtbind.public_grant(verifier))
+    let signer = std.jwt.signer(EdDsa, random, take key)
+    let now = host.wall_ms(clock) / 1000u64
+    let end = now + 600u64
+    for bad in [
+        signed(signer, "reader", "hub", end),
+        signed(signer, "admin", "child", end),
+        signed(signer, "admin", "hub", now - 1u64),
+        b"",
+    ] {
+        let Error(Rejected) = bind(g, bad) else {
+            fail("accepted a credential outside the admin scope")
+        }
+    }
+    let Ok(Named(valid)) = bind(g, signed(signer, "admin", "hub", end)) else {
+        fail("refused the signed admin")
+    }
+    assert(valid.caller.subject == b"admin" && valid.caller.issuer == 2u8)
+    assert(valid.expires_at_ms == Some(end * 1000u64))
+}

@@ -1,0 +1,186 @@
+import base64
+import io
+import json
+from hashlib import sha256
+from pathlib import Path
+import tempfile
+import sys
+import unittest
+from unittest.mock import patch
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import bundle
+import drive
+import hub
+import owner
+
+
+class Workspace(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.workspace = self.root / "source"
+        self.workspace.mkdir()
+        (self.workspace / "hirsel.hcfg").write_bytes(b"workspace")
+        (self.workspace / "hirsel.lock").write_bytes(b"lock")
+
+    def test_published_inputs(self):
+        for other in (".git/a.hirsel", "vendor/foreign.hirsel", "local.key", ".env", "node_modules/a.hirsel"):
+            file = self.workspace / other
+            file.parent.mkdir(exist_ok=True)
+            file.write_bytes(b"excluded")
+        (self.workspace / "draft.hirsel").write_bytes(b"\xff\x00")
+        self.assertEqual(bundle.capture(self.workspace, "."), {
+            "hirsel.hcfg": b"workspace", "hirsel.lock": b"lock", "draft.hirsel": b"\xff\x00"})
+        (self.workspace / "draft-link.hirsel").symlink_to(self.workspace / "local.key")
+        with self.assertRaises(ValueError):
+            bundle.capture(self.workspace, ".")
+
+    def test_roots(self):
+        for path in ("", ".", "/a", "../a", "web/.", "web///x", "a\\c", "a/../b", "a/\x00"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                bundle.plain(path)
+        with self.assertRaises(ValueError):
+            bundle.assets([("web", self.workspace), ("web/src", self.workspace)])
+
+    def test_blob_sharing_charges_both_paths(self):
+        web = self.root / "web"
+        web.mkdir()
+        for path in ["one", "two"]:
+            (web / path).write_bytes(b"abc")
+        data, blobs = bundle.assets([("web", web)])
+        digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        self.assertEqual(data, {"roots": ["web"], "files": [
+            {"path": "web/one", "len": 3, "digest": digest}, {"path": "web/two", "len": 3, "digest": digest}]})
+        self.assertEqual(blobs, {digest: b"abc"})
+
+    def test_invalid_frozen_package_stops_before_upload(self):
+        root = "00"*32
+        (self.workspace / "hirsel.lock").write_text(f'root: "sha256:{root}"')
+        (self.root / "00").mkdir()
+        (self.root / "00" / root[2:]).write_bytes(b"different package")
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            hub.publish(None, self.workspace, ".", [], [], self.root)
+
+    def test_verifier_and_persistence(self):
+        private = self.root / "private"
+        with patch.object(owner, "ROOT", self.workspace):
+            (self.workspace / "os").mkdir()
+            (self.workspace / "os" / "hirsel.hcfg").write_text("app")
+            (self.workspace / "os" / "hirsel.lock").write_text("lock")
+            target = owner.prepare(private)
+            trust = target / "hub/trust.hirsel"
+            jwks = json.loads(json.loads(trust.read_text().split(" = ")[1]))
+            raw = (private / "hub.key").read_bytes()
+            self.assertNotIn(raw, trust.read_bytes())
+            key = owner.issuer(private, "hub")
+            def decode(text):
+                return base64.urlsafe_b64decode(text + "===")
+            verify = Ed25519PublicKey.from_public_bytes(decode(jwks["keys"][0]["x"]))
+            with patch.object(owner.time, "time", return_value=1337):
+                token = owner.issue(key, "hirsel-os", "hub", "admin")
+            message, sig = token.rsplit(".", 1)
+            verify.verify(decode(sig), message.encode("ascii"))
+            self.assertEqual(json.loads(decode(message.split(".")[1])),
+                             {"iss": "hirsel-os", "aud": "hub", "sub": "admin", "iat": 1337, "exp": 2237})
+            owner.prepare(private)
+            self.assertEqual((private / "hub.key").read_bytes(), raw)
+            (private / "hub.key").unlink()
+            with self.assertRaises(FileNotFoundError):
+                owner.prepare(private)
+            private.chmod(0o755)
+            with self.assertRaises(ValueError):
+                owner.issuer(private, "hub", create=True)
+
+
+class Bridge(unittest.TestCase):
+    def test_credential_destinations(self):
+        for bad in ["https://place", "ws://remote.invalid", "ws://localhost.attacker",
+                    "wss://user@host", "wss://host?a", "ws://local host", "wss://host#fragment",
+                    "wss://host:0", "wss://host:99999"]:
+            with self.subTest(url=bad), self.assertRaises(ValueError):
+                drive.endpoint(bad)
+        for good in ["ws://127.0.0.1:7777/hirsel", "wss://apps.example/hirsel", "ws://birth.localhost:9444/hirsel"]:
+            self.assertEqual(drive.endpoint(good), good)
+
+    def session(self, *fates):
+        self.input = io.StringIO()
+        lines = [json.dumps({"id": i, "jsonrpc": "2.0", "result": {"structuredContent": f}})
+                 for i, f in enumerate(fates, 1)]
+        return drive.Session(type("Bridge", (), {"stdin": self.input, "stdout": iter(lines)}))
+
+    def test_refusal_error_and_lost_reply(self):
+        for result in [{"tag": "NotSent"}, {"tag": "Returned", "value": {"tag": "Error", "value": {"tag": "Stale"}}}]:
+            with self.subTest(result=result), self.assertRaises(drive.Refused):
+                self.session(result).call("main/install")
+        for reply in [[], [{}], [{"tag": "Abandoned"}], [{"tag": "LocallyUnknown"}], [{"tag": "InDoubt"}],
+                      [{"tag": "Returned", "value": {"tag": "Error",
+                                                     "value": {"tag": "Move", "value": {"tag": "InDoubt"}}}}]]:
+            with self.subTest(reply=reply), self.assertRaises(drive.Unconfirmed):
+                self.session(*reply).call("main/upgrade")
+            self.assertEqual(len(self.input.getvalue().splitlines()), 1)
+
+    def test_read_requires_a_complete_cut(self):
+        for complete in [True, False]:
+            session = self.session()
+            answer = {"tag": "Found", "value": "a"}
+            cut = {"tag": "Cut", "value": answer, "complete": complete}
+            resource = {"uri": "hirsel://place/main/read_head?args=%22a%2Bb%22", "text": json.dumps(cut)}
+            session.proc.stdout = iter([json.dumps({"id": 1, "jsonrpc": "2.0", "result": {"contents": [resource]}})])
+            if complete:
+                self.assertEqual(session.read("main/read_head", "a+b"), answer)
+            else:
+                with self.assertRaisesRegex(ValueError, "complete"):
+                    session.read("main/read_head", "a+b")
+
+    def test_build_awaits_ticket_without_submission_replay(self):
+        ticket = "fb" * 32
+        published = {"template": {"hash": "af" * 32}}
+        replies = [hub.NONE, hub.NONE, hub.some(published)]
+        session = self.session(*[{"tag": "Returned", "value": {"tag": "Ok", "value": v}} for v in replies])
+        with patch.object(hub.time, "sleep"):
+            self.assertEqual(hub.publication(session, ticket), published)
+        requests = [json.loads(line)["params"] for line in self.input.getvalue().splitlines()]
+        self.assertEqual(requests, [{"name": "main.publication", "arguments": {"ticket": ticket}}] * 3)
+
+    def test_multiple_upload_pages(self):
+        blobs = {}
+        for data in [b"y" * 65536 + b"x", b"second", b"unchanged"]:
+            blobs[sha256(data).hexdigest()] = data
+        first, second, _ = blobs
+        upload = {"handle": "01"*16}
+        result = {"handle": "02"*16}
+        replies = [upload, {"next": hub.some(1), "digests": [first]}, None, None,
+                   {"next": hub.NONE, "digests": [second]}, None, result]
+        session = self.session(*[{"tag": "Returned", "value": {"tag": "Ok", "value": v}} for v in replies])
+        self.assertEqual(hub.transfer(session, "assets", {}, blobs), result)
+        requests = [json.loads(line)["params"] for line in self.input.getvalue().splitlines()]
+        self.assertEqual([r["name"] for r in requests], ["main.begin_assets", "main.need", "main.put",
+                         "main.put", "main.need", "main.put", "main.finish_assets"])
+        self.assertEqual(requests[4]["arguments"], {"upload": upload, "cursor": 1})
+        self.assertEqual(requests[3]["arguments"], {"upload": upload, "digest": first,
+                                                   "offset": 65536, "chunk": "78"})
+        self.assertEqual(requests[5]["arguments"]["digest"], second)
+
+    def test_observation_is_specific_to_url_key_and_birth(self):
+        seen = {"key": "aa", "url": "ws://localhost", "child": hub.some({
+            "key": "aa", "reach": {"place": {"text": "birth-7"}}})}
+        with tempfile.TemporaryDirectory() as root:
+            file = Path(root) / "observed"
+            file.write_text(json.dumps(seen))
+            for url, key in [("ws://localhost", "bb"), ("ws://localhost:9000", "aa")]:
+                with self.assertRaises(ValueError):
+                    hub.predecessor(file, url, key)
+            self.assertEqual(hub.predecessor(file, "ws://localhost", "aa")[1], {"text": "birth-7"})
+
+    def test_scope_by_invocation(self):
+        for verb, expected in [(["list"], ["main/list_apps"]), (["inspect", "app"], ["main/describe"]),
+                               (["remove", "app", "--observation", "r"], ["main/remove", "main/describe"])]:
+            self.assertEqual(hub.operations(hub.parser().parse_args(verb)), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

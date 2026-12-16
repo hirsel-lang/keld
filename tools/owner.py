@@ -1,0 +1,144 @@
+"""Local operator commands. Only the public verifier is placed in the application."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import sys
+import time
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+import bundle
+import hub
+from drive import endpoint
+
+
+ROOT = Path(__file__).resolve().parents[1]
+STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "hirsel-os"
+
+
+def b64(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def encoded(obj):
+    return json.dumps(obj, separators=(",", ":"), sort_keys=True)
+
+
+def private_path(path, kind):
+    props = path.lstat()
+    if not kind(props.st_mode) or props.st_uid != os.getuid() or props.st_mode & 0o077:
+        raise ValueError(f"{path} must be private and owned by this user")
+
+
+def issuer(state, label, create=False):
+    if create:
+        state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private_path(state, stat.S_ISDIR)
+    path = state / (label + ".key")
+    if create and not path.exists():
+        key = Ed25519PrivateKey.generate()
+        raw = key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
+                                serialization.NoEncryption())
+        with open(path, "xb", opener=lambda n, flags: os.open(n, flags, 0o600)) as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+    private_path(path, stat.S_ISREG)
+    return Ed25519PrivateKey.from_private_bytes(path.read_bytes())
+
+
+def jwks(key):
+    pub = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    return encoded({"keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "local", "alg": "EdDSA", "x": b64(pub)}]})
+
+
+def issue(key, issuer, audience, subject, lifetime=900):
+    now = int(time.time())
+    header = {"alg": "EdDSA", "kid": "local", "typ": "JWT"}
+    claims = {"iss": issuer, "aud": audience, "sub": subject, "iat": now, "exp": now + lifetime}
+    message = ".".join(b64(encoded(obj).encode()) for obj in (header, claims)).encode("ascii")
+    return message.decode("ascii") + "." + b64(key.sign(message))
+
+
+def prepare(state):
+    if state.resolve().is_relative_to(ROOT):
+        raise ValueError("Choose a private state directory outside the source tree")
+    root = state / "os"
+    key = issuer(state, "hub", create=not root.exists())
+    files = bundle.capture(ROOT / "os", ".")
+    files["hub/trust.hirsel"] = f'const ADMIN_JWKS: String = {encoded(jwks(key))}\n'.encode()
+    for name, data in files.items():
+        dest = root / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.exists() and dest.read_bytes() == data:
+            continue
+        tmp = dest.with_name("." + dest.name + ".new")
+        tmp.write_bytes(data)
+        tmp.replace(dest)
+    return root
+
+
+def operator():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--state", default=STATE, type=Path, help="directory for keys and the local deployment")
+    commands = cli.add_subparsers(dest="action")
+    start = commands.add_parser("start", help="run locally with Hirsel dev (default)")
+    start.add_argument("--port", type=int)
+    start.add_argument("--json", action="store_true")
+    start.add_argument("--approve-classes", metavar="DIGEST")
+    commands.add_parser("prepare", help="prepare a pinned Hub tree for hirsel deploy and print its path")
+    mcp = commands.add_parser("mcp", help="serve the Hub catalog over stdio with a fresh owner credential")
+    mcp.add_argument("--url", default=os.environ.get("HUB_URL"))
+    mcp.add_argument("--allow", action="append", default=[], metavar="main/OPERATION")
+    hub.parser(commands.add_parser("apps", help="manage applications with a fresh owner credential"))
+    return cli
+
+
+def main():
+    os.umask(0o077)
+    cli = operator()
+    args = cli.parse_args()
+    tool = os.environ.get("HIRSEL", "hirsel")
+    state = args.state.absolute()
+    try:
+        if args.action in ("mcp", "apps"):
+            key = issuer(state, "hub")
+            os.environ["HUB_JWT_HEX"] = issue(key, "hirsel-os", "hub", "admin").encode("ascii").hex()
+            if args.action == "apps":
+                return hub.execute(cli, args)
+            if not args.url:
+                cli.error("Supply --url or export HUB_URL")
+            cmd = [tool, "mcp", "--url", endpoint(args.url), "--credential-env", "HUB_JWT_HEX"]
+            for entry in args.allow:
+                cmd.extend(["--allow", entry])
+        else:
+            root = prepare(state)
+            if args.action == "prepare":
+                print(root)
+                return
+            cmd = [tool, "dev", "."]
+            if args.action == "start":
+                if args.port is not None:
+                    cmd.extend(["--port", str(args.port)])
+                if args.json:
+                    cmd.append("--json")
+                if args.approve_classes:
+                    cmd.extend(["--approve-classes", args.approve_classes])
+            if host := os.environ.get("HIRSEL_PLACE_TEST_HOST"):
+                cmd.extend(["--platform-host", str((Path(host) / "platform_main").resolve(strict=True))])
+            os.chdir(root)
+        executable = shutil.which(tool)
+        if not executable:
+            raise ValueError("Install Hirsel or set HIRSEL to the path of its executable")
+        os.execv(executable, cmd)
+    except (ValueError, OSError) as exc:
+        print(exc, file=sys.stderr)
+        return 1

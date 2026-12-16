@@ -1,0 +1,85 @@
+pkg_v1.Package(
+    name: "local/application",
+    version: "1.0.0",
+    min_hirsel: "0.6.0",
+    charge: ChargeV1,
+    sources: [],
+    dependencies: [
+        (
+            "pin_0",
+            Published(
+                package: "hirsel.ai/aws_sigv4",
+                major: 1,
+                root: "sha256:4e79542b4c45da24971c688e4890801366a44d995a2105aec1bcfbdbf49a6e91",
+                locator: Store,
+                authority: [],
+            ),
+        ),
+        (
+            "pin_1",
+            Published(
+                package: "hirsel.ai/bitpack",
+                major: 1,
+                root: "sha256:3892b8b313ed76b5baf34c376a9041c0958f5a094ad3b36b5fb267cd47a324a2",
+                locator: Store,
+                authority: [],
+            ),
+        ),
+        (
+            "pin_2",
+            Published(
+                package: "hirsel.ai/h2",
+                major: 4,
+                root: "sha256:2db8ee325840b892f924b1d4414f66aa4136f1aa395ee43c6c11f89153509934",
+                locator: Store,
+                authority: [],
+            ),
+        ),
+        (
+            "pin_3",
+            Published(
+                package: "hirsel.ai/h3",
+                major: 1,
+                root: "sha256:c51f854e603b762252c7fd95592d8181977325fd5f77889f96c4d3e85cec66e1",
+                locator: Store,
+                authority: [],
+            ),
+        ),
+        (
+            "pin_4",
+            Published(
+                package: "hirsel.ai/http_wire",
+                major: 1,
+                root: "sha256:27b50779c8c29356e181ad30a68db6dc2cf6327689dccc3c1a4ce9db5ef57e27",
+                locator: Store,
+                authority: [],
+            ),
+        ),
+        (
+            "pin_5",
+            Published(
+                package: "hirsel.ai/quic",
+                major: 1,
+                root: "sha256:7d9e7e6275c248d6b992cebb97e9bc21a2e22a8bca4372604dc962454c5716a9",
+                locator: Store,
+                authority: [],
+            ),
+        ),
+        (
+            "pin_6",
+            Published(
+                package: "hirsel.ai/s3",
+                major: 1,
+                root: "sha256:fbbc59a79ef13716a0e33036757e3ed814ba3b28bd8a3cd1ee97d12f085f0607",
+                locator: Store,
+                authority: [],
+            ),
+        ),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("store", Toolchain(package: "store", major: 1, authority: [])),
+        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+    ],
+    program: Some(Program(grants: Some([Dir("."), Clock, Random, Tasks]))),
+    build: Some(Build(root_limit: Some(536870912))),
+    place: Some(Place(n_place: Some(16777216))),
+)

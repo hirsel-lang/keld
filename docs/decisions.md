@@ -11,3 +11,9 @@
 **Permissions follow the caller.** A public address identifies an instance. A credential authorizes a particular caller. App content receives a separate browser origin. Open application classes have no access to the agent provider key or the root administrator account.
 
 **The development environment is an application.** It uses the same operations available to other authorized clients. Session memory belongs to Lash, project history belongs to Codebase and the browser holds the current layout. A disconnected view cannot claim an edit was saved.
+
+**Boot and trust.** The owner keeps a separate signing key for each service. Only public verifiers and explicitly trusted browser origins belong in a release. Local startup uses a private deployment directory so credentials never need to enter the source checkout. A browser keeps user credentials in memory.
+
+**Browser and agent contracts.** The workbench reads named rows from generated Hirsel subscriptions and checks every file and tree digest. Every write includes a revision and generation. An agent edits a change it owns and can propose that change. The project owner controls landing. Browser reads and programmatic calls share the same Codebase types and authorization.
+
+**Separate programs.** The browser, Codebase and agent manager can be upgraded independently. The agent manager receives only the session operations its reviewed class allows. A fork names a particular source instance and retained cut. A retry supplies the original request identity. Provider access belongs to the reviewed session program.
