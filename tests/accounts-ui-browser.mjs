@@ -24,8 +24,11 @@ const scene = JSON.parse(decodeURIComponent(location.hash.slice(1)));
 let row = scene.row && {state: {tag: scene.row[0]}, offer: {generation: 3n, model: scene.row[1]}, limit: BigInt(scene.row[2]), used: BigInt(scene.row[3])};
 export async function connect() {
   if (!row) throw Object.assign(new Error("Check the Place address, browser origin and sign-in credential."), {code: "unavailable"});
-  return {state: () => "open", listen: () => () => {}, close: async () => {},
-    call: async () => row};
+  return {state: () => scene.link ?? "open", listen: () => () => {}, close: async () => {},
+    call: async name => {
+      if (name === "configure" && scene.lose) throw Object.assign(new Error("The Place did not confirm the operation."), {code: "unknown_outcome"});
+      return row;
+    }};
 }`;
 const types = {html: "text/html", js: "text/javascript", css: "text/css", svg: "image/svg+xml"};
 const scenes = [
@@ -35,6 +38,8 @@ const scenes = [
   ["viewer", {sub: "viewer", ready: true, row: ["Enabled", "anthropic/claude-sonnet-5.5", 1000, 12]}],
   ["viewer-no-provider", {sub: "viewer", ready: false, row: ["Disconnected", "a/b", 0, 0]}],
   ["offline", {sub: "viewer", ready: true, row: null}],
+  ["owner-reconnecting", {sub: "owner", ready: true, link: "reconnecting", row: ["Enabled", "a/b", 10, 4]}],
+  ["owner-lost-reply", {sub: "owner", ready: true, lose: true, row: ["Paused", "openai/gpt-oss-120b", 50, 31]}, true],
 ];
 const faults = [];
 const browser = await chromium.launch({
@@ -72,6 +77,15 @@ try {
         await page.locator("#acct-calls").fill("250");
         await page.getByRole("button", {name: "Review"}).click();
         await page.getByRole("button", {name: "Confirm and enable"}).waitFor();
+        if (scene.row[0] !== "Disconnected") await page.getByText(/starts a new count at 0/).waitFor();
+        if (scene.lose) {
+          await page.getByRole("button", {name: "Confirm and enable"}).click();
+          await page.locator(".notice").filter({hasText: /not confirmed and is not applied as of/}).waitFor();
+        }
+      }
+      if (scene.link === "reconnecting") {
+        await page.locator(".lede").filter({hasText: /^Reconnecting\./}).waitFor();
+        assert.equal(await page.locator(".allowance :is(button,input):not(:disabled)").count(), 0);
       }
       const [scroll, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
       assert.equal(scroll, inner, "horizontal overflow in " + name + " at " + width);

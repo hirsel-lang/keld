@@ -58,7 +58,17 @@ Use the generation from `status.offer` for `expected`. Actions are
 `Allow(model, calls)`, `Pause`, `Resume` and `Disconnect`. The browser reviews
 an allowance before confirmation. API clients can submit `configure` directly.
 Both operations check the generation. If it has changed, read the status and
-review again. Only a host with provider access accepts owner changes. The
+review again. The review shows the saved model and usage that confirming replaces.
+
+A refusal (`Conflict`, `Invalid` or `Unauthorized`) applied nothing. Any other
+configure failure, including a lost reply, is unconfirmed. The browser never
+resends it. It reads the status instead, including after it reconnects. While
+the generation is unchanged the edit may still apply. Once the generation moves
+the edit can no longer apply. The browser reports whether the new allowance
+matches the edit, but cannot tell whether it came from this page. A confirmed
+edit at the same generation settles it as not applied. While Accounts is
+offline or reconnecting, the page labels the last read status and turns off
+changes. Refresh reconnects a closed connection. Only a host with provider access accepts owner changes. The
 disconnected and offline entries can show a saved allowance but cannot edit
 it or send requests.
 

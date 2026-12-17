@@ -94,6 +94,7 @@ export class Accounts {
     this.seq = 0;
     this.review = null;
     this.dropping = null;
+    this.unsure = null;
     this.closed = false;
     this.build();
   }
@@ -123,7 +124,7 @@ export class Accounts {
     brand.append(h("img", {src: "mark.svg", alt: "", width: 34, height: 22}), "HIRSEL", h("span", {}, "/"), "OS");
     this.live = h("div", {class: "live", role: "status"}, "Connecting");
     this.refresh = h("button", {type: "button", class: "square", "aria-label": "Refresh status", title: "Refresh status",
-      onclick: () => this.wire ? this.read(true) : this.retry()}, svg(this.doc, "M21 5v6h-6M3 19v-6h6M4 8a9 9 0 0 1 16-1l1 4M3 13l1 4a9 9 0 0 0 16-1"));
+      onclick: () => this.wire && this.link !== "closed" ? this.read(true) : this.retry()}, svg(this.doc, "M21 5v6h-6M3 19v-6h6M4 8a9 9 0 0 1 16-1l1 4M3 13l1 4a9 9 0 0 0 16-1"));
     this.alert = h("div", {class: "alert", role: "alert", hidden: true});
     this.notice = h("p", {class: "notice", role: "status", "aria-live": "polite"});
 
@@ -200,10 +201,17 @@ export class Accounts {
       const wire = await this.connect();
       if (this.closed) { await wire.close(); return; }
       this.wire = wire;
-      this.unlisten = wire.listen?.(state => { this.link = state; if (state === "open") this.read(); this.paint(); });
+      this.unlisten = wire.listen?.(state => {
+        if (this.wire !== wire) return;
+        this.link = state;
+        if (state === "open") this.read();
+        this.paint();
+      });
       this.link = wire.state?.() ?? "open";
-      this.onVisible = () => { if (this.doc.visibilityState === "visible") this.read(); };
-      this.doc.addEventListener("visibilitychange", this.onVisible);
+      if (!this.onVisible) {
+        this.onVisible = () => { if (this.doc.visibilityState === "visible") this.read(); };
+        this.doc.addEventListener("visibilitychange", this.onVisible);
+      }
       await this.read();
     } catch (error) {
       this.link = "closed";
@@ -215,13 +223,21 @@ export class Accounts {
     }
   }
 
+  // A closed wire does not come back by itself. Drop it and connect again.
   async retry() {
     if (this.opening || this.closed) return;
     this.opening = true;
     this.refresh.disabled = true;
     this.alert.hidden = true;
     this.link = "connecting";
+    const old = this.wire;
+    this.wire = null;
+    this.unlisten?.();
+    this.unlisten = null;
     this.paint();
+    try {
+      await old?.close();
+    } catch {}
     try { await this.open(); } finally { this.opening = false; if (!this.closed) this.refresh.disabled = false; }
   }
 
@@ -278,7 +294,26 @@ export class Accounts {
       this.dropping = null;
       this.say("The allowance changed while you were reviewing. Check it and review again.");
     }
+    this.settle(status);
     if (this.model && !this.model.value && this.doc.activeElement !== this.model) this.model.value = status.model;
+  }
+
+  // A lost configure reply is settled only by the saved generation. While it
+  // is unchanged the edit may still land. Once it moves, the edit can no
+  // longer apply, but a matching allowance may also have come from elsewhere.
+  settle(status) {
+    const u = this.unsure;
+    if (!u) return;
+    const at = clock.format(this.checkedAt);
+    if (status.generation === u.expected) {
+      this.say("Your " + u.label + " was not confirmed and is not applied as of " + at +
+        ". It may still apply. Check again before changing anything.");
+      return;
+    }
+    this.unsure = null;
+    this.say(status.generation === u.expected + 1 && u.matches(status)
+      ? "The allowance now matches your " + u.label + ". Accounts did not confirm that this page applied it."
+      : "Your " + u.label + " was not confirmed and can no longer apply. The allowance changed. Check it below.");
   }
 
   fail(error, fallback) {
@@ -308,14 +343,14 @@ export class Accounts {
     }
     this.formHint.textContent = "";
     const generation = this.status.generation;
-    await this.submit("review", actions.allow(model, calls), () => {
-      this.review = {generation, model, calls};
+    await this.submit("review", actions.allow(model, calls), saved => {
+      this.review = {generation, model, calls, saved};
       return "";
     }, generation);
     if (this.review && !this.closed) this.reviewBox.querySelector(".primary")?.focus();
   }
 
-  async submit(operation, act, done, expected) {
+  async submit(operation, act, done, expected, unsure) {
     if (this.busy || !this.status || this.closed || !this.form || this.link !== "open") return;
     if (expected !== this.status.generation) {
       this.review = null;
@@ -333,18 +368,30 @@ export class Accounts {
       const status = await this.call(operation, {expected: BigInt(expected), action: act});
       if (this.closed) return;
       if (reviewing && status.generation !== expected) throw problem("stale", "The allowance changed during review.");
+      if (!reviewing && (status.generation !== expected + 1 || !unsure.matches(status))) {
+        throw problem("unknown_outcome", "The reply did not confirm the requested allowance.");
+      }
       this.review = null;
       this.dropping = null;
+      // A confirmed edit at the same generation means an unconfirmed one never applied.
+      if (!reviewing) this.unsure = null;
       this.accept(status);
       this.alert.hidden = true;
       this.say(done(status));
+      if (reviewing) this.settle(status);
     } catch (error) {
       if (this.closed) return;
       this.review = null;
       this.dropping = null;
+      const refused = ["stale", "invalid", "forbidden"].includes(error?.code);
       if (error?.code === "stale") this.say("Someone else changed the allowance. Check the current status and review again. Nothing was applied.");
-      else if (reviewing) this.say("Could not review the allowance. Nothing was applied.");
-      else this.say("The change was not confirmed. Check the current status before trying again.");
+      else if (reviewing) this.say("Could not review the allowance. Nothing was applied." + (error?.code === "invalid" ? " " + error.message : ""));
+      else if (refused) this.say("Accounts refused the change. Nothing was applied. " + error.message);
+      else {
+        // Never retried: the generation decides the outcome on a later read.
+        this.unsure = {expected, ...unsure};
+        this.say("Your " + unsure.label + " was not confirmed. Reading the current allowance…");
+      }
       this.busy = false;
       await this.read();
     } finally {
@@ -356,18 +403,26 @@ export class Accounts {
   confirm() {
     const {model, calls, generation} = this.review;
     return this.submit("configure", actions.allow(model, calls),
-      s => "Enabled " + number.format(s.limit) + " requests to " + s.model + ".", generation);
+      s => "Enabled " + number.format(s.limit) + " requests to " + s.model + ".", generation,
+      {label: "allowance of " + number.format(calls) + " requests to " + model,
+        matches: s => s.state === "Enabled" && s.model === model && s.limit === calls});
+  }
+
+  change(action, label, state, done, s) {
+    return this.submit("configure", actions[action](), () => done, s.generation,
+      {label, matches: next => next.state === state && next.model === s.model &&
+        (state === "Disconnected" || next.limit === s.limit)});
   }
 
   controlButtons(s, asking) {
     if (!this.form || s.state === "Disconnected") return [];
     const out = [];
-    if (s.state === "Enabled") out.push(this.button("Pause", "secondary", () => this.submit("configure", actions.pause(), () => "Paused. No new requests can start.", s.generation)));
-    if (s.state === "Paused") out.push(this.button("Resume", "secondary", () => this.submit("configure", actions.resume(), () => "Resumed.", s.generation)));
+    if (s.state === "Enabled") out.push(this.button("Pause", "secondary", () => this.change("pause", "pause", "Paused", "Paused. No new requests can start.", s)));
+    if (s.state === "Paused") out.push(this.button("Resume", "secondary", () => this.change("resume", "resume", "Enabled", "Resumed.", s)));
     if (asking) {
-      out.push(this.h("span", {class: "ask"}, "Disconnect and clear usage?"),
+      out.push(this.h("span", {class: "ask"}, "Disconnect and clear " + number.format(s.used) + " of " + number.format(s.limit) + " used?"),
         this.button("Cancel", "secondary", () => { this.dropping = null; this.paint(); }),
-        this.button("Disconnect", "danger", () => this.submit("configure", actions.disconnect(), () => "Disconnected. Agents can no longer spend.", s.generation)));
+        this.button("Disconnect", "danger", () => this.change("disconnect", "disconnect", "Disconnected", "Disconnected. Agents can no longer spend.", s)));
     } else {
       out.push(this.button("Disconnect…", "secondary danger-text", () => { this.dropping = s.generation; this.paint(); }));
     }
@@ -383,7 +438,8 @@ export class Accounts {
     this.signIn.textContent = this.link === "open" && s ? "Signed in through " + method
       : this.link === "closed" ? "Sign-in unavailable" : "Checking sign-in…";
     this.live.dataset.live = this.link === "open" ? "yes" : this.link === "closed" ? "no" : "wait";
-    this.checked.textContent = this.checkedAt ? "Checked " + clock.format(this.checkedAt) : "";
+    this.checked.textContent = !this.checkedAt ? ""
+      : (this.link === "open" ? "Checked " : "Not live · last checked ") + clock.format(this.checkedAt);
     if (!s) {
       this.badge.textContent = this.link === "closed" ? "Unavailable" : "Loading";
       this.badge.dataset.tone = "off";
@@ -397,7 +453,7 @@ export class Accounts {
     const remaining = s.limit - s.used;
     const available = this.who.providerReady;
     this.badge.textContent = available ? {Enabled: remaining ? "Active" : "Used up", Paused: "Paused", Disconnected: "Off"}[s.state] : "Unavailable";
-    this.badge.dataset.tone = available && remaining ? (s.state === "Enabled" ? "on" : "wait") : "off";
+    this.badge.dataset.tone = available && remaining && this.link === "open" ? (s.state === "Enabled" ? "on" : "wait") : "off";
     this.lede.textContent = !available
       ? (s.state === "Disconnected" ? "No allowance is set." : "This saved allowance cannot be used while OpenRouter is unavailable.")
       : s.state === "Disconnected"
@@ -409,6 +465,8 @@ export class Accounts {
         : remaining === 0
           ? "Allowance used up. Agents cannot spend more until a new allowance is set."
           : "Agents may make up to " + number.format(remaining) + " more " + (remaining === 1 ? "request" : "requests") + " with this model.";
+    if (this.link !== "open") this.lede.textContent = (this.link === "closed" ? "Offline. " : "Reconnecting. ") +
+      "Showing the allowance as last read at " + clock.format(this.checkedAt) + ". " + this.lede.textContent;
 
     const rows = s.state === "Disconnected" ? [] : [
       ...(!available ? [["Saved state", s.state]] : []),
@@ -440,6 +498,10 @@ export class Accounts {
       const replacing = s.state !== "Disconnected";
       this.formTitle.textContent = replacing ? "Replace allowance" : "Allow requests";
       this.model.disabled = this.calls.disabled = this.reviewButton.disabled = !writable;
+      if (this.link !== "open") this.formHint.textContent = this.link === "closed"
+        ? "Changes are off while Accounts is offline. Use Refresh status to reconnect."
+        : "Changes are off until Accounts reconnects.";
+      else if (/^Changes are off/.test(this.formHint.textContent)) this.formHint.textContent = "";
       this.reviewButton.hidden = !!this.review;
       const r = this.review;
       this.reviewBox.hidden = !r;
@@ -448,7 +510,8 @@ export class Accounts {
           this.h("p", {class: "confirm"}, "Allow up to ", this.h("strong", {}, number.format(r.calls) + (r.calls === 1 ? " request" : " requests")),
             " to ", this.h("code", {}, r.model), " via OpenRouter."),
           this.h("p", {class: "hint"}, replacing
-            ? "This replaces the current allowance and resets usage to 0."
+            ? "This replaces " + r.saved.model + " (" + r.saved.state.toLowerCase() + ", " + number.format(r.saved.used) +
+              " of " + number.format(r.saved.limit) + " used) and starts a new count at 0. Agents can start spending as soon as you confirm."
             : "Agents can start spending as soon as you confirm."),
           this.h("div", {class: "row-actions"},
             this.button("Back", "secondary", () => { this.review = null; this.paint(); this.model.focus(); }),
