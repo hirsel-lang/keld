@@ -56,6 +56,73 @@ fn allowance_survives_reopen(dir: Dir) waits {
     let Error(Unavailable(_)) = decide(dir, Read) else { fail("corruption reset the allowance") }
 }
 
+fn same_status(actual: inference.main.Status, expected: inference.main.Status) {
+    assert(actual.offer == expected.offer && actual.state == expected.state)
+    assert(actual.limit == expected.limit && actual.used == expected.used)
+}
+
+// A reviewed replacement races a reservation, its lost-reply retry, and
+// another owner pausing the old generation. Cut power after each command.
+@test
+fn delayed_allowance_edits_under_power_cuts(tasks: Tasks) waits {
+    let (clock, _) = provide.clock(0, 0)
+    for first in 0u64 .. 3u64 {
+        for second in 0u64 .. 3u64 {
+            if first == second { continue }
+            let mut image = std.sim.fs.new()
+            let mut original = clone(empty().status)
+            let mut current = clone(original)
+            let mut reserved = false
+            let mut replaced = false
+            // 3 enables the old offer. 0 claims, 1 replaces, 2 pauses.
+            // Then both owner commands are retried with their original guards.
+            for op in [3u64, first, second, 3u64 - first - second, 1u64, 2u64, 4u64] {
+                let (d, server) = std.sim.fs.mount(tasks, clock, take image, 262144, bytes 4194304)
+                same_status(result.unwrap(decide(d, Read)), current)
+                if op == 3 {
+                    original = result.unwrap(decide(d, change(0, Allow(model: "org/old", calls: 2))))
+                    current = clone(original)
+                } else if op == 0 {
+                    let claim = decide(d, attempt(original, 1))
+                    if first == 0 {
+                        current = result.unwrap(take claim)
+                        reserved = true
+                        let Error(Duplicate) = decide(d, attempt(original, 1)) else { fail("duplicate") }
+                    } else {
+                        let Error(Conflict) = claim else { fail("stale claim") }
+                    }
+                } else if op == 4 {
+                    let Error(Conflict) = decide(d, attempt(original, 2)) else { fail("old generation") }
+                    if replaced {
+                        let Error(Duplicate) = decide(d, attempt(current, 9)) else { fail("lost reservation") }
+                        let Error(Exhausted) = decide(d, attempt(current, 8)) else { fail("over cap") }
+                    } else {
+                        let Error(Disabled) = decide(d, attempt(current, 9)) else { fail("pause lost") }
+                    }
+                } else {
+                    let edit: inference.main.Action = if op == 1 { Allow(model: "org/new", calls: 1) } else { Pause }
+                    let reply = decide(d, change(1, take edit))
+                    if current.offer.generation == 1 {
+                        current = result.unwrap(take reply)
+                        if op == 1 {
+                            assert(current.offer.model == "org/new" && current.used == 0)
+                            current = result.unwrap(decide(d, attempt(current, 9)))
+                            replaced = true
+                        }
+                    } else {
+                        let Error(Conflict) = reply else { fail("stale edit reset usage") }
+                    }
+                }
+                same_status(result.unwrap(decide(d, Read)), current)
+                drop(take d)
+                image = result.unwrap(std.sim.fs.power_cut(take server, std.sim.world.plan(first * 9 + second * 3 + op)))
+            }
+            assert(replaced == (first == 1 || first == 0 && second == 1))
+            assert(current.offer.generation == 2 && current.used == (if replaced || reserved { 1u64 } else { 0u64 }))
+        }
+    }
+}
+
 @test
 fn review_cannot_enable_replace_or_reset_usage(dir: Dir) waits {
     let initial = result.unwrap(decide(dir, Read))

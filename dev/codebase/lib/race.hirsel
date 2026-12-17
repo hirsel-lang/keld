@@ -1,0 +1,170 @@
+// The two approval dialogs are open on the same head. While they are open
+// the first author can save again, even with identical bytes. Cover every
+// ordering of these three transactions with a power cut after each commit.
+type Race: codec + send {
+    base: Ref,
+    tips: List[Ref],
+    ids: List[u64],
+    winner: Option[u64],
+    superseded: bool,
+}
+
+fn competing(mut tx: store.Tx, t: Tables) -> Result[Race, CodebaseError] {
+    let base = create_target(mut tx, t, who(b"owner"), NewTarget(name: "main"))?
+    let mut tips: List[Ref] = []
+    let mut ids: List[u64] = []
+    for (name, author) in [("alpha", b"agent:a"), ("beta", b"agent:b")] {
+        let caller = who(clone(author))
+        let start = open_change(mut tx, t, caller, OpenChange(name: clone(name), target: "main"))?
+        let file = upload(mut tx, t, caller, author)?
+        let Saved(
+            tip,
+        ) = write(
+            mut tx,
+            t,
+            caller,
+            Write(
+                change: clone(name),
+                expected: take start,
+                onto: None,
+                edits: [put("note", Regular, take file)],
+            ),
+        )? else {
+            fail("new change conflicted")
+        }
+        let id = propose(mut tx, t, caller, Propose(change: clone(name), expected: clone(tip)))?
+        list.push(mut ids, id)
+        list.push(mut tips, take tip)
+    }
+    assert(ids[0] != ids[1] && tips[0].rev != tips[1].rev)
+    Ok(Race(base: take base, tips: take tips, ids: take ids, winner: None, superseded: false))
+}
+
+fn race_head(r: Race) -> Ref {
+    match r.winner {
+        None => clone(r.base),
+        Some(i) => Ref(rev: clone(r.tips[i].rev), generation: r.base.generation + 1),
+    }
+}
+
+fn race_step(
+    mut tx: store.Tx,
+    t: Tables,
+    take prior: Option[Race],
+    action: u64,
+) -> Result[Race, CodebaseError] {
+    let Some(take previous) = take prior else {
+        return competing(mut tx, t)
+    }
+    let mut r = take previous
+    assert(head_of(tx, t) == race_head(r))
+    if action == 2 {
+        let edit = Write(change: "alpha", expected: clone(r.tips[0]), onto: None, edits: [])
+        let answer = write(mut tx, t, who(b"agent:a"), take edit)
+        if r.winner == Some(0) {
+            let Error(Stale) = answer else {
+                fail("edited accepted change")
+            }
+        } else {
+            let Ok(Saved(next)) = answer else {
+                fail("same-content save refused")
+            }
+            assert(next.rev == r.tips[0].rev && next.generation == r.tips[0].generation + 1)
+            r.superseded = true
+        }
+    } else {
+        let request = Land(target: "main", expected: clone(r.base), proposal: r.ids[action])
+        let Error(Forbidden) = land(mut tx, t, who(b"agent:a"), clone(request)) else {
+            fail("self approval")
+        }
+        let answer = land(mut tx, t, who(b"owner"), take request)
+        if action == 0 && r.superseded {
+            let Error(Stale) = answer else {
+                fail("superseded review accepted")
+            }
+        } else if r.winner != None && r.winner != Some(action) {
+            let Error(Moved(head)) = answer else {
+                fail("stale owner dialog won")
+            }
+            assert(head == race_head(r))
+        } else {
+            let Ok(head) = answer else {
+                fail("winner or its replay refused")
+            }
+            r.winner = Some(action)
+            assert(head == race_head(r))
+        }
+    }
+    assert(head_of(tx, t) == race_head(r))
+    Ok(take r)
+}
+
+@test
+fn competing_reviews_under_power_cuts(tasks: Tasks) -> Result[(), String] waits {
+    let (clock, _) = provide.clock(0, 0)
+    for first in 0u64 .. 3u64 {
+        for second in 0u64 .. 3u64 {
+            if first == second {
+                continue
+            }
+            let seed = first * 3 + second
+            let random = provide.random(seed)
+            let mut image = std.sim.fs.new()
+            let mut state: Option[Race] = None
+            // Set up both reviews, race, then retry both lost replies.
+            for action in [3u64, first, second, 3u64 - first - second, 0u64, 1u64] {
+                let (
+                    dir,
+                    server,
+                ) = std.sim.fs.mount(tasks, clock, take image, 262144, bytes 16777216)
+                let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options())
+                    ?=> |_| "open"
+                let h = store.bind_declaration(
+                    mut db,
+                    if action == 3 {
+                        Migrate
+                    } else {
+                        Open
+                    },
+                    schema,
+                )
+                    ?=> |_| "bind"
+                let out = store.run(
+                    mut db,
+                    None,
+                    (store.copy_env(h), take state, action),
+                    fn(
+                        mut tx: store.Tx,
+                        env: (Tables, Option[Race], u64),
+                    ) -> Result[Race, CodebaseError] {
+                        race_step(mut tx, env.0, clone(env.1), env.2)
+                    },
+                )
+                    ?=> |_| "transaction"
+                let Committed(saved) = take out else {
+                    return Error("unexpected race result")
+                }
+                store.durable(mut db, saved.ticket) ?=> |_| "durable"
+                state = Some(clone(saved.value))
+                drop(take db)
+                drop(take dir)
+                image = std.sim.fs.power_cut(take server, std.sim.world.plan(seed + action))
+                    ?=> |_| "power cut"
+            }
+            let Some(final_state) = view state else {
+                fail("no outcome")
+            }
+            assert(
+                final_state.winner
+                    == Some(
+                        if first == 0 {
+                            0u64
+                        } else {
+                            1u64
+                        },
+                    ),
+            )
+        }
+    }
+    Ok(())
+}

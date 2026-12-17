@@ -17,7 +17,7 @@ pkg_v1.Package(
     ],
     build: Some(Build(root_limit: Some(805306368))),
     tests: Some(Tests(
-        sources: [("laws.hirsel", "codebase")],
+        sources: [("laws.hirsel", "codebase"), ("race.hirsel", "codebase")],
         root_limit: Some(671088640),
         grants: [Clock, Random, Tasks, Dir(".")],
         runs: [],

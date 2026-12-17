@@ -165,9 +165,15 @@ When the target moved after a proposal, the writer rebases with
 that.
 
 No entry accepts a verdict, signature or check result from its caller. Agents
-author and propose. Only the Owner credential lands. Build and compiler evidence
-will be read by the lander from the compiler service, by revision digest, once it
-exists.
+author and propose. Only the Owner credential lands. Dev shows diagnostics for
+the saved revision. Codebase has no authenticated receipt for execution of the
+proposal's tests. Landing changes the target in Codebase only.
+
+The [power cut test](lib/race.hirsel) exercises all six orders of two owner
+approvals and a concurrent save of identical bytes on the first change. It
+reopens the Store on a simulated disk after each durable transaction and
+retries both approvals. A superseded proposal cannot win even when the file
+digest is unchanged. The other proposal can still land.
 
 ## Reads
 
