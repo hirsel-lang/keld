@@ -5,11 +5,14 @@ import {mkdir} from "node:fs/promises";
 import {homedir} from "node:os";
 import {resolve} from "node:path";
 import {chromium} from "playwright-core";
+import {sha, treeRev} from "../dev/web/test/fixture.js";
 
 const output = resolve(process.argv[2] ?? "/tmp/agents-ui-shots");
 const web = resolve(import.meta.dirname, "../agents/web");
 const assets = new Set(["index.html", "entry.js", "app.js", "client.js", "model.js", "agents.css"]);
 const REV = "c0ffee".padEnd(64, "0");
+const source = "export const searchable = true;\n";
+const tip = treeRev([{path: "menu.js", kind: "file", file: sha(source)}]);
 const context = {change: "home-menu", tip: {rev: REV, generation: 7}, selections: [{path: "home/home.js", start: 10, end: 42}]};
 
 // The page's start.js stands in for the lead's shared bindings/start.js.
@@ -33,6 +36,27 @@ export function start(mount) {
     manager.places.get("in-doubt").last = [0n, {tag: "Finished", value: {tag: "Stopped", value: "model call in doubt"}}];
     manager.seed("known-fail", {entries: [{tag: "User", value: "Check the release notes"}]});
     manager.places.get("known-fail").last = [0n, {tag: "Finished", value: {tag: "Stopped", value: "model failed"}}];
+  }
+  if (q.get("seed") === "work") {
+    // Results as agents/session/repo.hirsel words them; arguments are inline JSON bytes.
+    const inline = value => ({tag: "Inline", value: new TextEncoder().encode(typeof value === "string" ? value : JSON.stringify(value))});
+    const use = (id, name, args) => ({tag: "Assistant", value: {text: "", calls: [{id, name, args: inline(args)}]}});
+    const done = (id, text) => ({tag: "ToolResult", values: [id, {tag: "Returned", value: inline(text)}, {text, error: false}]});
+    const A = "${treeRev([])}", B = "${tip}";
+    manager.seed("search", {entries: [
+      {tag: "User", value: "Make the app menu searchable"},
+      use("o1", "open_change", {name: "menu-search", target: "main"}), done("o1", A + ":4"),
+      use("w1", "write_files", {change: "menu-search", expected: A + ":4", files: [{path:"menu.js", text:${JSON.stringify(source)}, executable:false}], delete: []}),
+      done("w1", "saved; the change tip is " + B + ":5"),
+      use("p1", "propose", {change: "menu-search", expected: B + ":5"}), done("p1", "proposal 12"),
+      use("w2", "write_files", {change: "menu-docs", expected: A + ":1", files: [], delete: ["x"]}),
+      {tag: "ToolResult", values: ["w2", {tag: "Failed", value: "change not found"}, {text: "change not found", error: true}]},
+      {tag: "Inform", value: "Proposed menu-search. The docs change couldn't be written."},
+    ]});
+    manager.places.get("search").last = [0n, {tag: "Finished", value: {tag: "Answered"}}];
+  }
+  if (q.has("wire")) {
+    manager.listen = fn => { window.wireState = fn; fn("open"); return () => {}; };
   }
   if (q.get("apps") === "1") {
     const perm = (key, action, name, description) => ({app: "mosaic", birth: "mosaic-birth-1", key, action, name, description,
@@ -62,6 +86,48 @@ export function start(mount) {
   return mount(document.getElementById("app"), profile, {agent: {kind: "agent"}, accounts: {kind: "accounts"}}, {connect, refreshMs});
 }`;
 
+// Intercept only the SDK for Dev. Exercise its connection file, login,
+// subscriptions, tree/file verification, review and owner dialog unchanged.
+const devSDK = `
+import {digest, encoder, hex, option} from "/bindings/wire.js";
+const text = encoder.encode(${JSON.stringify(source)});
+const author = encoder.encode("agent:" + "1".repeat(40));
+const base = {rev: digest("${treeRev([])}"), generation: 4n};
+const tip = {rev: digest("${tip}"), generation: 5n};
+const ready = value => ({tag:"Ready", value});
+const row = (key, value) => ({key, value:option(value)});
+const table = rows => () => ({value:() => ready({tag:"Allowed"}), rows:() => ready(rows), unsubscribe() {}});
+const read = f => arg => ({value:() => ready({tag:"Found", value:f(arg)}), unsubscribe() {}});
+const entries = {
+  heads:table([row("main", base)]),
+  changes:table([row("menu-search", {author, target:"main", base, tip, state:{tag:"Proposed", value:12n}})]),
+  proposals:table([row(12n, {change:"menu-search", target:"main", base, tip, proposer:author, state:{tag:"Pending"}})]),
+  conflicts:table([]),
+  read_tree:read(({rev}) => ({next:option(null), entries:hex(rev) === hex(base.rev) ? [] :
+    [{path:"menu.js", kind:{tag:"Regular"}, file:digest("${sha(source)}"), size:BigInt(text.length)}]})),
+  read_file:read(() => ({size:BigInt(text.length)})),
+  read_part:read(() => text),
+};
+window.writes = [];
+export function bind() {
+  const writes = new Proxy({}, {get:(_, key) => () => window.writes.push(key)});
+  return {call:{modules:{codebase:{entries:writes}}}, subscribeDecoded:{modules:{codebase:{entries}}}};
+}`;
+
+function devRoute(route, path) {
+  const js = body => route.fulfill({contentType:"text/javascript", body});
+  if (path === "/sdk/codebase/entries.js") return js(devSDK);
+  if (path === "/sdk/client/memory.js") return js("export class MemoryStorage {}");
+  if (path === "/sdk/client/live.js") return js(`export class Client {
+    static open() { return new Client(); }
+    state = "Ready"; observe() { return () => {}; } observeState() { return () => {}; }
+    whenReady() {} close() {}
+  }`);
+  if (path === "/") path = "/bindings/index.html";
+  if (!/^\/(web|bindings)\/(lib\/|views\/)?[a-z-]+\.(js|css|html)$/.test(path)) return route.abort();
+  return route.fulfill({path:resolve(import.meta.dirname, "../dev", path.slice(1))});
+}
+
 await mkdir(output, {recursive: true});
 const browser = await chromium.launch({
   headless: true, chromiumSandbox: true,
@@ -80,6 +146,7 @@ async function page(viewport, colorScheme = "light") {
   p.on("console", m => { if (m.type() === "error") faults.push(m.text()); });
   await ctx.route("**/*", route => {
     const url = new URL(route.request().url());
+    if (url.origin === "https://dev.example.test") return devRoute(route, url.pathname);
     if (url.origin !== "http://agents.localhost") { faults.push("external " + url.href); return route.abort(); }
     const file = url.pathname.slice(1) || "index.html";
     if (file === "bindings/start.js") return route.fulfill({contentType: "text/javascript", body: start});
@@ -593,6 +660,70 @@ try {
     await p.locator(".ticket[data-name=from-phone]").waitFor();
     assert.deepEqual(await message.evaluate(node => [node.value, node === document.activeElement, node.selectionStart, node.selectionEnd]),
       ["Typing while it updates", true, 3, 9]);
+    assert.deepEqual(await calls(p, "submit"), []);
+    await p.context().close();
+  }
+  // 9. From a session's project work to review in Dev, on both sizes, and a
+  // closed agent service that turns sending off until it is back.
+  for (const [label, viewport] of [["desktop", {width: 1280, height: 800}], ["phone", {width: 390, height: 844}]]) {
+    const p = await page(viewport);
+    await p.goto("http://agents.localhost/?seed=work&project=Home&wire=1");
+    await p.locator(".ticket[data-name=search]").click();
+    await p.locator(".log").getByText("Proposed menu-search as #12").waitFor();
+    const work = p.getByRole("region", {name: "Project work"});
+    await work.locator(".change.proposed[data-change=menu-search]").getByText("Proposed #12").waitFor();
+    await work.locator(".change.failed[data-change=menu-docs]").getByText("Last step: change not found").waitFor();
+    assert.equal(await work.locator(".change[data-change=menu-docs] a").count(), 0);
+    assert.equal(await p.locator(".ticket[data-name=search] .ready").textContent(), "Proposal #12 ready to review");
+    const expected = "https://dev.example.test/#review=" + encodeURIComponent(JSON.stringify(
+      {change: "menu-search", tip: {rev: tip, generation: "5"}, proposal: 12}));
+    const head = p.locator(".head").getByRole("link", {name: "Review menu-search in Dev"});
+    assert.equal(await head.getAttribute("href"), expected);
+    assert.equal(await head.getAttribute("target"), "_blank");
+    assert.equal(await head.getAttribute("rel"), "noopener noreferrer");
+    assert.equal(await work.getByRole("link", {name: /Review and land in Dev/}).getAttribute("href"), expected);
+    await shot(p, label + "-project-work");
+    const [dev] = await Promise.all([p.context().waitForEvent("page"), head.click()]);
+    dev.on("pageerror", e => faults.push(e.message));
+    dev.setDefaultTimeout(8000);
+    await dev.waitForFunction(() => !location.hash && document.querySelector("#profile"));
+    assert.equal(await dev.evaluate(() => window.opener), null);
+    const claims = {iss:"hirsel-os", aud:"codebase", sub:"owner", exp:Math.floor(Date.now()/1000) + 60};
+    const token = "test." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".fixture";
+    const profile = {browser:"https://dev.example.test", project:"Home", version:1,
+      codebase:{url:"wss://codebase.example.test/hirsel", token}};
+    await dev.locator("#profile").setInputFiles({name:"dev.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(profile))});
+    await dev.locator("#login button").click();
+    const review = dev.locator(".view-review");
+    await review.getByText("Proposal #12 pending", {exact:false}).waitFor();
+    await review.getByText("export const searchable", {exact:false}).first().waitFor();
+    await shot(dev, label + "-dev-review");
+    await review.getByRole("button", {name:"LAND → MAIN"}).click();
+    const dlg = dev.getByRole("dialog");
+    await dlg.getByText(/No compiler attached/).waitFor();
+    await dlg.getByRole("button", {name:"CANCEL"}).click();
+    await dev.getByRole("button", {name:"REVIEWS 1"}).click();
+    await dev.locator(".pending-review").waitFor();
+    await shot(dev, label + "-dev-queue");
+    assert.deepEqual(await dev.evaluate(() => window.writes), []);
+    await dev.close();
+
+    const message = p.getByRole("textbox", {name: "Message"});
+    await message.fill("Now fix the docs change");
+    const send = p.getByRole("button", {name: /^Send/});
+    assert.ok(await send.isEnabled());
+    const listed = (await calls(p, "sessions")).length;
+    await p.evaluate(() => window.wireState("closed"));
+    await p.locator(".conn").getByText("The agent service is disconnected").waitFor();
+    await p.locator(".conn").getByRole("button", {name: "Reload"}).waitFor();
+    await p.locator(".reason").getByText(/disconnected. Copy your draft/).waitFor();
+    assert.ok(await send.isDisabled());
+    await shot(p, label + "-offline");
+    await p.evaluate(() => { window.wireState("reconnecting"); window.wireState("open"); });
+    await p.locator(".conn").waitFor({state: "hidden"});
+    assert.ok(await send.isEnabled());
+    assert.equal(await message.inputValue(), "Now fix the docs change");
+    await p.waitForFunction(n => window.doubles.manager.calls.filter(c => c[0] === "sessions").length > n, listed);
     assert.deepEqual(await calls(p, "submit"), []);
     await p.context().close();
   }

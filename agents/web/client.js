@@ -2,7 +2,7 @@
 // `manager.call(name, argument)` and `accounts.call(name, argument)` follow
 // bindings/wire.js: they answer the Ok value or throw {code, message}.
 import {
-  INSTRUCTIONS_MAX, allowance, blocked, bytes, catalog, compose, fault, hex, inDoubt, newName, project, sameCatalog, slug, some, validModel, validName,
+  INSTRUCTIONS_MAX, allowance, blocked, bytes, catalog, compose, fault, hex, inDoubt, newName, project, projectWork, sameCatalog, slug, some, validModel, validName,
 } from "./model.js";
 
 const PAGE = 64;
@@ -26,6 +26,9 @@ export class Agents {
     this.listeners = new Set();
     this.refreshing = null;
     this.closed = false;
+    // Set while the manager's wire reports "closed". Calls would fail at once
+    // and the wire does not reconnect by itself, so sends stay off.
+    this.offline = false;
   }
 
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -40,7 +43,7 @@ export class Agents {
   allowance() { return allowance(this.account); }
 
   blocked(row, text, scope) {
-    return blocked({account: this.account, row, text, scope, projectScopes: this.projectScopes});
+    return blocked({account: this.account, row, text, scope, projectScopes: this.projectScopes, offline: this.offline});
   }
 
   async refreshAccount() {
@@ -60,7 +63,7 @@ export class Agents {
     if (prior && prior.birth === birth) return prior;
     if (prior) clearTimeout(prior.timer);
     const row = {
-      name, birth, status: null, model: null, title: null, messages: [], from: 0, tools: new Map(),
+      name, birth, status: null, model: null, title: null, messages: [], work: [], from: 0, tools: new Map(),
       loaded: false, error: null, pendingSend: null, timer: null, reading: null,
       access: null, accessError: null, accessReading: null, accessWriting: null,
       replaced: Boolean(prior?.birth && birth),
@@ -258,6 +261,7 @@ export class Agents {
     row.from = from;
     row.tools = tools;
     row.messages.push(...delta);
+    if (delta.some(m => m.step)) row.work = projectWork(row.messages);
     row.loaded = true;
     row.error = null;
     if (!row.title) row.title = row.messages.find(m => m.role === "user")?.text.split("\n")[0].slice(0, 80) ?? "";

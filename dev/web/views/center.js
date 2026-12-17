@@ -53,6 +53,11 @@ export function createCenter(ws, ui) {
 
   function render(regions) {
     const o = ws.state.open;
+    if (state.change !== o) {
+      state.change = o;
+      ui.reviewMode = "change";
+      ui.reviewOpen = new Map();
+    }
     const all = regions.has("all") || regions.has("center");
     if (all || regions.has("center-head")) {
       renderTabs(ws, ui, tabs);
@@ -252,16 +257,31 @@ function renderSourceEmpty(ws, ui, el) {
   const o = s.open;
   if (s.boot.status !== "ready") { swap(el); return; }
   if (!o) {
+    const pending = ws.pendingReviews();
     swap(
       el,
       h(
         "div",
         { class: "hero" },
-        h("p", { class: "hero-orn", "aria-hidden": "true" }, "─── ✳ ───"),
-        h("h2", { class: "hero-title" }, "Open a change to start."),
-        h("p", { class: "hero-text" }, ws.can("codebase.write")
-          ? "Each change has its own draft. Save a revision, then review the edits before landing them."
-          : "Select a change in Files to browse its saved source or compare it with its base revision."),
+        s.reviewError ? h("p", { class: "fail", role: "alert" }, s.reviewError) : null,
+        pending.length ? [
+          h("h2", { class: "hero-title" }, "Pending review"),
+          pending.map(c => {
+            const p = s.proposals.get(c.proposal);
+            const target = s.targets.get(p.target);
+            return h("button", {type: "button", class: "pending-review", dataset: {focusKey: "proposal-" + p.id},
+              onClick: () => ws.openChange(c.name, {review: true})},
+              h("strong", null, "#" + p.id + " · " + c.name), revChip(p.tip),
+              h("span", null, p.proposer + " → " + p.target,
+                !target ? " · target unavailable" : sameRef(target.head, p.base) ? "" : " · target moved"));
+          }),
+        ] : [
+          h("p", { class: "hero-orn", "aria-hidden": "true" }, "─── ✳ ───"),
+          h("h2", { class: "hero-title" }, "Open a change to start."),
+          h("p", { class: "hero-text" }, ws.can("codebase.write")
+            ? "Each change has its own draft. Save a revision, then review the edits before landing them."
+            : "Select a change in Files to browse its saved source or compare it with its base revision."),
+        ],
         h(
           "dl",
           { class: "keys-inline" },
@@ -331,7 +351,6 @@ function changedBetween(fromEntries, toEntries) {
 function renderReview(ws, ui, el) {
   const o = ws.state.open;
   const dirty = ws.dirtyPaths();
-  if (!ui.reviewMode) ui.reviewMode = "change";
   if (o.onto) ui.reviewMode = "unsaved";
   const modes = h(
     "div",
@@ -368,6 +387,12 @@ function landingPanel(ws, ui) {
   const moved = target && !sameRef(target.head, o.change.base);
   const dirty = ws.dirtyPaths().length;
   const lines = [];
+  if (o.reviewMoved) lines.push(h("p", {class: "warn", role: "alert"}, "The linked review changed. You are viewing the current change."));
+  lines.push(h("p", {class: "review-check"}, ws.checkSummary()),
+    h("p", {class: "quiet-note"}, "Dev has no verified test run for this revision."));
+  if (ws.can("compiler.check")) lines.push(cmd("CHECK THIS TIP", () => ws.check(), {
+    disabled: o.check.status === "pending" || ws.state.connection.state !== "open", key: "rv-check",
+  }));
   if (o.change.state === "landed") lines.push(h("p", null, `Landed on ${o.change.target}.`));
   else {
     if (!p || p.state !== "pending") {
@@ -417,7 +442,8 @@ function diffFile(ws, ui, f, index, mode) {
   let body = null;
   if (open) {
     if (!diff || diff.status === "pending") body = h("p", { class: "pending" }, "Reading both sides");
-    else if (diff.status === "error") body = h("p", { class: "fail" }, diff.error.message);
+    else if (diff.status === "error") body = h("p", { class: "fail" }, diff.error.message,
+      cmd("RETRY", () => { ui.diffCache.delete(diff.key); ui.repaint("center"); }, {key: "retry-" + key}));
     else if (diff.summary) body = h("p", { class: "quiet-note" }, diff.summary);
     else body = renderHunks(diff, f.path);
   }
@@ -446,7 +472,7 @@ function computeDiff(ws, ui, f, mode) {
   ui.diffCache.set(key, entry);
   Promise.all([f.a ? ws.fileBytes(f.a.file) : new Uint8Array(0), f.b ? ws.fileBytes(f.b.file) : new Uint8Array(0)])
     .then(([a, b]) => { ui.diffCache.set(key, diffBytes(a, b)); })
-    .catch((e) => { ui.diffCache.set(key, { status: "error", error: e }); })
+    .catch((e) => { ui.diffCache.set(key, { status: "error", error: e, key }); })
     .finally(() => ui.repaint("center"));
   return entry;
 }

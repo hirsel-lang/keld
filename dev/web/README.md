@@ -5,7 +5,7 @@ The interface it needs from the binding is in [API.md](API.md).
 
 ```js
 import { mount } from "./dev.js";
-const app = mount(element, client, { agentsView });   // element needs a definite height, e.g. 100dvh
+const app = mount(element, client, { agentsView, review });   // element needs a definite height, e.g. 100dvh
 ```
 
 | Path | Role |
@@ -17,6 +17,19 @@ const app = mount(element, client, { agentsView });   // element needs a definit
 | `dev.css` | All styles, scoped under `.hd`, with light and dark themes |
 | `test/` | Tests and the test-only fixture client. Nothing outside `test/` imports from it. |
 
+## Review a proposal
+
+Open **Pending review** on the workbench, or choose **Reviews** from an
+open change. An agent's **Review in Dev** link selects the matching proposal
+after you connect. If the link is stale, select the current proposal yourself.
+Inspect the diff and the target head. **Check this tip** sends the saved
+revision to the attached compiler. The results describe diagnostics and
+coverage. Test execution is a separate step.
+
+Only a Codebase owner sees **Land**. Review the proposal number, proposer,
+head and check status in the dialog before confirming. The target moves in
+Codebase. Building and activating a release require separate review.
+
 ## Tests
 
-From the repository root, run `npm ci` and `npm test`. The workspace tests use happy-dom to mount the workbench. The browser test exercises the installed application in Chromium.
+From the repository root, run `npm ci` and `npm test`. The workspace tests use happy-dom to mount the workbench. [Agents and Dev](../../tests/agents-ui-browser.mjs) exercise separate tabs with test services in Chromium. [Self-hosting](../../tests/selfhost.mjs) exercises the installed application.

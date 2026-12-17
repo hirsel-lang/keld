@@ -47,8 +47,9 @@ function fileDocument(kind, bytes) {
 }
 
 export class Workspace {
-  constructor(client, { storage } = {}) {
+  constructor(client, { storage, review = null } = {}) {
     this.client = client;
+    this.reviewHint = review;
     this.storage = storage || null;
     this.abort = new AbortController();
     this.listeners = new Set();
@@ -126,6 +127,21 @@ export class Workspace {
     }
     this.emit("all");
     await this.refreshLists();
+    if (this.reviewHint !== null) {
+      const hint = parseReview(this.reviewHint);
+      this.reviewHint = null;
+      if (s.open || this.abort.signal.aborted) return;
+      const change = hint && s.changes.get(hint.change);
+      if (!change || s.lists.status !== "ready" || !sameRef(change.tip, hint.tip)
+          || change.proposal !== hint.proposal
+          || (hint.proposal !== null && !this.matchesProposal(change))) {
+        s.reviewError = "This review link is invalid, unavailable or out of date. Choose a current change to review.";
+        this.emit("center");
+        return;
+      }
+      await this.openChange(change.name, { review: true });
+      return;
+    }
     const last = this.recall("change");
     if (!s.open && last && s.changes.has(last)) await this.openChange(last);
   }
@@ -138,7 +154,7 @@ export class Workspace {
       return;
     }
     s.lists = { ...s.lists, status: s.lists.status === "ready" ? "refreshing" : "pending" };
-    this.emit("nav");
+    this.emit("nav", "mast", "center");
     try {
       const [targets, changes, proposals, conflicts] = await Promise.all([
         this.call("targets"), this.call("changes"), this.call("proposals"), this.call("conflicts"),
@@ -164,7 +180,7 @@ export class Workspace {
       case "connection": {
         const was = s.connection.state;
         s.connection = { state: ev.state, detail: ev.detail };
-        this.emit("mast", "status");
+        this.emit("mast", "status", "center");
         if (ev.state === "open" && was === "reconnecting" && s.boot.status === "ready") {
           this.refreshLists();
         }
@@ -197,6 +213,7 @@ export class Workspace {
     const o = this.state.open;
     const rec = this.state.changes.get(o.name);
     if (!rec) return;
+    if (o.fromReview && (!sameRef(o.change.tip, rec.tip) || o.change.proposal !== rec.proposal)) o.reviewMoved = true;
     o.change = rec;
     if (sameRef(rec.tip, o.pinned) || rec.tip.generation < o.pinned.generation) {
       if (o.moved && sameRef(o.moved, o.pinned)) o.moved = null;
@@ -221,12 +238,13 @@ export class Workspace {
   }
 
   // ── changes ────────────────────────────────────────────────────────────
-  async openChange(name) {
+  async openChange(name, { review = false } = {}) {
     const s = this.state;
     const rec = s.changes.get(name);
     if (!rec) return;
     if (s.open && s.open.name === name) return;
     s.open?.check.controller?.abort();
+    s.reviewError = null;
     s.open = {
       name,
       change: rec,
@@ -238,7 +256,8 @@ export class Workspace {
       baseTree: { status: "pending", entries: [] },   // entries at change.base (review)
       buffers: new Map(),
       active: null,
-      view: "source",
+      view: review ? "review" : "source",
+      fromReview: review,
       write: null,
       lastSave: null,
       recovery: null,
@@ -305,6 +324,9 @@ export class Workspace {
     if (o.recovery) parts.push("an unfinished recovery");
     if (o.write && o.write.status === "pending") parts.push("a save in flight");
     if (o.write && o.write.status === "unknown") parts.push("a save whose outcome is unknown");
+    if (o.action?.status === "pending" || o.action?.status === "unknown") {
+      parts.push(o.action.kind === "land" ? "an unconfirmed landing" : "an unconfirmed proposal");
+    }
     return parts.length ? parts : null;
   }
 
@@ -872,6 +894,37 @@ export class Workspace {
   }
 
   // ── propose and land ───────────────────────────────────────────────────
+  matchesProposal(change) {
+    const p = this.state.proposals.get(change.proposal);
+    return Boolean(p && p.id === change.proposal && p.change === change.name && p.target === change.target &&
+      sameRef(p.tip, change.tip) && sameRef(p.base, change.base) &&
+      ((p.state === "pending" && change.state === "proposed") || (p.state === "landed" && change.state === "landed")));
+  }
+
+  pendingReviews() {
+    return [...this.state.changes.values()]
+      .filter(c => c.state === "proposed" && this.matchesProposal(c))
+      .sort((a, b) => b.proposal - a.proposal);
+  }
+
+  checkSummary() {
+    const {check, pinned} = this.state.open;
+    if (!this.can("compiler.check")) return "No compiler attached. This tip is unchecked.";
+    if (check.status === "idle") return "This saved tip has not been checked here.";
+    if (check.rev !== pinned.rev) return "The tip has changed. Check this revision again.";
+    if (check.status === "pending") return "Checking this tip…";
+    if (check.status === "error") return "Check failed. " + check.error.message;
+    if (check.status !== "ready") return "Check stopped. No result for this tip.";
+    const { members, diagnostics, truncated } = check.report;
+    const complete = members.filter(m => m.coverage === "complete").length;
+    if (!members.length || complete !== members.length || truncated) {
+      return "Incomplete check · " + complete + " of " + members.length + " entries covered" +
+        (truncated ? " · diagnostics omitted" : "") + ".";
+    }
+    return "Checked " + complete + " " + (complete === 1 ? "entry" : "entries") + " · " +
+      (diagnostics.length ? diagnostics.length + (diagnostics.length === 1 ? " diagnostic." : " diagnostics.") : "no diagnostics.");
+  }
+
   proposal() {
     const o = this.state.open;
     if (!o || o.change.proposal === null || o.change.proposal === undefined) return null;
@@ -880,7 +933,8 @@ export class Workspace {
 
   async propose(retry) {
     const o = this.state.open;
-    if (!o || !this.can("codebase.propose") || o.action?.status === "pending") return;
+    if (!o || !this.can("codebase.propose") || o.action?.status === "pending"
+        || (o.action?.status === "unknown" && (!retry || o.action.request !== retry))) return;
     if (this.dirtyPaths().length || o.onto || o.write || o.recovery) return;
     const request = retry ?? { change: o.name, expected: { ...o.pinned }, requestId: uuid() };
     if (request.change !== o.name || !sameRef(request.expected, o.pinned)) {
@@ -902,7 +956,8 @@ export class Workspace {
       if (e.code === "unknown_outcome") {
         await this.refreshLists();
         const p = this.state.proposals.get(this.state.changes.get(o.name)?.proposal);
-        if (p?.state === "pending" && sameRef(p.tip, request.expected)) {
+        if (p?.state === "pending" && p.change === o.name && sameRef(p.tip, request.expected)
+            && this.matchesProposal(this.state.changes.get(o.name))) {
           o.action = null;
           this.say("Proposal confirmed after reconnecting.");
         }
@@ -911,14 +966,16 @@ export class Workspace {
     this.emit("mast", "center", "status");
   }
 
-  canLand() {
+  canLand(retry = null) {
     const o = this.state.open;
     const p = this.proposal();
     const target = o && this.state.targets.get(o.change.target);
-    return Boolean(this.can("codebase.land") && p && target && p.change === o.name && p.target === target.name
-      && o.tree.status === "ready" && o.change.state === "proposed" && sameRef(o.change.tip, p.tip)
+    return Boolean(this.can("codebase.land") && p && target && this.matchesProposal(o.change)
+      && this.state.changes.get(o.name) === o.change && this.state.connection.state === "open" && this.state.lists.status === "ready"
+      && o.tree.status === "ready" && o.baseTree.status === "ready" && sameRef(o.treeRef, o.pinned)
       && p.state === "pending" && sameRef(p.tip, o.pinned) && sameRef(p.base, target.head)
-      && !this.dirtyPaths().length && !o.onto && !o.write && !o.recovery && o.action?.status !== "pending");
+      && !this.dirtyPaths().length && !o.onto && !o.write && !o.recovery && o.action?.status !== "pending"
+      && o.check.status !== "pending" && (o.action?.status !== "unknown" || o.action.review === retry));
   }
 
   // Snapshot the operation when the dialog opens. Subscription updates can
@@ -927,7 +984,7 @@ export class Workspace {
     if (!this.canLand()) return null;
     const p = this.proposal();
     const request = { target: p.target, expected: { ...p.base }, proposal: p.id, requestId: uuid() };
-    return { change: p.change, tip: { ...p.tip }, request };
+    return { change: p.change, tip: { ...p.tip }, proposer: p.proposer, check: this.state.open.check, request };
   }
 
   async land(review) {
@@ -936,7 +993,8 @@ export class Workspace {
     const { request } = review;
     const p = this.proposal();
     const target = this.state.targets.get(request.target);
-    if (!this.canLand() || o.name !== review.change || p.id !== request.proposal || p.target !== request.target
+    if (!this.canLand(review) || o.name !== review.change || p.id !== request.proposal || p.target !== request.target
+        || p.proposer !== review.proposer || (o.action?.review !== review && o.check !== review.check)
         || !sameRef(target?.head, request.expected) || !sameRef(p.tip, review.tip)) {
       if (o.action?.review === review) o.action = null;
       this.emit("center");
@@ -983,7 +1041,7 @@ export class Workspace {
     if (o?.check.status !== "pending") return;
     o.check.controller.abort();
     o.check = { status: "stopped", rev: o.check.rev };
-    this.emit("check", "status", "editor");
+    this.emit("check", "status", "editor", "mast");
     this.say("Check stopped.");
   }
 
@@ -993,7 +1051,7 @@ export class Workspace {
     const rev = o.pinned.rev;
     const controller = new AbortController();
     const mine = (o.check = { status: "pending", rev, controller, excluded: this.dirtyPaths().length, startedAt: Date.now() });
-    this.emit("check", "status");
+    this.emit("check", "status", "mast");
     try {
       const report = await this.request("check", [rev], {
         signal: controller.signal,
@@ -1006,13 +1064,12 @@ export class Workspace {
       if (controller.signal.aborted || this.state.open !== o || o.check !== mine) return;
       if (report.rev !== rev) throw { code: "stale", message: "The check returned another revision." };
       o.check = { status: "ready", rev, report, excluded: mine.excluded, at: new Date() };
-      const errs = report.diagnostics.filter((d) => d.severity === "error").length;
-      this.say(`Check finished: ${errs} error${errs === 1 ? "" : "s"}, ${report.diagnostics.length} diagnostics.`);
+      this.say(this.checkSummary());
     } catch (e) {
       if (controller.signal.aborted || this.state.open !== o || o.check !== mine) return;
       o.check = { status: "error", rev, error: e };
     }
-    this.emit("check", "status", "editor");
+    this.emit("check", "status", "editor", "mast");
   }
 
   async lookup(kind, selection) {
@@ -1102,6 +1159,21 @@ export class Workspace {
 
 const utf8 = new TextEncoder();
 const handoffName = (name) => Boolean(name) && utf8.encode(name).length <= 128 && !/[\s\u0000-\u001f\u007f\\]/.test(name);
+
+// A fragment selects an existing review. Never use it to create a change,
+// choose a server, authorize a write, or select a different generation.
+export function parseReview(hash) {
+  if (typeof hash !== "string" || hash.length > 2048 || !hash.startsWith("#review=")) return null;
+  let value;
+  try { value = JSON.parse(decodeURIComponent(hash.slice(8))); } catch { return null; }
+  const {change, tip, proposal} = value ?? {};
+  if (typeof change !== "string" || !handoffName(change) || Object.keys(value).length !== 3 ||
+      typeof tip?.rev !== "string" || !/^[0-9a-f]{64}$/.test(tip.rev) || Object.keys(tip).length !== 2 ||
+      typeof tip.generation !== "string" || !/^(0|[1-9][0-9]*)$/.test(tip.generation) ||
+      !Number.isSafeInteger(Number(tip.generation)) ||
+      !(proposal === null || (Number.isSafeInteger(proposal) && proposal >= 0))) return null;
+  return {change, tip: {rev: tip.rev, generation: Number(tip.generation)}, proposal};
+}
 const handoffPath = (path) => utf8.encode(path).length <= 512 && !/[\u0000-\u001f\u007f\\]/.test(path)
   && path.split("/").every((part) => part && part !== "." && part !== "..");
 

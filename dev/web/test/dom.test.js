@@ -2,6 +2,8 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { Window } from "happy-dom";
 import { makeClient, treeRev, sha } from "./fixture.js";
+import { project, projectWork, reviewLink } from "../../../agents/web/model.js";
+import { parseReview } from "../workspace.js";
 
 let win, mount;
 
@@ -18,14 +20,14 @@ async function settle(n = 25) {
   for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
 }
 
-async function boot(opts, { change = "fix-parser", setup, agentsView } = {}) {
+async function boot(opts, { change = "fix-parser", setup, agentsView, review } = {}) {
   win.localStorage.clear(); // A previous test must not reopen its change before setup.
   const { client, cb } = makeClient(opts);
   if (change) cb.openChange(change);
   if (setup) setup(cb);
   const el = document.createElement("div");
   document.body.replaceChildren(el);
-  const app = mount(el, client, { agentsView });
+  const app = mount(el, client, { agentsView, review: review?.(cb) });
   await settle();
   return { el, app, client, cb };
 }
@@ -262,6 +264,101 @@ test("a reader sees no write, propose or land controls and cannot edit", async (
 });
 
 // ── propose and land ─────────────────────────────────────────────────────
+
+function agentProposal(cb) {
+  const c = cb.changes.get("fix-parser");
+  cb.foreignWrite(c.name, [{path: "src/lex.hirsel", bytes: "fn improved() {}\n"}]);
+  Object.assign(c, {state: "proposed", proposal: 0, author: "agent:" + "1".repeat(40)});
+  cb.proposals.set(0, {id: 0, change: c.name, target: c.target, tip: c.tip, base: c.base, proposer: c.author, state: "pending"});
+}
+
+function transcriptLink(cb) {
+  const c = cb.changes.get("fix-parser");
+  const args = new TextEncoder().encode(JSON.stringify({change: c.name, expected: c.tip.rev + ":" + c.tip.generation}));
+  const tools = new Map();
+  project(7, {tag: "Assistant", value: {calls: [{id: "offer", name: "propose", args: {tag: "Inline", value: args}}]}}, tools);
+  const result = project(8, {tag: "ToolResult", values: ["offer", {tag: "Returned"}, {text: "proposal 0"}]}, tools);
+  const [work] = projectWork([result]);
+  return new URL(reviewLink("https://dev.example.test/", work)).hash;
+}
+
+test("Agents opens the precise Codebase proposal and the owner reviews checks before landing", async () => {
+  const {el, cb} = await boot({files: FILES}, {setup: agentProposal, review: transcriptLink});
+  const panel = el.querySelector(".view-review");
+  assert.equal(panel.hidden, false);
+  assert.match(panel.textContent, /Proposal #0 pending, by agent:/);
+  assert.match(panel.textContent, /fn improved/);
+  assert.match(panel.textContent, /has not been checked/);
+  assert.deepEqual(cb.calls.filter(([m]) => ["openChange", "write", "propose", "land", "check"].includes(m)), []);
+  cb.report = {members: [{package: "lexer", coverage: "complete"}], diagnostics: [], truncated: true};
+  button(panel, "CHECK THIS TIP").click();
+  await settle();
+  assert.match(panel.textContent, /Incomplete check.*diagnostics omitted/);
+  cb.report.truncated = false;
+  button(panel, "CHECK THIS TIP").click();
+  await settle();
+  assert.equal(cb.calls.find(([m]) => m === "check")[1], cb.proposals.get(0).tip.rev);
+  button(panel, "LAND → MAIN").click();
+  const dialog = el.querySelector("dialog.dlg");
+  assert.equal(document.activeElement, button(dialog, "CANCEL"));
+  assert.match(dialog.textContent, /Checked 1 entry · no diagnostics/);
+  assert.match(dialog.textContent, /no verified test run/);
+  assert.equal(cb.calls.filter(([m]) => m === "land").length, 0);
+  button(dialog, "LAND → MAIN").click();
+  await settle();
+  assert.equal(cb.targets.get("main").head.rev, cb.proposals.get(0).tip.rev);
+  assert.equal(cb.calls.filter(([m]) => m === "land").length, 1);
+});
+
+test("stale and malformed review links open no change and leave a queue of current proposals", async () => {
+  for (const edit of [v => v.tip.generation = "0", v => v.proposal++, v => v.grant = "owner"]) {
+    const {el, cb} = await boot({files: FILES}, {setup: agentProposal, review: cb => {
+      const value = JSON.parse(decodeURIComponent(transcriptLink(cb).slice(8)));
+      edit(value);
+      return "#review=" + encodeURIComponent(JSON.stringify(value));
+    }});
+    assert.match(el.querySelector(".hero [role=alert]").textContent, /out of date/);
+    assert.equal(cb.calls.some(([m]) => ["revision", "land", "write", "propose"].includes(m)), false);
+    const row = el.querySelector(".pending-review");
+    assert.match(row.textContent, /#0 · fix-parser/);
+    row.click();
+    await settle();
+    assert.equal(el.querySelector(".view-review").hidden, false);
+    cb.emit({type: "connection", state: "closed"});
+    assert.ok(button(el, "LAND → MAIN").disabled);
+    button(el, "REVIEWS 1").click();
+    await settle();
+    assert.ok(el.querySelector(".pending-review"));
+  }
+  for (const hash of ["#review=%", "#review=null", "#review={}", "#context={}", "#review=" + "a".repeat(2048)]) {
+    assert.equal(parseReview(hash), null);
+  }
+});
+
+test("a proposal with a mismatched base cannot be selected or landed", async () => {
+  const {el} = await boot({files: FILES}, {setup(cb) {
+    agentProposal(cb);
+    const p = cb.proposals.get(0);
+    p.base = {...p.base, generation: p.base.generation + 1};
+  }, review: transcriptLink});
+  assert.ok(el.querySelector(".hero [role=alert]"));
+  assert.equal(el.querySelector(".pending-review"), null);
+  await openChange(el, "fix-parser");
+  assert.ok(button(el, "LAND → MAIN").disabled);
+});
+
+test("fresh compiler evidence invalidates an open confirmation", async () => {
+  const {el, cb} = await boot({files: FILES}, {setup: agentProposal, review: transcriptLink});
+  button(el, "LAND → MAIN").click();
+  const dialog = el.querySelector("dialog.dlg");
+  cb.report = {members: [], diagnostics: [], truncated: false};
+  button(el, "CHECK THIS TIP").click();
+  await settle();
+  button(dialog, "LAND → MAIN").click();
+  assert.equal(cb.calls.filter(([m]) => m === "land").length, 0);
+  assert.match(el.textContent, /Review the current proposal/);
+  assert.match(el.querySelector(".view-review").textContent, /Incomplete check/);
+});
 
 test("propose then land moves the target to the saved tip", async () => {
   const { el, cb } = await boot({ files: FILES });

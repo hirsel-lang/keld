@@ -20,11 +20,27 @@ declares its own grants. Only the browser views and their tests use JavaScript.
 | Work on a project | [Codebase CLI](dev/codebase/API.md#native-codebase-cli), [Analysis](dev/analysis/API.md), [Dev UI](dev/web/README.md) |
 | Assemble a browser view | [Bundle](bundle/README.md), [Desktop](dev/desktop/place) |
 
+## From agent edits to owner review
+
+On a configured project, issue separate [owner profiles](owner/README.md)
+for Agents and Dev. Set the same project label, use `--dev` on Agents and
+`--agents` on Dev. Use `dev` to read or `dev-owner` to edit and approve.
+Each view authenticates separately.
+
+1. In Dev, save your work and choose **Ask an agent**. Choose **Propose changes**
+   in Agents when you want it to write a draft. Sending needs a working model.
+2. In **Project work**, choose **Review in Dev**. Existing proposals are also
+   available in Dev under **Pending review**, even with the model offline.
+3. Inspect the diff and select **Check this tip** with a compiler attached.
+   The dialog distinguishes diagnostics from execution of the tests.
+4. Confirm **Land** to advance the Codebase target. If the target or proposal
+   changed, review again. Deployment and Hub activation are separate operations.
+
 ## Frozen inputs
 
 Use a compatible toolchain with the Runner checked startup and four-argument
 Places publication APIs. The frozen source checks use Hirsel libraries at
-`c6380cd5b3a27a77d89b10c9fac30bacc1c73444` with the `b53e4c84` driver.
+`2961e6b097e47bef8e12b578076b1481f9d1eab3` with the `b53e4c84` driver.
 Installed qualification requires a matching kit. [Lash](agents/vendor/ORIGIN.md)
 is pinned to a private revision. The other OS libraries are workspace members.
 
@@ -95,6 +111,7 @@ hirsel test bundle --frozen --rerun
 hirsel test os/hub --frozen --rerun
 hirsel test agents/manager --frozen --rerun
 hirsel test accounts/place --frozen --rerun
+hirsel test dev/codebase/lib --frozen --rerun
 hirsel test dev/codebase/cli --frozen --rerun
 hirsel test dev/desktop/place --frozen --rerun
 ```

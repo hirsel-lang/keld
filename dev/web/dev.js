@@ -30,11 +30,11 @@ function safeStorage() {
   try { return globalThis.localStorage || null; } catch { return null; }
 }
 
-export function mount(element, client, { agentsView = null } = {}) {
+export function mount(element, client, { agentsView = null, review = null } = {}) {
   if (!element || !client) throw new TypeError("mount(element, client) needs both arguments");
   ensureStyle(element.ownerDocument);
   const storage = safeStorage();
-  const ws = new Workspace(client, { storage });
+  const ws = new Workspace(client, { storage, review });
   const cleanups = [];
 
   // ── shell ──
@@ -294,10 +294,12 @@ export function mount(element, client, { agentsView = null } = {}) {
       [
         h("p", null, `${t.name} moves from ${t.head.rev.slice(0, 8)} to the proposed tip ${p.tip.rev.slice(0, 8)}, only if its head is still ${t.head.rev.slice(0, 8)} (generation ${t.head.generation}) when the Codebase commits.`),
         h("p", { class: "quiet-note" }, `Proposal #${p.id} by ${p.proposer}.`),
+        h("p", { class: "review-check" }, ws.checkSummary()),
+        h("p", { class: "quiet-note" }, "This updates Codebase only. Dev has no verified test run for this proposal."),
       ],
       (close) => [
-        cmd(`LAND → ${t.name.toUpperCase()}`, () => { close(); ws.land(review); }, { tone: "primary", key: "dlg-land" }),
         cmd("CANCEL", close, { key: "dlg-cancel" }),
+        cmd(`LAND → ${t.name.toUpperCase()}`, () => { close(); ws.land(review); }, { tone: "primary", key: "dlg-land" }),
       ],
     );
   }
@@ -321,7 +323,8 @@ export function mount(element, client, { agentsView = null } = {}) {
     const o = ws.state.open;
     const go = () => {
       if (name === null) ws.closeChange();
-      else { ws.openChange(name); ui.pane("code"); }
+      else ws.openChange(name);
+      ui.pane("code");
     };
     if (o && o.name === name) { ui.pane("code"); return; }
     if (!o && name === null) return;

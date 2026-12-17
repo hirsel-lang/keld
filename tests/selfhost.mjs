@@ -109,10 +109,19 @@ async function reviewAgent() {
   await review.getByText("fn private_profiles_are_never_static_files()", {exact: false}).last().waitFor();
   assert.deepEqual(await review.locator(".diff-path").allTextContents(),
     ["dev/desktop/place/tests.hirsel", "os/hub/laws.hirsel"]);
+  // Capture diagnostics for the actual proposal before opening the owner
+  // confirmation. The post-landing check below is a separate observation.
+  assert.ok(config.compiler, "the installed authoring fixture needs the compiler");
+  await coverage(34, ["dev/desktop", ".", "mosaic"]);
+  assert.equal(await review.locator(".review-check").innerText(), "Checked 34 entries · no diagnostics.");
+  assert.deepEqual(await rail.evaluateAll(elements => elements.map(el => el.title)),
+    [label(receipt.head), label(receipt.tip), label(receipt.head)]);
   await screen("agent-proposal");
   await page.locator(".mast-deck").getByRole("button", {name: "LAND → MAIN", exact: true}).click();
   const dialog = page.locator("dialog.dlg");
   await dialog.getByText("Proposal #" + receipt.proposal + " by " + receipt.author + ".", {exact: true}).waitFor();
+  assert.equal(await dialog.locator(".review-check").innerText(), "Checked 34 entries · no diagnostics.");
+  await dialog.getByText(/no verified test run/).waitFor();
   await dialog.getByRole("button", {name: "LAND → MAIN", exact: true}).click();
   await page.locator(".deck-title .state-landed").waitFor();
   await screen("agent-landed");

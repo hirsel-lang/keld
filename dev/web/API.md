@@ -5,7 +5,7 @@ helper modules beside it. It exports one function:
 
 ```js
 import { mount } from "./dev.js";
-const app = mount(element, client, { agentsView });  // agentsView is optional, see Asking an agent
+const app = mount(element, client, { agentsView, review });  // both options are optional
 app.unmount();                         // removes listeners and aborts in-flight calls
 ```
 
@@ -128,9 +128,10 @@ It can resend the captured request only against the original unchanged tip. A mi
 unreadable change leaves the outcome unknown. A mismatch leaves the edits unsaved. A `competing` result opens conflict recovery. The edits stay in the UI, and the retained
 tree is named by its conflict id.
 
-**Review stays pinned.** The landing dialog keeps the change, target, proposal id, exact
-tip and target generation it displayed. A changed proposal or target needs fresh review.
-Retries preserve the original operation. Codebase itself guards the target and proposal.
+**Review stays pinned.** The landing dialog keeps the change, target, proposal id, proposer,
+compiler result, exact tip and target generation it displayed. A changed proposal,
+target or compiler result needs fresh review. The binding sends the same native
+proposal, target and predecessor on an explicit retry. The UI request ID is local.
 While a landing is in flight, the editor is read only.
 
 ## Compiler
@@ -209,6 +210,17 @@ save is unconfirmed, during a rebase or recovery, and before the saved tip has l
 selection in a file with unsaved edits cannot be sent. Unsaved edits in other files bring up
 a warning first, because the agent reads only the saved tip. Without `agentsView` neither
 action appears.
+
+## Returning from Agents
+
+The binding takes the optional `#review=` fragment before login, removes it
+from the address bar and passes it to the workbench as `review`. The
+[Agents contract](../../agents/API.md#reviewing-an-agents-change) names the
+change, tip digest, generation and optional proposal number. Dev requires
+exact browser integers. It rechecks the proposal against the change, base,
+target and saved tip. A stale or invalid link leaves the workbench at the
+queue. No fragment can supply a server address, credential, verdict or
+approval. Opening a review performs reads only.
 
 ## Events
 

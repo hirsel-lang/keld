@@ -35,7 +35,12 @@ fn proposed_tests(opened: String, hub: String, desktop: String) -> Result[String
     Ok(take body)
 }
 
-fn checked_reply(text: String, expected: u64) -> Result[(), String] {
+fn checked_reply(
+    text: String,
+    expected: u64,
+    directory: String,
+    identity: String,
+) -> Result[(), String] {
     let f: std.json.Format[
         Result[List[analysis.Answer], analysis.Failure],
     ] = std.json.typed() ?=> |_| "answer format"
@@ -44,12 +49,31 @@ fn checked_reply(text: String, expected: u64) -> Result[(), String] {
     let Ok(batch) = take out else {
         return Error("the compiler refused the edited source")
     }
-    if list.len(batch) != 1
-        || list.len(batch[0u64].members) != expected
-        || !batch[0u64].include_tests {
+    if list.len(batch) != 1 {
+        return Error("expected one diagnostics reply")
+    }
+    checked_members(batch[0], expected, directory, identity)
+}
+
+fn checked_members(
+    a: analysis.Answer,
+    expected: u64,
+    directory: String,
+    identity: String,
+) -> Result[(), String] {
+    if list.len(a.members) != expected
+        || !a.include_tests
+        || a.compiler_id == ""
+        || a.target == ""
+        || string.byte_len(a.revision) != 64 {
         return Error("missing analysis rows")
     }
-    for m in batch[0u64].members {
+    let mut seen: Map[String, String] = map.new()
+    for m in a.members {
+        if map.contains(seen, m.directory) {
+            return Error("duplicate analysis row")
+        }
+        map.insert(mut seen, clone(m.directory), clone(m.identity))
         let Complete = view m.coverage else {
             return Error("incomplete coverage")
         }
@@ -57,7 +81,59 @@ fn checked_reply(text: String, expected: u64) -> Result[(), String] {
             return Error("the compiler reported diagnostics")
         }
     }
+    let Some(actual) = map.get(seen, directory) else {
+        return Error("missing reviewed package")
+    }
+    if actual != identity {
+        return Error("wrong package identity")
+    }
     Ok(())
+}
+
+@test
+fn author_requires_covered_package() {
+    let row = analysis.MemberResult(
+        directory: "ws/place",
+        identity: "local/mosaic@1",
+        coverage: Complete,
+        diagnostics: [],
+        dropped: 0,
+    )
+    let mut report = analysis.Answer(
+        compiler_id: "fixture",
+        target: "test",
+        revision: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        include_tests: true,
+        members: [clone(row)],
+        resolution: Unresolved,
+        definition: None,
+        sites: [],
+        authority: None,
+    )
+    let Ok(()) = checked_members(report, 1, "ws/place", "local/mosaic@1") else {
+        fail("complete")
+    }
+    let Error(_) = checked_members(report, 1, "ws/place", "local/desktop@1") else {
+        fail("wrong package")
+    }
+    report.include_tests = false
+    let Error(_) = checked_members(report, 1, "ws/place", "local/mosaic@1") else {
+        fail("tests excluded")
+    }
+    report.include_tests = true
+    report.members[0].dropped = 1
+    let Error(_) = checked_members(report, 1, "ws/place", "local/mosaic@1") else {
+        fail("truncated")
+    }
+    report.members[0].dropped = 0
+    report.members[0].coverage = Partial("missing dependency")
+    let Error(_) = checked_members(report, 1, "ws/place", "local/mosaic@1") else {
+        fail("partial")
+    }
+    report.members = [clone(row), clone(row)]
+    let Error(_) = checked_members(report, 2, "ws/place", "local/mosaic@1") else {
+        fail("duplicate")
+    }
 }
 
 fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
@@ -109,30 +185,25 @@ fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
     let Some(tip) = string.strip_prefix(saved, "saved; the change tip is ") else {
         return Error("the writer lost its predecessor")
     }
-    let Some(os_report) = returned(r, "check-os") else {
-        let rev = hex_of(tip)
-        list.push(
-            mut calls,
-            ask(
-                "check-os",
-                "workspace_query", "{\"rev\":\"\(rev)\",\"workspace\":\".\",\"operation\":\"diagnostics\"}",
-            ),
-        )
-        return Ok((take calls, ""))
+    let rev = hex_of(tip)
+    for (
+        id,
+        root,
+        count,
+        directory,
+        identity,
+    ) in [
+        ("check-os", ".", 29u64, "ws/os/hub", "local/hub@1"),
+        ("check-dev", "dev/desktop", 3u64, "ws/place", "local/desktop@1"),
+        ("check-mosaic", "mosaic", 2u64, "ws/place", "local/mosaic@1"),
+    ] {
+        let Some(report) = returned(r, id) else {
+            let args = "{\"rev\":\"\(rev)\",\"workspace\":\"\(root)\",\"operation\":\"diagnostics\"}"
+            list.push(mut calls, ask(id, "workspace_query", take args))
+            return Ok((take calls, ""))
+        }
+        checked_reply(report, count, directory, identity)?
     }
-    checked_reply(os_report, 29u64)?
-    let Some(dev_report) = returned(r, "check-dev") else {
-        let rev = hex_of(tip)
-        list.push(
-            mut calls,
-            ask(
-                "check-dev",
-                "workspace_query", "{\"rev\":\"\(rev)\",\"workspace\":\"dev/desktop\",\"operation\":\"diagnostics\"}",
-            ),
-        )
-        return Ok((take calls, ""))
-    }
-    checked_reply(dev_report, 3u64)?
     let Some(proposal) = returned(r, "offer") else {
         list.push(
             mut calls,
@@ -140,7 +211,7 @@ fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         )
         return Ok((take calls, ""))
     }
-    Ok((take calls, "checked both workspaces and submitted \(proposal)"))
+    Ok((take calls, "checked diagnostics in three workspaces and submitted \(proposal)"))
 }
 
 @test

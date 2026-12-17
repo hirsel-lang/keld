@@ -116,6 +116,12 @@ function relativePath(path) {
   return path.split("/").every(part => part && part !== "." && part !== "..");
 }
 
+const REV = /^[0-9a-f]{64}$/;
+const changeName = change => typeof change === "string" && change.length > 0 && bytes(change) <= 128
+  && !/[\s\u0000-\u001f\u007f\\]/.test(change);
+// A u64 generation in decimal, as the Codebase prints it.
+const generationWord = g => typeof g === "string" && /^(0|[1-9][0-9]{0,19})$/.test(g) && BigInt(g) <= 0xffffffffffffffffn;
+
 // Dev passes a saved revision and UTF-8 ranges in the URL fragment as
 // #context=<encodeURIComponent(JSON)>. Only those public fields are accepted.
 // Anything else (including a credential-shaped extra field) rejects the hint.
@@ -130,11 +136,9 @@ export function parseContext(hash) {
   const bad = () => fault("invalid", "The project context from Dev is not a saved revision.");
   if (!plainObject(value, ["change", "selections", "tip"])) throw bad();
   const {change, tip, selections} = value;
-  if (typeof change !== "string" || !change || bytes(change) > 128 || /[\s\u0000-\u001f\u007f\\]/.test(change)) throw bad();
-  if (!plainObject(tip, ["generation", "rev"]) || typeof tip.rev !== "string" || !/^[0-9a-f]{64}$/.test(tip.rev)) throw bad();
-  const word = typeof tip.generation === "string" && /^(0|[1-9][0-9]{0,19})$/.test(tip.generation)
-    && BigInt(tip.generation) <= 0xffffffffffffffffn;
-  if (!word && !exact(tip.generation)) throw bad();
+  if (!changeName(change)) throw bad();
+  if (!plainObject(tip, ["generation", "rev"]) || typeof tip.rev !== "string" || !REV.test(tip.rev)) throw bad();
+  if (!generationWord(tip.generation) && !exact(tip.generation)) throw bad();
   const generation = String(tip.generation);
   if (!Array.isArray(selections) || selections.length > SELECTIONS_MAX) throw bad();
   const ranges = selections.map(s => {
@@ -191,8 +195,9 @@ export function allowance(account) {
 }
 
 // Why the composer is off, or null when a send is allowed.
-export function blocked({account, row, text, scope, projectScopes}) {
+export function blocked({account, row, text, scope, projectScopes, offline = false}) {
   if (!row) return "Open an agent first.";
+  if (offline) return "The agent service disconnected. Copy your draft, then reload to reconnect.";
   if (row.pendingSend) return "Retry or discard the unconfirmed message first.";
   if ("birth" in row && (!row.birth || !row.status)) return "Refresh this agent before sending.";
   if (row.status && some(row.status.active) != null) return "Wait for the reply, or stop it.";
@@ -233,7 +238,22 @@ export function phase(status) {
   }
 }
 
+// A Lash call's arguments as an object, when they were sent inline as a JSON
+// object. Anything else (a blob, unreadable bytes) is null.
+const decoder = new TextDecoder("utf-8", {fatal: true});
+function callArgs(name, payload) {
+  if (!PROJECT_TOOLS.has(name) || payload?.tag !== "Inline" || !(payload.value instanceof Uint8Array)) return null;
+  try {
+    const value = JSON.parse(decoder.decode(payload.value));
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    // Keep only the fields needed to identify the result, never file contents.
+    if (name === "open_change") return {name: value.name, target: value.target};
+    return {change: value.change, expected: value.expected};
+  } catch { return null; }
+}
+
 // One Lash transcript entry → a visible row, or null for bookkeeping.
+// `tools` maps a call id to {name, args} across pages of one transcript.
 export function project(position, entry, tools) {
   const base = {pos: position};
   switch (entry?.tag) {
@@ -242,18 +262,117 @@ export function project(position, entry, tools) {
       return {...base, role: "user", text, context};
     }
     case "Assistant": {
-      for (const call of entry.value?.calls ?? []) tools.set(call.id, call.name);
+      for (const call of entry.value?.calls ?? []) tools.set(call.id, {name: call.name, args: callArgs(call.name, call.args)});
       return entry.value?.text ? {...base, role: "agent", text: entry.value.text} : null;
     }
     case "Inform": return {...base, role: "agent", text: entry.value};
     case "ToolResult": {
       const [call, outcome, shown] = entry.values ?? [];
-      return {...base, role: "tool", name: tools.get(call) ?? String(call ?? "tool"),
-        text: shown?.text ?? "", ok: outcome?.tag === "Returned" && !shown?.error};
+      const known = tools.get(call);
+      tools.delete(call);
+      const ok = outcome?.tag === "Returned" && !shown?.error;
+      const text = shown?.text ?? "";
+      const row = {...base, role: "tool", name: known?.name ?? String(call ?? "tool"), text, ok};
+      const step = known && projectStep(known.name, known.args, outcome?.tag, ok, text);
+      if (step) row.step = step;
+      return row;
     }
     case "Note": case "System": return null;
     default: return {...base, role: "note", text: "This entry type isn't supported here."};
   }
+}
+
+// ---------- project work ----------
+// The session's Codebase tools (agents/session/repo.hirsel) answer fixed text:
+// open_change "REV:GEN", write_files "saved; the change tip is REV:GEN" or
+// "not saved: …", propose "proposal N". A step is read only from a call and its
+// own result, so text the model wrote elsewhere never names a change or tip.
+
+const PROJECT_TOOLS = new Set(["open_change", "write_files", "propose"]);
+
+function refText(text) {
+  const m = typeof text === "string" ? /^([0-9a-f]{64}):([0-9]+)$/.exec(text) : null;
+  return m && generationWord(m[2]) ? {rev: m[1], generation: m[2]} : null;
+}
+
+// One project tool call and its outcome → a step, or null when it says nothing
+// reliable about a change. `outcome` is the Lash Outcome tag.
+export function projectStep(name, args, outcome, ok, text) {
+  if (!PROJECT_TOOLS.has(name) || !args) return null;
+  const change = name === "open_change" ? args.name : args.change;
+  if (!changeName(change)) return null;
+  if (!ok) {
+    return {change, kind: name, result: outcome === "InDoubt" ? "doubt" : "failed", detail: text};
+  }
+  if (name === "open_change") {
+    const tip = refText(text);
+    return tip ? {change, kind: name, result: "opened", target: typeof args.target === "string" ? args.target : null, tip} : null;
+  }
+  if (name === "write_files") {
+    const tip = refText(/^saved; the change tip is (\S+)$/.exec(text)?.[1]);
+    if (tip) return {change, kind: name, result: "saved", tip};
+    return text.startsWith("not saved:") ? {change, kind: name, result: "conflict", detail: text} : null;
+  }
+  // A proposal is guarded on `expected`, so its tip is the one the call named.
+  const id = /^proposal (0|[1-9][0-9]{0,15})$/.exec(text)?.[1];
+  const proposal = id == null ? NaN : Number(id);
+  const tip = refText(args.expected);
+  return Number.isSafeInteger(proposal) && tip ? {change, kind: name, result: "proposed", proposal, tip} : null;
+}
+
+// Visible transcript rows → one entry per change the agent touched, most
+// recent first. `tip` is the last tip a result confirmed; `proposal` is kept
+// only while that tip is the proposed one.
+//   state  open | saved | proposed | conflict | doubt | failed
+export function projectWork(messages) {
+  const changes = new Map();
+  for (const m of messages) {
+    const s = m.step;
+    if (!s) continue;
+    let c = changes.get(s.change);
+    if (!c) changes.set(s.change, c = {change: s.change, target: null, tip: null, proposal: null, state: "open", detail: "", pos: 0});
+    c.pos = m.pos;
+    c.detail = s.detail ?? "";
+    switch (s.result) {
+      case "opened": c.target = s.target ?? c.target; c.tip = s.tip; c.proposal = null; c.state = "open"; break;
+      case "saved": c.tip = s.tip; c.proposal = null; c.state = "saved"; break;
+      case "proposed": c.tip = s.tip; c.proposal = s.proposal; c.state = "proposed"; break;
+      default: c.state = s.result;
+    }
+  }
+  return [...changes.values()].sort((a, b) => b.pos - a.pos);
+}
+
+export const WORK_LABEL = {
+  open: "Opened", saved: "Saved", proposed: "Proposed",
+  conflict: "Not saved: someone else changed it", doubt: "Outcome unknown", failed: "Last step failed",
+};
+
+export function stepLabel(step) {
+  switch (step.result) {
+    case "opened": return "Opened change " + step.change;
+    case "saved": return "Saved " + step.change + " @ " + step.tip.rev.slice(0, 8);
+    case "proposed": return "Proposed " + step.change + " as #" + step.proposal;
+    case "conflict": return "Couldn't save " + step.change;
+    case "doubt": return "Unconfirmed step on " + step.change;
+    default: return "Failed step on " + step.change;
+  }
+}
+
+// Dev opens #review=<encodeURIComponent(JSON)> as a hint and reads everything
+// again. Null without Dev, without a confirmed tip, or for any field the
+// contract can't carry.
+export function reviewLink(view, item) {
+  const base = viewLink(view);
+  if (!base || !item?.tip) return null;
+  const {change, tip, proposal} = item;
+  if (!changeName(change) || typeof tip.rev !== "string" || !REV.test(tip.rev)
+      || !generationWord(tip.generation) || !exact(Number(tip.generation))) return null;
+  if (proposal !== null && !(Number.isSafeInteger(proposal) && proposal >= 0)) return null;
+  const url = new URL(base);
+  if (url.search || url.hash || url.pathname !== "/") return null;
+  url.hash = "review=" + encodeURIComponent(JSON.stringify({change, tip: {rev: tip.rev, generation: tip.generation}, proposal}));
+  return url.href;
 }
 
 const COPY = {

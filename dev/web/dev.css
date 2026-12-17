@@ -472,6 +472,20 @@
 .hd .hero-orn { color: var(--ink-4); letter-spacing: 0.2em; margin-bottom: 18px; }
 .hd .hero-title { font-size: 26px; line-height: 32px; font-weight: 600; letter-spacing: -0.015em; margin-bottom: 12px; }
 .hd .hero-text { color: var(--ink-2); max-width: 56ch; margin-bottom: 24px; }
+.hd .hero { min-width: 0; }
+.hd .hero .fail { margin-bottom: 20px; }
+.hd .pending-review {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px;
+  width: 100%; padding: 14px 12px; border: 0; border-top: 1px solid var(--rule-2);
+  background: transparent; color: var(--ink);
+  text-align: left; overflow-wrap: anywhere; cursor: pointer;
+}
+.hd .pending-review:hover, .hd .pending-review:focus-visible { background: var(--paper-2); }
+.hd .pending-review strong { flex: 1 1 17ch; min-width: 0; }
+.hd .pending-review > span:last-child { flex-basis: 100%; color: var(--ink-2); }
+.hd .pending-review:last-of-type { margin-bottom: 24px; border-bottom: 1px solid var(--rule-2); }
+.hd .landing, .hd .dlg-body { overflow-wrap: anywhere; }
+.hd .review-check { font-weight: 600; }
 .hd .keys-inline { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; color: var(--ink-2); }
 .hd .keys-inline dt kbd, .hd .keys dt kbd { color: var(--ink); padding: 0 5px; border: 1px solid var(--rule-2); border-bottom-width: 2px; background: var(--sheet); white-space: nowrap; }
 

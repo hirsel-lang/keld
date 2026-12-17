@@ -4,7 +4,7 @@
 import {Agents} from "./client.js";
 import {
   DEFAULT_MODEL, INSTRUCTIONS_MAX, SCOPE_LABEL, SCOPES, accessGroups, activeApps, baseOf, bytes, contextLabel, displayName, explain, inDoubt,
-  labels, mcpCommand, parseContext, phase, slug, some, suggest, toolLabel, validModel, viewLink,
+  WORK_LABEL, labels, mcpCommand, parseContext, phase, reviewLink, slug, some, stepLabel, suggest, toolLabel, validModel, viewLink,
 } from "./model.js";
 
 const emptyDraft = () => ({text: "", context: null, scope: "Chat"});
@@ -412,7 +412,7 @@ class View {
     const signature = JSON.stringify([this.selected, agents.listed, agents.listError?.message ?? null, this.busy.has("retry"),
       agents.unconfirmed.map(u => [u.kind, u.argument.name]),
       rows.map(r => [r.name, r.birth, this.labelOf(r), r.title, r.model, r.error ? 1 : 0, r.pendingSend?.state ?? null,
-        r.status ? phase(r.status).label : null])]);
+        r.status ? phase(r.status).label : null, this.reviewable(r)?.proposal ?? null])]);
     if (signature === this.drawnList) return;
     this.drawnList = signature;
     const items = [];
@@ -450,12 +450,14 @@ class View {
         placed.add(row);
         const p = row.error && !row.status ? {kind: "failed", label: "Unavailable"} : phase(row.status);
         const doubt = row.pendingSend?.state === "doubt";
+        const ready = p.kind !== "working" && this.reviewable(row);
         items.push(h("button", {type: "button", class: "ticket " + p.kind, "data-name": row.name,
           "aria-current": this.selected === row.name ? "true" : null, onclick: () => this.select(row.name)},
           h("span", {class: "title"}, this.labelOf(row)),
           row.title && h("span", {class: "first"}, row.title),
           h("span", {class: "meta"}, h("i", {class: "dot " + (doubt ? "unsure" : p.kind), "aria-hidden": "true"}),
-            doubt ? "Unconfirmed message" : p.label, row.model && h("span", {class: "muted"}, "· " + row.model))));
+            doubt ? "Unconfirmed message" : p.label, row.model && h("span", {class: "muted"}, "· " + row.model)),
+          ready && h("span", {class: "ready"}, "Proposal #" + ready.proposal + " ready to review")));
       }
     }
     this.list.replaceChildren(...items);
@@ -514,7 +516,14 @@ class View {
     const scope = some(row.status?.scope)?.tag;
     const pending = this.agents.unconfirmed.find(request => request.kind === "fork"
       && request.argument.from === row.name && request.argument.expected_source.text === row.birth);
+    const review = this.latestWork(row);
+    const reviewHref = review && reviewLink(this.links.dev, review);
     const actions = h("div", {class: "actions"},
+      reviewHref && h("a", {class: review.proposal != null && !working ? "primary" : "secondary", href: reviewHref,
+        target: "_blank", rel: "noopener noreferrer", "data-review": review.change,
+        "aria-label": (review.proposal != null ? "Review " : "Open ") + review.change + " in Dev",
+        title: "Open " + review.change + " at " + review.tip.rev.slice(0, 8) + " in Dev"},
+        glyph("out"), h("span", {}, review.proposal != null ? "Review in Dev" : "Open change in Dev")),
       working && button("Stop", {class: "secondary", disabled: this.busy.has("stop"),
         onclick: () => this.act("stop", () => this.agents.stop(row))}, "stop"),
       !this.profile.forkReady ? null : pending
@@ -548,13 +557,13 @@ class View {
     // keep the header and plan nodes while nothing they show has changed.
     const key = JSON.stringify([row.name, row.birth, p, row.model, row.title, scope ?? null, String(row.status?.version ?? ""),
       pending?.argument.name ?? null, row.replaced, row.error?.message ?? null, this.accessSummary(row), this.profile.forkReady ?? null,
-      ["stop", "fork", "retry"].map(k => this.busy.has(k)), JSON.stringify(row.status?.plan ?? [])]);
+      ["stop", "fork", "retry"].map(k => this.busy.has(k)), JSON.stringify(row.status?.plan ?? []), JSON.stringify(row.work)]);
     if (this.pane.lastChild === this.composer && this.drawnHead === key) {
       if (!log.isConnected) this.pane.querySelector(".conversation > .log")?.replaceWith(log);
       return;
     }
     this.drawnHead = key;
-    const plan = this.renderPlan(row);
+    const plan = h("aside", {class: "plan", "aria-label": "Plan and project work"}, this.renderWork(row, p), this.renderPlan(row));
     const body = h("div", {class: "body"}, h("div", {class: "conversation"}, ...notes, log), plan);
     if (this.pane.lastChild === this.composer) {
       this.pane.firstChild.replaceWith(head);
@@ -582,6 +591,11 @@ class View {
   }
 
   message(m, row) {
+    if (m.role === "tool" && m.step) {
+      return h("details", {class: "msg tool step " + m.step.result + (m.ok ? " ok" : " bad")},
+        h("summary", {}, h("span", {class: "app-tool", title: m.name}, stepLabel(m.step))),
+        m.text && h("pre", {}, m.text));
+    }
     if (m.role === "tool") {
       const label = toolLabel(row.access, m.name);
       return h("details", {class: "msg tool " + (m.ok ? "ok" : "bad")},
@@ -610,12 +624,56 @@ class View {
 
   renderPlan(row) {
     const steps = row.status?.plan ?? [];
-    if (!steps.length) return h("aside", {class: "plan", "aria-label": "Plan"}, h("p", {class: "kicker"}, "Plan"),
-      h("p", {class: "sub"}, "No plan yet."));
+    if (!steps.length) return h("section", {class: "steps"}, h("p", {class: "kicker"}, "Plan"), h("p", {class: "sub"}, "No plan yet."));
     const done = steps.filter(s => s.status?.tag === "Done").length;
-    return h("aside", {class: "plan", "aria-label": "Plan"},
-      h("p", {class: "kicker"}, "Plan · " + done + "/" + steps.length),
+    return h("section", {class: "steps"}, h("p", {class: "kicker"}, "Plan · " + done + "/" + steps.length),
       h("ol", {}, steps.map(s => h("li", {class: (s.status?.tag ?? "Pending").toLowerCase()}, h("i", {"aria-hidden": "true"}), h("span", {}, s.text)))));
+  }
+
+  // The change the header offers for review: the most recent one with a
+  // confirmed tip.
+  latestWork(row) {
+    return row.work.find(c => c.tip) ?? null;
+  }
+
+  // A loaded agent whose latest change is proposed at its confirmed tip.
+  reviewable(row) {
+    const c = this.latestWork(row);
+    return c?.state === "proposed" ? c : null;
+  }
+
+  // Changes this agent opened, saved or proposed in this conversation, read
+  // from its own tool results. Dev re-reads each one; this is only a pointer.
+  renderWork(row, p) {
+    const scope = some(row.status?.scope)?.tag;
+    if (!row.work.length) {
+      if (!this.project) return null;
+      const note = p.kind === "working" && scope === "Propose" ? "Working. Changes appear here once the agent saves them."
+        : "Choose Propose changes on a message to let this agent edit " + this.project + ". You review and land it in Dev.";
+      return h("section", {class: "work", "aria-label": "Project work"}, h("p", {class: "kicker"}, "Project work"), h("p", {class: "sub"}, note));
+    }
+    const items = row.work.map(c => {
+      const href = reviewLink(this.links.dev, c);
+      const fact = c.tip ? (c.target ? "into " + c.target + " · " : "") + c.tip.rev.slice(0, 8) + " · generation " + c.tip.generation : "No saved tip yet";
+      const hint = {
+        conflict: "Someone else saved this change first. The agent's edit wasn't kept.",
+        doubt: "The agent couldn't confirm its last step. Check the change in Dev before asking it to continue.",
+        failed: c.detail ? "Last step: " + c.detail : "The last step failed.",
+      }[c.state];
+      return h("li", {class: "change " + c.state, "data-change": c.change},
+        h("div", {class: "change-head"}, h("code", {class: "change-name"}, c.change),
+          h("span", {class: "badge " + c.state}, c.state === "proposed" ? "Proposed #" + c.proposal : WORK_LABEL[c.state])),
+        h("p", {class: "muted"}, fact),
+        hint && h("p", {class: "change-note"}, hint),
+        href ? h("a", {class: "review", href, target: "_blank", rel: "noopener noreferrer"},
+          glyph("out"), c.proposal != null ? "Review and land in Dev" : "Open in Dev")
+          : c.tip && h("p", {class: "muted"}, "Dev isn't linked here. Open " + c.change + " in Dev to review it."));
+    });
+    const working = p.kind === "working";
+    return h("section", {class: "work", "aria-label": "Project work"},
+      h("p", {class: "kicker"}, "Project work"),
+      working && h("p", {class: "sub"}, "The agent is still working. Links follow its latest confirmed save."),
+      h("ul", {class: "changes"}, items));
   }
 
   refreshComposer() {
@@ -950,11 +1008,27 @@ export async function mount(root, profile, sdk, deps = {}) {
   const showConnection = () => {
     const [name, state] = [...states].find(([, s]) => s !== "open") ?? [];
     view.connection.hidden = !name;
-    view.connection.textContent = !name ? "" : state === "reconnecting" ? "Reconnecting to " + name + "…" : name + " is disconnected";
+    view.connection.className = "conn " + (state ?? "open");
+    view.connection.replaceChildren(!name ? "" : state === "reconnecting" ? "Reconnecting to " + name + "…" : name[0].toUpperCase() + name.slice(1) + " is disconnected");
+    // A closed wire stays closed. Reloading reconnects and drops unsent drafts.
+    if (state === "closed") {
+      view.connection.append(" ", h("button", {type: "button", class: "link", title: "Unsent drafts are not kept",
+        onclick: () => location.reload()}, "Reload"));
+    }
   };
   for (const [wire, name] of [[manager, "the agent service"], [accounts, "Accounts"]]) {
     if (!wire?.listen) continue;
-    stops.push(wire.listen(state => { states.set(name, state); showConnection(); }));
+    stops.push(wire.listen(state => {
+      const was = states.get(name);
+      states.set(name, state);
+      showConnection();
+      if (wire === manager) {
+        agents.offline = state === "closed";
+        view.render();
+      }
+      // Back from a drop: catch up on what happened meanwhile. Reads only.
+      if (state === "open" && was && was !== "open" && !closed) view.refresh();
+    }));
   }
   view.render();
   onHash();

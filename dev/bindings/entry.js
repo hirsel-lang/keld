@@ -13,6 +13,9 @@ document.getElementById("host").textContent = location.host;
 
 let app;
 let active;
+// Capture the hint before sign-in. Credentials and all reads stay in Dev.
+let review = location.hash.startsWith("#review=") ? location.hash : null;
+if (review) history.replaceState(null, "", location.pathname + location.search);
 
 async function open(data) {
   const {codebase, compiler, project} = data;
@@ -52,7 +55,8 @@ form.addEventListener("submit", async event => {
     const data = profile(await file.text(), location.origin);
     active = await open(data);
     workbench.hidden = false;
-    app = mount(workbench, active, {agentsView: data.agentsView});
+    app = mount(workbench, active, {agentsView: data.agentsView, review});
+    review = null;
     login.hidden = true;
     document.title = data.project + " · Hirsel Dev";
   } catch (error) {

@@ -120,6 +120,8 @@ export function renderMast(ws, el, ui) {
       cmds.append(cmd(o.check.status === "pending" ? "CHECKING" : "CHECK", () => { ui.side(); ws.check(); }, { disabled: o.check.status === "pending", key: "check" }));
     }
     const p = ws.proposal();
+    const pending = ws.pendingReviews().length;
+    if (pending) cmds.append(cmd("REVIEWS " + pending, ui.home, {key: "reviews"}));
     const frozen = p && p.state === "pending" && sameRef(p.tip, o.pinned);
     const busy = o.action && o.action.status === "pending";
     if (ws.can("codebase.propose") && c.state !== "landed" && !frozen) {

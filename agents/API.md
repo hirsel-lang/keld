@@ -152,6 +152,39 @@ first to finish. Only the owner can land a reviewed proposal in Dev.
 optional byte range. The user can discard this hint. The URL fragment is cleared
 once read. The handoff sends neither a credential nor an unsaved edit.
 
+### Reviewing an agent's change
+
+The browser reads project work from the transcript it already loads. A step
+counts only when an `open_change`, `write_files` or `propose` call has inline
+JSON arguments and its own result has the fixed text from the
+[session repo tools](session/repo.hirsel). Model prose never counts. **Project
+work** beside the plan lists each change, most recent first, with its target,
+the last tip a result confirmed and its state: opened, saved, proposed, not
+saved because another writer moved it, outcome unknown or failed. A later
+save clears an earlier proposal. While a Propose run is working, the panel says
+so until the first save.
+
+With a `devView` link, the change's latest confirmed tip opens Dev in a new tab
+with `noopener,noreferrer` and this fragment.
+
+```
+#review=encodeURIComponent(JSON.stringify({
+  change: string,
+  tip: { rev: string, generation: string },  // 64 lowercase hex, decimal within the browser's safe range
+  proposal: number | null,                   // a safe integer ≥ 0 while proposed at this tip
+}))
+```
+
+The header offers **Review in Dev** for a proposal, or **Open change in Dev**
+otherwise. The agent list marks a loaded agent whose latest change is proposed.
+The link is a hint. Dev reads the change, proposal and target again before
+anything lands. Without a confirmed tip or a valid Dev link, no link is shown.
+
+When the agent service's connection is closed, sending stays off and the
+header offers a reload. Reloading discards unsent drafts. After a reconnect
+the page reads the list, allowance and open conversations again. It never
+resends anything.
+
 ## Identity and approval
 
 For user connections the manager accepts Ed25519 JWTs issued by `hirsel-os` for `agent` with at most
@@ -217,7 +250,11 @@ The [authoring law](session/author.hirsel) uses the explicit selector
 isolated fixture with a disposable project, an installed compiler and
 Codebase, the fixture's sealed `author_fixture_seed` and a read-only
 `links` directory with `links.json` containing the two Wire URLs as
-`codebase` and `compiler`. It submits a real proposal. Check the original
+`codebase` and `compiler`. The scripted session asks for diagnostics on the
+saved tip in the root, Desktop and Mosaic workspaces before proposing. It
+checks the three expected packages, distinct coverage rows and absence of
+dropped or reported diagnostics. This includes test sources without executing
+the tests. It submits a real proposal. Check the original
 head, author and exact proposed bytes before owner review. The browser
 exercise in [selfhost.mjs](../tests/selfhost.mjs) requires an installed
 fixture and an independent review receipt.

@@ -3,8 +3,8 @@ import {after, test} from "node:test";
 import assert from "node:assert/strict";
 import {Agents} from "../agents/web/client.js";
 import {
-  accessGroups, activeApps, allowance, baseOf, blocked, compose, decompose, explain, labels, mcpCommand, parseContext, phase, slug, suggest,
-  validModel,
+  accessGroups, activeApps, allowance, baseOf, blocked, compose, decompose, explain, labels, mcpCommand, parseContext, phase, reviewLink, slug,
+  suggest, validModel,
   validName,
 } from "../agents/web/model.js";
 import {Accounts, Manager} from "./agents-ui-double.mjs";
@@ -477,4 +477,73 @@ test("The MCP command names one session exactly and refuses anything a shell or 
     ["menu", "-x"], ["menu", "x".repeat(129)], ["menu", undefined], ["Menu", "b"], ["-menu", "b"], ["", "b"], ["a".repeat(65), "b"],
   ];
   for (const [name, birth] of bad) assert.equal(mcpCommand(name, birth), null, JSON.stringify([name, birth]));
+});
+
+// Transcript entries as the session's repo tools write them (agents/session/repo.hirsel).
+const call = (id, name, args) => ({tag: "Assistant", value: {text: "", calls: [{id, name,
+  args: {tag: "Inline", value: new TextEncoder().encode(JSON.stringify(args))}}]}});
+const result = (id, text, outcome = "Returned") => ({tag: "ToolResult", values: [id,
+  outcome === "Returned" ? {tag: "Returned", value: {tag: "Inline", value: new TextEncoder().encode(text)}} : {tag: outcome, value: text},
+  {text, error: outcome !== "Returned"}]});
+const TIP = rev => rev + ":";
+
+test("Project work follows each change only through a call and its own result, across transcript pages", async () => {
+  const A = "a1".repeat(32), B = "b2".repeat(32), C = "c3".repeat(32);
+  const filler = Array.from({length: 62}, (_, i) => ({tag: "Inform", value: "step " + i}));
+  const {manager, agents} = await setup({sessions: {worker: {entries: [
+    {tag: "User", value: "Add search"},
+    ...filler,
+    call("o1", "open_change", {name: "menu-search", target: "main"}),   // position 63: its result is on page two
+    result("o1", TIP(A) + "4"),
+    call("w1", "write_files", {change: "menu-search", expected: A + ":4", files: [], delete: ["x"]}),
+    result("w1", "saved; the change tip is " + B + ":5"),
+    call("p1", "propose", {change: "menu-search", expected: B + ":5"}),
+    result("p1", "proposal 0"),
+    {tag: "Inform", value: "proposal 9"},                                // prose never counts
+    result("ghost", "proposal 7"),                                       // a result with no call
+    call("w2", "write_files", {change: "other", expected: A + ":1", files: [], delete: ["y"]}),
+    result("w2", "not saved: another writer moved the change. conflict 3; the tip is " + C + ":2. Read it and write again against that tip."),
+    call("w3", "write_files", {change: "doubtful", expected: A + ":1", files: [], delete: ["y"]}),
+    result("w3", "connection lost", "InDoubt"),
+  ]}}});
+  const row = agents.rows.get("worker");
+  await agents.load(row);
+  assert.deepEqual(row.work.map(({change, state, tip, proposal, target}) => ({change, state, tip, proposal, target})), [
+    {change: "doubtful", state: "doubt", tip: null, proposal: null, target: null},
+    {change: "other", state: "conflict", tip: null, proposal: null, target: null},
+    {change: "menu-search", state: "proposed", tip: {rev: B, generation: "5"}, proposal: 0, target: "main"},
+  ]);
+  // A later save moves the tip, so the earlier proposal no longer describes it.
+  const s = manager.places.get("worker");
+  s.entries.push(call("w4", "write_files", {change: "menu-search", expected: B + ":5", files: [], delete: ["z"]}),
+    result("w4", "saved; the change tip is " + C + ":6"));
+  await agents.load(row);
+  const menu = row.work.find(c => c.change === "menu-search");
+  assert.deepEqual([menu.state, menu.tip, menu.proposal], ["saved", {rev: C, generation: "6"}, null]);
+});
+
+test("The Dev review link carries exactly the agreed fields, or nothing", () => {
+  const tip = {rev: "d4".repeat(32), generation: String(Number.MAX_SAFE_INTEGER)};
+  const href = reviewLink("https://dev.example.test/", {change: "menu-search", tip, proposal: 0});
+  const url = new URL(href);
+  assert.equal(url.origin + url.pathname + url.search, "https://dev.example.test/");
+  assert.ok(url.hash.startsWith("#review="));
+  assert.deepEqual(JSON.parse(decodeURIComponent(url.hash.slice(8))), {change: "menu-search", tip, proposal: 0});
+  assert.deepEqual(JSON.parse(decodeURIComponent(new URL(reviewLink("https://dev.example.test/", {change: "c", tip, proposal: null})).hash.slice(8))),
+    {change: "c", tip, proposal: null});
+  const no = [
+    [null, {change: "c", tip, proposal: 1}],
+    ["https://user:pw@dev.example.test/", {change: "c", tip, proposal: 1}],
+    ["javascript:alert(1)", {change: "c", tip, proposal: 1}],
+    ["https://dev.example.test/", {change: "c", tip: null, proposal: null}],
+    ["https://dev.example.test/", {change: "c", tip, proposal: 2 ** 53}],
+    ["https://dev.example.test/", {change: "c", tip, proposal: -1}],
+    ["https://dev.example.test/", {change: "c", tip, proposal: "1"}],
+    ["https://dev.example.test/", {change: "c", tip: {...tip, generation: "18446744073709551616"}, proposal: null}],
+    ["https://dev.example.test/", {change: "c", tip: {...tip, generation: "9007199254740992"}, proposal: null}],
+    ["https://dev.example.test/?project=another", {change: "c", tip, proposal: 1}],
+    ["https://dev.example.test/", {change: "c", tip: {...tip, generation: 5}, proposal: null}],
+    ["https://dev.example.test/", {change: "two words", tip, proposal: null}],
+  ];
+  for (const [view, item] of no) assert.equal(reviewLink(view, item), null, JSON.stringify([view, item]));
 });
