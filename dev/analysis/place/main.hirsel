@@ -119,45 +119,97 @@ fn mint(seed: analysis.main.Grant, _h: (), _input: ()) -> Result[analysis.main.G
     }
 }
 
-fn factory(
-    take seed: analysis.main.Grant,
-) -> runner.Mint[analysis.main.Grant, (), (), analysis.main.Grant] {
-    runner.Mint(seed: take seed, mint: mint, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)
+fn startup() -> FrozenBytes {
+    let mut entries = runner.triggers.empty_entries()
+    let call = result.unwrap(runner.triggers.granted(code.describe(analysis.main.analyze)))
+    result.unwrap(runner.triggers.allow(mut entries, take call))
+    let inspect = result.unwrap(runner.triggers.granted(code.describe(inspect_lock)))
+    result.unwrap(runner.triggers.allow(mut entries, take inspect))
+    let upload = result.unwrap(runner.triggers.granted(code.describe(analysis.main.deposit)))
+    result.unwrap(runner.triggers.allow(mut entries, take upload))
+
+    let mut plan = runner.empty_startup(1048576u64, 2u64, Some(8388608u64))
+    plan.needs = [
+        runner.ProviderNeed(slot: 0u32, kind: "Dir", purpose: "call", operations: ["create_dir", "narrow", "read", "write", "replace", "remove"]),
+        runner.ProviderNeed(slot: 1u32, kind: "Clock", purpose: "bind_verifier", operations: ["wall_ms"]),
+        runner.ProviderNeed(slot: 3u32, kind: "Tasks", purpose: "call", operations: ["spawn"]),
+        runner.ProviderNeed(
+            slot: 5u32,
+            kind: "Compiler",
+            purpose: "call",
+            operations: ["open_workspace", "edit_workspace", "query_workspace"],
+        ),
+    ]
+    plan.wire = Some(runner.GroupFact(
+        mode: "DeadlineOnly",
+        identities: [clone(code.identity(code.describe(bind)))],
+        routes: list.new(),
+        entries: runner.triggers.entry_facts(take entries),
+        limits: [("bind_bytes", 2u64 * jwtbind.BIND_BYTES), ("bind_steps", 2u64 * jwtbind.BIND_STEPS)],
+        slots: list.new(),
+    ))
+    plan.bind = Some(runner.MintFact(
+        identity: clone(code.identity(code.describe(mint))),
+        mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS,
+        slots: [1u32],
+    ))
+    plan.call = Some(runner.MintFact(
+        identity: clone(code.identity(code.describe(mint))),
+        mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS,
+        slots: [0u32, 3u32, 5u32],
+    ))
+    runner.freeze_startup(Fixed(take plan))
 }
 
-fn config[S: send](
+type Inputs: send {
+    owner: jwtbind.PublicGrant,
+    agents: Option[jwtbind.PublicGrant],
+    queries: Sender[analysis.main.Work],
+}
+
+fn provide(
+    _plan: runner.Closed,
+    take inputs: Inputs,
+) -> Result[runner.StartupLive[analysis.main.Grant, (), analysis.main.Grant, ()], Exit] {
+    let Inputs(owner: take owner, agents: take agents, queries: take queries) = take inputs
+    Ok(runner.StartupLive(
+        wire: Some(runner.wire(code.describe(bind), 2u64 * jwtbind.BIND_BYTES, 2u64 * jwtbind.BIND_STEPS)),
+        http: None,
+        author: None,
+        members: None,
+        attempt: None,
+        bind: Some(runner.LiveMint(seed: Verify(take owner, take agents), mint: code.describe(mint))),
+        claim: None,
+        call: Some(runner.LiveMint(seed: Query(take queries), mint: code.describe(mint))),
+    ))
+}
+
+fn config(
     data: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
     args: Args,
     take origin: std.http_origin.OriginPolicy,
-    take grants: Option[runner.Grants[analysis.main.Grant, (), S]],
-) -> Result[runner.HostedConfig[analysis.main.Grant, (), S, ()], Exit] {
+) -> Result[runner.HostedBase[analysis.main.Grant, ()], Exit] {
     let mut wire = runner.wire_defaults(1048576u64, take origin)
     wire.n_granted = 10485760u64
     wire.n_pool = 134217728u64
-    Ok(runner.HostedConfig(
+    Ok(runner.HostedBase(
         directory: data,
         sizes: store.default_settings(),
         selection: runner.launch_selection(args)?,
         place: code.describe(place),
-        n_place: 1048576u64,
         schema: code.describe(schema),
         session: take wire,
-        max_sessions: 2u64,
         proxies: list.new(),
-        publisher_bytes: Some(8388608u64),
         tasks,
         clock,
         random,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
-        wire: Some(runner.wire(code.describe(bind), 2u64 * jwtbind.BIND_BYTES, 2u64 * jwtbind.BIND_STEPS)),
-        grants: take grants,
-        triggers: None,
         idle: None,
-        http: None,
-        members: None,
     ))
 }
 
@@ -176,13 +228,15 @@ pub fn main(
         clock,
         code.describe(place),
         code.describe(schema),
+        code.describe(startup),
         code.describe(serve),
     )? else {
         return Ok(())
     }
-    let none: Option[runner.Grants[analysis.main.Grant, (), ()]] = None
     runner.store_hosted(
-        config(data, clock, random, tasks, args, std.http_origin.native_origin(), take none)?,
+        config(data, clock, random, tasks, args, std.http_origin.native_origin())?,
+        args,
+        code.describe(startup),
     )
 }
 
@@ -209,15 +263,7 @@ fn serve(
         let v = jwtbind.static_verifier(take policy, trust.SESSION_JWKS, clock) ?=> |_| Exit(status: 2u8)
         Some(jwtbind.public_grant(v))
     }
-    let mut entries = runner.triggers.empty_entries()
-    let call = runner.triggers.granted(code.describe(analysis.main.analyze))
-        ?=> |_| Exit(status: 2u8)
-    runner.triggers.allow(mut entries, take call) ?=> |_| Exit(status: 2u8)
-    let inspect = runner.triggers.granted(code.describe(inspect_lock)) ?=> |_| Exit(status: 2u8)
-    runner.triggers.allow(mut entries, take inspect) ?=> |_| Exit(status: 2u8)
-    let upload = runner.triggers.granted(code.describe(analysis.main.deposit))
-        ?=> |_| Exit(status: 2u8)
-    runner.triggers.allow(mut entries, take upload) ?=> |_| Exit(status: 2u8)
+    let base = config(data, clock, random, tasks, args, trust.browser_origin(browser)?)?
     let pins = cache_dir(data)?
     let (
         take send,
@@ -229,26 +275,15 @@ fn serve(
         Engine(compiler: c, pins, inbox: take inbox),
         work,
     )
-    let issued: runner.Grants[
-        analysis.main.Grant,
-        (),
-        analysis.main.Grant,
-    ] = runner.Grants(
-        attempt: None,
-        claim: None,
-        bind: Some(factory(Verify(jwtbind.public_grant(verifier), take agents))),
-        call: Some(runner.CallMint(mint: factory(Query(take send)), entries: take entries)),
-    )
-    let serving = config(
-        data,
-        clock,
-        random,
-        tasks,
+    let answer = runner.serve_checked(
+        entry,
         args,
-        trust.browser_origin(browser)?,
-        Some(take issued),
-    )?
-    let answer = runner.serve_hosted(entry, args, take serving)
+        take base,
+        code.describe(startup),
+        code.describe(provide),
+        Inputs(owner: jwtbind.public_grant(verifier), agents: take agents, queries: take send),
+        None,
+    )
     let _ = task.join(take engine)
     take answer
 }

@@ -60,6 +60,8 @@ type Refusal: codec + send =
     | Registry(places.Refused)
     | Move(places.MoveRefused)
     | PublicationFailed(places.PublishRefused)
+    | Conflict
+    | Storage
     | Busy
 
 type Command: send =
@@ -67,8 +69,6 @@ type Command: send =
     | StartService(Provision, Sender[Result[places.Ensured, Refusal]])
     | ReadService(ServiceName, Sender[Result[Option[places.Child], Refusal]])
     | StopService(RetireService, Sender[Result[(), Refusal]])
-    | Submit(places.Tree, Sender[Result[Bytes, Refusal]])
-    | Inspect(Receipt, Sender[Result[Option[Publication], Refusal]])
     | Describe(Lookup, Sender[Result[Description, Refusal]])
     | Reconcile(Probe, Sender[Result[Observation, Refusal]])
     | Add(Install, Sender[Result[places.Ensured, Refusal]])
@@ -78,7 +78,6 @@ type Command: send =
 type Manager: send {
     apps: places.Places,
     random: Random,
-    tasks: Tasks,
     services: List[Service],
     inbox: Receiver[Command]
 }
@@ -219,7 +218,6 @@ fn retire(m: Manager, mut revision: Bytes, input: Remove) -> Result[(), Refusal]
 
 fn manage(take m: Manager) -> () waits {
     let mut revision = nonce(m.random)
-    let mut job: Job = Idle
     while let Ok(take command) = channel.receive(m.inbox) {
         match take command {
             StartService(take p, take reply) => {
@@ -230,12 +228,6 @@ fn manage(take m: Manager) -> () waits {
             },
             StopService(take p, take reply) => {
                 let _ = channel.send(reply, stop_service(m, p))
-            },
-            Submit(take tree, take reply) => {
-                let _ = channel.send(reply, submit(m, mut job, take tree))
-            },
-            Inspect(take receipt, take reply) => {
-                let _ = channel.send(reply, inspect(mut job, receipt))
             },
             ListApps(take p, take reply) => {
                 let _ = channel.send(reply, inventory(m, revision, p))

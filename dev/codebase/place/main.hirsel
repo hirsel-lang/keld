@@ -57,36 +57,79 @@ pub fn session(take origin: std.http_origin.OriginPolicy) -> Result[runner.WireC
     Ok(runner.wire_for_root(805306368u64, 8u64, 1048576u64, take origin) ?=> |_| Exit(status: 3u8))
 }
 
-fn hosted[S: send](
+fn startup() -> FrozenBytes {
+    let mut plan = runner.empty_startup(codebase.PLACE_BYTES, 8u64, Some(33554432u64))
+    plan.needs = [
+        runner.ProviderNeed(slot: 1u32, kind: "Clock", purpose: "bind_verifier", operations: ["wall_ms"]),
+    ]
+    plan.wire = Some(runner.GroupFact(
+        mode: "DeadlineOnly",
+        identities: [clone(code.identity(code.describe(bind)))],
+        routes: list.new(),
+        entries: list.new(),
+        limits: [("bind_bytes", 2u64 * jwtbind.BIND_BYTES), ("bind_steps", 2u64 * jwtbind.BIND_STEPS)],
+        slots: list.new(),
+    ))
+    plan.bind = Some(runner.MintFact(
+        identity: clone(code.identity(code.describe(mint))),
+        mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS,
+        slots: [1u32],
+    ))
+    runner.freeze_startup(Fixed(take plan))
+}
+
+fn provide(
+    _plan: runner.Closed,
+    take clock: Clock,
+) -> Result[runner.StartupLive[codebase.auth.Keys, codebase.Tables, codebase.auth.Keys, ()], Exit] {
+    let refused = Exit(status: 2u8)
+    let verifier = verifier(trust.ISSUER_JWKS, clock) ?=> |_| refused
+    let agents: Option[jwtbind.PublicGrant] = if trust.SESSION_JWKS == "" {
+        None
+    } else {
+        let mut policy = jwtbind.issuer_defaults("hirsel-agents", codebase.auth.AUDIENCE, 3u8, std.jwt.allow(EdDsa))
+        policy.leeway_s = 0
+        policy.max_life_s = 120
+        let v = jwtbind.static_verifier(take policy, trust.SESSION_JWKS, clock) ?=> |_| refused
+        Some(jwtbind.public_grant(v))
+    }
+    Ok(runner.StartupLive(
+        wire: Some(runner.wire(code.describe(bind), 2u64 * jwtbind.BIND_BYTES, 2u64 * jwtbind.BIND_STEPS)),
+        http: None,
+        author: None,
+        members: None,
+        attempt: None,
+        bind: Some(runner.LiveMint(
+            seed: codebase.auth.Keys(owner: jwtbind.public_grant(verifier), agents: take agents),
+            mint: code.describe(mint),
+        )),
+        claim: None,
+        call: None,
+    ))
+}
+
+fn hosted(
     dir: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
     args: Args,
     take origin: std.http_origin.OriginPolicy,
-    take issued: Option[runner.Grants[codebase.auth.Keys, codebase.Tables, S]],
-) -> Result[runner.HostedConfig[codebase.auth.Keys, codebase.Tables, S, ()], Exit] {
-    Ok(runner.HostedConfig(
+) -> Result[runner.HostedBase[codebase.auth.Keys, codebase.Tables], Exit] {
+    Ok(runner.HostedBase(
         directory: dir,
         sizes: store.default_settings(),
         selection: runner.launch_selection(args)?,
         place: code.describe(codebase.register),
-        n_place: codebase.PLACE_BYTES,
         schema: code.describe(codebase.schema),
         session: session(take origin)?,
-        max_sessions: 8u64,
         proxies: list.new(),
-        publisher_bytes: Some(33554432u64),
         tasks,
         clock,
         random,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
-        wire: Some(runner.wire(code.describe(bind), 2u64 * jwtbind.BIND_BYTES, 2u64 * jwtbind.BIND_STEPS)),
-        grants: take issued,
-        triggers: None,
         idle: None,
-        http: None,
-        members: None,
     ))
 }
 
@@ -95,12 +138,16 @@ pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) ->
         clock,
         code.describe(codebase.register),
         code.describe(codebase.schema),
+        code.describe(startup),
         code.describe(serve),
     )? else {
         return Ok(())
     }
-    let none: Option[runner.Grants[codebase.auth.Keys, codebase.Tables, ()]] = None
-    runner.store_hosted(hosted(dir, clock, random, tasks, args, std.http_origin.native_origin(), take none)?)
+    runner.store_hosted(
+        hosted(dir, clock, random, tasks, args, std.http_origin.native_origin())?,
+        args,
+        code.describe(startup),
+    )
 }
 
 fn serve(
@@ -111,18 +158,14 @@ fn serve(
     args: Args,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
-    let refused = Exit(status: 2u8)
-    let verifier = verifier(trust.ISSUER_JWKS, clock) ?=> |_| refused
-    let origin = std.http_origin.origin_policy(trust.trusted_origins(), false) ?=> |_| refused
-    let agents: Option[jwtbind.PublicGrant] = if trust.SESSION_JWKS == "" {
-        None
-    } else {
-        let mut policy = jwtbind.issuer_defaults("hirsel-agents", codebase.auth.AUDIENCE, 3u8, std.jwt.allow(EdDsa))
-        policy.leeway_s = 0
-        policy.max_life_s = 120
-        let v = jwtbind.static_verifier(take policy, trust.SESSION_JWKS, clock) ?=> |_| refused
-        Some(jwtbind.public_grant(v))
-    }
-    let config = hosted(dir, clock, random, tasks, args, take origin, Some(grants(verifier, take agents)))?
-    runner.serve_hosted(entry, args, take config)
+    let origin = std.http_origin.origin_policy(trust.trusted_origins(), false) ?=> |_| Exit(status: 2u8)
+    runner.serve_checked(
+        entry,
+        args,
+        hosted(dir, clock, random, tasks, args, take origin)?,
+        code.describe(startup),
+        code.describe(provide),
+        clock,
+        None,
+    )
 }

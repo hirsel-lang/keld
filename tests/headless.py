@@ -26,7 +26,7 @@ def bridge(addr, key, subject="admin", operations=OPS):
         tools = session.request("tools/list", {})["tools"]
         assert {t["name"] for t in tools} == {"main." + op for op in operations}
 
-        def call(operation, expect="Ok", **args):
+        def call(operation, /, expect="Ok", **args):
             # Inspect the raw Fate. The operator normally turns InDoubt into an exception.
             result = session.request("tools/call", {"name": "main." + operation, "arguments": args})
             fate = result["structuredContent"]
@@ -44,8 +44,11 @@ def bridge(addr, key, subject="admin", operations=OPS):
             print(operation, expect, flush=True)
             return out["value"]
 
-        def publish(source):
-            return hub.publication(session, call("publish", **source))
+        def publish(source, operation=None):
+            operation = operation or os.urandom(16).hex()
+            ticket = call("publish", operation=operation, tree=source)
+            assert ticket == operation
+            return hub.publication(session, operation)
 
         yield call, publish
 
@@ -129,7 +132,7 @@ def refusals(addr, key, library):
         call("upgrade", expect="Invalid", **dict(change, request_id="00"))
         assert call("upgrade", expect="Move", **change)["value"]["tag"] == "Gone"
         call("remove", key=name, expected=absent)
-        call("publication", expect="InDoubt", ticket=os.urandom(32).hex())
+        call("publication", expect="InDoubt", ticket=os.urandom(16).hex())
         stage(call, library)
         assert call("list_apps", after=NONE, limit=1)["children"] == []
 
@@ -140,10 +143,13 @@ def install(addr, key, first, library):
         page = call("list_apps", after=NONE, limit=1)
         assert page["children"] == [] and page["services"] == []
         with bridge(addr, key, "reader", ["publish"]) as (wrong, _):
-            wrong("publish", expect="Unauthorized", **first)
+            wrong("publish", expect="Unauthorized", operation=os.urandom(16).hex(), tree=first)
         assert call("list_apps", after=NONE, limit=1) == page
         stage(call, library)
-        old = publish(first)
+        operation = os.urandom(16).hex()
+        ticket = call("publish", operation=operation, tree=first)
+        assert ticket == operation
+        old = publish(first, operation)
         assert old["describe"] and old["pins"]
         original = old["template"]
         request = dict(key=name, template=original, seed="00", revision=page["revision"])
@@ -159,7 +165,7 @@ def install(addr, key, first, library):
         seen = call("reconcile", key=name, template=original)
         assert seen["active"] and seen["child"]["value"] == dict(key=name, reach=reach)
         assert call("list_apps", after={"tag": "Some", "value": birth}, limit=1)["children"] == []
-        return dict(request=request, reach=reach, activation=seen["activation"])
+        return dict(request=request, reach=reach, activation=seen["activation"], publication=operation)
 
 
 def upgrade(addr, key, saved, second, *, verify=None):
@@ -175,7 +181,12 @@ def upgrade(addr, key, saved, second, *, verify=None):
         status(addr, reach, 200)
         if verify:
             verify(reach, False)
+        receipt = call("publication", ticket=saved["publication"])
+        assert receipt["value"]["template"] == original
+        call("publish", expect="Conflict", operation=saved["publication"], tree=second)
         new = publish(second)["template"]
+        receipt = call("publication", ticket=saved["publication"])
+        assert receipt["value"]["template"] == original
         assert new != original
         assert seen["activation"]["tag"] == "Some"
         change = dict(key=name, expected=birth, activation=seen["activation"]["value"],

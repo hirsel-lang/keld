@@ -54,8 +54,13 @@ def submit(session, workspace, package, grants, directories, store):
         roots = [{"root": digest, "len": len(data)} for digest, data in frames.items()]
         transfer(session, "packages", {"roots": roots}, frames)
     generation = some(transfer(session, "assets", assets, blobs)) if directories else NONE
-    return session.call("main/publish", package=package, grants=grants, assets=generation,
-                        files=[{"path": name, "content": data.hex()} for name, data in files.items()])
+    tree = dict(package=package, grants=grants, assets=generation,
+                files=[{"path": name, "content": data.hex()} for name, data in files.items()])
+    operation = os.urandom(16).hex()
+    print("Publication ticket", operation, file=sys.stderr, flush=True)
+    if session.call("main/publish", operation=operation, tree=tree) != operation:
+        raise Unconfirmed("The Hub returned a different publication ticket")
+    return operation
 
 
 def publication(session, ticket):
@@ -72,7 +77,6 @@ def publication(session, ticket):
 
 def publish(session, workspace, package, grants, directories, store):
     ticket = submit(session, workspace, package, grants, directories, store)
-    print("Publication ticket", ticket, file=sys.stderr, flush=True)
     return publication(session, ticket)
 
 
@@ -278,7 +282,11 @@ def execute(cli, args, *, credential=None):
             result = run(session, args)
         print(json.dumps(result, indent=2))
     except Unconfirmed as error:
-        print(f"{error}. Inspect the instance before sending another write.", file=sys.stderr)
+        if args.command in ("publish", "publication"):
+            print(f"{error}. If a ticket was issued, check it with apps publication TICKET. "
+                  "Do not submit a new build to recover a missing reply.", file=sys.stderr)
+        else:
+            print(f"{error}. Inspect the instance before sending another write.", file=sys.stderr)
         return 3
     except (Refused, KeyError, TypeError, ValueError, EOFError, OSError) as error:
         print(error, file=sys.stderr)

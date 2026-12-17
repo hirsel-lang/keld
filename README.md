@@ -28,7 +28,9 @@ decides what lands. Loops and Mosaic demonstrate branching and shared editing.
 
 Use a matched Hirsel installation with the CLI, platform host, compiler worker,
 standard library, checked toolchain packages and images. The Hub needs typed
-class policy and guarded lifecycle operations. Agents also requires workspace
+class policy, frozen Runner startup plans, recovered transactions and
+`places.publish` with a request ID and publication guard. The frozen libraries
+use QUIC 1.4.0 and H3 1.0.8. Agents also requires workspace
 queries, `std.lock.inventory`, `hirsel lock inspect --stdin --json`,
 `hirsel dev --prepare-class`, worker limits for pinned children and Compiler
 tests, and `hirsel secret init --app`.
@@ -144,7 +146,10 @@ another frozen package store. A stale lock or missing package stops the
 operation before the first upload.
 
 Publication can take longer than a single MCP call. The operator prints the
-ticket on stderr and returns a JSON object with the admitted template's hash.
+16-byte ticket in hex on stderr before submitting the tree. Save it. If the
+reply is lost, use `apps publication "$TICKET"` with the same Hub state, even
+after restart. Stop on `InDoubt`. Running `apps publish` again creates a new
+operation. Successful admission returns a JSON object with the template hash.
 
 ~~~sh
 ./run --state "$STATE" apps publish "$WORKSPACE" --package "$MEMBER" --assets "web=$PUBLIC"
@@ -170,8 +175,7 @@ This example cancels pending work. Use `Release` only if that is the intended po
 ~~~
 
 A retry uses the same observation, target and fate. After an uncertain reply,
-inspect the instance before sending another write. A pending build can be
-queried with `apps publication "$TICKET"`. Keep observations in separate files.
+inspect the instance before sending another write. Keep observations in separate files.
 Removing an instance requires an observation of that birth. See the [Hub
 contract](os/API.md) for staging, limits and recovery.
 

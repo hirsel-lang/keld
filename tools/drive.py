@@ -65,7 +65,7 @@ class Session:
             raise ValueError("Unsupported MCP protocol version")
         self._send({"method": "notifications/initialized"})
 
-    def call(self, operation, **arguments):
+    def call(self, operation, /, **arguments):
         try:
             result = self.request("tools/call", {"name": operation.replace("/", "."), "arguments": arguments})
             fate = result["structuredContent"]

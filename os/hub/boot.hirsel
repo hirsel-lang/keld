@@ -13,12 +13,16 @@ pub fn main(
         clock,
         code.describe(place),
         code.describe(schema),
+        code.describe(startup),
         code.describe(serve),
     )? else {
         return Ok(())
     }
-    let none: Option[runner.Grants[Grant, (), ()]] = None
-    runner.store_hosted(setup(dir, clock, random, tasks, args, take none)?)
+    runner.store_hosted(setup(dir, clock, random, tasks, args)?, args, code.describe(startup))
+}
+
+fn service_slots() -> List[u32] {
+    list.new()
 }
 
 fn serve(

@@ -1,6 +1,7 @@
 from pathlib import Path
 import base64
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -38,7 +39,7 @@ class CompilerInputs(unittest.TestCase):
         self.assertEqual(members, ["manager", "session"])
         self.assertEqual(len(roots), 13)
         self.assertIn("c8a1354841aa1170e40040e4b0a913a1bdb32376905c3e09edebef773fc5df72", roots)
-        self.assertIn("26f544d0b87c0ea7aca24ba71eb8d7530a1f4e6e041edbf01b4d352b1978a354", roots)
+        self.assertIn("44fdcd2f0e5b6a13af1174503a5252f356f14d428ab9cec89a3a08c9a84c58b4", roots)
         self.assertEqual(len(analysis.layout((ROOT / "dev/desktop/hirsel.lock").read_bytes())[1]), 1)
         with self.assertRaises(ValueError):
             analysis.layout(agent.replace(b'dir: "manager"', b'dir: "../other"'))
@@ -58,7 +59,9 @@ class CompilerInputs(unittest.TestCase):
             subprocess.run([os.environ.get("HIRSEL", "hirsel"), "vendor", "import", project,
                             "--archive", project / "vendor/desktop.hpkg-set", "--package-store", store], check=True)
             expected = {p.parent.name + p.name: p.read_bytes() for p in store.glob("??/*")}
-            self.assertEqual(len(expected), 8)
+            self.assertEqual(len(expected), 10)
+            ceiling = (ROOT / "os/ceiling/hirsel.hcfg").read_text()
+            self.assertEqual(set(expected), set(re.findall(r'root: "sha256:([a-f0-9]{64})"', ceiling)))
             for root in expected.keys() - {pins[0][0]}:
                 (store / root[:2] / root[2:]).unlink()
             self.assertEqual(bundle.locked_packages(files, store), expected)

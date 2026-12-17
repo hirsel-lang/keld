@@ -55,7 +55,7 @@ test("workspace roots stop at toolchain edges and include the actual Lash closur
   assert.deepEqual(agent.dirs, ["manager", "session"]);
   assert.equal(agent.roots.length, 13);
   assert.ok(agent.roots.includes("c8a1354841aa1170e40040e4b0a913a1bdb32376905c3e09edebef773fc5df72"));
-  assert.ok(agent.roots.includes("26f544d0b87c0ea7aca24ba71eb8d7530a1f4e6e041edbf01b4d352b1978a354"));
+  assert.ok(agent.roots.includes("44fdcd2f0e5b6a13af1174503a5252f356f14d428ab9cec89a3a08c9a84c58b4"));
   assert.deepEqual(layout(await locked("dev/desktop")).dirs, ["."]);
   assert.throws(() => layout(bytes("// unfinished")), {code: "invalid"});
 });

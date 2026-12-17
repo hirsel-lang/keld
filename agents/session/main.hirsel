@@ -184,38 +184,111 @@ fn bind(
     lash.bind_class_session(child, header)
 }
 
-fn config[S: send](
+const BIND_BYTES: u64 = 16384u64
+
+fn startup() -> FrozenBytes {
+    let mut plan = runner.empty_startup(1048576u64, 8u64, Some(4194304u64))
+    plan.needs = [
+        runner.ProviderNeed(slot: 1u32, kind: "Clock", purpose: "bind_and_attempt",
+            operations: ["wall_ms", "mono_ns"]),
+        runner.ProviderNeed(slot: 2u32, kind: "Random", purpose: "attempt", operations: ["random"]),
+        runner.ProviderNeed(slot: 3u32, kind: "Tasks", purpose: "attempt", operations: ["try_spawn"]),
+        runner.ProviderNeed(slot: 5u32, kind: "Seed", purpose: "bind_and_attempt",
+            operations: ["seed_key", "seed_bytes"]),
+        runner.ProviderNeed(slot: 6u32, kind: "Net", purpose: "attempt", operations: ["connect"]),
+        runner.ProviderNeed(slot: 7u32, kind: "Secret", purpose: "attempt",
+            operations: ["sign_key_from_seed"]),
+    ]
+    plan.wire = Some(runner.GroupFact(
+        mode: "DeadlineOnly",
+        identities: [clone(code.identity(code.describe(bind)))],
+        routes: list.new(),
+        entries: list.new(),
+        limits: [("bind_bytes", BIND_BYTES), ("bind_steps", runner.DEFAULT_STEPS)],
+        slots: list.new(),
+    ))
+    plan.bind = Some(runner.MintFact(
+        identity: clone(code.identity(code.describe(mint_bind))),
+        mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS,
+        slots: [1u32, 5u32],
+    ))
+    let attempt: List[u32] = [1u32, 2u32, 3u32, 5u32, 6u32, 7u32]
+    plan.triggers = Some(runner.GroupFact(
+        mode: "Triggers",
+        identities: list.new(),
+        routes: list.new(),
+        entries: runner.triggers.entry_facts(agent.triggers(result.unwrap(wired()))),
+        limits: list.new(),
+        slots: clone(attempt),
+    ))
+    plan.attempt = Some(runner.MintFact(
+        identity: clone(code.identity(code.describe(mint))),
+        mint_bytes: 1048576u64,
+        mint_steps: runner.DEFAULT_STEPS,
+        slots: take attempt,
+    ))
+    runner.freeze_startup(Fixed(take plan))
+}
+
+type Inputs: send {
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    seed: places.Seed,
+    net: Net,
+    signing_seed: Secret
+}
+
+fn provide(
+    _plan: runner.Closed,
+    take inputs: Inputs,
+) -> Result[runner.StartupLive[agent.Grants, agent.Handles, Seed, ()], Exit] {
+    let Inputs(clock, random, tasks, seed, net, signing_seed: take signing_seed) = take inputs
+    let child = lash.class_session(seed) ?=> |_| Exit(status: 1u8)
+    if lash.class_profile(child) != agent.PROFILE || !inference.main.valid_model(lash.class_model(child)) {
+        return Error(Exit(status: 1u8))
+    }
+    let mut public: Bytes = list.with_capacity(32u64)
+    let key = secret.sign_key_from_seed(Ed25519, signing_seed, "sign(ed25519)", mut public)
+        ?=> |_| Exit(status: 2u8)
+    let bind_seed = Seed(child: clone(child), clock, link: None)
+    let link = agent.Link(net, tasks, random, key: take key)
+    Ok(runner.StartupLive(
+        wire: Some(runner.wire(code.describe(bind), BIND_BYTES, runner.DEFAULT_STEPS)),
+        http: None,
+        author: Some(store.Caller(issuer: 0u8, subject: list.new())),
+        members: None,
+        attempt: Some(runner.LiveMint(
+            seed: Seed(child: take child, clock, link: Some(take link)),
+            mint: code.describe(mint),
+        )),
+        bind: Some(runner.LiveMint(seed: take bind_seed, mint: code.describe(mint_bind))),
+        claim: None,
+        call: None,
+    ))
+}
+
+fn config(
     data: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
     args: Args,
-    take grants: Option[runner.Grants[agent.Grants, agent.Handles, S]],
-) -> Result[runner.HostedConfig[agent.Grants, agent.Handles, S, ()], Exit] {
-    Ok(runner.HostedConfig(
+) -> Result[runner.HostedBase[agent.Grants, agent.Handles], Exit] {
+    Ok(runner.HostedBase(
         directory: data,
         sizes: store.default_settings(),
         selection: runner.launch_selection(args)?,
         place: code.describe(place),
-        n_place: 1048576u64,
         schema: code.describe(agent.schema),
         session: wire(),
-        max_sessions: 8u64,
         proxies: list.new(),
-        publisher_bytes: Some(4194304u64),
         tasks,
         clock,
         random,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
-        wire: Some(runner.wire(code.describe(bind), 16384u64, runner.DEFAULT_STEPS)),
-        grants: take grants,
-        triggers: Some(runner.TriggerConfig(
-            entries: agent.triggers(result.unwrap(wired())),
-            author: store.Caller(issuer: 0u8, subject: list.new()),
-        )),
         idle: Some(10000u64),
-        http: None,
-        members: None,
     ))
 }
 
@@ -233,12 +306,12 @@ pub fn main(
         clock,
         code.describe(place),
         code.describe(agent.schema),
+        code.describe(startup),
         code.describe(serve),
     )? else {
         return Ok(())
     }
-    let none: Option[runner.Grants[agent.Grants, agent.Handles, ()]] = None
-    runner.store_hosted(config(data, clock, random, tasks, args, take none)?)
+    runner.store_hosted(config(data, clock, random, tasks, args)?, args, code.describe(startup))
 }
 
 fn serve(
@@ -252,30 +325,13 @@ fn serve(
     signing_seed: Secret,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
-    let child = lash.class_session(seed) ?=> |_| Exit(status: 1u8)
-    if lash.class_profile(child) != agent.PROFILE || !inference.main.valid_model(lash.class_model(child)) {
-        return Error(Exit(status: 1u8))
-    }
-    let mut public: Bytes = list.with_capacity(32u64)
-    let key = secret.sign_key_from_seed(Ed25519, signing_seed, "sign(ed25519)", mut public)
-        ?=> |_| Exit(status: 2u8)
-    let bind_seed = Seed(child: clone(child), clock, link: None)
-    let link = agent.Link(net, tasks, random, key: take key)
-    let grants = runner.Grants(
-        attempt: Some(runner.Mint(
-            seed: Seed(child: take child, clock, link: Some(take link)),
-            mint: mint,
-            mint_bytes: 1048576u64,
-            mint_steps: runner.DEFAULT_STEPS,
-        )),
-        call: None,
-        claim: None,
-        bind: Some(runner.Mint(
-            seed: take bind_seed,
-            mint: mint_bind,
-            mint_bytes: 65536u64,
-            mint_steps: runner.DEFAULT_STEPS,
-        )),
+    runner.serve_checked(
+        entry,
+        args,
+        config(data, clock, random, tasks, args)?,
+        code.describe(startup),
+        code.describe(provide),
+        Inputs(clock, random, tasks, seed, net, signing_seed: secret.share(signing_seed)),
+        None,
     )
-    runner.serve_hosted(entry, args, config(data, clock, random, tasks, args, Some(take grants))?)
 }

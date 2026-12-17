@@ -1,12 +1,16 @@
 # Vendored Lash harness
 
-`lash-2.0.0.hpkg` is the published `hirsel.ai/lash` 2.0.0 release archive
-(`https://github.com/hirsel-lang/lash/releases/download/v2.0.0/lash-2.0.0.hpkg`), packed from
-the tagged Lash revision `d836328af92f909c3ac6e93b0c81e066f47e2718` for Hirsel `b36fdde8`.
-Its package root is
-`sha256:26f544d0b87c0ea7aca24ba71eb8d7530a1f4e6e041edbf01b4d352b1978a354` and the
-file's sha256 is `dc0438f825b8c04f387ee39a0e8124f5a48cdfc16adff2a635ce11e495bf3fbe`,
-matching the release's `SHA256SUMS`.
+`lash-f571f30f934d.hpkg` is a private source pin of `hirsel.ai/lash@2`.
+It was packed from the committed Lash tree `f571f30f934d417bfbaeb57a43f51d6e3c162cb4`
+with Hirsel libraries at `e6744bd0295b07a58fd2e16add30988e0b7c2e75`.
+The manifest still reports 2.0.0. The archive differs from the public v2.0.0
+release because open-class publication now passes the release request ID and guard.
+Use the vendored archive for a fresh installation. Rebuilding requires a Lash
+checkout containing that commit.
+
+- Package root `sha256:44fdcd2f0e5b6a13af1174503a5252f356f14d428ab9cec89a3a08c9a84c58b4`
+- File SHA-256 `30425b800382cca6f561dab5acb08b4d5540e08796fe08e84ff7bc6f476681c7`
+
 `update-lash.sh` rebuilds the package with a matching toolchain from
 `git archive` of that revision. The workspace manifest pins the archive by its package
 root. The compiler refuses the archive if its contents differ from that root.
@@ -40,30 +44,16 @@ It works from `git archive` of the committed revision, so uncommitted changes
 in the Lash checkout never enter the archive. It packs `harness/` and refreshes
 both license files.
 
-Use the Hirsel toolchain the release was packed for and pass the same `--package-store STORE`
-to every command below. The store may start empty. The toolchain supplies the
-Runner and Platform packages, and the first lock reads `analysis.hpkg` and `codebase.hpkg`
-from this directory. Nothing else needs to be seeded. Then:
+Use matching toolchain packages and the same `--package-store STORE` throughout.
+The store can start empty. This order also works when the new Lash archive
+has the same major and version as the previous one.
 
-1. In [../hirsel.hcfg](../hirsel.hcfg) and [the composed manifest](../../distribution/workspace.hcfg),
-   set the `lash` dependency's `major`, `root` and `Archive` path to the new release.
-   The root comes from the release's pack output (or `update-lash.sh`). In
-   [the Accounts manifest](../../accounts/hirsel.hcfg), set only `major` and `root`, because its `lash` binding uses
-   `locator: Store`. `hirsel lock` refuses an archive whose root or major differs from the pin,
-   for example `hirsel.ai/lash@1: sha256:26f5… is hirsel.ai/lash@2`. Lash 2 also builds
-   without `Stdout`, so the 2.0.0 update removed it from the `lash` and `inference` authority
-   lists. Locks and package roots are the same either way.
-2. Delete the previous archive.
-3. Run `hirsel lock` in the agent workspace. The lock still uses the old `inference.hpkg`,
-   so it keeps the old Lash major `Via` that archive next to the new one. This lock puts the
-   new Lash closure into the store. `accounts` can't be locked before this step: on an empty store,
-   `hirsel lock` refuses with `is not in the package store and its binding names no source`.
-4. Run `hirsel lock` in `accounts` to refresh [its lock](../../accounts/hirsel.lock).
-5. Repack `inference.hpkg` (see [Accounts](#accounts)). Pin the printed `hirsel.ai/inference@1` root in [../hirsel.hcfg](../hirsel.hcfg)
-   and run `hirsel lock` in the agent workspace again. This removes the old Lash major.
-6. Regenerate [the composed workspace lock](../../distribution/workspace.lock). The composed
-   workspace binds `inference` to `accounts/lib` by path, so it does not read `inference.hpkg`.
-   From the repository root, stage the unlocked composition into a new directory `DIR`:
+1. Update the Lash `major`, `root` and `Archive` path in [Agents](../hirsel.hcfg)
+   and [the composition](../../distribution/workspace.hcfg). Update only `major`
+   and `root` in [Accounts](../../accounts/hirsel.hcfg), which uses `Store`.
+2. From the repository root, stage the unlocked composition in a new directory
+   `DIR`. It binds Inference to `accounts/lib` by path, avoiding the previous
+   archive's Lash dependency.
 
    ```
    python3 - DIR <<'PY'
@@ -78,9 +68,16 @@ from this directory. Nothing else needs to be seeded. Then:
    PY
    ```
 
-   Run `hirsel lock DIR --package-store STORE`, which creates `DIR/hirsel.lock`, and copy that file to
-   `distribution/workspace.lock`. Run `hirsel test session`.
-7. Record the new revision in the first paragraph of this file.
+3. Run `hirsel lock DIR --package-store STORE`. This reads the Lash archive
+   into the store. Copy `DIR/hirsel.lock` to [the composed lock](../../distribution/workspace.lock).
+4. Run `hirsel lock accounts --offline --package-store STORE` to refresh
+   [the Accounts lock](../../accounts/hirsel.lock).
+5. Repack [Inference](#accounts) and update its root in [Agents](../hirsel.hcfg).
+   Run `hirsel lock agents --package-store STORE` with the vendored Analysis
+   and Codebase archives present. Remove the superseded Lash archive.
+6. Verify all three locks with `--frozen`, check the composed workspace, and run
+   `hirsel test agents/session --frozen --package-store STORE`. Record the
+   revision, roots and file digests here.
 
 ## Codebase
 
@@ -101,8 +98,8 @@ The composed App uses the same sources through a workspace binding.
 ## Accounts
 
 `inference.hpkg` is the [Accounts request protocol](../../accounts/lib) from this repository.
-Its root is `sha256:40d0541f56abaa785d309a0af4ff3c1e1c4ab82c4e76d4f60b55cfbbb1f9905c`.
+Its root is `sha256:4ad17f8f1e1e104f4da7e0fe322246502d5c90747ea1dea1f79d2f247cee536a`.
 After `accounts` is locked, pack with `hirsel pack accounts/lib --frozen --package-store STORE --output PATH`.
-Repack it whenever the Lash pin changes. With Hirsel `b36fdde8` the repack is byte-identical
-(file sha256 `37593c6b04814fd87df6ee1fa2eb79b3c71c527f8765ff41df73805e83ce4e5e`).
+Repack it whenever the Lash pin changes. With the Hirsel libraries at `e6744bd0` the repack is byte-identical
+(file sha256 `643cb194cc61e3f9150ff4ddf6ee5eb4fd5e89bcdeb5f3178de9fb6d237e0460`).
 Only the Accounts Place holds the TLS grant and the sealed provider key.

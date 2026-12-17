@@ -255,6 +255,10 @@ def without_compiler(files):
         raise ValueError("Expected one compiler class in the composition")
     files["app.hirsel"] = head + after + tail
     boot = files["hub/boot.hirsel"]
+    # Removing the compiler moves Accounts into slot 8. Sessions stays delegated.
+    if boot.count(b"[6u32, 8u32, 9u32]") != 1:
+        raise ValueError("Expected the Hub's pinned service slots")
+    boot = boot.replace(b"[6u32, 8u32, 9u32]", b"[6u32, 8u32]")
     for line, count in ((b"    compilers: places.Places,\n", 2), (b"    let _ = compilers\n", 1),
                         (b'        Service(name: "compiler", pool: compilers),\n', 1)):
         if boot.count(line) != count:

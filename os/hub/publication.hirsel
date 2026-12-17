@@ -57,7 +57,7 @@ fn authorized(g: Grant, caller: runner.Caller) -> Option[places.Places] {
     }
     match view g {
         Operate(apps, _) => Some(apps),
-        Verify(_) => None,
+        Verify(_) | Publisher(_) => None,
     }
 }
 
@@ -65,86 +65,124 @@ type Receipt: codec + send {
     ticket: Bytes
 }
 
-type Build: send {
-    apps: places.Places,
+// The caller knows the operation before sending. The trigger retains the exact
+// ordered tree, including the finished asset handle, across process restarts.
+type Build: codec + send {
+    operation: Bytes,
     tree: places.Tree
 }
 
-type Job =
-    Idle
-    | Running(Bytes, Task[Result[Publication, Refusal]])
-    | Finished(Bytes, Result[Publication, Refusal])
-
-fn settle(mut job: Job) {
-    let prior = replace(mut job, Idle)
-    job = match take prior {
-        Running(take id, take worker) => match task.try_join(take worker) {
-            Error(take live) => Running(take id, take live),
-            Ok(Ok(take answer)) => Finished(take id, take answer),
-            Ok(Error(_)) => Finished(take id, Error(InDoubt)),
-        },
-        take other => take other,
-    }
+type Reservation: codec + send {
+    digest: Inline[u8, 32],
+    trigger: runner.triggers.Id
 }
 
-fn submit(m: Manager, mut job: Job, take tree: places.Tree) -> Result[Bytes, Refusal] {
-    settle(mut job)
-    if let Running(_, _) = view job {
-        return Error(Busy)
-    }
-    let id = nonce(m.random)
-    let Ok(
-        take worker,
-    ) = task.try_spawn(
-        m.tasks,
-        bytes 33554432u64,
-        Build(apps: m.apps, tree: take tree),
-        admit,
-    ) else {
-        return Error(Busy)
-    }
-    job = Running(clone(id), take worker)
-    Ok(take id)
+type Handles: shareable + send {
+    requests: store.Table[Bytes, Reservation],
+    latest: store.Table[u64, runner.triggers.Id],
+    attempts: runner.triggers.Tables
 }
 
-fn inspect(mut job: Job, receipt: Receipt) -> Result[Option[Publication], Refusal] {
-    settle(mut job)
-    match view job {
-        Running(id, _) if id == receipt.ticket => Ok(None),
-        Finished(id, answer) if id == receipt.ticket => Ok(Some(clone(answer)?)),
-        _ => Error(InDoubt),
-    }
+fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
+    let requests: store.TableDecl[Bytes, Reservation] = store.declare_table(mut d, "publications")?
+    let latest: store.TableDecl[u64, runner.triggers.Id] = store.declare_table(mut d, "last_build")?
+    Ok(Handles(
+        requests: store.finish(mut d, take requests)?,
+        latest: store.finish(mut d, take latest)?,
+        attempts: runner.triggers.declare_tables(mut d)?,
+    ))
+}
+
+fn publication_entries() -> runner.triggers.Entries {
+    let mut entries = runner.triggers.empty_entries()
+    let target = result.unwrap(runner.triggers.granted_attempt(code.describe(admit)))
+    result.unwrap(runner.triggers.allow(mut entries, take target))
+    take entries
 }
 
 fn publish(
-    g: Grant,
+    mut tx: store.Tx,
+    h: Handles,
     caller: runner.Caller,
-    take tree: places.Tree,
-) -> Result[Result[Bytes, Refusal], Capacity] waits {
-    let (
-        take send,
-        take reply,
-    ): (Sender[Result[Bytes, Refusal]], Receiver[Result[Bytes, Refusal]]) = channel.new(1u64)
-    dispatch(g, caller, Submit(take tree, take send), take reply)
+    take build: Build,
+) -> Result[Bytes, Refusal] {
+    if !administrator(caller) { return Error(Denied) }
+    if list.len(build.operation) != 16u64 { return Error(Invalid) }
+    let mut raw: Bytes = list.new()
+    let codec: std.codec.Codec[places.Tree] = std.codec.of()
+    std.codec.encode(codec, mut raw, build.tree) ?=> |_| Invalid
+    let digest = std.sha256.hash(raw)
+    if let Some(old) = store.fetch(tx, h.requests, build.operation) ?=> |_| Storage {
+        if old.digest != digest { return Error(Conflict) }
+        return Ok(clone(build.operation))
+    }
+    if let Some(last) = store.fetch(tx, h.latest, 0u64) ?=> |_| Storage {
+        if option.is_some(runner.triggers.fetch_pending(tx, h.attempts, last) ?=> |_| Storage) {
+            return Error(Busy)
+        }
+    }
+    let target = runner.triggers.granted_attempt(code.describe(admit)) ?=> |_| Storage
+    let trigger = runner.triggers.write(
+        mut tx, h.attempts, publication_entries(), target, build, AfterCommit,
+    ) ?=> |_| Storage
+    store.put(mut tx, h.requests, build.operation, Reservation(digest, trigger)) ?=> |_| Storage
+    store.put(mut tx, h.latest, 0u64, trigger) ?=> |_| Storage
+    Ok(clone(build.operation))
 }
 
 fn publication(
-    g: Grant,
+    tx: store.Tx,
+    h: Handles,
     caller: runner.Caller,
     take input: Receipt,
-) -> Result[Result[Option[Publication], Refusal], Capacity] waits {
-    let (
-        take send,
-        take reply,
-    ): (
-        Sender[Result[Option[Publication], Refusal]],
-        Receiver[Result[Option[Publication], Refusal]],
-    ) = channel.new(1u64)
-    dispatch(g, caller, Inspect(take input, take send), take reply)
+) -> Result[Option[Publication], Refusal] {
+    if !administrator(caller) { return Error(Denied) }
+    if list.len(input.ticket) != 16u64 { return Error(Invalid) }
+    let Some(row) = store.fetch(tx, h.requests, input.ticket) ?=> |_| Storage else {
+        return Error(InDoubt)
+    }
+    match runner.triggers.fetch_outcome(tx, h.attempts, row.trigger) ?=> |_| Storage {
+        Some(Returned(raw)) => {
+            let codec: std.codec.Codec[Result[Publication, Refusal]] = std.codec.of()
+            let answer = std.codec.decode(codec, raw) ?=> |_| Storage
+            Ok(Some((take answer)?))
+        },
+        Some(_) => Error(InDoubt),
+        None => {
+            let Some(p) = runner.triggers.fetch_pending(tx, h.attempts, row.trigger) ?=> |_| Storage else {
+                return Error(InDoubt)
+            }
+            if runner.triggers.cancelling(p) || option.is_some(runner.triggers.parked_by(p)) {
+                return Error(InDoubt)
+            }
+            Ok(None)
+        },
+    }
 }
 
-fn admit(take build: Build) -> Result[Publication, Refusal] waits {
-    match places.publish(build.apps, build.tree) {
+fn admit(
+    g: Grant,
+    ctx: runner.TriggerContext,
+    _caller: runner.Caller,
+    take build: Build,
+) -> Result[Result[Publication, Refusal], Capacity] waits {
+    let Publisher(apps) = view g else { return Ok(Error(Denied)) }
+    if let Error(_) = runner.trigger_boundary(ctx) { return Ok(Error(InDoubt)) }
+    // This is the owner's open class. Installed releases require separate review.
+    let answer = match places.publish(apps, build.tree, build.operation, None) {
+        Error(InDoubt) => match places.publication(apps, build.operation) {
+            Error(Gone) => Error(InDoubt),
+            take status => take status,
+        },
+        take other => take other,
+    }
+    Ok(describe_publication(take answer))
+}
+
+fn describe_publication(
+    take answer: Result[places.Published, places.PublishRefused],
+) -> Result[Publication, Refusal] {
+    match take answer {
         Error(take why) => Error(PublicationFailed(take why)),
         Ok(places.Published(template: take template, describe: take data, pins: take checked)) => {
             let mut pins: List[Pin] = list.new()

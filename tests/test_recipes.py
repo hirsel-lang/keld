@@ -52,7 +52,7 @@ class Recipes(unittest.TestCase):
         self.assertEqual(distribution.launch_args(self.state), expected)
         self.assertEqual((private / "state").read_bytes(), b"private host data")
         for file in ("manager/trust.hirsel", "session/agent.hirsel", "accounts/place/trust.hirsel",
-                     "hirsel.lock", "vendor/codebase.hpkg", "vendor/lash-2.0.0.hpkg"):
+                     "hirsel.lock", "vendor/codebase.hpkg", "vendor/lash-f571f30f934d.hpkg"):
             with self.subTest(path=file):
                 source = self.root / file
                 original = source.read_bytes()
@@ -76,6 +76,19 @@ class Recipes(unittest.TestCase):
                          .replace("            " + grant + ",\n", ""), standalone)
         with self.assertRaisesRegex(ValueError, "standalone agent manager"):
             distribution.hosted_manager(hosted.encode())
+
+    def test_hub_service_slots_exclude_delegated_sessions(self):
+        for dev in (False, True):
+            with self.subTest(dev=dev):
+                boot = distribution.distribution(dev=dev)["hub/boot.hirsel"].decode()
+                declarations = boot.split("pub fn main(", 1)[1].split(") ->", 1)[0]
+                names = [arg.split(":")[0].strip() for arg in declarations.split(",") if arg.strip()]
+                self.assertEqual(names[7], "sessions")
+                services = ["agents", "accounts"]
+                if dev:
+                    services.insert(1, "compilers")
+                slots = ", ".join(f"{names.index(name)}u32" for name in services)
+                self.assertIn(f"fn service_slots() -> List[u32] {{\n    [{slots}]\n}}", boot)
 
     def test_one_session_key_reaches_every_session_verifier(self):
         files = distribution.distribution()

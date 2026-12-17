@@ -98,38 +98,55 @@ fn place(mut reg: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
     runner.query(mut reg, code.describe(title), runner.slots(), 65536u64, runner.DEFAULT_STEPS)
 }
 
+fn startup() -> FrozenBytes {
+    let mut plan = runner.empty_startup(1048576u64, 4u64, Some(8388608u64))
+    plan.needs = [
+        runner.ProviderNeed(slot: 1u32, kind: "Dir", purpose: "http_fallback", operations: ["read"]),
+        runner.ProviderNeed(slot: 6u32, kind: "Stderr", purpose: "http_errors", operations: ["write"]),
+    ]
+    plan.http = Some(runner.fallback_http_fact(list.new(), [1u32, 6u32]))
+    runner.freeze_startup(Fixed(take plan))
+}
+
+fn provide(
+    _plan: runner.Closed,
+    take inputs: (Dir, Stderr),
+) -> Result[runner.StartupLive[(), (), (), ()], Exit] {
+    let (web, errors) = take inputs
+    Ok(runner.StartupLive(
+        wire: None,
+        http: Some(runner.fallback_http(web, ".", None, errors)),
+        author: None,
+        members: None,
+        attempt: None,
+        bind: None,
+        claim: None,
+        call: None,
+    ))
+}
+
 fn config(
     dir: Dir,
-    web: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
     args: Args,
-    errors: Stderr,
-) -> Result[runner.HostedConfig[(), (), (), ()], Exit] {
+) -> Result[runner.HostedBase[(), ()], Exit] {
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.n_pool = 16777216u64
-    Ok(runner.HostedConfig(
+    Ok(runner.HostedBase(
         directory: dir,
         sizes: store.default_settings(),
         selection: runner.launch_selection(args)?,
         place: code.describe(place),
-        n_place: 1048576u64,
         schema: code.describe(schema),
         session: take session,
-        max_sessions: 4u64,
         proxies: list.new(),
-        publisher_bytes: Some(8388608u64),
         tasks,
         clock,
         random,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
-        wire: None,
-        grants: None,
-        triggers: None,
         idle: None,
-        http: Some(runner.fallback_http(web, ".", None, errors)),
-        members: None,
     ))
 }
 
@@ -148,11 +165,12 @@ pub fn main(
         clock,
         code.describe(place),
         code.describe(schema),
+        code.describe(startup),
         code.describe(serve),
     )? else {
         return Ok(())
     }
-    runner.store_hosted(config(dir, web, clock, random, tasks, args, errors)?)
+    runner.store_hosted(config(dir, clock, random, tasks, args)?, args, code.describe(startup))
 }
 
 fn serve(
@@ -165,5 +183,13 @@ fn serve(
     errors: Stderr,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
-    runner.serve_hosted(entry, args, config(dir, web, clock, random, tasks, args, errors)?)
+    runner.serve_checked(
+        entry,
+        args,
+        config(dir, clock, random, tasks, args)?,
+        code.describe(startup),
+        code.describe(provide),
+        (web, errors),
+        None,
+    )
 }

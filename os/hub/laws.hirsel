@@ -73,3 +73,128 @@ fn rejects_empty_override_path() {
     list.push(mut fates.entries, places.EntryFate(path: b"", fate: Cancel))
     assert(!explicit(fates))
 }
+
+@test
+fn publication_worker_is_trigger_only() {
+    let codec: std.codec.Codec[runner.StartupPlan] = std.codec.of()
+    let Fixed(plan) = result.unwrap(std.codec.decode(codec, bytebuf.as_bytes(startup()))) else {
+        fail("missing fixed Hub startup")
+    }
+    let Some(attempts) = view plan.triggers else { fail("missing publication trigger") }
+    let Some(wire) = view plan.wire else { fail("missing Wire") }
+    let Some(worker) = view plan.attempt else { fail("missing publisher") }
+    let Some(bind_fact) = view plan.bind else { fail("missing bind") }
+    assert(list.len(attempts.entries) == 1u64 && attempts.entries[0u64].granted)
+    assert(runner.triggers.names_path(code.identity(code.describe(admit)), attempts.entries[0u64].path))
+    assert(attempts.slots == [5u32] && worker.slots == [5u32])
+    assert(bind_fact.slots == [1u32])
+    for entry in wire.entries {
+        assert(entry.path != attempts.entries[0u64].path)
+    }
+    for need in plan.needs { assert(need.slot != 7u32) }
+}
+
+// Exercise the same opaque codec as a finished handle arriving over Wire.
+fn sample_handle(data: Bytes) -> places.AssetSet {
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(std.codec.of_bytes(), mut raw, data))
+    let codec: std.codec.Codec[places.AssetSet] = std.codec.of()
+    result.unwrap(std.codec.decode(codec, raw))
+}
+
+fn reservation_phase(
+    mut tx: store.Tx,
+    h: Handles,
+    phase: u64,
+    prior: Option[runner.triggers.Id],
+) -> Result[runner.triggers.Id, Refusal] {
+    let owner = store.Caller(issuer: 2u8, subject: b"admin")
+    let reader = store.Caller(issuer: 2u8, subject: b"reader")
+    let mut request = Build(
+        operation: b"one-publication!",
+        tree: places.Tree(
+            package: "app", grants: ["Clock"],
+            files: [places.TreeFile(path: "hirsel.lock", content: b"reviewed lock")],
+            assets: Some(sample_handle(b"finished")),
+        ),
+    )
+    let Error(Denied) = publish(mut tx, h, reader, clone(request)) else { fail("reader wrote") }
+    let id = publish(mut tx, h, owner, clone(request))?
+    assert(id == request.operation)
+    let held = option.unwrap(result.unwrap(store.fetch(tx, h.requests, id)))
+    if let Some(original) = prior { assert(original == held.trigger) }
+    let Error(Denied) = publication(tx, h, reader, Receipt(ticket: clone(id))) else {
+        fail("reader saw a receipt")
+    }
+    if phase == 2u64 {
+        let Error(PublicationFailed(Conflict)) = publication(tx, h, owner, Receipt(ticket: clone(id))) else {
+            fail("lost the terminal refusal")
+        }
+        request.operation = b"other-operation!"
+        let next = publish(mut tx, h, owner, take request)?
+        let fresh = option.unwrap(result.unwrap(store.fetch(tx, h.requests, next)))
+        assert(fresh.trigger != held.trigger)
+        let pending = option.unwrap(result.unwrap(runner.triggers.fetch_pending(tx, h.attempts, fresh.trigger)))
+        let Body(attempt) = result.unwrap(runner.triggers.start(mut tx, h.attempts, pending, b"test-image")) else {
+            fail("second publication held")
+        }
+        result.unwrap(runner.triggers.park_doubt(mut tx, h.attempts, attempt, 0u64, 1u64))
+        let Error(InDoubt) = publication(tx, h, owner, Receipt(ticket: take next)) else {
+            fail("parked work shown as pending")
+        }
+        let Error(PublicationFailed(Conflict)) = publication(tx, h, owner, Receipt(ticket: clone(id))) else {
+            fail("a later publication replaced the first receipt")
+        }
+        return Ok(held.trigger)
+    }
+    assert(option.is_none(publication(tx, h, owner, Receipt(ticket: clone(id)))?))
+    let pending = option.unwrap(result.unwrap(runner.triggers.fetch_pending(tx, h.attempts, held.trigger)))
+    let mut expected: Bytes = list.new()
+    let codec: std.codec.Codec[Build] = std.codec.of()
+    result.unwrap(std.codec.encode(codec, mut expected, request))
+    assert(expected == runner.triggers.argument(pending))
+    request.tree.assets = Some(sample_handle(b"another"))
+    let Error(Conflict) = publish(mut tx, h, owner, clone(request)) else { fail("changed handle") }
+    request.tree.assets = Some(sample_handle(b"finished"))
+    request.tree.files[0u64].content = b"changed lock"
+    let Error(Conflict) = publish(mut tx, h, owner, clone(request)) else { fail("changed source") }
+    request.operation = b"other-operation!"
+    let Error(Busy) = publish(mut tx, h, owner, clone(request)) else { fail("overlapping build") }
+    request.operation = b"short"
+    let Error(Invalid) = publish(mut tx, h, owner, take request) else { fail("short operation") }
+    assert(result.unwrap(store.fetch(tx, h.latest, 0u64)) == Some(held.trigger))
+    if phase == 1u64 {
+        let Body(attempt) = result.unwrap(runner.triggers.start(mut tx, h.attempts, pending, b"test-image")) else {
+            fail("publication held")
+        }
+        let mut raw: Bytes = list.new()
+        let reply: std.codec.Codec[Result[Publication, Refusal]] = std.codec.of()
+        result.unwrap(std.codec.encode(reply, mut raw, Error(PublicationFailed(Conflict))))
+        result.unwrap(runner.triggers.finish(mut tx, h.attempts, attempt, Returned(take raw)))
+    }
+    Ok(held.trigger)
+}
+
+@test
+fn publication_survives_reopen(
+    parent: Dir, clock: Clock, random: Random, tasks: Tasks,
+) -> Result[(), String] waits {
+    let mut name = string.with_capacity(32u64)
+    let dir = host.mkdtemp(parent, mut name) ?=> |_| "directory"
+    let mut last: Option[runner.triggers.Id] = None
+    for phase in 0u64 .. 3u64 {
+        let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options()) ?=> |_| "open"
+        let h = store.bind_declaration(mut db, if phase == 0 { Migrate } else { Open }, schema) ?=> |_| "schema"
+        let outcome = store.run(mut db, None, (store.copy_env(h), phase, last),
+            fn(mut tx: store.Tx, env: (Handles, u64, Option[runner.triggers.Id])) -> Result[runner.triggers.Id, Refusal] {
+                reservation_phase(mut tx, env.0, env.1, env.2)
+            },
+        ) ?=> |_| "transaction"
+        let Committed(saved) = take outcome else { return Error("reservation refused") }
+        store.durable(mut db, saved.ticket) ?=> |_| "durable"
+        last = Some(saved.value)
+        store.close(take db) ?=> |_| "close"
+    }
+    std.dir.remove_all(parent, name) ?=> |_| "cleanup"
+    Ok(())
+}

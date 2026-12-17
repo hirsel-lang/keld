@@ -1,4 +1,4 @@
-type Grant: send = Verify(jwtbind.PublicGrant) | Operate(places.Places, Sender[Command])
+type Grant: send = Verify(jwtbind.PublicGrant) | Operate(places.Places, Sender[Command]) | Publisher(places.Places)
 
 fn administrator(caller: runner.Caller) -> bool {
     caller.issuer == 2u8 && caller.subject == b"admin"
@@ -22,26 +22,24 @@ fn bind(
     Ok(Named(runner.BoundCaller(origin: None, caller: take caller, expires_at_ms: Some(expires))))
 }
 
-fn schema(mut _d: store.Declare) -> Result[(), store.Error] {
-    Ok(())
-}
-
-fn mint(seed: Grant, _h: (), _input: ()) -> Result[Grant, Capacity] {
+fn mint(seed: Grant, _h: Handles, _input: ()) -> Result[Grant, Capacity] {
     match view seed {
         Verify(verifier) => Ok(Verify(jwtbind.share_public(verifier))),
         Operate(apps, inbox) => Ok(Operate(apps, channel.sender(inbox))),
+        Publisher(_) => fail("publisher cannot mint a Wire grant"),
     }
 }
 
-fn factory(take seed: Grant) -> runner.Mint[Grant, (), (), Grant] {
-    runner.Mint(seed: take seed, mint: mint, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)
+fn mint_publisher(seed: Grant, _h: Handles, _ctx: runner.TriggerContext) -> Result[Grant, Capacity] {
+    let Publisher(apps) = view seed else { fail("missing publication grant") }
+    Ok(Publisher(apps))
 }
 
-fn place(mut reg: runner.Registry[Grant, ()]) -> Result[(), runner.RegisterError] {
+fn place(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.RegisterError] {
     runner.with_reply_max(mut reg, 49152u64, register)
 }
 
-fn register(mut reg: runner.Registry[Grant, ()]) -> Result[(), runner.RegisterError] {
+fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.RegisterError] {
     runner.granted(mut reg, code.describe(list_apps), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(describe), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(reconcile), 524288u64, runner.DEFAULT_STEPS)?
@@ -51,8 +49,10 @@ fn register(mut reg: runner.Registry[Grant, ()]) -> Result[(), runner.RegisterEr
     runner.granted(mut reg, code.describe(provision), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(service), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(retire_service), 524288u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(publish), 8388608u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(publication), 1048576u64, runner.DEFAULT_STEPS)?
+    runner.use_trigger_tables(mut reg, fn(h: Handles) -> runner.triggers.Tables { clone(h.attempts) })
+    runner.transact_recovered(mut reg, code.describe(publish), 16777216u64, runner.DEFAULT_STEPS)?
+    runner.granted_attempt(mut reg, code.describe(admit), 33554432u64, runner.DEFAULT_STEPS)?
+    runner.covered_read(mut reg, code.describe(publication), 4194304u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(begin_assets), 4194304u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(begin_packages), 4194304u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(need), 524288u64, runner.DEFAULT_STEPS)?
@@ -69,11 +69,7 @@ fn allow[A: codec, R: codec](
     result.unwrap(runner.triggers.allow(mut entries, result.unwrap(runner.triggers.granted(entry))))
 }
 
-fn grants(
-    verifier: jwtbind.PublicVerifier,
-    apps: places.Places,
-    take inbox: Sender[Command],
-) -> runner.Grants[Grant, (), Grant] {
+fn startup() -> FrozenBytes {
     let mut entries = runner.triggers.empty_entries()
     allow(mut entries, code.describe(list_apps))
     allow(mut entries, code.describe(describe))
@@ -84,57 +80,101 @@ fn grants(
     allow(mut entries, code.describe(provision))
     allow(mut entries, code.describe(service))
     allow(mut entries, code.describe(retire_service))
-    allow(mut entries, code.describe(publish))
-    allow(mut entries, code.describe(publication))
     allow(mut entries, code.describe(begin_assets))
     allow(mut entries, code.describe(begin_packages))
     allow(mut entries, code.describe(need))
     allow(mut entries, code.describe(put))
     allow(mut entries, code.describe(finish_assets))
     allow(mut entries, code.describe(finish_packages))
-    runner.Grants(
-        attempt: None,
-        claim: None,
-        bind: Some(factory(Verify(jwtbind.public_grant(verifier)))),
-        call: Some(runner.CallMint(
-            mint: factory(Operate(apps, take inbox)),
-            entries: take entries,
-        )),
-    )
+    let mut plan = runner.empty_startup(16777216u64, 4u64, Some(8388608u64))
+    plan.needs = [
+        runner.ProviderNeed(slot: 1u32, kind: "Clock", purpose: "bind", operations: ["wall_ms"]),
+        runner.ProviderNeed(slot: 2u32, kind: "Random", purpose: "call", operations: ["random"]),
+        runner.ProviderNeed(slot: 3u32, kind: "Tasks", purpose: "call", operations: ["spawn"]),
+        runner.ProviderNeed(slot: 5u32, kind: "Places", purpose: "call", operations: [
+            "list", "inspect", "on", "ensure", "upgrade", "remove", "begin_assets",
+            "begin_packages", "need", "put", "finish_assets", "finish_packages",
+            "publish", "publication",
+        ]),
+    ]
+    let mut slots: List[u32] = [2u32, 3u32, 5u32]
+    for slot in service_slots() {
+        list.push(mut slots, slot)
+        list.push(mut plan.needs, runner.ProviderNeed(
+            slot, kind: "Places", purpose: "call", operations: ["list", "ensure", "remove"],
+        ))
+    }
+    plan.wire = Some(runner.GroupFact(
+        mode: "DeadlineOnly", identities: [clone(code.identity(code.describe(bind)))],
+        routes: list.new(), entries: runner.triggers.entry_facts(take entries),
+        limits: [("bind_bytes", jwtbind.BIND_BYTES), ("bind_steps", jwtbind.BIND_STEPS)],
+        slots: clone(slots),
+    ))
+    plan.bind = Some(runner.MintFact(
+        identity: clone(code.identity(code.describe(mint))),
+        mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS, slots: [1u32],
+    ))
+    plan.call = Some(runner.MintFact(
+        identity: clone(code.identity(code.describe(mint))),
+        mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS, slots: take slots,
+    ))
+    plan.triggers = Some(runner.GroupFact(
+        mode: "Triggers", identities: list.new(), routes: list.new(), limits: list.new(),
+        entries: runner.triggers.entry_facts(publication_entries()), slots: [5u32],
+    ))
+    plan.attempt = Some(runner.MintFact(
+        identity: clone(code.identity(code.describe(mint_publisher))),
+        mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS, slots: [5u32],
+    ))
+    runner.freeze_startup(Fixed(take plan))
 }
 
-fn setup[S: send](
+type Inputs: send {
+    verifier: jwtbind.PublicGrant,
+    apps: places.Places,
+    inbox: Sender[Command]
+}
+
+fn provide(
+    _plan: runner.Closed,
+    take inputs: Inputs,
+) -> Result[runner.StartupLive[Grant, Handles, Grant, ()], Exit] {
+    let Inputs(verifier: take verifier, apps, inbox: take inbox) = take inputs
+    Ok(runner.StartupLive(
+        wire: Some(runner.wire(code.describe(bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS)),
+        http: None,
+        members: None,
+        author: Some(store.Caller(issuer: 1u8, subject: b"hub")),
+        attempt: Some(runner.LiveMint(seed: Publisher(apps), mint: code.describe(mint_publisher))),
+        bind: Some(runner.LiveMint(seed: Verify(take verifier), mint: code.describe(mint))),
+        claim: None,
+        call: Some(runner.LiveMint(seed: Operate(apps, take inbox), mint: code.describe(mint))),
+    ))
+}
+
+fn setup(
     dir: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
     args: Args,
-    take issued: Option[runner.Grants[Grant, (), S]],
-) -> Result[runner.HostedConfig[Grant, (), S, ()], Exit] {
+) -> Result[runner.HostedBase[Grant, Handles], Exit] {
     let mut session = runner.wire_defaults(1048576u64, std.http_origin.native_origin())
     session.n_granted = 10485760u64
     session.n_pool = 134217728u64
-    Ok(runner.HostedConfig(
+    Ok(runner.HostedBase(
         directory: dir,
         sizes: store.default_settings(),
         selection: runner.launch_selection(args)?,
         place: code.describe(place),
-        n_place: 16777216u64,
         schema: code.describe(schema),
         session: take session,
-        max_sessions: 4u64,
         proxies: list.new(),
-        publisher_bytes: Some(8388608u64),
         tasks,
         clock,
         random,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
-        wire: Some(runner.wire(code.describe(bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS)),
-        grants: take issued,
-        triggers: None,
         idle: None,
-        http: None,
-        members: None,
     ))
 }
 
@@ -159,11 +199,15 @@ fn run(
     let worker = task.spawn(
         tasks,
         bytes 67108864u64,
-        Manager(apps, random, tasks, services: take services, inbox: take inbox),
+        Manager(apps, random, services: take services, inbox: take inbox),
         manage,
     )
-    let config = setup(dir, clock, random, tasks, args, Some(grants(verifier, apps, take send)))?
-    let outcome = runner.serve_hosted(entry, args, take config)
+    let outcome = runner.serve_checked(
+        entry, args, setup(dir, clock, random, tasks, args)?,
+        code.describe(startup), code.describe(provide),
+        Inputs(verifier: jwtbind.public_grant(verifier), apps, inbox: take send),
+        None,
+    )
     let _ = task.join(take worker)
     take outcome
 }

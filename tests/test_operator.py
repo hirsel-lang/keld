@@ -341,8 +341,40 @@ class Bridge(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "complete"):
                     session.read("main/read_head", "a+b")
 
+    def test_publish_exposes_the_operation_before_a_lost_reply(self):
+        ticket = "ab" * 16
+        for replies in [(), ("ff" * 16,), (ticket,)]:
+            session = self.catalog_session(*replies)
+            with patch.object(hub.os, "urandom", return_value=bytes.fromhex(ticket)), \
+                    patch.object(bundle, "locked_packages", return_value={}), \
+                    patch.object(hub.sys, "stderr", new_callable=io.StringIO) as stderr:
+                if replies == (ticket,):
+                    self.assertEqual(hub.submit(session, owner.ROOT / "os", "hub", [], [], None), ticket)
+                else:
+                    with self.assertRaises(drive.Unconfirmed):
+                        hub.submit(session, owner.ROOT / "os", "hub", [], [], None)
+                self.assertEqual(stderr.getvalue(), "Publication ticket " + ticket + "\n")
+            request, = self.input.getvalue().splitlines()
+            params = json.loads(request)["params"]
+            self.assertEqual(params["name"], "main.publish")
+            self.assertEqual(params["arguments"]["operation"], ticket)
+            self.assertEqual(params["arguments"]["tree"]["assets"], hub.NONE)
+
+    def test_publication_uncertainty_never_submits_again(self):
+        ticket = "ab" * 16
+        cli = hub.parser()
+        args = cli.parse_args(["--url", "ws://localhost/hirsel", "publication", ticket])
+        for failure in ({"tag": "InDoubt"}, {"tag": "PublicationFailed", "value": {"tag": "InDoubt"}}):
+            session = self.session({"tag": "Returned", "value": {"tag": "Error", "value": failure}})
+            with patch.object(hub, "bridge") as bridge, patch.object(hub.sys, "stderr", new_callable=io.StringIO) as stderr:
+                bridge.return_value.__enter__.return_value = session
+                self.assertEqual(hub.execute(cli, args), 3)
+                self.assertIn("apps publication", stderr.getvalue())
+            call, = self.input.getvalue().splitlines()
+            self.assertEqual(json.loads(call)["params"], {"name": "main.publication", "arguments": {"ticket": ticket}})
+
     def test_build_awaits_ticket_without_submission_replay(self):
-        ticket = "fb" * 32
+        ticket = "fb" * 16
         published = {"template": {"hash": "af" * 32}}
         replies = [hub.NONE, hub.NONE, hub.some(published)]
         session = self.session(*[{"tag": "Returned", "value": {"tag": "Ok", "value": v}} for v in replies])

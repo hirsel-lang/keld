@@ -13,7 +13,7 @@ or the [Hub composition](../distribution/app.hirsel) with the manager as a child
 Both serve the same interface. Each session runs the [session program](session/main.hirsel).
 Use a fresh deployment and Store for this session schema and manager seed.
 
-The [workspace](hirsel.hcfg) pins published [Lash 2.0.0](vendor/ORIGIN.md) (`v2.0.0`, `d836328af92f`),
+The [workspace](hirsel.hcfg) pins [Lash 2 at revision `f571f30f934d`](vendor/ORIGIN.md),
 [Codebase](../dev/codebase/lib), [Analysis](../dev/analysis/lib) and
 [Inference](../accounts/lib). Enrollment uses the `agents@1` profile and no plan
 credential. The Accounts service owns the model transport.

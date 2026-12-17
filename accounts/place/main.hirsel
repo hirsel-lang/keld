@@ -47,45 +47,106 @@ fn share(seed: inference.main.Grant, _h: (), _input: ()) -> Result[inference.mai
     }
 }
 
-fn factory(
-    take seed: inference.main.Grant,
-) -> runner.Mint[inference.main.Grant, (), (), inference.main.Grant] {
-    runner.Mint(seed: take seed, mint: share, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)
+const BIND_BYTES: u64 = 2u64 * jwtbind.BIND_BYTES
+const BIND_STEPS: u64 = 2u64 * jwtbind.BIND_STEPS
+
+fn mint_fact(take slots: List[u32]) -> runner.MintFact {
+    runner.MintFact(
+        identity: clone(code.identity(code.describe(share))),
+        mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS,
+        slots: take slots,
+    )
 }
 
-fn config[S: send](
+// Header positions differ between the three entries. Only the connected
+// entry can supply the network and secret used for a generation.
+fn account_plan(connected: bool, browser: Option[u32]) -> FrozenBytes {
+    let mut entries = runner.triggers.empty_entries()
+    let status = result.unwrap(runner.triggers.granted(code.describe(inference.main.status)))
+    result.unwrap(runner.triggers.allow(mut entries, take status))
+    let configure = result.unwrap(runner.triggers.granted(code.describe(inference.main.configure)))
+    result.unwrap(runner.triggers.allow(mut entries, take configure))
+    let generate = result.unwrap(runner.triggers.granted(code.describe(inference.main.generate)))
+    result.unwrap(runner.triggers.allow(mut entries, take generate))
+
+    let mut plan = runner.empty_startup(1048576u64, 4u64, Some(1048576u64))
+    let ledger_ops: List[String] = if connected { ["read", "replace"] } else { ["read"] }
+    let clock_ops: List[String] = if connected { ["wall_ms", "mono_ns"] } else { ["wall_ms"] }
+    let clock_purpose = if connected { "bind+call" } else { "bind_verifier" }
+    plan.needs = [
+        runner.ProviderNeed(slot: 0u32, kind: "Dir", purpose: "ledger", operations: take ledger_ops),
+        runner.ProviderNeed(slot: 1u32, kind: "Clock", purpose: take clock_purpose, operations: take clock_ops),
+        runner.ProviderNeed(slot: 3u32, kind: "Tasks", purpose: "ledger", operations: ["spawn"]),
+    ]
+    let mut wire_slots: List[u32] = [0u32, 1u32, 3u32]
+    if connected {
+        list.push(mut plan.needs, runner.ProviderNeed(
+            slot: 5u32, kind: "Net", purpose: "call", operations: ["resolve", "connect", "tls"],
+        ))
+        list.push(mut plan.needs, runner.ProviderNeed(
+            slot: 6u32, kind: "Secret", purpose: "call", operations: ["share", "tls_send"],
+        ))
+        list.push(mut wire_slots, 5u32)
+        list.push(mut wire_slots, 6u32)
+        plan.call = Some(mint_fact(clone(wire_slots)))
+    } else {
+        plan.call = Some(mint_fact([0u32, 3u32]))
+    }
+    if let Some(slot) = browser {
+        list.push(mut plan.needs, runner.ProviderNeed(
+            slot: slot, kind: "Seed", purpose: "browser_origin", operations: ["seed_bytes"],
+        ))
+        list.push(mut wire_slots, slot)
+    }
+    plan.wire = Some(runner.GroupFact(
+        mode: "DeadlineOnly",
+        identities: [clone(code.identity(code.describe(verify)))],
+        routes: list.new(),
+        entries: runner.triggers.entry_facts(take entries),
+        limits: [("bind_bytes", BIND_BYTES), ("bind_steps", BIND_STEPS)],
+        slots: take wire_slots,
+    ))
+    plan.bind = Some(mint_fact([1u32]))
+    runner.freeze_startup(Fixed(take plan))
+}
+
+fn startup() -> FrozenBytes {
+    account_plan(true, Some(7u32))
+}
+
+fn disconnected_startup() -> FrozenBytes {
+    account_plan(false, None)
+}
+
+fn offline_startup() -> FrozenBytes {
+    account_plan(false, Some(5u32))
+}
+
+fn config(
     data: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
     args: Args,
     take origin: std.http_origin.OriginPolicy,
-    take grants: Option[runner.Grants[inference.main.Grant, (), S]],
-) -> Result[runner.HostedConfig[inference.main.Grant, (), S, ()], Exit] {
+) -> Result[runner.HostedBase[inference.main.Grant, ()], Exit] {
     let mut wire = runner.wire_defaults(1048576u64, take origin)
     wire.n_granted = 10485760u64
     wire.n_pool = 134217728u64
-    Ok(runner.HostedConfig(
+    Ok(runner.HostedBase(
         directory: data,
         sizes: store.default_settings(),
         selection: runner.launch_selection(args)?,
         place: code.describe(place),
-        n_place: 1048576u64,
         schema: code.describe(schema),
         session: take wire,
-        max_sessions: 4u64,
         proxies: list.new(),
-        publisher_bytes: Some(1048576u64),
         tasks,
         clock,
         random,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
-        wire: Some(runner.wire(code.describe(verify), 2u64 * jwtbind.BIND_BYTES, 2u64 * jwtbind.BIND_STEPS)),
-        grants: take grants,
-        triggers: None,
         idle: None,
-        http: None,
-        members: None,
     ))
 }
 
@@ -94,10 +155,13 @@ pub fn main(
     net: Net, api_key: Secret, browser: places.Seed,
 ) -> Result[(), Exit] waits {
     let Some(_) = runner.launch_factory(
-        clock, code.describe(place), code.describe(schema), code.describe(serve),
+        clock, code.describe(place), code.describe(schema), code.describe(startup), code.describe(serve),
     )? else { return Ok(()) }
-    let none: Option[runner.Grants[inference.main.Grant, (), ()]] = None
-    runner.store_hosted(config(data, clock, random, tasks, args, std.http_origin.native_origin(), take none)?)
+    runner.store_hosted(
+        config(data, clock, random, tasks, args, std.http_origin.native_origin())?,
+        args,
+        code.describe(startup),
+    )
 }
 
 fn verifier(clock: Clock, name: String, id: u8, keys: String) -> Result[jwtbind.PublicVerifier, Exit] {
@@ -113,11 +177,15 @@ fn serve(
     data: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args,
     net: Net, api_key: Secret, browser: places.Seed, entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
-    service(data, clock, random, tasks, args, entry, trust.browser_origin(browser)?,
-        Some(Provider(net, key: secret.share(api_key))))
+    let base = config(data, clock, random, tasks, args, trust.browser_origin(browser)?)?
+    let (take send, take worker) = ledger(data, tasks)
+    let ended = runner.serve_checked(
+        entry, args, take base, code.describe(startup), code.describe(provide),
+        (clock, Serve(take send, net, clock, secret.share(api_key))), None,
+    )
+    let _ = task.join(take worker)
+    take ended
 }
-
-type Provider: send { net: Net, key: Secret }
 
 // An independently hosted account without a configured model needs no
 // provider credential or external network access. Its ledger is read-only.
@@ -125,10 +193,13 @@ pub fn disconnected(
     data: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args,
 ) -> Result[(), Exit] waits {
     let Some(_) = runner.launch_factory(
-        clock, code.describe(place), code.describe(schema), code.describe(serve_disconnected),
+        clock, code.describe(place), code.describe(schema), code.describe(disconnected_startup), code.describe(serve_disconnected),
     )? else { return Ok(()) }
-    let none: Option[runner.Grants[inference.main.Grant, (), ()]] = None
-    runner.store_hosted(config(data, clock, random, tasks, args, std.http_origin.native_origin(), take none)?)
+    runner.store_hosted(
+        config(data, clock, random, tasks, args, std.http_origin.native_origin())?,
+        args,
+        code.describe(disconnected_startup),
+    )
 }
 
 fn serve_disconnected(
@@ -136,7 +207,14 @@ fn serve_disconnected(
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
     let origin = std.http_origin.origin_policy(trust.origins(), false) ?=> |_| Exit(status: 2u8)
-    service(data, clock, random, tasks, args, entry, take origin, None)
+    let base = config(data, clock, random, tasks, args, take origin)?
+    let (take send, take worker) = ledger(data, tasks)
+    let ended = runner.serve_checked(
+        entry, args, take base, code.describe(disconnected_startup), code.describe(provide),
+        (clock, Inspect(take send)), None,
+    )
+    let _ = task.join(take worker)
+    take ended
 }
 
 // A pinned installation receives its two reviewed origins from the Hub.
@@ -144,47 +222,51 @@ pub fn offline(
     data: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args, browser: places.Seed,
 ) -> Result[(), Exit] waits {
     let Some(_) = runner.launch_factory(
-        clock, code.describe(place), code.describe(schema), code.describe(serve_offline),
+        clock, code.describe(place), code.describe(schema), code.describe(offline_startup), code.describe(serve_offline),
     )? else { return Ok(()) }
-    let none: Option[runner.Grants[inference.main.Grant, (), ()]] = None
-    runner.store_hosted(config(data, clock, random, tasks, args, std.http_origin.native_origin(), take none)?)
+    runner.store_hosted(
+        config(data, clock, random, tasks, args, std.http_origin.native_origin())?,
+        args,
+        code.describe(offline_startup),
+    )
 }
 
 fn serve_offline(
     data: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args, browser: places.Seed,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
-    service(data, clock, random, tasks, args, entry, trust.browser_origin(browser)?, None)
-}
-
-fn service(
-    data: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args, entry: places.ServingEntry,
-    take origin: std.http_origin.OriginPolicy, take provider: Option[Provider],
-) -> Result[(), Exit] waits {
-    let owner = verifier(clock, "hirsel-os", 2u8, trust.ISSUER_JWKS)?
-    let session = verifier(clock, "hirsel-agents", 3u8, trust.SESSION_JWKS)?
-    let refused = Exit(status: 2u8)
-    let mut entries = runner.triggers.empty_entries()
-    runner.triggers.allow(mut entries, runner.triggers.granted(code.describe(inference.main.status)) ?=> |_| refused) ?=> |_| refused
-    runner.triggers.allow(mut entries, runner.triggers.granted(code.describe(inference.main.configure)) ?=> |_| refused) ?=> |_| refused
-    runner.triggers.allow(mut entries, runner.triggers.granted(code.describe(inference.main.generate)) ?=> |_| refused) ?=> |_| refused
-    let (take send, take inbox): (Sender[inference.main.Work], Receiver[inference.main.Work]) = channel.new(8u64)
-    let worker = task.spawn(tasks, bytes 4194304u64, Owner(dir: data, inbox: take inbox), control)
-    let access: inference.main.Grant = match take provider {
-        Some(Provider(net, key: take key)) => Serve(take send, net, clock, take key),
-        None => Inspect(take send),
-    }
-    let grants: runner.Grants[inference.main.Grant, (), inference.main.Grant] = runner.Grants(
-        attempt: None,
-        claim: None,
-        bind: Some(factory(Verify(jwtbind.public_grant(owner), jwtbind.public_grant(session)))),
-        call: Some(runner.CallMint(
-            mint: factory(take access),
-            entries: take entries,
-        )),
+    let base = config(data, clock, random, tasks, args, trust.browser_origin(browser)?)?
+    let (take send, take worker) = ledger(data, tasks)
+    let ended = runner.serve_checked(
+        entry, args, take base, code.describe(offline_startup), code.describe(provide),
+        (clock, Inspect(take send)), None,
     )
-    let serving = config(data, clock, random, tasks, args, take origin, Some(take grants))?
-    let ended = runner.serve_hosted(entry, args, take serving)
     let _ = task.join(take worker)
     take ended
+}
+
+fn ledger(data: Dir, tasks: Tasks) -> (Sender[inference.main.Work], Task[()]) waits {
+    let (take send, take inbox): (Sender[inference.main.Work], Receiver[inference.main.Work]) = channel.new(8u64)
+    let worker = task.spawn(tasks, bytes 4194304u64, Owner(dir: data, inbox: take inbox), control)
+    (take send, take worker)
+}
+
+fn provide(
+    _plan: runner.Closed,
+    take inputs: (Clock, inference.main.Grant),
+) -> Result[runner.StartupLive[inference.main.Grant, (), inference.main.Grant, ()], Exit] {
+    let (clock, take access) = take inputs
+    let owner = verifier(clock, "hirsel-os", 2u8, trust.ISSUER_JWKS)?
+    let session = verifier(clock, "hirsel-agents", 3u8, trust.SESSION_JWKS)?
+    let keys: inference.main.Grant = Verify(jwtbind.public_grant(owner), jwtbind.public_grant(session))
+    Ok(runner.StartupLive(
+        wire: Some(runner.wire(code.describe(verify), BIND_BYTES, BIND_STEPS)),
+        http: None,
+        author: None,
+        members: None,
+        attempt: None,
+        bind: Some(runner.LiveMint(seed: take keys, mint: code.describe(share))),
+        claim: None,
+        call: Some(runner.LiveMint(seed: take access, mint: code.describe(share))),
+    ))
 }

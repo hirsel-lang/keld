@@ -94,7 +94,6 @@ def run(args):
             prior = observation(client, url, previous, origin)
             workbench.save(original, prior)
             ticket = hub.submit(client, package, ".", [], [("web", release)], args.store)
-            print("Publication ticket", ticket, flush=True)
             result = hub.publication(client, ticket)
             assert result["describe"] and result["pins"] and result["template"] != prior["template"]
             workbench.save(receipt, dict(ticket=ticket, head=head, sha256=args.sha256, template=result["template"]))

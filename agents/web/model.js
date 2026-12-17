@@ -208,7 +208,7 @@ export function blocked({account, row, text, scope, projectScopes}) {
 }
 
 // Lash's exact stop reason when a model call may have reached the provider
-// (harness/settle.hirsel in Lash 2.0.0). It is not a clean failure.
+// (harness/settle.hirsel in Lash 2). It is not a clean failure.
 const MODEL_DOUBT = "model call in doubt";
 export const DOUBT_WARNING = "The provider may have processed this model call. Check the conversation first, "
   + "because a new message may cost another request.";

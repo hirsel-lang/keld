@@ -2,14 +2,14 @@
 
 Use the Hub's native WebSocket endpoint with `hirsel mcp --url ws://127.0.0.1:PORT/hirsel --credential-env HUB_JWT_HEX`. Supply the hex of the ASCII compact Ed25519 JWT. The operator sets the deployment's public JWKS in `hub/trust.hirsel`. Only the issuer `hirsel-os`, audience `hub`, subject `admin` may manage the `apps` class and any operator-provisioned services. Issue short-lived tokens with iat and exp. Keep the signing key outside the workspace and children.
 
-Every row is a granted operation. Add a separate `--allow main/NAME` for each one needed. MCP tool names use `main.NAME`. Check the outer Fate for Returned and inspect the inner result even when isError is false. Bytes are hex strings. Options are `{"tag":"None"}` or `{"tag":"Some","value":...}`. Pass opaque values back unchanged.
+All rows require the administrator. `publish` is a recovered transaction, `publication` is a covered read, and the other rows are granted operations. Add a separate `--allow main/NAME` for each one needed. MCP tool names use `main.NAME`. Check the outer Fate for Returned and inspect the inner result even when isError is false. Bytes are hex strings. Options are `{"tag":"None"}` or `{"tag":"Some","value":...}`. Pass opaque values back unchanged.
 
 | Name | Argument fields | Success |
 | --- | --- | --- |
 | list_apps | after (optional PlaceKey encoded as Option), limit (1–64) | revision, children (key and reach), services (pinned names) |
 | describe | key (Bytes) | revision, child (Option), activation (Option u64) |
 | reconcile | key, template | revision, child (Option), activation (Option u64), active (whether this template is serving that birth) |
-| publish | package (relative directory), grants (strings), files (path and content Bytes), assets (Option AssetSet) | ticket (Bytes) |
+| publish | operation (16 Bytes), tree (package, grants, files, assets) | ticket (same 16 Bytes) |
 | publication | ticket | Option of template, describe (Bytes), pins |
 | install | key, revision, template, seed (Bytes) | Created or Exists with Reach |
 | upgrade | key, expected (PlaceKey), activation (u64), request_id (16 Bytes), template, fates | Moved or Current |
@@ -24,7 +24,15 @@ Every row is a granted operation. Add a separate `--allow main/NAME` for each on
 | finish_assets | upload | AssetSet |
 | finish_packages | upload | unit |
 
-Publish the entire supplied workspace including hirsel.hcfg and hirsel.lock. Read publication with the returned ticket until Some. None means the build is pending. A refusal retains the native publication reason under PublicationFailed. The Hub admits one build at a time and retains its result until the next accepted build or restart. A missing receipt is InDoubt. Re-submitting the exact tree goes through the host’s content-addressed admission. Use the resulting template for install or upgrade.
+## Publication recovery
+
+Use this operation for the owner's open application class. Independently signed release attachments require separate review. Staging source and assets grants no installation authority.
+
+Choose a 16-byte operation before submitting and keep it with the exact tree. Supply the relative package directory, ordered grant strings, files with relative paths and byte contents (including `hirsel.hcfg` and `hirsel.lock`), and the optional finished asset handle. A committed ticket means the Hub scheduled admission. The worker starts after commit and passes that same operation to Places.
+
+Read `publication` with the ticket, including after a lost reply or Hub restart. `None` means pending. `Some` returns the admitted template for install or upgrade. A refusal retains the Places reason under `PublicationFailed`. A missing, parked or uncertain outcome returns `InDoubt`. Stop on uncertainty and keep the original ticket.
+
+An exact repeat returns the same ticket without scheduling another build. Changing the tree or finished handle under that operation returns `Conflict`. A different operation while a build is pending returns `Busy`. Later builds leave earlier receipts readable while Runner retains their outcomes.
 
 ## Home inventory
 
@@ -50,7 +58,7 @@ views come from the operator's links and appear separately.
 - For an upgrade, keep the exact observation from `reconcile` with the current template. Require `active`, `child` and `activation`. Send that birth and activation, the selected new template and explicit fates. For instance, cancel every outstanding operation with `{"all":{"tag":"Some","value":{"tag":"Cancel"}},"entries":[]}`. Overrides name sorted unique entry paths and a Release or Cancel fate.
 - Repeating the operation with the same observation, target and fates produces the same 16-byte request ID in the operator client. Keep these inputs for recovery. On an uncertain answer, consult the same host receipt by repeating the exact request. A later change back to an older template has a new activation. Never mint a fresh intent from that later observation to retry an earlier operation.
 - Remove only the observed birth. An already vacant key succeeds. A newer birth under the same name is protected.
-- The ordinary Hub exposes no pinned services. The Dev boot program offers `agent` and `compiler`, each at one key. The creation seed is the desktop origin encoded in UTF-8. Provisioning an existing instance preserves its original seed. Confirm its birth, origin and browser binding against the local receipt before reuse. Only the agent manager receives a scoped session grant.
+- The ordinary Hub exposes no pinned services. The Agents composition offers `agent` and `accounts`. Dev also offers `compiler`, each at one key. The creation seed is the desktop origin encoded in UTF-8. Provisioning an existing instance preserves its original seed. Confirm its birth, origin and browser binding against the local receipt before reuse. Only the agent manager receives a scoped session grant.
 
 ## Deployment and limits
 
