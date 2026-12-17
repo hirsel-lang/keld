@@ -193,3 +193,74 @@ fn browser_profiles_separate_origins_and_roles() {
     assert(option
         .is_none(profile(["profile", "dev", "http://external.test", "wss://x.test/hirsel"])))
 }
+
+@test
+fn linked_views_do_not_add_authority() {
+    let dev = option
+        .unwrap(profile([
+        "profile",
+        "dev",
+        "https://dev.test",
+        "wss://source.test/hirsel",
+        "--agents",
+        "https://agents.test",
+        "--project",
+        "Example",
+    ]))
+    assert(list.len(dev.connections) == 1 && dev.connections[0].credential.subject == "reader:dev")
+    assert(
+        profile_header(dev)
+            == "{\"version\":1,\"browser\":\"https://dev.test\",\"agentsView\":\"https://agents.test\",\"project\":\"Example\"",
+    )
+    let owner = option
+        .unwrap(profile([
+        "profile",
+        "dev-owner",
+        "https://dev.test",
+        "wss://source.test/hirsel",
+        "wss://compiler.test/hirsel",
+        "--agents",
+        "https://agents.test",
+    ]))
+    assert(owner.app == "dev" && owner.connections[0].credential.subject == "owner")
+    assert(owner.connections[1].credential.audience == "compiler")
+    let agents = option
+        .unwrap(profile([
+        "profile",
+        "agents",
+        "https://agents.test",
+        "wss://agent.test/hirsel",
+        "wss://payer.test/hirsel",
+        "--project",
+        "HirselOS",
+        "--dev",
+        "https://dev.test",
+        "--accounts",
+        "https://accounts.test",
+    ]))
+    assert(
+        list.len(agents.connections) == 2 && agents.connections[1].credential.subject == "viewer",
+    )
+    assert(string.contains(profile_header(agents), "\"devView\":\"https://dev.test\""))
+    let rejected: List[
+        List[String],
+    ] = [
+        ["wss://compiler.test/hirsel"],
+        ["--dev", "https://agents.test"],
+        ["--agents", "https://dev.test"],
+        ["--agents", "https://source.test"],
+        ["--agents", "https://other.test/?token=bad"],
+        ["--agents", "https://other.test", "--agents", "https://second.test"],
+        ["--project", "bad\nname"],
+        ["--project"],
+    ]
+    for extra in rejected {
+        let mut words: List[
+            String,
+        ] = ["profile", "dev", "https://dev.test", "wss://source.test/hirsel"]
+        for word in extra {
+            list.push(mut words, clone(word))
+        }
+        assert(option.is_none(profile(words)))
+    }
+}

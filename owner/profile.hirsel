@@ -6,7 +6,8 @@ type Connection {
 type Profile {
     app: String,
     browser: String,
-    connections: List[Connection]
+    connections: List[Connection],
+    fields: List[(String, String)]
 }
 
 // Compare canonical host and port pairs before asking for any signing seed.
@@ -70,18 +71,27 @@ fn authority(url: String, browser: bool) -> Option[String] {
 
 fn profile(words: List[String]) -> Option[Profile] {
     let n = list.len(words)
-    if n < 4 || n > 5 || words[0] != "profile" {
+    if n < 4 || words[0] != "profile" {
         return None
     }
-    let spec: List[(String, String)] = match words[1] {
+    let app = if words[1] == "dev-owner" {
+        "dev"
+    } else {
+        clone(words[1])
+    }
+    let mut spec: List[(String, String)] = match words[1] {
         "agents" => [("agent", "personal"), ("accounts", "viewer")],
         "accounts" => [("accounts", "viewer")],
         "mosaic" => [("mosaic", "artist")],
-        "dev" if n == 4 => [("codebase", "reader:dev")],
-        "dev" => [("codebase", "owner"), ("compiler", "dev")],
+        "dev" => [("codebase", "reader:dev")],
+        "dev-owner" => [("codebase", "owner")],
         _ => return None,
     }
-    if n != 3 + list.len(spec) {
+    if words[1] == "dev-owner" && n >= 5 && !string.starts_with(words[4], "--") {
+        list.push(mut spec, ("compiler", "dev"))
+    }
+    let mut at = 3u64 + list.len(spec)
+    if n < at || (n - at) % 2 != 0 {
         return None
     }
     let mut hosts: List[String] = [authority(words[2], true)?]
@@ -89,10 +99,8 @@ fn profile(words: List[String]) -> Option[Profile] {
     for i in 0u64 .. list.len(spec) {
         let url = view words[i + 3]
         let host = authority(url, false)?
-        for prior in hosts {
-            if prior == host {
-                return None
-            }
+        if list.contains(hosts, host) {
+            return None
         }
         list.push(mut hosts, take host)
         let (aud, sub) = view spec[i]
@@ -111,7 +119,69 @@ fn profile(words: List[String]) -> Option[Profile] {
             ),
         )
     }
-    Some(Profile(app: clone(words[1]), browser: clone(words[2]), connections: take connections))
+    // A linked view gets a browser origin, never another service's credential.
+    let mut fields: List[(String, String)] = list.new()
+    let mut project = false
+    while at < n {
+        let key = match words[at] {
+            "--agents" if app == "dev" || app == "accounts" => "agentsView",
+            "--accounts" if app == "agents" => "accountsView",
+            "--dev" if app == "agents" => "devView",
+            "--project" if app == "dev" || app == "agents" => "project",
+            _ => return None,
+        }
+        for (prior, _) in fields {
+            if prior == key {
+                return None
+            }
+        }
+        let value = view words[at + 1]
+        if key == "project" {
+            if string.byte_len(value) == 0
+                || string.byte_len(value) > 128
+                || string.starts_with(value, " ")
+                || string.ends_with(value, " ") {
+                return None
+            }
+            for b in string.as_bytes(value) {
+                if b < 32 || b == 127 {
+                    return None
+                }
+            }
+            project = true
+        } else {
+            let host = authority(value, true)?
+            if list.contains(hosts, host) {
+                return None
+            }
+            list.push(mut hosts, take host)
+        }
+        list.push(mut fields, (take key, string.from(value)))
+        at += 2
+    }
+    if app == "dev" && !project {
+        list.push(mut fields, ("project", "HirselOS"))
+    }
+    Some(Profile(
+        app: take app,
+        browser: clone(words[2]),
+        connections: take connections,
+        fields: take fields,
+    ))
+}
+
+fn profile_header(p: Profile) -> String {
+    let mut body = string.from("{\"version\":1,\"browser\":")
+    std.json.push_quoted(mut body, p.browser)
+    if p.app != "dev" {
+        string.push(mut body, ",\"app\":")
+        std.json.push_quoted(mut body, p.app)
+    }
+    for (key, value) in p.fields {
+        string.push(mut body, ",\"\(key)\":")
+        std.json.push_quoted(mut body, value)
+    }
+    take body
 }
 
 fn issue_profile(
@@ -121,14 +191,7 @@ fn issue_profile(
     clock: Clock,
     random: Random,
 ) -> Result[String, String] waits {
-    let mut body = string.from("{\"version\":1,\"browser\":")
-    std.json.push_quoted(mut body, p.browser)
-    if p.app == "dev" {
-        string.push(mut body, ",\"project\":\"HirselOS\"")
-    } else {
-        string.push(mut body, ",\"app\":")
-        std.json.push_quoted(mut body, p.app)
-    }
+    let mut body = profile_header(p)
     for service in p.connections {
         let req = view service.credential
         stderr.write(

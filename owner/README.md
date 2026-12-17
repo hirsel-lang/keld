@@ -81,19 +81,26 @@ Wire URLs ending in `/hirsel`. Use HTTPS and WSS except on loopback.
 Each prompt identifies the service, role and address before reading its seed.
 
 ```text
-hirsel run owner --frozen -- profile accounts ORIGIN ACCOUNTS_URL
-hirsel run owner --frozen -- profile agents ORIGIN AGENTS_URL ACCOUNTS_URL
+hirsel run owner --frozen -- profile accounts ORIGIN ACCOUNTS_URL [--agents AGENTS_ORIGIN]
+hirsel run owner --frozen -- profile agents ORIGIN AGENTS_URL ACCOUNTS_URL [--project NAME] [--dev DEV_ORIGIN] [--accounts ACCOUNTS_ORIGIN]
 hirsel run owner --frozen -- profile mosaic ORIGIN MOSAIC_URL
-hirsel run owner --frozen -- profile dev ORIGIN CODEBASE_URL
-hirsel run owner --frozen -- profile dev ORIGIN CODEBASE_URL COMPILER_URL
+hirsel run owner --frozen -- profile dev ORIGIN CODEBASE_URL [--project NAME] [--agents AGENTS_ORIGIN]
+hirsel run owner --frozen -- profile dev-owner ORIGIN CODEBASE_URL [COMPILER_URL] [--project NAME] [--agents AGENTS_ORIGIN]
 ```
 
 Accounts opens as a viewer. Agents receives a personal agent credential and
-a separate Accounts viewer credential. Mosaic uses the artist role. Dev with
-one URL is read-only. Adding the compiler selects Codebase owner and compiler
-query access. The program refuses shared addresses and validates every URL
+a separate Accounts viewer credential. Mosaic uses the artist role. Choose
+`dev` for read-only access. Choose `dev-owner` explicitly to edit and land
+proposals, optionally with compiler queries. The program refuses shared addresses and validates every URL
 before signing. Never publish or bundle a connection file. Replace it when
 the 15-minute credentials expire.
+
+To work across Dev and Agents, supply each view's browser origin to the
+other and use the same project label. Set `--project` on Agents only for a
+project already configured on the manager. It exposes the per-message scope
+choices in the UI. The manager still enforces the project and scope. Each
+view opens separately and requires its own connection file. A link carries
+no credential, unsaved text or approval.
 
 ## Verification
 
