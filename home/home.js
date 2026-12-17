@@ -30,7 +30,6 @@ function mark(item, kind) {
 }
 function status(item) {
   if (item.type === "Linked") return item.access || "Linked";
-  if (item.view) return "Installed";
   return !item.birth ? "Not provisioned" : item.remoteLocal ? "Local to the Hub machine" : "No browser view";
 }
 function details(item, id) {

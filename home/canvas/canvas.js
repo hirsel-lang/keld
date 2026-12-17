@@ -48,7 +48,7 @@ function status(item) {
   if (item.type === "Linked") return [item.access || "Opens in a new tab", "link"];
   if (item.type === "Services") return !item.birth ? ["Not provisioned", "idle"] :
     item.remoteLocal ? ["Local to the Hub", "local"] : ["Provisioned", "ok"];
-  return item.view ? ["Instance " + item.birth, "ok"] : ["Local to the Hub", "local"];
+  return item.remoteLocal ? ["Local to the Hub", "local"] : ["No browser view", "local"];
 }
 
 // ---------- view ----------
@@ -218,7 +218,8 @@ function select(id, reveal = true) {
     body.append(actions);
   } else {
     body.append(el("p", "explain", !item.birth ? "This service has not been provisioned." :
-      item.remoteLocal ? "This address is local to the Hub machine." : "This service has no browser view."));
+      item.remoteLocal ? "This address is local to the Hub machine." :
+      item.type === "Installed" ? "This app has no browser view." : "This service has no browser view."));
   }
   inspector.append(head, body);
   if (reveal) reveal_(id);

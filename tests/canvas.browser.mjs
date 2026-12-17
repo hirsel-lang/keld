@@ -84,9 +84,9 @@ try {
   assert.ok(srcs.every(s => /^\/(canvas\/art\/[a-z]+\.svg|mark\.svg)$/.test(s)), srcs.join());
   assert.ok(await page.$$eval("img.tile img, .plate img", xs => xs.every(x => x.complete && x.naturalWidth > 0)));
   assert.equal(await page.locator("iframe, object, embed").count(), 0);
-  // Services and Hub-local apps get no launch target, every other target is isolated.
+  // Only independently configured views get launch targets.
   const anchors = await page.$$eval("#world a", as => as.map(a => [a.href, a.target, a.rel]));
-  assert.deepEqual(anchors.map(a => a[0]).sort(), [...links.map(l => l.view), "https://p1.apps.example.test:8443/"].sort());
+  assert.deepEqual(anchors.map(a => a[0]).sort(), links.map(l => l.view).sort());
   assert.ok(anchors.every(([, t, r]) => t === "_blank" && r === "noopener noreferrer"));
   await settle(page);
   await page.screenshot({path: resolve(output, "desktop.png")});

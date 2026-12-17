@@ -137,7 +137,7 @@ test("The page shows real catalog items only, isolates every launch and drops ol
   assert.ok(!byId("world").style.transform.includes("url"), "A stored string reached the style");
   assert.ok([...doc.querySelectorAll("#world img")].every(img => Object.values(ART).includes(img.getAttribute("src"))));
   const anchors = [...doc.querySelectorAll("#world a")];
-  assert.deepEqual(anchors.map(a => a.href), ["https://dev.example.test/", "https://mosaic.example.test/", "https://p1.apps.example.test:8443/"]);
+  assert.deepEqual(anchors.map(a => a.href), ["https://dev.example.test/", "https://mosaic.example.test/"]);
   assert.ok(anchors.every(a => a.target === "_blank" && a.rel === "noopener noreferrer"));
   assert.equal(doc.querySelectorAll("iframe, object, embed").length, 0);
 
@@ -156,6 +156,9 @@ test("The page shows real catalog items only, isolates every launch and drops ol
 
   // Hub outage: operator links survive, installed apps vanish, and so does an inspector showing one.
   tiles()[2].dispatchEvent(new win.KeyboardEvent("keydown", {key: "Enter", bubbles: true}));
+  assert.equal(byId("inspector").querySelector("a, .copy"), null);
+  assert.match(byId("inspector").textContent, /This app has no browser view/);
+  assert.ok(byId("inspector").textContent.includes(reach.base));
   await refresh({hub: null, links: [links[0]]});
   assert.deepEqual(tiles().map(n => n.dataset.id), ["link/https://dev.example.test/"]);
   assert.equal(byId("inspector").hidden, true);

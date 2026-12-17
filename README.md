@@ -99,8 +99,9 @@ a connection file or an MCP configuration.
 ### Browse apps in Home
 
 The optional [Home view](home) lists installed apps, linked views supplied by the
-operator and pinned services. Choose an entry to see its details. Use **Open**
-to visit a view on its own origin. Press `/` to search by name, address or key.
+operator and pinned services. Inspect installed endpoints and activations in
+**Details**. Only independently configured links open browser views.
+Press `/` to search by name, address or key.
 **Refresh** reads the Hub again. An unavailable Hub leaves a warning and hides
 old instances. Independently configured links can still be opened.
 

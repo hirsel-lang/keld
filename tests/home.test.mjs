@@ -11,10 +11,12 @@ const app = {key: "436166c3a9", activation: "18446744073709551615", reach};
 const local = {place: {text: "p2"}, base: "http://p2.localhost:31250/hirsel"};
 const hub = {apps: [app], services: [{name:"agent", reach:local}, {name:"compiler", reach:null}]};
 
-test("Home keeps every activation digit and opens only the issued origin", () => {
+test("Home keeps every activation digit and never infers a site from a service address", () => {
   const rows = catalog({hub, links: [dev]}, home);
   assert.equal(rows[0].name, "Café");
-  assert.equal(rows[0].view, "https://p1.apps.example.test:8443/");
+  assert.equal(rows[0].view, null);
+  const claimed = {...app, view: dev.view, reach: {...reach, view: dev.view}};
+  assert.equal(catalog({hub: {...hub, apps: [claimed]}, links: []}, home)[0].view, null);
   assert.equal(rows[0].activation, app.activation);
   assert.equal(rows[0].birth, reach.place.text);
   assert.equal(rows[0].endpoint, reach.base);
@@ -31,13 +33,13 @@ test("Home keeps every activation digit and opens only the issued origin", () =>
   assert.deepEqual(matching(rows, "Linked", "p1"), []);
 });
 
-test("Binary keys stay inspectable and a local app can only open from a local Home", () => {
+test("Binary keys stay inspectable and local Home also requires an explicit site", () => {
   const apps = ["ff00", "610a", "e280ae", ""].map(key => ({key, activation:"0", reach:local}));
   const feed = {hub:{apps, services:[]}, links:[]};
   const rows = catalog(feed, home);
   assert.deepEqual(rows.map(row => row.name), ["0xff00", "0x610a", "0xe280ae", "0x"]);
   assert.ok(rows.every(row => row.view === null && row.remoteLocal));
-  assert.equal(catalog(feed, new URL("http://localhost:9000/"))[0].view, "http://p2.localhost:31250/");
+  assert.equal(catalog(feed, new URL("http://localhost:9000/"))[0].view, null);
 });
 
 test("Home rejects ambiguous inventory, unexpected origins and unusable addresses", () => {
@@ -55,7 +57,7 @@ test("Home rejects ambiguous inventory, unexpected origins and unusable addresse
   assert.throws(() => catalog({hub:{apps:[],services:""}, links:[]}, home));
 });
 
-test("Home lists each app once, opens it directly, keeps details and focus across refreshes and clears launches on failure", async t => {
+test("Home lists each app once, opens explicit links, keeps details and focus across refreshes and clears launches on failure", async t => {
   const win = new Window({url:home.href, settings:{disableJavaScriptEvaluation:true, disableCSSFileLoading:true,
     disableJavaScriptFileLoading:true, disableIframePageLoading:true}});
   t.after(() => win.happyDOM.close());
@@ -88,11 +90,13 @@ test("Home lists each app once, opens it directly, keeps details and focus acros
   assert.deepEqual(entries().map(li => li.querySelector(".go, .name").firstChild.textContent), [label, "agent", "compiler", dev.name]);
   assert.equal(doc.querySelector("#results b"), null);
   assert.equal(doc.querySelectorAll("#results img").length, 0);
-  const link = named(label).querySelector("a.go");
-  assert.equal(link.href,"https://p1.apps.example.test:8443/");
+  assert.equal(named(label).querySelector("a, .copy"), null);
+  assert.equal(named(label).querySelector(".status").textContent, "No browser view");
+  const link = named(dev.name).querySelector("a.go");
+  assert.equal(link.href, dev.view);
   assert.equal(link.rel,"noopener noreferrer");
   assert.equal(link.target,"_blank");
-  for (const view of [link.href, dev.view]) assert.equal(doc.querySelectorAll('a[href="' + view + '"]').length, 1);
+  assert.equal(doc.querySelectorAll("#results a").length, 1);
   const more = li => li.querySelector("button.more");
   more(named(label)).click();
   assert.equal(more(named(label)).getAttribute("aria-expanded"), "true");
@@ -100,10 +104,11 @@ test("Home lists each app once, opens it directly, keeps details and focus acros
   assert.ok(facts.includes("p1") && facts.includes(app.activation) && facts.includes(reach.base));
   const copied = [];
   Object.defineProperty(globalThis, "navigator", {configurable:true, value:{clipboard:{writeText:async text => { copied.push(text); }}}});
-  named(label).querySelector(".copy").click();
+  more(named(dev.name)).click();
+  named(dev.name).querySelector(".copy").click();
   await settle();
   assert.deepEqual(copied, [link.href]);
-  assert.equal(named(label).querySelector(".copy").textContent, "Copied");
+  assert.equal(named(dev.name).querySelector(".copy").textContent, "Copied");
   assert.equal(named("agent").querySelector("a"), null);
   assert.equal(named("agent").querySelector(".status").textContent, "Local to the Hub machine");
   assert.equal(named("compiler").querySelector(".status").textContent, "Not provisioned");

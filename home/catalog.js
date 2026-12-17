@@ -29,7 +29,8 @@ function instance(reach, home) {
   if (typeof birth !== "string" || !/^[a-z0-9-]+$/.test(birth) || !url.hostname.startsWith(birth + ".") ||
       reach.base !== url.origin + "/hirsel") throw new Error("Address does not match the instance");
   const remoteLocal = local(url.hostname) && !local(home.hostname);
-  return {birth, endpoint: url.href, view: remoteLocal ? null : url.origin + "/", remoteLocal};
+  // Reach identifies a Place Wire endpoint. It carries no browser publication.
+  return {birth, endpoint: url.href, remoteLocal};
 }
 
 export function catalog(data, home) {
@@ -40,7 +41,7 @@ export function catalog(data, home) {
     for (const app of data.hub.apps) {
       if (typeof app.activation !== "string" || !/^\d+$/.test(app.activation)) throw new Error("Invalid activation");
       rows.push({id: "app/" + app.key, type: "Installed", name: appName(app.key), key: app.key,
-        activation: app.activation, ...instance(app.reach, home)});
+        activation: app.activation, ...instance(app.reach, home), view: null});
     }
     for (const service of data.hub.services) {
       if (typeof service.name !== "string" || !service.name) throw new Error("Invalid service");

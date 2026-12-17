@@ -15,13 +15,14 @@ assert.equal(inventory.apps.length, 2);
 async function openFromHome(profile) {
   // Only Home uses the test transport. Both children still serve their own HTTP responses.
   const home = await profile.newPage();
+  const links = [];
   const assets = new Set([
     "index.html", "home.css", "home.js", "catalog.js", "canvas/model.js", "mark.svg",
     "fonts/archivo-black-latin.woff2", "fonts/inter-latin.woff2",
   ]);
   await home.route("http://home.localhost/**", route => {
     const file = new URL(route.request().url()).pathname.slice(1) || "index.html";
-    if (file === "catalog.json") return route.fulfill({json: {hub: inventory, links: []}});
+    if (file === "catalog.json") return route.fulfill({json: {hub: inventory, links}});
     assert.ok(assets.has(file));
     const contentType = file.endsWith(".woff2") ? "font/woff2" : undefined;
     return route.fulfill({path: resolve(import.meta.dirname, "../home", file), ...(contentType ? {contentType} : {})});
@@ -41,7 +42,17 @@ async function openFromHome(profile) {
     assert.ok(facts.includes(entry.reach.place.text) && facts.includes(entry.activation));
     await more.click();
     assert.equal(await row.locator(".details").isHidden(), true);
-    const open = row.getByRole("link", {name: site, exact: true});
+    assert.equal(await row.locator("a, .copy").count(), 0);
+    assert.equal(await row.locator(".status").textContent(), "No browser view");
+  }
+  // These ordinary test sites were read independently before this check. Only explicit
+  // links can launch them. This does not exercise a private site handoff.
+  for (const [site, origin] of Object.entries(pair)) links.push({name: site, view: origin + "/"});
+  await home.reload();
+  await home.getByRole("button", {name: /^Linked/}).click();
+  assert.equal(await entries.count(), 2);
+  for (const [site, origin] of Object.entries(pair)) {
+    const open = entries.getByRole("link", {name: site, exact: true});
     assert.equal(await open.getAttribute("href"), origin + "/");
     const popup = home.waitForEvent("popup");
     await open.click();
@@ -55,7 +66,7 @@ async function openFromHome(profile) {
     await child.close();
   }
   await home.close();
-  console.log("Home listed, inspected and opened both live sites at the exact issued origins");
+  console.log("Home inspected two endpoints and opened the two independently configured sites");
 }
 const browser = await chromium.launch({
   headless: true, chromiumSandbox: true,

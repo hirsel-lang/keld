@@ -197,6 +197,8 @@ try {
     await page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2);
     assert.ok((await agent.locator(".details dd").allTextContents()).includes("http://p2.localhost:31250/hirsel"));
     const cafe = items(page).filter({hasText: "Café"});
+    assert.equal(await cafe.locator("a, .copy").count(), 0);
+    assert.equal(await cafe.locator(".status").textContent(), "No browser view");
     await cafe.getByRole("button", {name: "Details for Café"}).click();
     assert.ok((await cafe.locator(".details dd").allTextContents()).includes("18446744073709551615"));
     await fits(page, `mixed-details-${width}-${colorScheme}`);
@@ -251,7 +253,7 @@ try {
     await context.close();
   }
   assert.deepEqual(faults, []);
-  console.log("Home lists each app once, opens it directly by pointer and keyboard, keeps search and focus through refresh, and fits phone and desktop in both themes");
+  console.log("Home inspects installed endpoints, opens explicit links by pointer and keyboard, keeps search and focus through refresh, and fits phone and desktop in both themes");
 } finally {
   await browser.close();
 }
