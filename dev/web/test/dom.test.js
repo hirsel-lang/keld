@@ -360,6 +360,72 @@ test("fresh compiler evidence invalidates an open confirmation", async () => {
   assert.match(el.querySelector(".view-review").textContent, /Incomplete check/);
 });
 
+test("a complete clean report loses its green verdict when the saved tip moves", async () => {
+  const {el, cb} = await boot({files: FILES});
+  await openChange(el, "fix-parser");
+  cb.report = {members: [{package: "lexer", coverage: "complete"}], diagnostics: [], truncated: false};
+  button(el, "CHECK SAVED TIP").click();
+  await settle();
+  assert.ok(el.querySelector(".verdict-ok"));
+  cb.foreignWrite("fix-parser", [{path: "NEWS", bytes: "new revision"}]);
+  await settle();
+  assert.ok(!el.querySelector(".verdict-ok"));
+  assert.match(el.querySelector(".verdict-warn").textContent, /previous revision/i);
+});
+
+test("offline and uncertain proposals disable both submit buttons and retain the original retry", async () => {
+  const {el, cb} = await boot({files: FILES});
+  await openChange(el, "fix-parser");
+  el.querySelector("#hd-tab-review").click();
+  const disabled = () => {
+    assert.ok(button(el, "PROPOSE").disabled);
+    assert.ok(button(el, "PROPOSE THIS TIP").disabled);
+  };
+  cb.emit({type: "connection", state: "reconnecting"});
+  disabled();
+  cb.emit({type: "connection", state: "open"});
+  await settle();
+  cb.faults.propose = [new TypeError("lost reply")];
+  button(el, "PROPOSE THIS TIP").click();
+  await settle();
+  disabled();
+  button(el, "RETRY SAME REQUEST").click();
+  await settle();
+  const calls = cb.calls.filter(([name]) => name === "propose");
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0], calls[1]);
+  assert.equal(cb.proposals.size, 1);
+});
+
+test("a lost landing keeps its identity offline and requires confirmation after new diagnostics", async () => {
+  const {el, cb} = await boot({files: FILES}, {setup: agentProposal, review: transcriptLink});
+  cb.faults.land = [new TypeError("lost reply")];
+  button(el, "LAND → MAIN").click();
+  const dialog = el.querySelector("dialog.dlg");
+  button(dialog, "LAND → MAIN").click();
+  await settle();
+  cb.emit({type: "connection", state: "reconnecting"});
+  assert.ok(button(el, "RETRY SAME REQUEST").disabled);
+  cb.emit({type: "connection", state: "open"});
+  await settle();
+  cb.report = {members: [], diagnostics: [], truncated: true};
+  button(el, "CHECK THIS TIP").click();
+  assert.ok(button(el, "RETRY SAME REQUEST").disabled);
+  await settle();
+  button(el, "RETRY SAME REQUEST").click();
+  assert.match(dialog.textContent, /Incomplete check/);
+  assert.equal(document.activeElement, button(dialog, "CANCEL"));
+  button(dialog, "CANCEL").click();
+  assert.equal(cb.calls.filter(([name]) => name === "land").length, 1);
+  button(el, "RETRY SAME REQUEST").click();
+  button(dialog, "LAND → MAIN").click();
+  await settle();
+  const calls = cb.calls.filter(([name]) => name === "land");
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0], calls[1]);
+  assert.equal(cb.changes.get("fix-parser").state, "landed");
+});
+
 test("propose then land moves the target to the saved tip", async () => {
   const { el, cb } = await boot({ files: FILES });
   await openChange(el, "fix-parser");
@@ -463,6 +529,22 @@ test("a landing retry cannot send a different head generation under the original
   const attempts = cb.calls.filter(([name]) => name === "land");
   assert.equal(attempts.length, 1);
   assert.deepEqual(cb.targets.get("main").head, moved);
+});
+
+test("committed land with lost reply and failed refresh settles on reconnect without another send", async () => {
+  const {el, cb} = await boot({files: FILES}, {setup: agentProposal, review: transcriptLink});
+  cb.faults.land = ["apply-then-lose"];
+  cb.faults.changes = [new TypeError("connection closed")];
+  button(el, "LAND → MAIN").click();
+  button(el.querySelector("dialog.dlg"), "LAND → MAIN").click();
+  await settle();
+  assert.ok(button(el, "RETRY SAME REQUEST").disabled);
+  cb.emit({type: "connection", state: "reconnecting"});
+  cb.emit({type: "connection", state: "open"});
+  await settle();
+  assert.ok(!hasButton(el, "RETRY SAME REQUEST"));
+  assert.equal(cb.calls.filter(([name]) => name === "land").length, 1);
+  assert.match(el.querySelector(".view-review").textContent, /Landed on main/);
 });
 
 test("an unchanged landing retry keeps the original operation and request", async () => {

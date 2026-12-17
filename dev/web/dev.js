@@ -283,11 +283,11 @@ export function mount(element, client, { agentsView = null, review = null } = {}
     openDialog("Keys", h("dl", { class: "keys" }, rows.map(([k, v]) => [h("dt", null, h("kbd", null, k)), h("dd", null, v)])), (close) => [cmd("CLOSE", close, { tone: "primary", key: "dlg-close" })]);
   }
 
-  function confirmLand() {
+  function confirmLand(retry = null) {
     const o = ws.state.open;
     const p = ws.proposal();
     const t = o && ws.state.targets.get(o.change.target);
-    const review = ws.reviewLanding();
+    const review = ws.reviewLanding(retry);
     if (!review) return;
     openDialog(
       `Land ${o.change.name} on ${t.name}?`,

@@ -61,8 +61,8 @@ export function createCenter(ws, ui) {
     const all = regions.has("all") || regions.has("center");
     if (all || regions.has("center-head")) {
       renderTabs(ws, ui, tabs);
-      renderBar(ws, ui, bar);
     }
+    if (all || regions.has("center-head") || regions.has("check")) renderBar(ws, ui, bar);
     const view = o ? o.view : "source";
     source.hidden = view !== "source";
     review.hidden = view !== "review";
@@ -175,8 +175,16 @@ function renderBar(ws, ui, el) {
       const msg = o.action.error.code === "moved"
         ? `${o.change.target} moved to ${o.action.error.current ? o.action.error.current.rev.slice(0, 8) : "a new head"}. Rebase onto it, propose again, then land.`
         : o.action.error.message;
+      const { review, request } = o.action;
+      const retry = () => {
+        if (!review) return ws.propose(request);
+        if (review.check !== o.check) return ui.confirmLand(review);
+        return ws.land(review);
+      };
       out.push(banner(o.action.status === "unknown" ? "warn" : "bad", o.action.status === "unknown" ? `${what} outcome unknown.` : `${what} refused.`, msg,
-        o.action.status === "unknown" ? cmd("RETRY SAME REQUEST", () => (o.action.kind === "land" ? ws.land(o.action.review) : ws.propose(o.action.request)), { tone: "primary", key: "action-retry" }) : null,
+        o.action.status === "unknown" ? cmd("RETRY SAME REQUEST", retry, {
+          disabled: review ? !ws.canLand(review) : !ws.canPropose(request), tone: "primary", key: "action-retry",
+        }) : null,
         cmd("DISMISS", () => { o.action = null; ui.repaint("center", "mast"); }, { key: "action-dismiss" })));
     }
     if (o.change.state === "landed") out.push(banner("info", "Landed.", `This change is part of ${o.change.target}. It no longer accepts writes.`));
@@ -397,7 +405,7 @@ function landingPanel(ws, ui) {
   else {
     if (!p || p.state !== "pending") {
       lines.push(h("p", null, p ? `Proposal #${p.id} is ${p.state}. ` : "No proposal yet. ", "Proposing freezes the base and tip for landing; a later save supersedes it."));
-      if (ws.can("codebase.propose")) lines.push(cmd("PROPOSE THIS TIP", () => ws.propose(), { disabled: dirty > 0 || Boolean(o.write) || (o.action && o.action.status === "pending"), title: dirty ? "Save your edits first" : undefined, key: "rv-propose" }));
+      if (ws.can("codebase.propose")) lines.push(cmd("PROPOSE THIS TIP", () => ws.propose(), { disabled: !ws.canPropose(), title: dirty ? "Save your edits first" : undefined, key: "rv-propose" }));
     } else {
       const current = sameRef(p.tip, o.pinned);
       lines.push(h("p", null, `Proposal #${p.id} pending, by ${p.proposer}. Frozen tip `, revChip(p.tip), current ? " is the tip you see." : " is older than the tip you see; propose again."));

@@ -126,7 +126,7 @@ export function renderMast(ws, el, ui) {
     const busy = o.action && o.action.status === "pending";
     if (ws.can("codebase.propose") && c.state !== "landed" && !frozen) {
       cmds.append(cmd(busy && o.action.kind === "propose" ? "PROPOSING" : "PROPOSE", () => ws.propose(), {
-        disabled: busy || dirty.length > 0 || Boolean(o.onto) || Boolean(o.write) || Boolean(o.recovery),
+        disabled: !ws.canPropose(),
         title: dirty.length ? "Save your edits first" : "Freeze this tip for review and landing",
         key: "propose",
       }));

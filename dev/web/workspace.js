@@ -197,6 +197,7 @@ export class Workspace {
         break;
       case "proposal":
         s.proposals.set(ev.proposal.id, ev.proposal);
+        this.reconcileAction();
         this.emit("mast", "center");
         break;
       case "conflict":
@@ -215,6 +216,7 @@ export class Workspace {
     if (!rec) return;
     if (o.fromReview && (!sameRef(o.change.tip, rec.tip) || o.change.proposal !== rec.proposal)) o.reviewMoved = true;
     o.change = rec;
+    this.reconcileAction();
     if (sameRef(rec.tip, o.pinned) || rec.tip.generation < o.pinned.generation) {
       if (o.moved && sameRef(o.moved, o.pinned)) o.moved = null;
       return;
@@ -931,18 +933,34 @@ export class Workspace {
     return this.state.proposals.get(o.change.proposal) || null;
   }
 
-  async propose(retry) {
+  // The change and proposal subscriptions can arrive in either order,
+  // even after a refresh failed. Wait for both before resolving a lost reply.
+  reconcileAction() {
     const o = this.state.open;
-    if (!o || !this.can("codebase.propose") || o.action?.status === "pending"
-        || (o.action?.status === "unknown" && (!retry || o.action.request !== retry))) return;
-    if (this.dirtyPaths().length || o.onto || o.write || o.recovery) return;
+    if (o?.action?.status !== "unknown" || this.state.changes.get(o.name) !== o.change
+        || !this.matchesProposal(o.change)) return;
+    const { review, request } = o.action;
+    if (review) {
+      if (o.change.state !== "landed" || !this.matchesReview(review)) return;
+    } else if (request.change !== o.name || !sameRef(request.expected, o.change.tip)) return;
+    o.action = null;
+    this.say(review ? "Landing confirmed by Codebase." : "Codebase has a proposal for this tip.");
+  }
+
+  canPropose(retry = null) {
+    const o = this.state.open;
+    return Boolean(o && this.can("codebase.propose") && this.state.connection.state === "open"
+      && this.state.lists.status === "ready" && this.state.changes.get(o.name) === o.change
+      && o.change.state === "open" && sameRef(o.change.tip, o.pinned)
+      && !this.dirtyPaths().length && !o.onto && !o.write && !o.recovery && o.action?.status !== "pending"
+      && (retry ? o.action?.status === "unknown" && o.action.request === retry && sameRef(retry.expected, o.pinned)
+                : o.action?.status !== "unknown"));
+  }
+
+  async propose(retry) {
+    if (!this.canPropose(retry)) return;
+    const o = this.state.open;
     const request = retry ?? { change: o.name, expected: { ...o.pinned }, requestId: uuid() };
-    if (request.change !== o.name || !sameRef(request.expected, o.pinned)) {
-      o.action = null;
-      this.emit("center");
-      this.notify("bad", "The saved tip changed. Review it before proposing again.");
-      return;
-    }
     o.action = { kind: "propose", status: "pending", request };
     this.emit("mast", "center", "status");
     try {
@@ -955,12 +973,6 @@ export class Workspace {
       o.action = { ...o.action, status: e.code === "unknown_outcome" ? "unknown" : "failed", error: e };
       if (e.code === "unknown_outcome") {
         await this.refreshLists();
-        const p = this.state.proposals.get(this.state.changes.get(o.name)?.proposal);
-        if (p?.state === "pending" && p.change === o.name && sameRef(p.tip, request.expected)
-            && this.matchesProposal(this.state.changes.get(o.name))) {
-          o.action = null;
-          this.say("Proposal confirmed after reconnecting.");
-        }
       }
     }
     this.emit("mast", "center", "status");
@@ -975,13 +987,22 @@ export class Workspace {
       && o.tree.status === "ready" && o.baseTree.status === "ready" && sameRef(o.treeRef, o.pinned)
       && p.state === "pending" && sameRef(p.tip, o.pinned) && sameRef(p.base, target.head)
       && !this.dirtyPaths().length && !o.onto && !o.write && !o.recovery && o.action?.status !== "pending"
-      && o.check.status !== "pending" && (o.action?.status !== "unknown" || o.action.review === retry));
+      && o.check.status !== "pending" && (o.action?.status !== "unknown" ||
+        (retry && o.action.review?.request === retry.request && this.matchesReview(retry))));
+  }
+
+  matchesReview(review) {
+    const p = this.proposal();
+    const { request } = review;
+    return Boolean(p && p.change === review.change && p.id === request.proposal && p.target === request.target
+      && p.proposer === review.proposer && sameRef(p.tip, review.tip) && sameRef(p.base, request.expected));
   }
 
   // Snapshot the operation when the dialog opens. Subscription updates can
   // replace both the proposal and the target before the owner confirms.
-  reviewLanding() {
-    if (!this.canLand()) return null;
+  reviewLanding(retry = null) {
+    if (!this.canLand(retry)) return null;
+    if (retry) return { ...retry, check: this.state.open.check };
     const p = this.proposal();
     const request = { target: p.target, expected: { ...p.base }, proposal: p.id, requestId: uuid() };
     return { change: p.change, tip: { ...p.tip }, proposer: p.proposer, check: this.state.open.check, request };
@@ -991,13 +1012,8 @@ export class Workspace {
     const o = this.state.open;
     if (!o || !review || o.action?.status === "pending") return;
     const { request } = review;
-    const p = this.proposal();
     const target = this.state.targets.get(request.target);
-    if (!this.canLand(review) || o.name !== review.change || p.id !== request.proposal || p.target !== request.target
-        || p.proposer !== review.proposer || (o.action?.review !== review && o.check !== review.check)
-        || !sameRef(target?.head, request.expected) || !sameRef(p.tip, review.tip)) {
-      if (o.action?.review === review) o.action = null;
-      this.emit("center");
+    if (!this.canLand(review) || !this.matchesReview(review) || o.check !== review.check) {
       this.notify("bad", "The review changed. Review the current proposal and target before landing.");
       return;
     }
@@ -1018,12 +1034,6 @@ export class Workspace {
       if (e.code === "moved" && e.current) this.state.targets.set(target.name, { ...target, head: e.current });
       o.action = { ...o.action, status: e.code === "unknown_outcome" ? "unknown" : "failed", error: e };
       await this.refreshLists();
-      const landed = this.state.changes.get(o.name);
-      if (e.code === "unknown_outcome" && landed?.state === "landed"
-          && landed.proposal === request.proposal && sameRef(landed.tip, review.tip)) {
-        o.action = null;
-        this.say("Landing confirmed after reconnecting.");
-      }
     }
     this.emit("mast", "center", "status", "nav");
   }

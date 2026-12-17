@@ -132,6 +132,9 @@ tree is named by its conflict id.
 compiler result, exact tip and target generation it displayed. A changed proposal,
 target or compiler result needs fresh review. The binding sends the same native
 proposal, target and predecessor on an explicit retry. The UI request ID is local.
+After a lost reply Dev waits for matching change and proposal rows. It disables
+resubmission while disconnected or refreshing. If a new compiler report arrives
+before a retry, the owner sees it in a fresh confirmation for the original request.
 While a landing is in flight, the editor is read only.
 
 ## Compiler

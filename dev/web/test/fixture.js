@@ -178,7 +178,7 @@ export function makeClient({ files = {}, operations, principal = "owner", kinds 
       return id;
     },
     async land({ target, expected, proposal, requestId }) {
-      await gate("land", { target, expected, proposal, requestId });
+      const fault = await gate("land", { target, expected, proposal, requestId });
       if (seen.has(requestId)) return seen.get(requestId);
       const t = targets.get(target);
       if (t.head.rev !== expected.rev || t.head.generation !== expected.generation) throw err("moved", "The target moved.", { current: clone(t.head) });
@@ -190,7 +190,9 @@ export function makeClient({ files = {}, operations, principal = "owner", kinds 
       c.state = "landed";
       seen.set(requestId, clone(t.head));
       cb.emit({ type: "target", target: clone(t) });
+      cb.emit({ type: "proposal", proposal: clone(p) });
       cb.emit({ type: "change", change: clone(c) });
+      if (fault === "apply-then-lose") throw new TypeError("network connection lost");
       return clone(t.head);
     },
     async check(rev) {

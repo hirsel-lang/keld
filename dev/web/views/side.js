@@ -156,7 +156,8 @@ function reportView(ws, ui, c) {
   const counts = { error: 0, warning: 0, note: 0 };
   for (const d of r.diagnostics) counts[d.severity] = (counts[d.severity] || 0) + 1;
   let verdict;
-  if (!r.diagnostics.length && complete) verdict = h("p", { class: "verdict verdict-ok" }, "✓ No diagnostics. Every member was fully covered.");
+  if (!r.diagnostics.length && complete && r.rev !== o.pinned.rev) verdict = h("p", { class: "verdict verdict-warn" }, "Only the previous revision passed this check.");
+  else if (!r.diagnostics.length && complete) verdict = h("p", { class: "verdict verdict-ok" }, "✓ No diagnostics. Every member was fully covered.");
   else if (!r.diagnostics.length) verdict = h("p", { class: "verdict verdict-warn" }, r.truncated
     ? "The report is incomplete. Some diagnostics were omitted."
     : "Coverage is incomplete. See the affected entries below.");
