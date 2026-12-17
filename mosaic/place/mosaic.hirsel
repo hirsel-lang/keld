@@ -173,14 +173,25 @@ fn check_pixels(pixels: List[Pixel]) -> Result[(), MosaicError] {
     Ok(())
 }
 
-// A request id already committed returns that stroke's receipt, so a retry after a
-// lost reply never paints twice.
-fn replayed(tx: store.Tx, t: Tables, request: Bytes) -> Result[Option[Receipt], MosaicError] {
+// Artist requests are retained only while their stroke is in history.
+// Match an undo by its original target and a paint by its exact pixels.
+fn replayed(
+    tx: store.Tx,
+    t: Tables,
+    request: Bytes,
+    device: String,
+    undoes: Option[u64],
+    pixels: List[Pixel],
+) -> Result[Option[Receipt], MosaicError] {
     let Some(id) = store.fetch(tx, t.requests, request) ?=> |_| Store else {
         return Ok(None)
     }
     let Some(stroke) = store.seq_fetch(tx, t.strokes, id) ?=> |_| Store else {
         return Error(Store)
+    }
+    if stroke.artist != string.as_bytes(SUBJECT) || stroke.device != device || stroke.undoes != undoes
+        || (undoes == None && stroke.pixels != pixels) {
+        return Error(Invalid("request id already used for a different stroke"))
     }
     Ok(Some(Receipt(stroke: id, version: stroke.version)))
 }
@@ -238,7 +249,7 @@ fn paint(
     }
     check_request(p.request, p.device)?
     check_pixels(p.pixels)?
-    if let Some(done) = replayed(tx, t, p.request)? {
+    if let Some(done) = replayed(tx, t, p.request, p.device, None, p.pixels)? {
         return Ok(Applied(take done))
     }
     let board = load(tx, t)?
@@ -268,7 +279,7 @@ fn undo(
         return Error(Forbidden)
     }
     check_request(u.request, u.device)?
-    if let Some(done) = replayed(tx, t, u.request)? {
+    if let Some(done) = replayed(tx, t, u.request, u.device, Some(u.stroke), [])? {
         return Ok(Applied(take done))
     }
     let Some(target) = store.seq_fetch(tx, t.strokes, u.stroke) ?=> |_| Store else {

@@ -1,4 +1,4 @@
-// Mosaic's transactional laws run the real entry bodies against an in-memory Store.
+// Mosaic's transactional laws run the real entry bodies in memory and on a simulated disk.
 // The model law checks every outcome against a plain array kept by the test.
 
 fn artist() -> runner.Caller {
@@ -161,6 +161,80 @@ fn strokes_are_guarded_replayed_once_and_undone_only_when_safe(
         Stopped(_) => fail("the law transaction ran out of steps"),
     }
     store.close(take db)
+}
+
+// A reply can be lost before a different device undoes or repaints the
+// same cell. A retained request identifies the original operation exactly.
+@test
+fn artist_receipts_under_power_cuts(tasks: Tasks) -> Result[(), String] waits {
+    let (clock, _) = provide.clock(0, 0)
+    let random = provide.random(63)
+    let mut image = std.sim.fs.new()
+    for phase in 0u64 .. 4u64 {
+        let (dir, server) = std.sim.fs.mount(tasks, clock, take image, 262144, bytes 16777216)
+        let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options()) ?=> |_| "open"
+        let mode: store.Mode = if phase == 0 { Migrate } else { Open }
+        let h = store.bind_declaration(mut db, mode, schema) ?=> |_| "bind"
+        let tried = store.run(
+            mut db,
+            None,
+            (store.copy_env(h), phase),
+            fn(mut tx: store.Tx, env: (Tables, u64)) -> Result[(), MosaicError] {
+                let h = clone(env.0)
+                let step = env.1
+                let a = artist()
+                assert(current(tx, h).version == step)
+                let Applied(first) = paint(mut tx, h, a, brush(1, [px(0, 0, 3)]))? else {
+                    fail("lost original stroke")
+                }
+                assert(first == Receipt(stroke: 0, version: 1))
+                if step > 0 {
+                    let Applied(inverse) = undo(mut tx, h, a, back(2, 0))? else {
+                        fail("lost undo")
+                    }
+                    assert(inverse == Receipt(stroke: 1, version: 2))
+                }
+                if step > 1 {
+                    let Applied(other) = paint(mut tx, h, a, brush(3, [px(0, 0, 7)]))? else {
+                        fail("lost replacement")
+                    }
+                    assert(other == Receipt(stroke: 2, version: 3))
+                }
+                if step == 3 {
+                    let Error(Invalid(_)) = paint(mut tx, h, a, brush(1, [px(1, 0, 8)])) else {
+                        fail("changed pixels received the first receipt")
+                    }
+                    let other_device = Paint(request: rid(1), device: "phone", pixels: [px(0, 0, 3)])
+                    let Error(Invalid(_)) = paint(mut tx, h, a, take other_device) else {
+                        fail("another device received the first receipt")
+                    }
+                    let Error(Invalid(_)) = undo(mut tx, h, a, back(1, 2)) else {
+                        fail("undo received paint receipt")
+                    }
+                    let Error(Invalid(_)) = undo(mut tx, h, a, back(2, 2)) else {
+                        fail("changed undo target received the first undo receipt")
+                    }
+                    let Error(Invalid(_)) = paint(mut tx, h, a, brush(2, [px(0, 3, 0)])) else {
+                        fail("paint received undo receipt")
+                    }
+                    let b = current(tx, h)
+                    assert(b.version == 3 && b.cells[0] == 7u8 && b.cells[1] == 0u8)
+                    assert(option.unwrap(stored(tx, h, 0)).undone_by == Some(1u64))
+                    assert(option.is_none(stored(tx, h, 3)))
+                }
+                Ok(())
+            },
+        ) ?=> |_| "transaction"
+        match take tried {
+            Committed(saved) => store.durable(mut db, saved.ticket) ?=> |_| "durable",
+            Failed(Raised(take causes)) => fail_causes(take causes),
+            _ => return Error("unexpected receipt result at step \(phase)"),
+        }
+        drop(take db)
+        drop(take dir)
+        image = std.sim.fs.power_cut(take server, std.sim.world.plan(phase)) ?=> |_| "power cut"
+    }
+    Ok(())
 }
 
 type Model {

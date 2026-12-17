@@ -8,7 +8,6 @@ export const HEIGHT = 18;
 export const CELLS = WIDTH * HEIGHT;
 export const COLOURS = 12;
 export const KEEP = 96;
-const RETRIES = 4;
 
 export function line(a, b) {
   let x0 = a % WIDTH, y0 = Math.floor(a / WIDTH);
@@ -213,7 +212,7 @@ export class Session {
   paint(pixels) {
     if (!pixels.length) return;
     this.redos = [];
-    this.queue.push({kind: "paint", request: this.request(), pixels, tries: 0});
+    this.queue.push({kind: "paint", request: this.request(), pixels});
     this.emit({type: "pending"});
     this.pump();
   }
@@ -225,7 +224,7 @@ export class Session {
       return;
     }
     const pixels = target.pixels.map(p => ({at: p.at, from: p.to, to: p.from}));
-    this.queue.push({kind: redo ? "redo" : "undo", stroke: id, request: this.request(), pixels, tries: 0});
+    this.queue.push({kind: redo ? "redo" : "undo", stroke: id, request: this.request(), pixels});
     this.emit({type: "pending"});
     this.pump();
   }
@@ -248,13 +247,14 @@ export class Session {
     if (this.busy || !this.queue.length || this.connection !== "open") return;
     this.busy = true;
     const job = this.queue[0];
+    const device = this.device;
     try {
       const outcome = job.kind === "paint"
-        ? await this.wire.call("paint", {request: job.request, device: this.device, pixels: job.pixels})
-        : await this.wire.call("undo", {request: job.request, device: this.device, stroke: BigInt(job.stroke)});
+        ? await this.wire.call("paint", {request: job.request, device, pixels: job.pixels})
+        : await this.wire.call("undo", {request: job.request, device, stroke: BigInt(job.stroke)});
       this.settle(job, outcome);
     } catch (error) {
-      this.failed(job, error);
+      this.failed(job, device, error);
     } finally {
       this.busy = false;
       this.emit({type: "pending"});
@@ -262,18 +262,24 @@ export class Session {
     if (this.connection === "open") this.pump();
   }
 
+  applied(job, receipt) {
+    this.queue.shift();
+    if (receipt.version > this.version) this.landed.push({...job, receipt});
+    // History may have moved ahead of the reply, including a remote undo.
+    const live = receipt.stroke >= (this.strokes[0]?.id ?? 0)
+      && !this.strokes.some(s => s.id === receipt.stroke && s.undoneBy !== null);
+    if (job.kind === "undo") {
+      this.mine = this.mine.filter(id => id !== job.stroke);
+      if (live) this.redos.push(receipt.stroke);
+    } else {
+      if (job.kind === "redo") this.redos = this.redos.filter(id => id !== job.stroke);
+      if (live) this.mine.push(receipt.stroke);
+    }
+  }
+
   settle(job, outcome) {
     if (outcome.tag === "Applied") {
-      const receipt = {stroke: exact(outcome.value.stroke), version: exact(outcome.value.version)};
-      this.queue.shift();
-      if (receipt.version > this.version) this.landed.push({...job, receipt});
-      if (job.kind === "undo") {
-        this.mine = this.mine.filter(id => id !== job.stroke);
-        this.redos.push(receipt.stroke);
-      } else {
-        if (job.kind === "redo") this.redos = this.redos.filter(id => id !== job.stroke);
-        this.mine.push(receipt.stroke);
-      }
+      this.applied(job, {stroke: exact(outcome.value.stroke), version: exact(outcome.value.version)});
       return;
     }
     const clashed = new Set(outcome.value.cells);
@@ -289,17 +295,28 @@ export class Session {
     const rest = job.pixels.filter(p => !clashed.has(p.at));
     this.emit({type: "notice", tone: "info",
       text: "Another device changed " + plural(clashed.size, "cell", "cells") + " first. Theirs were kept"
-        + (rest.length ? "; the rest of your stroke was painted." : ".")});
+        + (rest.length ? ". Sending the remaining cells." : ".")});
     if (!rest.length) { this.queue.shift(); return; }
     job.pixels = rest;
     job.request = this.request();
   }
 
-  failed(job, error) {
-    if (error?.code === "unknown_outcome" && job.tries < RETRIES) {
-      // Retrying with the same request id is safe: the Place answers a request it
-      // already committed with that stroke's receipt and paints nothing twice.
-      job.tries++;
+  failed(job, device, error) {
+    if (error?.code === "unknown_outcome") {
+      // Artist request ids expire with history. Even an immediate resend
+      // can race eviction and a return to the original cell colours.
+      const request = hex(job.request);
+      const match = this.strokes.find(s => s.request === request && s.device === device
+        && s.undoes === (job.stroke ?? null) && s.pixels.length === job.pixels.length
+        && s.pixels.every(({at, from, to}, i) =>
+          at === job.pixels[i].at && from === job.pixels[i].from && to === job.pixels[i].to));
+      if (match) {
+        this.applied(job, {stroke: match.id, version: match.version});
+        return;
+      }
+      this.queue.shift();
+      this.emit({type: "notice", tone: "warn",
+        text: "Stroke unconfirmed. Check the board and history before painting again."});
       return;
     }
     this.queue.shift();
