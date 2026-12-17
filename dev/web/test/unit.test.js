@@ -1,5 +1,5 @@
 // Pure-logic tests for the workbench libraries. Run: node --test dev/web/test/
-// Expected values come from the Codebase spec, Python hashlib, hand derivation
+// Expected values come from the Codebase spec, SHA-256, hand derivation
 // or brute-force reference implementations, never from the code under test.
 
 import { test } from "node:test";
@@ -87,9 +87,9 @@ test("the empty tree digest matches the value published in dev/codebase/API.md",
   assert.equal(await treeDigest([]), "f2d713378755574141937f258ca83888196d54889ed12358a1f29c126c46bf53");
 });
 
-test("treeDigest matches an independent Python hashlib computation, including UTF-8 path order", async () => {
+test("treeDigest matches an independent SHA-256 computation, including UTF-8 path order", async () => {
   // "z～" (U+FF5E, EF BD BE) sorts before "z😀" (F0 ...) in UTF-8 byte order,
-  // the reverse of UTF-16 code-unit order. Oracle: Python hashlib over the
+  // the reverse of UTF-16 code-unit order. Oracle: SHA-256 over the
   // spec's byte layout (see the report for the script).
   const files = { "a.txt": u8("#!/bin/sh\n"), "a/b.hirsel": u8("hello\n"), "z～": u8("target"), "z\u{1F600}": u8("") };
   const kinds = { "a.txt": "executable", "a/b.hirsel": "file", "z～": "symlink", "z\u{1F600}": "file" };

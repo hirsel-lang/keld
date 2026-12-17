@@ -1,0 +1,195 @@
+// RFC 8037 Appendix A.1, a published test vector. Only the virtual clock and
+// virtual random source are used. No test writes a credential to a stream.
+fn fixture() -> Secret {
+    let mut raw: Bytes = list.new()
+    assert(std.hex.decode(
+        mut raw,
+        b"9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+    ))
+    result.unwrap(secret.seal(take raw, "seed(ed25519)"))
+}
+
+fn exercise(words: List[String], seed: Secret) -> Result[String, String] {
+    let request = option.unwrap(parse(words))
+    let (clock, _hand) = provide.clock(0, 1000999)
+    render(request, seed, clock, provide.random(0))
+}
+
+fn rules(aud: String, now: u64) -> std.jwt.Rules {
+    std.jwt.Rules(
+        allow: std.jwt.allow(EdDsa),
+        now_secs: now,
+        leeway_secs: 0,
+        iss: Some("hirsel-os"),
+        aud: Some(clone(aud)),
+        require_exp: true,
+    )
+}
+
+fn decode_hex(hex: String) -> String {
+    let mut raw: Bytes = list.new()
+    assert(std.hex.decode(mut raw, string.as_bytes(hex)))
+    result.unwrap(string.from_utf8(take raw))
+}
+
+@test
+fn public_verifier_only() {
+    let text = result.unwrap(exercise(["jwks", "hub"], fixture()))
+    assert(
+        text
+            == "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"local\",\"alg\":\"EdDSA\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}]}",
+    )
+    assert(std.jwt.public_len(result.unwrap(std.jwt.jwks_public(text))) == 1)
+    let short = result.unwrap(secret.seal(b"short", "seed(ed25519)"))
+    assert(!result.is_ok(exercise(["hex", "hub", "admin"], short)))
+    let wrong = result.unwrap(secret.seal([0u8; 32], "mac"))
+    assert(!result.is_ok(exercise(["jwks", "agent"], wrong)))
+}
+
+@test
+fn stock_credential_scoped_and_expiring() {
+    let keys = result
+        .unwrap(std.jwt.jwks_public(result.unwrap(exercise(["jwks", "hub"], fixture()))))
+    let token = decode_hex(result.unwrap(exercise(["hex", "hub", "admin"], fixture())))
+    let jwt = result.unwrap(std.jwt.verify_jwt_public(token, rules("hub", 1899), keys))
+    assert(
+        jwt.header.alg == EdDsa && jwt.header.kid == Some("local") && jwt.header.typ == Some("JWT"),
+    )
+    assert(jwt.claims.iss == Some("hirsel-os") && jwt.claims.sub == Some("admin"))
+    assert(
+        jwt.claims.aud == ["hub"]
+            && jwt.claims.iat == Some(1000u64)
+            && jwt.claims.exp == Some(1900u64),
+    )
+    let Error(Expired) = std.jwt.verify_jwt_public(token, rules("hub", 1900), keys) else {
+        fail("expiry")
+    }
+    let Error(NotYetValid) = std.jwt.verify_jwt_public(token, rules("hub", 999), keys) else {
+        fail("future")
+    }
+    let Error(
+        Mismatch(Aud),
+    ) = std.jwt.verify_jwt_public(token, rules("accounts", 1000), keys) else {
+        fail("audience")
+    }
+    let other = result.unwrap(secret.seal([1u8; 32], "seed(ed25519)"))
+    let wrong = result.unwrap(std.jwt.jwks_public(result.unwrap(exercise(["jwks", "hub"], other))))
+    let Error(BadSignature) = std.jwt.verify_jwt_public(token, rules("hub", 1000), wrong) else {
+        fail("wrong key")
+    }
+}
+
+@test
+fn browser_credentials_are_compact_and_single_audience() {
+    for (
+        aud,
+        sub,
+    ) in [
+        ("agent", "personal"),
+        ("accounts", "owner"),
+        ("accounts", "viewer"),
+        ("codebase", "owner"),
+        ("codebase", "reader:dev"),
+        ("compiler", "dev"),
+        ("mosaic", "artist"),
+    ] {
+        let keys = result
+            .unwrap(std.jwt.jwks_public(result.unwrap(exercise(["jwks", clone(aud)], fixture()))))
+        let token = result.unwrap(exercise(["compact", clone(aud), clone(sub)], fixture()))
+        let jwt = result.unwrap(std.jwt.verify_jwt_public(token, rules(aud, 1000), keys))
+        assert(jwt.claims.aud == [clone(aud)] && jwt.claims.sub == Some(clone(sub)))
+        let hex = result.unwrap(exercise(["hex", clone(aud), clone(sub)], fixture()))
+        assert(decode_hex(hex) == token)
+    }
+}
+
+@test
+fn conversation_uses_agent_verifier_and_pinned_target() {
+    let keys = result
+        .unwrap(std.jwt.jwks_public(result.unwrap(exercise(["jwks", "agent"], fixture()))))
+    let token = decode_hex(result.unwrap(exercise(["hex", "agent-mcp", "s1", "p1"], fixture())))
+    let jwt = result.unwrap(std.jwt.verify_jwt_public(token, rules("agent-mcp", 1000), keys))
+    assert(
+        jwt.claims.sub == Some("7d74691a0846a386382a2d2536749381c41a4b9d86c8ff08a0594498bbdbffce"),
+    )
+    assert(!result.is_ok(std.jwt.verify_jwt_public(token, rules("agent", 1000), keys)))
+    assert(jwt.claims.sub != session_subject("s1", "p2"))
+    assert(jwt.claims.sub != session_subject("s2", "p1"))
+}
+
+@test
+fn no_defaults_or_arbitrary_claims() {
+    assert(option.is_none(parse([])))
+    assert(option.is_some(parse(["hex", "compiler", "installer"])))
+    assert(option.is_some(parse(["jwks", "session"])))
+    let rejected: List[
+        List[String],
+    ] = [
+        ["hex"],
+        ["jwks", "unknown"],
+        ["jwks", "hub", "admin"],
+        ["compact", "hub", "admin"],
+        ["compact", "compiler", "installer"],
+        ["hex", "hub", "reader"],
+        ["hex", "session", "owner"],
+        ["hex", "other", "admin"],
+        ["hex", "agent", "owner"],
+        ["hex", "accounts", "personal"],
+        ["hex", "mosaic", "owner"],
+        ["hex", "codebase", "reader:other"],
+        ["hex", "hub", "admin", "3600"],
+        ["hex", "agent-mcp", "personal"],
+        ["compact", "agent-mcp", "s1", "p1"],
+        ["hex", "agent-mcp", "", "p1"],
+        ["hex", "agent-mcp", "s\n1", "p1"],
+        ["hex", "agent-mcp", "s1", ""],
+        ["hex", "agent-mcp", "s1", "two words"],
+    ]
+    for words in rejected {
+        assert(option.is_none(parse(words)))
+    }
+}
+
+@test
+fn browser_profiles_separate_origins_and_roles() {
+    let agents = option
+        .unwrap(profile([
+        "profile",
+        "agents",
+        "https://ui.test",
+        "wss://agent.test/hirsel",
+        "wss://accounts.test/hirsel",
+    ]))
+    assert(agents.connections[0].credential.subject == "personal")
+    assert(agents.connections[1].credential.subject == "viewer")
+    let dev = option
+        .unwrap(profile([
+        "profile",
+        "dev",
+        "http://localhost:3000",
+        "ws://p.localhost:4411/hirsel",
+    ]))
+    assert(dev.connections[0].credential.subject == "reader:dev")
+    for url in [
+        "ws://external.test/hirsel",
+        "wss://ui.test/hirsel",
+        "wss://x.test/hirsel?x",
+        "wss://z@x.test/hirsel",
+        "wss://x.test:0/hirsel",
+        "wss://x.test/other",
+        "wss://ui.test:443/hirsel",
+    ] {
+        assert(option.is_none(profile(["profile", "accounts", "https://ui.test", clone(url)])))
+    }
+    assert(option
+        .is_none(profile([
+        "profile",
+        "agents",
+        "https://ui.test",
+        "wss://x.test/hirsel",
+        "wss://x.test/hirsel",
+    ])))
+    assert(option.is_none(profile(["profile", "agents", "https://ui.test", "wss://x.test/hirsel"])))
+    assert(option
+        .is_none(profile(["profile", "dev", "http://external.test", "wss://x.test/hirsel"])))
+}

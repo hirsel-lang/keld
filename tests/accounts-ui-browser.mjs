@@ -25,7 +25,7 @@ let row = scene.row && {state: {tag: scene.row[0]}, offer: {generation: 3n, mode
 export async function connect() {
   if (!row) throw Object.assign(new Error("Check the Place address, browser origin and sign-in credential."), {code: "unavailable"});
   return {state: () => "open", listen: () => () => {}, close: async () => {},
-    call: async () => ({tag: "Ok", value: row})};
+    call: async () => row};
 }`;
 const types = {html: "text/html", js: "text/javascript", css: "text/css", svg: "image/svg+xml"};
 const scenes = [
@@ -39,6 +39,8 @@ const scenes = [
 const faults = [];
 const browser = await chromium.launch({
   headless: true, chromiumSandbox: true,
+  // Keep the sandboxed renderer within the consumer's 128-task limit.
+  args: ["--disable-gpu", "--disable-software-rasterizer", "--num-raster-threads=1", "--renderer-process-limit=2"],
   executablePath: process.env.CHROME || resolve(homedir(), ".local/share/hirsel-browser/current/chrome"),
 });
 try {
@@ -60,14 +62,12 @@ try {
       await page.goto(origin + "/#" + encodeURIComponent(JSON.stringify(scene)));
       await page.reload();
       await page.locator(".allowance .badge").filter({hasNotText: "Loading"}).waitFor({state: "attached"});
-      if (name === "viewer-no-provider") {
-        assert.ok(await page.locator("#acct-or").isHidden());
+      if (!scene.ready) {
+        assert.equal(await page.locator(".allowance .badge").textContent(), "Unavailable");
         await page.getByText(/Agent sending is off/).waitFor();
+        assert.equal(await page.locator(".allowance :is(button,input)").count(), 0);
       }
-      if (name === "owner-noprovider") await page.locator("#acct-or").waitFor();
-      const login = page.locator("section[aria-labelledby=acct-gpt] code");
-      assert.deepEqual(await login.allTextContents(), scene.sub === "owner"
-        ? ["./run openai login", "./run openai login --remote"] : []);
+      assert.equal(await page.locator(".card").count(), 2);
       if (review) {
         await page.locator("#acct-calls").fill("250");
         await page.getByRole("button", {name: "Review"}).click();

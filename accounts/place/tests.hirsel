@@ -56,6 +56,45 @@ fn allowance_survives_reopen(dir: Dir) waits {
     let Error(Unavailable(_)) = decide(dir, Read) else { fail("corruption reset the allowance") }
 }
 
+@test
+fn review_cannot_enable_replace_or_reset_usage(dir: Dir) waits {
+    let initial = result.unwrap(decide(dir, Read))
+    let selection = inference.main.Change(expected: 0, action: Allow(model: "first/model", calls: 2))
+    result.unwrap(check_change(initial, selection))
+    let Error(Disabled) = decide(dir, attempt(initial, 1)) else { fail("review enabled spending") }
+    let enabled = result.unwrap(decide(dir, Edit(selection)))
+    let spent = result.unwrap(decide(dir, attempt(enabled, 1)))
+    let replacement = inference.main.Change(expected: 1, action: Allow(model: "second/model", calls: 7))
+    result.unwrap(check_change(spent, replacement))
+    let current = result.unwrap(decide(dir, Read))
+    assert(current.offer == enabled.offer && current.limit == 2 && current.used == 1)
+    let Error(Duplicate) = decide(dir, attempt(current, 1)) else { fail("review cleared reservations") }
+    let paused = result.unwrap(decide(dir, change(1, Pause)))
+    let Error(Conflict) = check_change(paused, replacement) else { fail("stale review") }
+    let Error(Conflict) = decide(dir, Edit(replacement)) else { fail("stale confirmation") }
+    let next = result.unwrap(decide(dir, change(2, Allow(model: "second/model", calls: 7))))
+    assert(next.state == Enabled && next.offer.model == "second/model" && next.limit == 7 && next.used == 0)
+    let Error(Conflict) = decide(dir, attempt(enabled, 2)) else { fail("old selection still usable") }
+}
+
+@test
+fn review_and_configuration_require_owner_and_provider() waits {
+    let (take send, _inbox): (Sender[inference.main.Work], Receiver[inference.main.Work]) = channel.new(1u64)
+    let g: inference.main.Grant = Inspect(take send)
+    let selection = inference.main.Change(expected: 0, action: Allow(model: "org/test", calls: 10))
+    for caller in [
+        store.Caller(issuer: 2u8, subject: b"viewer"),
+        store.Caller(issuer: 3u8, subject: b"owner"),
+        store.Caller(issuer: 3u8, subject: b"agent:0011223344556677889900112233445566778899"),
+    ] {
+        let Ok(Error(Unauthorized)) = review(g, caller, clone(selection)) else { fail("review authority") }
+        let Ok(Error(Unauthorized)) = inference.main.configure(g, caller, clone(selection)) else { fail("edit authority") }
+    }
+    let owner = store.Caller(issuer: 2u8, subject: b"owner")
+    let Ok(Error(Disabled)) = review(g, owner, clone(selection)) else { fail("offline review") }
+    let Ok(Error(Disabled)) = inference.main.configure(g, owner, take selection) else { fail("offline edit") }
+}
+
 fn signer(random: Random) -> (String, std.jwt.Signer) {
     let mut public: Bytes = list.with_capacity(32u64)
     let key = result.unwrap(secret.sign_key(Ed25519, random, "sign(ed25519)", mut public))

@@ -113,14 +113,29 @@ fn seed(pins: String) -> Bytes {
     string.into_bytes("{\"origin\":\"\",\"accounts\":\"ws://accounts.localhost:31248/hirsel\",\"project\":null,\"apps\":[\(pins)]}")
 }
 
-fn definition(key: String) -> String {
-    "{\"app\":\"notes\",\"entry\":\"\\u0003local/notes@1/main/action\",\"key\":\"\(key)\",\"action\":\"append\",\"name\":\"Append\",\"description\":\"Append \(key)\",\"tool\":\"app_append_\(key)\",\"input\":\"{\\\"type\\\":\\\"object\\\"}\"}"
+fn definition(key: String) -> offers.Offer {
+    offers.Offer(
+        app: "notes", entry: "\x03local/notes@1/main/action", key: clone(key), action: "append",
+        name: "Append", description: "Append \(key)", tool: "app_append_\(key)",
+        input: "{\"type\":\"object\"}",
+    )
 }
 
-fn definitions() -> String {
-    let a = definition("small")
-    let b = definition("large")
-    "[\(a),\(b)]"
+fn definitions() -> List[offers.Offer] {
+    [definition("small"), definition("large")]
+}
+
+@test
+fn mosaic_requires_an_explicit_birth() {
+    assert(list.is_empty(installed(result.unwrap(trust.services(seed(""))))))
+    let pins = "{\"app\":\"mosaic\",\"birth\":\"app-1\",\"url\":\"ws://app-1.localhost:31248/hirsel\"}"
+    let s = result.unwrap(trust.services(seed(pins)))
+    let apps = installed(s)
+    assert(list.len(apps) == 3 && apps[0].entry == offers.MOSAIC_ENTRY)
+    assert(apps[0].permission.key == "board_read")
+    assert(apps[1].permission.key == "sketch_small" && apps[2].permission.key == "paint_full")
+    assert(apps[1].permission.input != apps[2].permission.input)
+    let Error(_) = trust.services(seed(PINS)) else { fail("unexpected app") }
 }
 
 fn fixture() -> trust.Services {
@@ -159,7 +174,7 @@ fn only_pinned_apps_can_be_granted_and_stale_grants_can_be_revoked() {
         let Error(_) = trust.provision(seed(pins), definitions()) else { fail("bad pin") }
     }
     let row = definition("small")
-    let Error(_) = trust.provision(seed(PINS), "[\(row),\(row)]") else { fail("ambiguous tool") }
+    let Error(_) = trust.provision(seed(PINS), [clone(row), take row]) else { fail("ambiguous tool") }
 }
 
 fn app_request(tool: String) -> AppCall {

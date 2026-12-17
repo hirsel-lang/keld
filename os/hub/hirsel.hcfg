@@ -8,6 +8,7 @@ pkg_v1.Package(
         ("boot.hirsel", "main"),
         ("services.hirsel", "main"),
         ("lifecycle.hirsel", "main"),
+        ("catalog.hirsel", "main"),
         ("publication.hirsel", "main"),
         ("trust.hirsel", "main"),
     ],

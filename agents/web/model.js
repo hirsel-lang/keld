@@ -385,7 +385,7 @@ export function activeApps(value) {
   return accessGroups(value).filter(g => g.active).map(g => g.label);
 }
 
-// `./run agent-mcp` for one session, as the owner types it in their HirselOS
+// Issue a scoped credential for one session from the owner’s HirselOS
 // checkout, or null when the name or birth isn't in canonical form. A birth is
 // a routable Place key; only `~` needs quoting, and nothing may read as an option.
 const MCP_BIRTH = /^[A-Za-z0-9._~-]{1,128}$/;
@@ -393,7 +393,7 @@ const shellWord = value => /^[A-Za-z0-9._-]+$/.test(value) ? value : "'" + value
 
 export function mcpCommand(name, birth) {
   if (!validName(name) || typeof birth !== "string" || !MCP_BIRTH.test(birth) || name[0] === "-" || birth[0] === "-") return null;
-  return "./run agent-mcp --session " + name + " --birth " + shellWord(birth);
+  return 'AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp ' + name + " " + shellWord(birth) + ')" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call';
 }
 
 // A tool result names the callable; show the app's name for it when known.

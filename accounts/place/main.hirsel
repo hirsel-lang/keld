@@ -31,6 +31,7 @@ fn schema(mut _d: store.Declare) -> Result[(), store.Error] {
 
 fn register(mut reg: runner.Registry[inference.main.Grant, ()]) -> Result[(), runner.RegisterError] {
     runner.granted(mut reg, code.describe(inference.main.status), 1048576u64, runner.DEFAULT_STEPS)?
+    runner.granted(mut reg, code.describe(review), 1048576u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(inference.main.configure), 1048576u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(inference.main.generate), 8388608u64, runner.DEFAULT_STEPS)
 }
@@ -65,6 +66,8 @@ fn account_plan(connected: bool, browser: Option[u32]) -> FrozenBytes {
     let mut entries = runner.triggers.empty_entries()
     let status = result.unwrap(runner.triggers.granted(code.describe(inference.main.status)))
     result.unwrap(runner.triggers.allow(mut entries, take status))
+    let preview = result.unwrap(runner.triggers.granted(code.describe(review)))
+    result.unwrap(runner.triggers.allow(mut entries, take preview))
     let configure = result.unwrap(runner.triggers.granted(code.describe(inference.main.configure)))
     result.unwrap(runner.triggers.allow(mut entries, take configure))
     let generate = result.unwrap(runner.triggers.granted(code.describe(inference.main.generate)))

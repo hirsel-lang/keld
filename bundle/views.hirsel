@@ -1,0 +1,96 @@
+// Fixed inventories. A new browser file needs explicit review here. The input
+// tree cannot select an app, add imports, or supply bindings/view.js.
+type Plan {
+    app: String,
+    assets: List[String],
+    clients: List[String],
+    registration: Bytes,
+}
+
+fn plan(view_name: String) -> Result[Plan, String] {
+    match view_name {
+        "loops" => Ok(Plan(
+            app: "loops",
+            assets: ["app.js", "icon.svg", "library.js", "loops.css", "model.js", "sound.js"],
+            clients: list.new(),
+            registration: b"",
+        )),
+        "accounts" => Ok(Plan(
+            app: "accounts",
+            assets: ["accounts.js", "app.css", "app.js", "entry.js", "mark.svg"],
+            clients: ["accounts"],
+            registration: b"export const view = Object.freeze({\n  app: \"accounts\",\n  load: async () => ({\n    \"accounts\": await import(\"../sdk/accounts/entries.js\"),\n  }),\n});\n",
+        )),
+        "agents" => Ok(Plan(
+            app: "agents",
+            assets: ["agents.css", "app.js", "client.js", "entry.js", "model.js"],
+            clients: ["agent", "accounts"],
+            registration: b"export const view = Object.freeze({\n  app: \"agents\",\n  load: async () => ({\n    \"agent\": await import(\"../sdk/agent/entries.js\"),\n    \"accounts\": await import(\"../sdk/accounts/entries.js\"),\n  }),\n});\n",
+        )),
+        "mosaic" => Ok(Plan(
+            app: "mosaic",
+            assets: ["app.css", "app.js", "entry.js", "model.js"],
+            clients: ["mosaic"],
+            registration: b"export const view = Object.freeze({\n  app: \"mosaic\",\n  subject: \"artist\",\n  load: async () => ({\n    \"mosaic\": await import(\"../sdk/mosaic/entries.js\"),\n  }),\n});\n",
+        )),
+        "dev"
+            | "dev-compiler" => Ok(Plan(
+            app: "dev",
+            assets: [
+                "bindings/analysis.js",
+                "bindings/codebase.js",
+                "bindings/dev.js",
+                "bindings/entry.js",
+                "bindings/locks.js",
+                "bindings/login.css",
+                "bindings/profile.js",
+                "bindings/wire.js",
+                "web/dev.css",
+                "web/dev.js",
+                "web/lib/diff.js",
+                "web/lib/digest.js",
+                "web/lib/dom.js",
+                "web/lib/hirsel.js",
+                "web/lib/text.js",
+                "web/views/center.js",
+                "web/views/editor.js",
+                "web/views/masthead.js",
+                "web/views/nav.js",
+                "web/views/side.js",
+                "web/workspace.js",
+            ],
+            clients: if view_name == "dev" {
+                ["codebase"]
+            } else {
+                ["codebase", "compiler"]
+            },
+            registration: b"",
+        )),
+        _ => Error("expected loops, accounts, agents, mosaic, dev or dev-compiler"),
+    }
+}
+
+fn view_files(input: Dir, p: Plan, mut bundle: Bundle) -> Result[(), String] waits {
+    let dev = p.app == "dev"
+    let root = if dev {
+        "dev"
+    } else {
+        "\(p.app)/web"
+    }
+    let html = if dev {
+        "dev/bindings/index.html"
+    } else {
+        "\(root)/index.html"
+    }
+    capture(input, html, "index.html", mut bundle)?
+    for name in p.assets {
+        capture(input, "\(root)/\(name)", name, mut bundle)?
+    }
+    if list.len(p.registration) != 0 {
+        for name in ["bindings/start.js", "bindings/wire.js"] {
+            capture(input, "dev/\(name)", name, mut bundle)?
+        }
+        add(mut bundle, "bindings/view.js", clone(p.registration))?
+    }
+    Ok(())
+}

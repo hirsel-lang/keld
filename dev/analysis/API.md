@@ -4,25 +4,27 @@ The [engine](engine/engine.hirsel) takes a Compiler capability and explicit work
 
 ## Run locally
 
-Use a matching installation with its registered compiler worker, standard library, toolchain packages and checked images. Fetch pinned dependencies into the selected package store first. The local operator sends up to 1 MiB of saved lock bytes to `hirsel lock inspect --stdin --json`. The browser sends up to 240 KiB to the attached compiler's [Hirsel reader](reader/inventory.hirsel). Both paths validate the dependency graph without resolving locators. A query takes the published roots reachable without crossing a toolchain edge. For source publication the operator runs `hirsel vendor` on a copy of the captured workspace to collect all published roots, including dependencies of the installed toolchain.
-
-The program itself reads one typed JSON request on stdin. The helper supplies original source files, workspace declarations, tests and verified non-toolchain package contents from the frozen lock.
+Use the registered Compiler worker, standard library and checked images.
+The [native CLI](cli/main.hirsel) reads a JSON list of one to sixteen questions
+(up to 64 KiB) on stdin. Grant the source workspace and package store separately.
+The [collector](cli/inputs.hirsel) reads the lock, selects the deepest declared
+member for each source and loads exact non-toolchain pins. The combined input
+limit is 32 MiB. A query cannot choose another directory.
 
 ```sh
-python3 tools/analysis.py os --references administrator --dependents administrator --transitive
-python3 tools/analysis.py dev/codebase --authority read_tree
-python3 tools/analysis.py dev/analysis --definition lib/analysis.hirsel 100
-python3 tools/analysis.py agents --emit | hirsel run dev/analysis/cli --frozen
+printf '%s\n' '["Diagnostics",{"References":"administrator"}]' | \
+  hirsel run dev/analysis/cli --frozen --package-store "$STORE" \
+    --rebind-dir "source=$PWD" --rebind-dir "packages=$STORE"
 ```
 
-The Python command exits 0 for complete coverage without diagnostics, 1 for an incomplete or diagnostic result and 2 for a refusal or a bad request. The raw program returns a typed result. Inspect the result even when the process exits successfully. The command accepts no more than 32 MiB of JSON. An unset target resolves to the current host triple.
-
-In JSON, byte strings use padded base64, 64-bit integers are decimal strings, and sums follow the standard Hirsel JSON representation. The root directory is `ws`. A workspace manifest occupies its own row, with the original relative member directories under it. A single package at the root uses `ws` directly. A workspace-only row has an empty package identity. Supplied libraries each get a coverage row named `@` followed by the root hash. An omitted library row makes the report incomplete. A definition position is a zero-based byte offset into the named file. The offset may differ from a displayed column.
+Exit zero requires complete coverage with no diagnostics or dropped rows.
+Exit 1 retains the report for a partial or diagnostic result. Exit 2 indicates
+a refused workspace or query. Invalid stdin exits 65. In JSON, byte strings use padded base64, 64-bit integers are decimal strings, and sums follow the standard Hirsel JSON representation. The root directory is `ws`. A workspace manifest occupies its own row, with the original relative member directories under it. A single package at the root uses `ws` directly. A workspace-only row has an empty package identity. Supplied libraries each get a coverage row named `@` followed by the root hash. An omitted library row makes the report incomplete. A definition position is a zero-based byte offset into the named file. The offset may differ from a displayed column.
 
 | Question | Example JSON |
 | --- | --- |
 | Diagnostics | `"Diagnostics"` |
-| Definition | `{"Definition":["ws/hub/main.hirsel","90"]}` |
+| Definition | `{"Definition":["ws/os/hub/main.hirsel","90"]}` |
 | References | `{"References":"administrator"}` |
 | Dependents | `{"Dependents":["administrator",true]}` |
 | Authority | `{"Authority":"administrator"}` |
@@ -52,26 +54,20 @@ The Hub pins the [analysis Place](place/main.hirsel) in its own process. It acce
 - The browser role `dev` and a session with a 60-second `agent:` ticket naming its Store can inspect frozen locks and query workspaces. `main/inspect_lock` takes the lock bytes as `content` and returns the member directory and library root paired with each package identity. It neither compiles nor fetches dependencies. For `main/analyze`, each caller submits the library request with `roots` replacing `pins`. The service loads at most 16 MiB of verified dependencies. A single worker owns the compiler and serializes access. Sessions have no authority to name files on the machine. A missing root refuses the request.
 - The browser checks each frozen workspace found at a saved Codebase revision. The check covers the members in each lock, including test sources. The App composition and undeclared files require their own gates. The browser reports unavailable workspaces when a request or result exceeds a wire limit. Use the local program for a larger report.
 
-Run `hirsel test dev/analysis/cli --frozen` for direct calls against two packages. The [native test](cli/tests.hirsel) checks semantic edits, exact ranges, diagnostics, fresh results after repair, refusals and row limits. Run `hirsel test dev/analysis/place --frozen` for registration and package integrity. The [project test](../../README.md#native-checks) supplies the frozen inputs of all seven local workspaces to the installed worker.
+## Installed checks
 
-The [wire check](../../tests/analysis_wire.py) runs after Dev setup with
-`OS_STATE` set to the private deployment directory and `HIRSEL_CACHE_DIR` set to
-the installation cache. It submits the Hub, Dev desktop, analysis, Codebase,
-Agents, Accounts and Mosaic workspaces including tests. Each request records elapsed time and the returned
-snapshot or refusal. The test sets the MCP deadline to 10 seconds and checks
-the elapsed time independently. The CPU measurement, when available, covers the
-client cgroup. The test verifies complete coverage, checks the Hub symbol's byte
-ranges and confirms that query subjects cannot deposit libraries and the
-installer cannot query.
+The [semantic tests](cli/tests.hirsel) exercise edits, byte ranges, diagnostics,
+refusals and row limits. The [workspace test](cli/inputs_test.hirsel) checks
+29 rows in the root workspace, three in Desktop and two in Mosaic.
 
-The local analysis command and Dev launcher limit each worker to 20 CPU seconds,
-20 seconds of wall time and 512 MiB. To run a direct `hirsel run`, `hirsel test` or `hirsel dev`
-with these same limits, pass
-`--set host.registry.check.cpu_seconds=20 --set host.registry.check.wall_ms=20000 --set host.registry.check.memory_bytes=536870912`.
-The Dev launcher needs support for passing these settings through to a pinned
-Compiler child. Hirsel added this in `171c8458` and extended the same settings to tests
-with a Compiler grant in `21b55e92`. The platform defaults are
-30 CPU seconds, 45 seconds of wall time and 512 MiB.
+```sh
+hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/semantic_edits
+hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/frozen_workspaces \
+  --rebind-dir "source=$PWD" --rebind-dir "packages=$STORE" \
+  --set host.registry.check.cpu_seconds=20 --set host.registry.check.wall_ms=20000 \
+  --set host.registry.check.memory_bytes=536870912
+```
 
-The browser's self-hosting check follows the same Hub symbol from its use to its
-definition and then opens one of the callers in another source file.
+These checks require the installed worker. A missing worker is a failed check.
+The browser and agent allow 768 KiB of source data per workspace request.
+Use the local CLI for larger inputs.

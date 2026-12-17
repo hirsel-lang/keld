@@ -20,33 +20,64 @@ fn empty() -> Ledger {
     )
 }
 
+fn check_change(status: inference.main.Status, change: inference.main.Change) -> Result[(), inference.main.Failure] {
+    if change.expected != status.offer.generation {
+        return Error(Conflict)
+    }
+    match change.action {
+        Allow(model, calls) => {
+            if !inference.main.valid_model(model) || calls == 0 || calls > LIMIT {
+                return Error(Invalid("Choose a provider/model and 1 to 1000 requests"))
+            }
+        },
+        Pause if status.state == Enabled => (),
+        Resume if status.state == Paused => (),
+        Disconnect => (),
+        _ => return Error(Conflict),
+    }
+    Ok(())
+}
+
+// Return the actual allowance being replaced. Review neither edits the
+// ledger nor reserves a request. Configure checks again inside the owner.
+fn review(
+    g: inference.main.Grant, caller: runner.Caller, take change: inference.main.Change,
+) -> Result[Result[inference.main.Status, inference.main.Failure], Capacity] waits {
+    if caller.issuer != 2u8 || caller.subject != b"owner" {
+        return Ok(Error(Unauthorized))
+    }
+    let Serve(..) = view g else { return Ok(Error(Disabled)) }
+    let status = match inference.main.status(g, caller, ())? {
+        Ok(take current) => take current,
+        Error(take reason) => return Ok(Error(take reason)),
+    }
+    if let Error(take reason) = check_change(status, change) {
+        return Ok(Error(take reason))
+    }
+    Ok(Ok(take status))
+}
+
 fn step(mut row: Ledger, action: inference.main.Command) -> Result[(), inference.main.Failure] {
     match action {
         Read => (),
         Edit(change) => {
-            if change.expected != row.status.offer.generation {
-                return Error(Conflict)
-            }
+            check_change(row.status, change)?
             match change.action {
                 Allow(model, calls) => {
-                    if !inference.main.valid_model(model) || calls == 0 || calls > LIMIT {
-                        return Error(Invalid("Choose a provider/model and 1 to 1000 requests"))
-                    }
                     row.status.offer.model = clone(model)
                     row.status.limit = calls
                     row.status.used = 0
                     row.attempts = []
                     row.status.state = Enabled
                 },
-                Pause if row.status.state == Enabled => { row.status.state = Paused },
-                Resume if row.status.state == Paused => { row.status.state = Enabled },
+                Pause => { row.status.state = Paused },
+                Resume => { row.status.state = Enabled },
                 Disconnect => {
                     row.status.state = Disconnected
                     row.status.limit = 0
                     row.status.used = 0
                     row.attempts = []
                 },
-                _ => return Error(Conflict),
             }
             row.status.offer.generation += 1
         },

@@ -1,101 +1,254 @@
 # Headless Hub
 
-Use the Hub's native WebSocket endpoint with `hirsel mcp --url ws://127.0.0.1:PORT/hirsel --credential-env HUB_JWT_HEX`. Supply the hex of the ASCII compact Ed25519 JWT. The operator sets the deployment's public JWKS in `hub/trust.hirsel`. Only the issuer `hirsel-os`, audience `hub`, subject `admin` may manage the `apps` class and any operator-provisioned services. Issue short-lived tokens with iat and exp. Keep the signing key outside the workspace and children.
+Use the running Hub's own Place Wire address. Choose the address yourself.
+Use `wss://` remotely and reserve `ws://` for trusted loopback listeners. Keep
+credentials, queries and fragments out of the URL. Never take a Hub address or
+operation from a browser request.
 
-All rows require the administrator. `publish` is a recovered transaction, `publication` is a covered read, and the other rows are granted operations. Add a separate `--allow main/NAME` for each one needed. MCP tool names use `main.NAME`. Check the outer Fate for Returned and inspect the inner result even when isError is false. Bytes are hex strings. Options are `{"tag":"None"}` or `{"tag":"Some","value":...}`. Pass opaque values back unchanged.
+The checked-in [trust set](hub/trust.hirsel) is empty. A deployment needs its own
+Ed25519 public JWKS. Keep the signing key outside the workspace and children.
+Only issuer `hirsel-os` (issuer number 2), audience `hub`, subject `admin` binds.
+Expiry is required, at most an hour ahead, with zero clock skew allowance.
+The [owner program](../owner) issues a 15-minute credential with `hex hub admin`.
 
-| Name | Argument fields | Success |
-| --- | --- | --- |
-| list_apps | after (optional PlaceKey encoded as Option), limit (1–64) | revision, children (key and reach), services (pinned names) |
-| describe | key (Bytes) | revision, child (Option), activation (Option u64) |
-| reconcile | key, template | revision, child (Option), activation (Option u64), active (whether this template is serving that birth) |
-| publish | operation (16 Bytes), tree (package, grants, files, assets) | ticket (same 16 Bytes) |
-| publication | ticket | Option of template, describe (Bytes), pins |
-| install | key, revision, template, seed (Bytes) | Created or Exists with Reach |
-| upgrade | key, expected (PlaceKey), activation (u64), request_id (16 Bytes), template, fates | Moved or Current |
-| remove | key, expected (PlaceKey) | unit |
-| provision | name, seed (Bytes) | Created or Exists with Reach |
-| service | name | child (Option) |
-| retire_service | name, expected (PlaceKey) | unit |
-| begin_assets | roots (strings), files (path, digest Bytes, len) | Upload |
-| begin_packages | roots (root Bytes, len) | Upload |
-| need | upload, cursor (start at 0) | digests (Bytes), next (Option) |
-| put | upload, digest (Bytes), offset, chunk (Bytes) | unit |
-| finish_assets | upload | AssetSet |
-| finish_packages | upload | unit |
+## Call the Hub
 
-## Publication recovery
+In a private Bash session, set `HUB_JWT_HEX` to the hex of the compact JWT and
+export it only to trusted Hirsel processes. Keep tracing off. The examples use
+a Bash array to reuse the same address and credential variable name.
 
-Use this operation for the owner's open application class. Independently signed release attachments require separate review. Staging source and assets grants no installation authority.
+```bash
+HUB_URL=ws://127.0.0.1:31249/hirsel
+hirsel call --url "$HUB_URL" --list
+hirsel call --url "$HUB_URL" -- main/upgrade --help
 
-Choose a 16-byte operation before submitting and keep it with the exact tree. Supply the relative package directory, ordered grant strings, files with relative paths and byte contents (including `hirsel.hcfg` and `hirsel.lock`), and the optional finished asset handle. A committed ticket means the Hub scheduled admission. The worker starts after commit and passes that same operation to Places.
+export HUB_JWT_HEX
+hub=(hirsel call --url "$HUB_URL" --credential-env HUB_JWT_HEX --)
+"${hub[@]}" main/catalog
+"${hub[@]}" main/list_apps --after '{"tag":"None"}' --limit 64
+KEY=617070
+"${hub[@]}" main/describe --key "$KEY"
+```
 
-Read `publication` with the ticket, including after a lost reply or Hub restart. `None` means pending. `Some` returns the admitted template for install or upgrade. A refusal retains the Places reason under `PublicationFailed`. A missing, parked or uncertain outcome returns `InDoubt`. Stop on uncertainty and keep the original ticket.
+`617070` is the UTF-8 key `app` in hex. Bytes are hex, integers are decimal,
+and records and variants are JSON. Pass opaque records back unchanged.
+For another inventory page use `{"tag":"Some","value":{"text":"…"}}` with
+the last child's issued `reach.place`.
 
-An exact repeat returns the same ticket without scheduling another build. Changing the tree or finished handle under that operation returns `Conflict`. A different operation while a build is pending returns `Busy`. Later builds leave earlier receipts readable while Runner retains their outcomes.
+Check **both** result tags. A successful call looks like
+`{"tag":"Returned","value":{"tag":"Ok","value":…}}`. The CLI can exit zero
+with an inner `Error`. A lost reply, `LocallyUnknown`, `Abandoned` or any
+`InDoubt` (including a nested one) leaves the effect unconfirmed. Follow the
+operation's recovery procedure before sending another write.
+
+For MCP, expose only the required tools. This starts a catalog-only stdio session.
+
+```bash
+hirsel mcp --url "$HUB_URL" --credential-env HUB_JWT_HEX --allow main/catalog
+```
+
+Use tool `main.catalog` with `{}`. Other tools use the same fields as the CLI
+flags, without leading dashes. Inspect `structuredContent` for both tags even
+when `isError` is false. Each additional tool needs its own `--allow main/NAME`.
+The allow list limits tool exposure. The Hub enforces administrator access.
 
 ## Home inventory
 
-`./run --state "$STATE" apps catalog` uses only `list_apps`, `describe` and
-`service` through the operator's MCP bridge. It follows the last PlaceKey on
-each full page and rejects duplicate keys, a changed creation revision or an
-instance that no longer matches the listing. The revision guards creation and
-removal. Upgrades and service provisioning have their own lifetimes, so the
-result is a set of observations for display. Review a new observation before
-making a change.
+`main/catalog` lists applications and pinned services in one manager turn.
+The Hub follows the issued PlaceKey cursor, checks each inspected birth,
+and refuses duplicate keys or births. A failure returns no partial catalog.
+The result omits the creation revision, service keys, grants and credentials.
 
-The result contains `apps` with hex `key`, issued `reach` and decimal string
-`activation`, and `services` with `name` and a nullable `reach`. The bridge
-keeps its credential and the creation revision private. A remote Home can
-inspect a loopback endpoint but cannot open it. The inventory carries no
-browser publication or authenticated handoff. Home and Canvas display the
-endpoint and activation without a launch or copy-link action. Independent
-views come from the operator's links and appear separately.
+- `apps` contains the hex `key`, issued `reach` and decimal string `activation`.
+  Preserve the string even above JavaScript's safe integer range.
+- `services` contains the pinned `name` and an optional `reach`. Stock Wire JSON
+  uses `{"tag":"None"}` for an unprovisioned service and
+  `{"tag":"Some","value":…}` for its issued reach. Home reads the tagged value directly.
 
-## Reviewed operations
+Keep this read private. Supply only the successful catalog value to a display.
+A reach identifies an endpoint. It grants no browser handoff or authenticated
+view. A remote Home cannot open a loopback endpoint. Review a new observation
+before changing an instance.
 
-- For a new installation read `describe` immediately before the call. Its class-wide creation revision can be spent once, expires at restart and is invalidated even by an uncertain removal. A separate `reconcile` checks the resulting birth and template.
-- For an upgrade, keep the exact observation from `reconcile` with the current template. Require `active`, `child` and `activation`. Send that birth and activation, the selected new template and explicit fates. For instance, cancel every outstanding operation with `{"all":{"tag":"Some","value":{"tag":"Cancel"}},"entries":[]}`. Overrides name sorted unique entry paths and a Release or Cancel fate.
-- Repeating the operation with the same observation, target and fates produces the same 16-byte request ID in the operator client. Keep these inputs for recovery. On an uncertain answer, consult the same host receipt by repeating the exact request. A later change back to an older template has a new activation. Never mint a fresh intent from that later observation to retry an earlier operation.
-- Remove only the observed birth. An already vacant key succeeds. A newer birth under the same name is protected.
-- The ordinary Hub exposes no pinned services. The Agents composition offers `agent` and `accounts`. Dev also offers `compiler`, each at one key. The creation seed is the desktop origin encoded in UTF-8. Provisioning an existing instance preserves its original seed. Confirm its birth, origin and browser binding against the local receipt before reuse. Only the agent manager receives a scoped session grant.
+## Publication recovery
 
-## Deployment and limits
+Use `main/publish` for the owner's open application class. Signed release
+attachments require separate review. Stage any required packages and assets
+first. Keep the exact ordered tree and a **fresh 16-byte operation** in private
+state before sending. Save the Hub address with them. Use 32 hex digits for
+`TICKET`. Set `TREE` to the reviewed JSON record with these fields.
 
-The checked-in trust set is empty. Serving fails closed until an operator replaces ADMIN_JWKS with an Ed25519 public key set specific to that Hub. Use one issuer key per deployment. The issuer number is 2. JWT expiry is required and at most one hour ahead, with zero clock skew allowance. A signed non-admin subject fails at session binding. The CLI allow list limits tool exposure, while the Hub checks caller authority.
+| Field | Value |
+| --- | --- |
+| package | Member directory relative to the workspace, or `.` |
+| grants | Ordered array of requested grant strings |
+| files | Sorted array of `{"path":"…","content":"…"}` records with plain relative paths and hex contents, including the workspace manifest, lock, member manifests and sources |
+| assets | `{"tag":"None"}` or `{"tag":"Some","value":…}` around the finished AssetSet |
 
-Each child can request its own directory, clock, randomness, tasks, stderr and the read-only directory `web`. The ceiling includes `jwtbind` and the pinned assets library. No provider, network or manager binding passes to an application. The class allows eight births and sixteen templates, gives each birth a separate process with up to 768 MiB and keeps retired data.
-
-The Hub remains headless. Its apps publish up to 16 MiB per asset generation under `web`. The hosted wildcard is `*.apps.os.test`. The returned `reach.base` is the HTTP endpoint, including `/hirsel`. A private browser view requires an authenticated Hub handoff to an approved per-birth HTTPS site. Neither the asset bundle nor the endpoint alone supplies that handoff. For Place Wire, keep the path and change only the scheme to `ws` or `wss`. A new incarnation needs a new origin. Never derive it from a display name. Package staging is independent. Use sorted manifests, 32-byte digests and ordered 64 KiB chunks with a short final chunk. Stage canonical library entries before publishing a tree that requires them.
-
-## Loopback check
-
-Use the [local operator](../README.md#run-the-headless-hub) with an empty private state directory and a fixed loopback port. Review the class digest before starting. The [installed fixture](../tests/installed.py) starts the same App with a bounded host, checks the catalog and stops the host at the end of one client command. Supply the selected port and use the exact same state for each stage.
-
-Use `python3 -B tests/headless.py refusals` against the empty Hub to check caller roles, missing templates, stale requests, unknown tickets and staging. This selector leaves the child registry empty. The optional `--library PATH` on `refusals` or `install` exercises a full upload of an unheld two-level package-store entry. The test deliberately inspects both the MCP envelope and the application result.
-
-## Reproduce the first installation
-
-The [headless test](../tests/headless.py) includes two releases of one
-[query Place](../tests/site/main.hirsel). Its hosted entry is based on the
-MIT-licensed Hirsel supplied-tree fixture. The [license](../tests/site/LICENSE)
-is included. The test materializes the frozen manifest and lock only inside a
-temporary directory. The first release returns `site` from `main/version`.
-The second returns `second` from `main/release`.
-
-From the repository root, use a fresh local Hub with its private state in
-`OS_STATE` and its loopback endpoint in `HUB_URL`. Set `HIRSEL` to the matched
-executable. These commands create and remove test instances. The test expects
-an empty class and requires the ordinary Hub without Dev services.
-
-```sh
-python3 -B tests/headless.py install
-# Stop and restart the Hub on the same port with the same state.
-python3 -B tests/headless.py upgrade
+```bash
+"${hub[@]}" main/publish --operation "$TICKET" --tree "$TREE"
+"${hub[@]}" main/publication --ticket "$TICKET"
 ```
 
-The test calls the issued endpoint after installation, restart, upgrade,
-restoration of the first release and rebirth. It also checks stale requests,
-explicit fates and repeated removal. An alternate pair of clean trees can
-be selected by passing `--tree DIRECTORY` to each step. The release-specific
-query checks apply only to the supplied example.
+A successful submission must echo the ticket. The recovered transaction
+schedules admission after commit. For a large tree use stock MCP with
+`--allow main/publish --allow main/publication` to avoid shell argument limits.
+The arguments to `main.publish` are `operation` and the nested `tree` object.
+
+Alternatively, send those two fields as one JSON object on one line in a
+private file. Choose a fresh Wire stream ID (32 hex digits) and retain it
+separately from the Hub ticket. Use this file invocation **instead of** the
+inline submission. Read the ticket with the same `main/publication` call.
+
+```bash
+hirsel call --url "$HUB_URL" --credential-env HUB_JWT_HEX \
+  --stream "$STREAM" --each "$BUILD_JSONL" -- main/publish
+```
+
+After a lost reply, mismatched echo or restart, read **only** `main/publication`
+with the original ticket on the same Hub. Repeat that read while the answer is
+`Ok(None)`. `Ok(Some(...))` contains the admitted `template`, `describe` bytes
+and checked `pins`. `PublicationFailed` retains the Places reason. A missing,
+parked or uncertain outcome can return `InDoubt`. Stop and retain the original
+ticket on uncertainty. Never start a fresh build to recover a missing reply.
+
+An exact repeat of a committed request returns its ticket. A changed tree or
+finished handle under that operation returns `Conflict`. Another operation
+during a pending build returns `Busy`. Later builds leave earlier receipts
+readable while Runner retains their outcomes.
+
+### Stage dependencies and assets
+
+Use `hirsel vendor "$WORKSPACE" --output .pins --package-store "$STORE"` on a
+private frozen copy to obtain the canonical library entries. Use each two-level
+store path's combined hex root and the entry's byte length. Keep store entries
+out of the source tree submitted to the Hub. Include only reviewed files from
+the frozen workspace and selected release roots. Exclude secrets, links,
+tool state and unrelated files.
+
+| Operation | Arguments | Success |
+| --- | --- | --- |
+| begin_packages | roots, sorted records of root (32 bytes) and len | Upload |
+| begin_assets | sorted unique roots such as `["web"]`, files sorted by path with path, digest (32-byte SHA-256) and len | Upload |
+| need | upload, cursor starting at 0 | digests and next (Option) |
+| put | upload, digest, offset, chunk | unit |
+| finish_packages | upload | unit |
+| finish_assets | upload | AssetSet |
+
+For each upload, send only requested digests in order. Reject unknown or
+repeated digests. Start each blob at offset zero. Send full 65,536-byte chunks
+and a short final chunk when needed. A full chunk takes 131,072 hex characters,
+which can exceed a single OS argument. For example, use the standard MCP tools
+for the whole asset transfer.
+
+```bash
+hirsel mcp --url "$HUB_URL" --credential-env HUB_JWT_HEX \
+  --allow main/begin_assets --allow main/need --allow main/put --allow main/finish_assets
+```
+
+Follow `next` only if it advances by the number of digests on that page.
+Finish on `None`. Staging alone grants no installation authority. These calls
+accept prepared records and bytes. They do not walk a local workspace or
+automatically transfer a vendor store.
+
+## Install, upgrade and remove
+
+Use the same Hub URL and key throughout. Set `CURRENT` and `TARGET` to whole
+template records from publication, each of the form `{"hash":"…"}` with a
+32-byte hex hash. Keep the saved records private.
+
+### Install
+
+Read `describe` immediately before installation. Require `child` to be `None`
+and copy the returned revision into `REVISION`. This example uses an empty seed.
+
+```bash
+"${hub[@]}" main/describe --key "$KEY"
+"${hub[@]}" main/install --key "$KEY" --revision "$REVISION" --template "$CURRENT" --seed ''
+"${hub[@]}" main/reconcile --key "$KEY" --template "$CURRENT"
+```
+
+The class-wide creation revision is single-use. Restart and even an uncertain
+removal invalidate it. Record the `Created` or `Exists` reach. Confirm
+`active: true`, the same key and birth, and a present activation. On a lost
+reply inspect and reconcile before deciding whether another write is safe.
+
+### Review and apply an upgrade
+
+Choose the fate of held work explicitly. This example cancels all of it.
+The other default is `Release`. Overrides use sorted unique nonempty entry
+paths in hex and a `Cancel` or `Release` fate.
+
+```bash
+FATES='{"all":{"tag":"Some","value":{"tag":"Cancel"}},"entries":[]}'
+"${hub[@]}" main/plan_upgrade --key "$KEY" --current "$CURRENT" \
+  --template "$TARGET" --fates "$FATES"
+```
+
+Planning reads the current birth and activation. It returns `Stale` if the
+specified predecessor is no longer active. Save the entire successful result
+before applying it. It is the exact argument object for MCP `main.upgrade`.
+For the CLI copy its `expected` PlaceKey record into `BIRTH`, decimal
+`activation` into `ACTIVATION` and hex `request_id` into `REQUEST_ID`. Preserve
+all 64 activation bits. Use the saved key, template and fates unchanged.
+
+```bash
+"${hub[@]}" main/upgrade --key "$KEY" --expected "$BIRTH" \
+  --activation "$ACTIVATION" --request_id "$REQUEST_ID" --template "$TARGET" --fates "$FATES"
+"${hub[@]}" main/reconcile --key "$KEY" --template "$TARGET"
+```
+
+The 16-byte request ID binds the key, birth, activation, target and fates. It
+survives a change of install revision. After uncertainty, repeat the **saved
+upgrade** against the same Hub to consult its host receipt. Never re-plan a
+retry. Keep older saved requests verbatim, including their original IDs.
+`Moved` or `Current` can describe a historical receipt even after another
+upgrade. Confirm the same birth and active target with `reconcile` before
+reporting the current state.
+
+### Remove
+
+Use the reviewed birth from `child.value.reach.place` as `BIRTH`. A vacant key
+succeeds. The birth guard protects a replacement under the same name. Check
+that `child` is now `None`, including after an uncertain removal.
+
+```bash
+"${hub[@]}" main/remove --key "$KEY" --expected "$BIRTH"
+"${hub[@]}" main/describe --key "$KEY"
+```
+
+## Pinned services and limits
+
+The ordinary Hub exposes no pinned services. For a composition with services,
+use only names listed by `catalog`. Each has one `primary` key. Provisioning
+an existing birth preserves its original seed. Confirm the issued birth,
+origin and browser binding against the local receipt before reuse. Only the
+agent manager receives a scoped session grant.
+
+```bash
+"${hub[@]}" main/service --name "$NAME"
+"${hub[@]}" main/provision --name "$NAME" --seed "$ORIGIN_HEX"
+"${hub[@]}" main/service --name "$NAME"
+# For retirement only, copy the service's observed reach.place into SERVICE_BIRTH.
+"${hub[@]}" main/retire_service --name "$NAME" --expected "$SERVICE_BIRTH"
+```
+
+The [base class](../headless.hirsel) permits eight births and sixteen templates,
+each birth in a separate process with up to 768 MiB. Retired data is retained.
+Applications can request their own directory, clock, randomness, tasks,
+stderr and the read-only directory `web`. The ceiling includes `jwtbind` and
+the pinned assets library. No provider, network or manager binding passes to
+an application. Each asset generation allows up to 16 MiB under `web`.
+
+The hosted wildcard is `*.apps.os.test`. Keep the issued `reach.base` path
+including `/hirsel` and change only the scheme from HTTP(S) to WS(S) for
+Place Wire. A new incarnation needs a new origin. Never derive it from a
+display name or send a Hub credential to a child.
+
+## Check without a running Hub
+
+From the repository root with the frozen packages available, run
+`hirsel check os/hub --frozen` and `hirsel test os/hub --frozen --rerun`.
+The [Hub laws](hub/laws.hirsel) exercise caller binding, catalog consistency,
+upgrade request identity and publication receipts across Store reopen.
+They use local fixtures and do not deploy or contact a running Hub.

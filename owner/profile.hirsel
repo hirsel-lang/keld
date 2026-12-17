@@ -1,0 +1,148 @@
+type Connection {
+    url: String,
+    credential: Request
+}
+
+type Profile {
+    app: String,
+    browser: String,
+    connections: List[Connection]
+}
+
+// Compare canonical host and port pairs before asking for any signing seed.
+fn authority(url: String, browser: bool) -> Option[String] {
+    let source = if browser {
+        if let Some(host) = string.strip_prefix(url, "https://") {
+            "wss://\(host)/hirsel"
+        } else if let Some(host) = string.strip_prefix(url, "http://") {
+            "ws://\(host)/hirsel"
+        } else {
+            return None
+        }
+    } else {
+        clone(url)
+    }
+    let Ok(peer) = std.websocket.endpoint(source) else {
+        return None
+    }
+    let host = view peer.host
+    if !peer.secure
+        && host != "localhost"
+        && host != "127.0.0.1"
+        && host != "::1"
+        && !string.ends_with(host, ".localhost") {
+        return None
+    }
+    if peer.target != "/hirsel" || string.ends_with(host, ".") {
+        return None
+    }
+    for ch in string.as_bytes(peer.authority) {
+        if !(ch >= b'a' && ch <= b'z')
+            && !int.is_ascii_digit(ch)
+            && ch != b'.'
+            && ch != b'-'
+            && ch != b':'
+            && ch != b'['
+            && ch != b']' {
+            return None
+        }
+    }
+    let default_port = if peer.secure {
+        443u16
+    } else {
+        80u16
+    }
+    let name = if host == "::1" {
+        "[::1]"
+    } else {
+        string.from(host)
+    }
+    let canonical = if peer.port == default_port {
+        clone(name)
+    } else {
+        "\(name):\(peer.port)"
+    }
+    if canonical != peer.authority {
+        return None
+    }
+    Some(take canonical)
+}
+
+fn profile(words: List[String]) -> Option[Profile] {
+    let n = list.len(words)
+    if n < 4 || n > 5 || words[0] != "profile" {
+        return None
+    }
+    let spec: List[(String, String)] = match words[1] {
+        "agents" => [("agent", "personal"), ("accounts", "viewer")],
+        "accounts" => [("accounts", "viewer")],
+        "mosaic" => [("mosaic", "artist")],
+        "dev" if n == 4 => [("codebase", "reader:dev")],
+        "dev" => [("codebase", "owner"), ("compiler", "dev")],
+        _ => return None,
+    }
+    if n != 3 + list.len(spec) {
+        return None
+    }
+    let mut hosts: List[String] = [authority(words[2], true)?]
+    let mut connections: List[Connection] = list.new()
+    for i in 0u64 .. list.len(spec) {
+        let url = view words[i + 3]
+        let host = authority(url, false)?
+        for prior in hosts {
+            if prior == host {
+                return None
+            }
+        }
+        list.push(mut hosts, take host)
+        let (aud, sub) = view spec[i]
+        if !allowed(aud, sub, Compact) {
+            return None
+        }
+        list.push(
+            mut connections,
+            Connection(
+                url: string.from(url),
+                credential: Request(
+                    output: Compact,
+                    audience: string.from(aud),
+                    subject: string.from(sub),
+                ),
+            ),
+        )
+    }
+    Some(Profile(app: clone(words[1]), browser: clone(words[2]), connections: take connections))
+}
+
+fn issue_profile(
+    p: Profile,
+    input: Stdin,
+    err: Stderr,
+    clock: Clock,
+    random: Random,
+) -> Result[String, String] waits {
+    let mut body = string.from("{\"version\":1,\"browser\":")
+    std.json.push_quoted(mut body, p.browser)
+    if p.app == "dev" {
+        string.push(mut body, ",\"project\":\"HirselOS\"")
+    } else {
+        string.push(mut body, ",\"app\":")
+        std.json.push_quoted(mut body, p.app)
+    }
+    for service in p.connections {
+        let req = view service.credential
+        stderr.write(
+            err, "\(p.app) at \(p.browser): \(req.audience) as \(req.subject) at \(service.url)\nEnter this service's 32-byte seed (hidden): ",
+        )
+            ?=> |_| "Prompt failed."
+        let seed = stdin.read_secret(input, "seed(ed25519)", Never) ?=> |_| "Secret input failed."
+        let token = render(req, seed, clock, random)?
+        string.push(mut body, ",\"\(req.audience)\":{\"url\":")
+        std.json.push_quoted(mut body, service.url)
+        string.push(mut body, ",\"token\":")
+        std.json.push_quoted(mut body, token)
+        string.push(mut body, "}")
+    }
+    string.push(mut body, "}")
+    Ok(take body)
+}

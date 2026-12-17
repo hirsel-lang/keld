@@ -39,7 +39,7 @@ test("cancelled and oversized locks cannot start a call or deliver late answers"
   const remote = {async call() {
     calls++;
     controller.abort();
-    return {members: [["hub", "local/hub@1"]], pins: []};
+    return {members: [["hub", "local/mosaic@1"]], pins: []};
   }};
   await assert.rejects(inspectRemote(null, bytes("x")), {code: "forbidden"});
   await assert.rejects(inspectRemote(remote, new Uint8Array(245761)), {code: "too_large"});
@@ -49,22 +49,24 @@ test("cancelled and oversized locks cannot start a call or deliver late answers"
   assert.equal(calls, 1);
 });
 
-test("workspace roots stop at toolchain edges and include the actual Lash closure", async () => {
-  assert.deepEqual(layout(await locked("os")), {dirs: ["hub"], roots: []});
-  const agent = layout(await locked("agents"));
-  assert.deepEqual(agent.dirs, ["manager", "session"]);
-  assert.equal(agent.roots.length, 13);
-  assert.ok(agent.roots.includes("c8a1354841aa1170e40040e4b0a913a1bdb32376905c3e09edebef773fc5df72"));
-  assert.ok(agent.roots.includes("44fdcd2f0e5b6a13af1174503a5252f356f14d428ab9cec89a3a08c9a84c58b4"));
-  assert.deepEqual(layout(await locked("dev/desktop")).dirs, ["."]);
+test("the OS lock links its own libraries directly and imports the Lash closure", async () => {
+  const os = layout(await locked("."));
+  assert.deepEqual(os.dirs, [
+    "accounts/lib", "accounts/place", "agents/manager", "agents/offers", "agents/session", "bundle",
+    "dev/analysis/cli", "dev/analysis/engine", "dev/analysis/lib", "dev/analysis/place", "dev/analysis/reader",
+    "dev/codebase/cli", "dev/codebase/lib", "dev/codebase/place", "dev/codebase/served", "os/hub", "owner", "tests/site"
+  ]);
+  assert.equal(os.roots.length, 10);
+  assert.ok(os.roots.includes("44fdcd2f0e5b6a13af1174503a5252f356f14d428ab9cec89a3a08c9a84c58b4"));
+  assert.deepEqual(layout(await locked("dev/desktop")).dirs, ["place"]);
   assert.throws(() => layout(bytes("// unfinished")), {code: "invalid"});
 });
 
 test("a lock's layout survives formatting and rejects malformed graph edges", async () => {
-  const lock = (await locked("os")).toString();
+  const lock = (await locked("mosaic")).toString();
   const reformatted = lock.replace(/^ +/gm, "");
   assert.notEqual(reformatted, lock);
-  assert.deepEqual(layout(bytes(reformatted)), {dirs: ["hub"], roots: []});
+  assert.deepEqual(layout(bytes(reformatted)), {dirs: ["place"], roots: []});
   const bad = lock.replace('edges: ["std@1"]', 'edges: ["missing@1"]');
   assert.notEqual(bad, lock);
   assert.throws(() => layout(bytes(bad)), {code: "invalid"});
@@ -74,8 +76,8 @@ test("a missing dependency row keeps a project from reporting complete coverage"
   const lock = await locked("dev/desktop");
   const source = {inspectLock, revision: async () => [{path: "hirsel.lock", file: "lock"}, {path: "hirsel.hcfg", file: "manifest"}],
                   file: async key => key === "lock" ? lock : bytes("manifest")};
-  const report = await checkRevision(source, {call: async () => answer([member("ws", "local/desktop@1")])}, "saved");
-  assert.equal(report.members.length, 2);
+  const report = await checkRevision(source, {call: async () => answer([member("ws"), member("ws/place", "local/desktop@1")])}, "saved");
+  assert.equal(report.members.length, 3);
   assert.equal(report.members.at(-1).coverage, "unavailable");
   assert.equal(report.members.at(-1).package, "@" + layout(lock).roots[0]);
 });
@@ -93,12 +95,12 @@ test("one-based Unicode scalar locations map to the original bytes", () => {
 
 async function fixture() {
   const data = new Map([
-    ["os/hirsel.lock", await locked("os")],
-    ["os/hirsel.hcfg", bytes("workspace")],
-    ["os/hub/hirsel.hcfg", bytes("package")],
-    ["os/hub/main.hirsel", bytes("fn π😀()")],
-    ["os/private.key", bytes("unrelated")],
-    ["os/ceiling/hirsel.hcfg", bytes("ceiling")],
+    ["mosaic/hirsel.lock", await locked("mosaic")],
+    ["mosaic/hirsel.hcfg", bytes("workspace")],
+    ["mosaic/place/hirsel.hcfg", bytes("package")],
+    ["mosaic/place/main.hirsel", bytes("fn π😀()")],
+    ["mosaic/private.key", bytes("unrelated")],
+    ["mosaic/ceiling/hirsel.hcfg", bytes("ceiling")],
   ]);
   const client = {
     inspectLock,
@@ -123,23 +125,23 @@ test("saved workspace check preserves inputs and maps diagnostics and safe fixes
   const {client, data} = await fixture();
   const compiler = {async call(name, request) {
     assert.equal(name, "analyze");
-    assert.deepEqual(request.members.map(m => m.directory), ["ws", "ws/hub"]);
+    assert.deepEqual(request.members.map(m => m.directory), ["ws", "ws/place"]);
     assert.equal(request.members[0].files.length, 1);
-    assert.deepEqual(request.members[0].files[0].content, data.get("os/hirsel.hcfg"));
+    assert.deepEqual(request.members[0].files[0].content, data.get("mosaic/hirsel.hcfg"));
     assert.deepEqual(request.members[1].files.map(f => f.path), ["hirsel.hcfg", "main.hirsel"]);
     assert.deepEqual(request.queries, [{tag: "Diagnostics"}]);
-    const at = {file: "ws/hub/main.hirsel", line: 1n, column: 4n, end_line: 1n, end_column: 6n};
+    const at = {file: "ws/place/main.hirsel", line: 1n, column: 4n, end_line: 1n, end_column: 6n};
     const edits = [{at, text: "name"}];
     const d = {at, rule: "name", message: "Invalid name", declared: option(null), required: option("identifier"),
                related: [{at, role: "use"}],
                fixes: [{applicability: {tag: "Safe"}, edits}, {applicability: {tag: "Maybe"}, edits}]};
-    return answer([member("ws"), {...member("ws/hub", "local/hub@1"), diagnostics: [d], dropped: 1n}]);
+    return answer([member("ws"), {...member("ws/place", "local/mosaic@1"), diagnostics: [d], dropped: 1n}]);
   }};
   const result = await checkRevision(client, compiler, "saved");
   assert.equal(result.rev, "saved");
   assert.equal(result.truncated, true);
   const [d] = result.diagnostics;
-  assert.equal(d.path, "os/hub/main.hirsel");
+  assert.equal(d.path, "mosaic/place/main.hirsel");
   assert.equal(d.start, 3);
   assert.equal(d.end, 9);
   assert.equal(d.fixes.length, 1);
@@ -149,17 +151,17 @@ test("saved workspace check preserves inputs and maps diagnostics and safe fixes
 
 test("a stopped check never reads the next workspace or returns a partial verdict", async () => {
   const {client, data} = await fixture();
-  data.set("other/hirsel.lock", await locked("os"));
+  data.set("other/hirsel.lock", await locked("mosaic"));
   const progress = [], controller = new AbortController();
   const options = {signal: controller.signal, progress: status => progress.push(status)};
   let calls = 0;
   const compiler = {async call() {
     calls++;
     controller.abort();
-    return answer([member("ws"), member("ws/hub", "local/hub@1")]);
+    return answer([member("ws"), member("ws/place", "local/mosaic@1")]);
   }};
   await assert.rejects(checkRevision(client, compiler, "saved", options), {code: "cancelled"});
-  assert.deepEqual(progress, [{index: 1, total: 2, workspace: "os"}]);
+  assert.deepEqual(progress, [{index: 1, total: 2, workspace: "mosaic"}]);
   assert.equal(calls, 1);
 });
 
@@ -179,26 +181,26 @@ test("a missing member, a failed workspace or a malformed file cannot produce a 
   assert.equal(report.members.at(-1).coverage, "unavailable");
   data.set("broken/hirsel.lock", bytes("truncated"));
   const broken = await checkRevision(client, {async call() { throw new Error("Missing root"); }}, "saved");
-  assert.deepEqual(broken.members.map(m => m.package), ["os/ (workspace)", "local/hub@1", "broken/"]);
+  assert.deepEqual(broken.members.map(m => m.package), ["mosaic/ (workspace)", "local/mosaic@1", "broken/"]);
   assert.ok(broken.members.every(m => m.coverage === "unavailable"));
   assert.ok(broken.members.some(m => m.reason === "Missing root"));
 });
 
 test("a worker refusal retains every declared agent entry and the successful sibling results", async () => {
   const {client, data} = await fixture();
-  data.set("agents/hirsel.lock", await locked("agents"));
+  data.set("agents/hirsel.lock", await locked("."));
   const compiler = {async call(name, request) {
     if (request.roots.length) throw new Error("Compiler limit reached (wall).");
-    return answer([member("ws"), member("ws/hub", "local/hub@1")]);
+    return answer([member("ws"), member("ws/place", "local/mosaic@1")]);
   }};
   const report = await checkRevision(client, compiler, "saved");
   const unavailable = report.members.filter(row => row.coverage === "unavailable");
-  assert.equal(report.members.length, 18);
+  assert.equal(report.members.length, 31);
   assert.equal(report.members.filter(row => row.coverage === "complete").length, 2);
-  assert.equal(unavailable.length, 16);
+  assert.equal(unavailable.length, 29);
   assert.ok(unavailable.every(row => row.reason === "Compiler limit reached (wall)."));
   const names = new Set(unavailable.map(row => row.package));
-  assert.equal(names.size, 16);
+  assert.equal(names.size, 29);
   for (const id of ["agents/ (workspace)", "local/agent_manager@1", "local/agent_session@1",
                     "hirsel.ai/lash@2", "hirsel.ai/inference@1", "hirsel.ai/codebase@1", "hirsel.ai/analysis@1"]) assert.ok(names.has(id), id);
   assert.ok(!names.has("std@1") && !names.has("hirsel.ai/analytics@1"));
@@ -206,7 +208,7 @@ test("a worker refusal retains every declared agent entry and the successful sib
 
 test("input refusal after reading the lock cannot silently erase a member", async () => {
   const {client, data} = await fixture();
-  data.set("os/hub/main.hirsel", new Uint8Array(245761));
+  data.set("mosaic/place/main.hirsel", new Uint8Array(786433));
   let attempts = 0;
   const report = await checkRevision(client, {async call() { attempts++; }}, "saved");
   assert.equal(attempts, 0);
@@ -217,16 +219,16 @@ test("input refusal after reading the lock cannot silently erase a member", asyn
 test("a complete directory with the wrong identity cannot yield a clean verdict", async () => {
   const {client} = await fixture();
   const report = await checkRevision(client, {call: async () =>
-    answer([member("ws"), member("ws/hub", "other/hub@1")])}, "saved");
+    answer([member("ws"), member("ws/place", "other/hub@1")])}, "saved");
   assert.equal(report.members.length, 2);
   assert.ok(report.members.every(m => m.coverage === "unavailable" && /identity/.test(m.reason)));
 });
 
 test("unexpected and duplicate coverage rows cannot yield a clean verdict", async () => {
   const {client} = await fixture();
-  for (const extra of ["ws/outside", "ws/hub"]) {
+  for (const extra of ["ws/outside", "ws/place"]) {
     const report = await checkRevision(client, {call: async () => answer([
-      member("ws"), member("ws/hub", "local/hub@1"), member(extra),
+      member("ws"), member("ws/place", "local/mosaic@1"), member(extra),
     ])}, "saved");
     assert.equal(report.members.length, 2);
     assert.ok(report.members.every(row => row.coverage === "unavailable"));
@@ -236,7 +238,7 @@ test("unexpected and duplicate coverage rows cannot yield a clean verdict", asyn
 test("symbol queries use the nearest saved lock and preserve native site byte offsets", async () => {
   const {client, data} = await fixture();
   data.set("hirsel.lock", bytes("invalid outer workspace"));
-  const path = "os/hub/main.hirsel";
+  const path = "mosaic/place/main.hirsel";
   const name = "main.π";
   const calls = [];
   const compiler = {async call(method, request) {
@@ -244,11 +246,11 @@ test("symbol queries use the nearest saved lock and preserve native site byte of
     assert.equal(request.include_tests, true);
     assert.deepEqual(request.changes, []);
     assert.deepEqual(request.roots, []);
-    assert.deepEqual(request.members.map(m => m.directory), ["ws", "ws/hub"]);
+    assert.deepEqual(request.members.map(m => m.directory), ["ws", "ws/place"]);
     calls.push(...request.queries);
-    return [{...answer([member("ws"), member("ws/hub", "local/hub@1")])[0],
+    return [{...answer([member("ws"), member("ws/place", "local/mosaic@1")])[0],
       resolution: {tag: "Resolved"}, definition: option(name),
-      sites: [{path: "ws/hub/main.hirsel", start: 3n, end: 5n, definition: name},
+      sites: [{path: "ws/place/main.hirsel", start: 3n, end: 5n, definition: name},
               {path: "@inert/lib.hirsel", start: 0n, end: 1n, definition: name}],
       authority: option({kinds: ["Clock"], unresolved: option(null)}),
     }];
@@ -256,7 +258,7 @@ test("symbol queries use the nearest saved lock and preserve native site byte of
   for (const kind of ["Definition", "References", "Dependents", "Authority"]) {
     const report = await queryRevision(client, compiler, "saved", {kind, path, offset: 3, symbol: "  π  ", transitive: true});
     assert.equal(report.rev, "saved");
-    assert.equal(report.workspace, "os");
+    assert.equal(report.workspace, "mosaic");
     assert.equal(report.definition, name);
     assert.equal(report.resolution, "Resolved");
     assert.deepEqual(report.authority, {kinds: ["Clock"], unresolved: null});
@@ -265,7 +267,7 @@ test("symbol queries use the nearest saved lock and preserve native site byte of
     assert.equal(report.members.length, 2);
   }
   assert.deepEqual(calls, [
-    {tag: "Definition", values: ["ws/hub/main.hirsel", 3n]},
+    {tag: "Definition", values: ["ws/place/main.hirsel", 3n]},
     {tag: "References", value: "π"},
     {tag: "Dependents", values: ["π", true]},
     {tag: "Authority", value: "π"},
@@ -273,19 +275,19 @@ test("symbol queries use the nearest saved lock and preserve native site byte of
   const query = fields => queryRevision(client, compiler, "saved", {kind: "Definition", offset: 0, path, ...fields});
   await assert.rejects(query({offset: 4}), /character/);
   await assert.rejects(query({offset: 99}), /character/);
-  await assert.rejects(query({path: "os/ceiling/main.hirsel"}), /declared/);
+  await assert.rejects(query({path: "mosaic/ceiling/main.hirsel"}), /declared/);
   await assert.rejects(query({kind: "References", symbol: " "}), /name/);
   assert.equal(calls.length, 4);
 });
 
 test("incomplete symbol answers expose missing members and reject unusable ranges", async () => {
   const {client} = await fixture();
-  const question = {kind: "References", path: "os/hub/main.hirsel", symbol: "π"};
+  const question = {kind: "References", path: "mosaic/place/main.hirsel", symbol: "π"};
   const result = {...answer([member("ws")])[0], resolution: {tag: "Unresolved"},
                   definition: option(null), sites: [], authority: option(null)};
   const lookup = () => queryRevision(client, {call: async () => [result]}, "saved", question);
   assert.equal((await lookup()).members[1].coverage, "unavailable");
-  result.sites.push({path: "ws/hub/main.hirsel", start: 3n, end: 4n});
+  result.sites.push({path: "ws/place/main.hirsel", start: 3n, end: 4n});
   await assert.rejects(lookup(), /range/);
   result.sites[0].end = 99n;
   await assert.rejects(lookup(), /range/);
@@ -308,32 +310,19 @@ test("the browser cannot use an installer token, read-only account or shared ori
   assert.throws(() => make("dev", "compiler.test", true));
 });
 
-test("a failed agent workspace leaves all sibling inventories complete", async () => {
+test("a failed OS workspace leaves both sibling inventories complete", async () => {
   const {data, client} = await fixture();
-  for (const root of ["agents", "dev/analysis", "dev/codebase", "dev/desktop"]) {
-    data.set(root + "/hirsel.lock", await locked(root));
-  }
-  const responses = [
-    [member("ws"), member("ws/hub", "local/hub@1")],
-    null,
-    [member("ws"), member("ws/lib", "hirsel.ai/analysis@1"),
-     member("ws/engine", "hirsel.ai/analysis_engine@1"), member("ws/cli", "local/analysis_cli@1"),
-     member("ws/reader", "local/inventory@1"),
-     member("ws/place", "local/analysis_place@1")],
-    [member("ws"), member("ws/lib", "hirsel.ai/codebase@1"),
-     member("ws/place", "local/codebase_place@1"), member("ws/served", "local/codebase_served@1")],
-    [member("ws", "local/desktop@1"),
-     member("@824d5d896962e61293cae8f05f16106e01997a035622d4f466f833f6cee25465", "hirsel.ai/assets@1")],
-  ];
+  data.set("hirsel.lock", await locked("."));
+  data.set("dev/desktop/hirsel.lock", await locked("dev/desktop"));
   const compiler = {async call(method, request) {
-    const rows = responses.shift();
-    if (request.roots.length === 13) throw new Error("Compiler limit reached (wall).");
-    return answer(rows);
+    if (request.roots.length === 10) throw new Error("Compiler limit reached (wall).");
+    if (request.roots.length === 0) return answer([member("ws"), member("ws/place", "local/mosaic@1")]);
+    return answer([member("ws"), member("ws/place", "local/desktop@1"),
+      member("@824d5d896962e61293cae8f05f16106e01997a035622d4f466f833f6cee25465", "hirsel.ai/assets@1")]);
   }};
   const {members} = await checkRevision(client, compiler, "saved");
-  assert.equal(members.length, 30);
-  assert.deepEqual(Object.fromEntries(["agents", "dev/analysis", "dev/codebase", "dev/desktop", "os"].map(workspace =>
-    [workspace, members.filter(m => m.workspace === workspace && m.coverage === "complete").length])),
-    {"agents": 0, "dev/analysis": 6, "dev/codebase": 4, "dev/desktop": 2, os: 2});
-  assert.equal(members.filter(m => m.workspace === "agents" && m.coverage === "unavailable").length, 16);
+  assert.equal(members.length, 34);
+  assert.equal(members.filter(m => m.workspace === "." && m.coverage === "unavailable").length, 29);
+  assert.equal(members.filter(m => m.workspace === "mosaic" && m.coverage === "complete").length, 2);
+  assert.equal(members.filter(m => m.workspace === "dev/desktop" && m.coverage === "complete").length, 3);
 });

@@ -1,19 +1,4 @@
-// The operator stages reviewed tool definitions with the verifier. Only the
-// per-installation pins need to fit the 1024-byte class seed.
 pub const ISSUER_JWKS: String = "{\"keys\":[]}"
-pub const STANDALONE: String = ""
-pub const APP_MANIFESTS: String = "[]"
-
-type Manifest: codec {
-    app: String,
-    entry: String,
-    key: String,
-    action: String,
-    name: String,
-    description: String,
-    tool: String,
-    input: String
-}
 
 type Pin: codec {
     app: String,
@@ -41,10 +26,10 @@ pub fn share(s: Services) -> Services {
 }
 
 pub fn services(take raw: Bytes) -> Result[Services, Exit] {
-    provision(take raw, APP_MANIFESTS)
+    provision(take raw, offers.reviewed())
 }
 
-pub fn provision(take raw: Bytes, manifests: String) -> Result[Services, Exit] {
+pub fn provision(take raw: Bytes, rows: List[offers.Offer]) -> Result[Services, Exit] {
     let bad = Exit(status: 2u8)
     let format: std.json.Format[Links] = std.json.interop(RejectUnknown) ?=> |_| bad
     let links = std.json.decode_typed(format, take raw, 65536) ?=> |_| bad
@@ -61,8 +46,6 @@ pub fn provision(take raw: Bytes, manifests: String) -> Result[Services, Exit] {
             }
         }
     }
-    let definitions: std.json.Format[List[Manifest]] = std.json.interop(RejectUnknown) ?=> |_| bad
-    let rows = std.json.from_string(definitions, manifests, 1048576) ?=> |_| bad
     let mut apps: List[session.agent.Installed] = list.new()
     for i in 0 .. list.len(links.apps) {
         let pin = view links.apps[i]

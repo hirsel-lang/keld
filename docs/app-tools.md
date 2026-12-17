@@ -6,26 +6,15 @@ agent turns and [external MCP clients](agent-mcp.md) use the same grants and
 the same dispatch path. There is no second registry. An app never registers
 tools with an MCP server, the browser or the model.
 
-The operator stages a reviewed manifest, installs the app, and pins its
-installation. Agents asks the owner. The session signs each call to one entry in
-the app, and the app decides what the call may do. Mosaic is the only app wired
-this way today. Its files are the reference throughout this guide.
-
-| File | Role |
-| --- | --- |
-| [`mosaic/agent-tools.json`](../mosaic/agent-tools.json) | Reviewed manifest |
-| [`mosaic/place/agent.hirsel`](../mosaic/place/agent.hirsel) | The app's agent entry and its key rules |
-| [`mosaic/place/main.hirsel`](../mosaic/place/main.hirsel) | Binding the agent credential |
-| [`tools/distribution.py`](../tools/distribution.py) | Manifest checks and staging into the manager |
-| [`tools/workbench.py`](../tools/workbench.py) | App install, trust staging and installation pins |
-| [`agents/manager/trust.hirsel`](../agents/manager/trust.hirsel) | Joins staged rows with pins at startup |
-| [`agents/manager/main.hirsel`](../agents/manager/main.hirsel) | Owner calls and the two external MCP calls |
-| [`agents/session/apps.hirsel`](../agents/session/apps.hirsel) | Grants, invocation records and dispatch |
-| [`agents/API.md`](../agents/API.md#app-permissions) | Manager API reference |
+[Reviewed offers](../agents/offers/offers.hirsel) define the available tools.
+[Manager trust](../agents/manager/trust.hirsel) joins each definition to a
+specific installed birth. [Session dispatch](../agents/session/apps.hirsel)
+checks grants. [Mosaic](../mosaic/place/agent.hirsel) enforces each key’s
+limits on the receiving side. See the [manager API](../agents/API.md#app-permissions).
 
 ## Six fields, six jobs
 
-Each manifest row joins a permission key to one action and gives it a tool
+Each reviewed offer joins a permission key to one action and gives it a tool
 name. Keep the roles apart.
 
 | Field | Who reads it | What it is |
@@ -37,7 +26,7 @@ name. Keep the roles apart.
 | `name` | Owner | Label for the row under its key card in Agents. |
 | `description` | Owner, model | Shown under the name in Agents and sent as the tool description. |
 
-The manifest also has one `entry` for the whole app. It is the full identity of
+All offers for an app share one `entry` field. It is the full identity of
 the app's agent entry, and every row reaches the app through it.
 
 HirselOS carries the key, the grant and the request but never interprets the
@@ -58,142 +47,22 @@ Export filtering cannot tell those two grants apart, which is why the app
 receives the key with every call. A key can also cover several actions by
 repeating the key on several rows.
 
-## Worked example
+## Provisioning Mosaic
 
-A notes app with a read key and two append keys. This app does not exist. The
-shapes follow the Mosaic files.
+The [native definitions](../agents/offers/offers.hirsel) specify three offers.
+`board_read` reads the board. `sketch_small` permits up to 16 cells per stroke.
+`paint_full` permits up to 432. A write requires the expected color of every
+cell. The two paint tools use different schemas and the same action.
 
-```json
-{
-  "app": "notes",
-  "entry": "<derived, see Entry identity>",
-  "permissions": [
-    {"key": "notes_read", "action": "list", "name": "Read notes",
-     "description": "List note titles and bodies.", "tool": "app_notes_list",
-     "input": {"type": "object", "additionalProperties": false, "properties": {}}},
-    {"key": "small_notes", "action": "append", "name": "Add short notes",
-     "description": "Append one note of at most 280 characters.", "tool": "app_notes_append_short",
-     "input": {"type": "object", "additionalProperties": false, "required": ["text"],
-               "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 280}}}},
-    {"key": "large_notes", "action": "append", "name": "Add long notes",
-     "description": "Append one note of at most 8000 characters.", "tool": "app_notes_append",
-     "input": {"type": "object", "additionalProperties": false, "required": ["text"],
-               "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 8000}}}}
-  ]
-}
-```
+The owner checks the complete entry identity including the leading version
+byte. [Bundle validation](../bundle/sdk.hirsel) checks the identity against
+the generated SDK manifest and entries. It uses the same constant as the
+manager. A browser file cannot add a route or change the allowed actions.
 
-The entry keeps the semantics in the app. The schema limit helps the model, and
-the `limit` check is the rule.
-
-```hirsel
-pub fn agent_action(mut tx: store.Tx, h: Tables, caller: store.Caller,
-    take call: (String, String, String, String, String, String, String)) -> Result[String, String] {
-    if caller.issuer != AGENT_ISSUER || caller.subject != call_digest(call) {
-        return Error(string.from("This caller may not act for an agent."))
-    }
-    let (app, birth, key, action, grant_id, request_id, arguments) = take call
-    if app != APP { return Error(string.from("This call is for another app.")) }
-    // Check birth, grant_id and request_id shapes as Mosaic does.
-    match (key, action) {
-        ("notes_read", "list") => list_notes(tx, h, arguments),
-        ("small_notes", "append") => append(mut tx, h, caller, 280u64, request_id, arguments),
-        ("large_notes", "append") => append(mut tx, h, caller, 8000u64, request_id, arguments),
-        _ => Error(string.from("This permission does not allow that action.")),
-    }
-}
-```
-
-Register it with `runner.transact_recovered(mut r, code.describe(agent_action), ...)`
-beside the app's other entries, as in
-[`mosaic/place/mosaic.hirsel`](../mosaic/place/mosaic.hirsel).
-
-## The manifest
-
-`app_spec` in [`tools/distribution.py`](../tools/distribution.py) validates
-each app's layout and `agent-tools.json`, and `app_manifest` flattens it into
-one row per tool.
-
-- Top-level required members are `app`, `entry` and `permissions`. Optional
-  operator metadata members are `package` (Place member directory, default
-  `"place"`), `title` (browser view title, default title-cased app id) and
-  `subject` (browser sign-in JWT subject, default `"owner"`; Mosaic uses
-  `"artist"`). Unknown members are refused.
-- `app` equals the app's top-level directory name (lowercase `[a-z][a-z0-9_-]*`,
-  not a reserved OS or view name), and `permissions` is not empty.
-- The workspace must contain regular, non-symlink `hirsel.hcfg`, `hirsel.lock`,
-  `<package>/hirsel.hcfg` and `<package>/trust.hirsel`.
-- Each permission has exactly `key`, `action`, `name`, `description`, `tool`
-  and `input`.
-- `key`, `action` and `tool` match `[A-Za-z0-9_-]{1,64}`, and `tool` starts
-  with `app_`. Mosaic uses `app_<app>_<verb>`.
-- `name` and `description` are not blank. `input` is an object whose `type` is
-  `"object"`.
-
-Discovery scans top-level app directories for `agent-tools.json` and grants no
-authority on its own: an app is only staged and pinned when the operator names
-it in `prepare --agents --apps ...`. Across all selected apps there are at most
-32 rows, every `tool` is unique, every `(app, key, action)` is unique and the
-staged JSON is at most 32,768 bytes. The manager checks the joined rows again
-with `valid_apps` in [`agents/session/apps.hirsel`](../agents/session/apps.hirsel)
-and refuses to start if any fails.
-
-## Entry identity
-
-`entry` is the full UTF-8 PROG-9 identity of `agent_action`, starting with
-its version byte, written `\u0003` in JSON. It contains the package name and
-version and the complete signature, so changing any of them changes the entry.
-Derive it from a generated SDK instead of typing it.
-
-1. Register `agent_action` in the app's Place.
-2. Generate the client with `./run sdk <app> --out DIR --store "$STORE"`. Any
-   top-level app declaring `agent-tools.json` is accepted without editing
-   [`tools/workbench.py`](../tools/workbench.py).
-3. Read the identity from `DIR/<app>/sdk/<app>/entries.js`.
-
-```sh
-node --input-type=module -e '
-const m = await import(process.argv[1]);
-const e = m.stub.find(x => x.key === process.argv[2]);
-console.log(JSON.stringify(new TextDecoder().decode(e.want.identity)));
-' "DIR/notes/sdk/notes/entries.js" notes/agent_action
-```
-
-The printed JSON string is the `entry` value. Each SDK entry's `want.identity`
-holds these bytes. In Hirsel code the same string is
-`string.from_utf8(code.identity(code.describe(agent_action)))`, which
-[`agents/session/app_laws.hirsel`](../agents/session/app_laws.hirsel) uses for
-its counter fixture. The `--describe-out` file written during SDK generation is
-binary, and this repository has no reader for it.
-
-Regenerate the entry whenever the signature, module path or package version
-changes. `sdk`, `bundle`, `reviewed_desktop` and fresh native-app `setup`
-check that the declared `entry` is exported in `sdk/<app>/entries.js` and
-refuse provisioning if it is missing or stale.
-
-## Provisioning
-
-The operator does all of this. The browser and the model cannot supply a
-destination, an entry or a grant.
-
-1. `./run --state DIR prepare --agents --apps <app>` records the choice.
-   Preparation flattens the selected manifests and writes them as
-   `APP_MANIFESTS` into the deployment copy of
-   [`agents/manager/trust.hirsel`](../agents/manager/trust.hirsel).
-2. Build and review the recipes. A changed manifest changes the classes, so
-   prepare, rebuild and review again. `setup` refuses a deployment whose staged
-   rows differ from the current manifests.
-3. `setup` installs the app's view and Place. It writes the owner's browser key
-   into `ISSUER_JWKS`, the agent session key into `SESSION_JWKS` and the view
-   origin into `trusted_origins()` of the app's `trust.hirsel`.
-4. `setup` records a pin `{app, birth, url}` from the issued Place. `birth` is
-   the Place's birth and `url` is its `ws://<birth>.<host>:<port>/hirsel`
-   endpoint.
-5. The manager starts with `{origin, accounts, project, apps}` and joins every
-   pin with its app's rows into `Installed {url, entry, permission}` rows,
-   filling `permission.birth` from the pin. It refuses duplicate pins, a pin on
-   the Accounts or project route, an app with no rows and any row that fails
-   `valid_apps`.
+After installation, supply the manager with the reviewed app name, exact
+birth and Wire URL in its [birth seed](../agents/API.md#provisioning).
+The service URL must carry the same birth. An empty list selects no apps.
+Staging a view, importing packages or naming a tool grants no access.
 
 ## Consent
 
@@ -296,7 +165,7 @@ dispatch.
 
 | | Native agent turn | External MCP client |
 | --- | --- | --- |
-| Started by | Owner's message in Agents | `./run agent-mcp --session NAME --birth BIRTH` |
+| Started by | Owner's message in Agents | [Scoped Hirsel MCP](agent-mcp.md) |
 | Tools offered | Active grants become Lash tools | `main/app_tools` lists active grants |
 | Call | The model calls the tool by name | `main/app_call({request, tool, arguments})` |
 | Request ID | Derived from the Lash effect | Chosen by the client |
@@ -306,37 +175,8 @@ tools come back as data from `app_tools`. See [agent-mcp.md](agent-mcp.md).
 
 ## Adding a second app
 
-No OS or operator code edits are needed for a second opt-in app, including one
-with a browser view. Place its reviewed workspace at `<app>/` with:
-
-- `<app>/agent-tools.json` declaring `app`, `entry`, `permissions` and any
-  optional `package`, `title` or `subject` metadata.
-- `<app>/hirsel.hcfg`, `<app>/hirsel.lock` and `<app>/<package>/hirsel.hcfg`.
-- `<app>/<package>/trust.hirsel` with the same three items as
-  [`mosaic/place/trust.hirsel`](../mosaic/place/trust.hirsel), with
-  `trusted_origins()` returning `list.new()` exactly. Staging replaces that
-  text when the app has a browser view, and leaves `list.new()` intact for a
-  native app with no `<app>/web/` directory.
-- Optional `<app>/web/` with top-level `index.html`, `entry.js` and any
-  app-owned top-level `.js`, `.css` or `.svg` assets (matching
-  `[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.(js|css|svg)`) if the app ships a browser
-  view. Set `<html data-app="<app>">` in `index.html` and call `start(mount)`
-  from `./bindings/start.js` in `entry.js`. (View-only apps like `loops` have
-  `<app>/web/` and no `agent-tools.json`.)
-
-When [`tools/workbench.py`](../tools/workbench.py) builds and installs a
-browser view, it:
-
-- generates `bindings/view.js` with the validated app id, expected sign-in
-  subject and static loader for `../sdk/<app>/entries.js`, which
-  [`dev/bindings/start.js`](../dev/bindings/start.js) validates against
-  `data-app`, the current origin and the single-app connection scope (and
-  `reviewed_desktop` verifies against the reviewed bundle);
-- stages `VIEW_TITLE` and the exact per-view `VIEW_ASSETS` allowlist into
-  [`dev/desktop/main.hirsel`](../dev/desktop/main.hirsel), so the view serves
-  only `index.html`, its approved `.js`/`.css`/`.svg` files, its staged
-  `bindings/` modules and its generated `/sdk/*` inventory.
-
-[`tests/agent_apps.py`](../tests/agent_apps.py) exercises Mosaic, and
-[`mosaic/place/agent_laws.hirsel`](../mosaic/place/agent_laws.hirsel) shows the
-credential checks to repeat for the new app.
+Review the app entry, argument schema, authorization and durable deduplication
+together. Add the definitions to the native offers package and test unknown
+births, stale approvals, collisions, changed intent and replay. A browser view
+also needs an explicit [bundle plan](../bundle/views.hirsel), reviewed entry
+identity and checks for its SDK. Rebuild the manager after changing offers.

@@ -1,7 +1,6 @@
 // Accounts owns the provider key. This page only reads the allowance and asks
-// the owner Place to change it; it never sees, takes or stores a provider key.
+// the owner Place to review or change it. The page never handles a provider key.
 export const LIMIT = 1000;
-export const SETUP_URL = "https://developers.openai.com/siwc/token-sharing-open-source/sign-in";
 const POLL_MS = 20000;
 const STATES = new Set(["Disconnected", "Enabled", "Paused"]);
 const number = new Intl.NumberFormat("en");
@@ -32,30 +31,14 @@ function exact(value) {
 export function decodeStatus(raw) {
   const state = raw?.state?.tag;
   const model = raw?.offer?.model;
-  if (!STATES.has(state) || typeof model !== "string") {
+  if (!STATES.has(state) || !validModel(model)) {
     throw problem("unavailable", "Accounts sent a status this page cannot read.");
   }
   const status = {state, model, generation: exact(raw.offer.generation), limit: exact(raw.limit), used: exact(raw.used)};
-  if (status.used > status.limit || status.limit > LIMIT) {
+  if (status.used > status.limit || status.limit > LIMIT || (state === "Disconnected") !== (status.limit === 0)) {
     throw problem("unavailable", "Accounts reported an inconsistent allowance.");
   }
   return status;
-}
-
-export function failure(reason) {
-  switch (reason?.tag) {
-    case "Unauthorized": return problem("forbidden", "This sign-in cannot change the allowance.");
-    case "Invalid": return problem("invalid", reason.value || "Choose a provider/model and 1 to 1000 requests.");
-    case "Conflict": return problem("stale", "The allowance changed since you last loaded it.");
-    case "Unavailable": return problem("unavailable", reason.value || "Accounts is unavailable.");
-    default: return problem("unavailable", "Accounts could not complete the request.");
-  }
-}
-
-// status and configure return Result[Status, Failure] inside the Place reply.
-export function settle(value) {
-  if (value?.tag === "Error") throw failure(value.value);
-  return decodeStatus(value?.tag === "Ok" ? value.value : value);
 }
 
 export const actions = {
@@ -152,39 +135,21 @@ export class Accounts {
     this.controls = h("div", {class: "controls", hidden: true});
 
     this.form = who.owner && who.providerReady ? this.allowForm() : null;
-    const locked = who.owner
-      ? (who.providerReady ? null : h("p", {class: "locked"}, h("strong", {}, "OpenRouter is not set up on this host. "),
-        "An administrator installs the provider key on the Accounts host. It is never entered here. Pause and disconnect still work."))
-      : h("p", {class: "locked"}, h("strong", {}, "View only. "), "The owner manages this allowance.");
+    const locked = !who.providerReady
+      ? h("p", {class: "locked"}, h("strong", {}, "Read only. "), "An administrator must configure OpenRouter on this host before the owner can change the allowance.")
+      : !who.owner && h("p", {class: "locked"}, h("strong", {}, "View only. "), "The owner manages this allowance.");
 
-    this.allowance = h("section", {class: "card allowance", "aria-labelledby": "acct-or", hidden: !who.providerReady},
+    this.allowance = h("section", {class: "card allowance", "aria-labelledby": "acct-or"},
       h("div", {class: "card-head"},
         h("span", {class: "icon or", "aria-hidden": "true"}, "OR"),
         h("div", {class: "title"}, h("p", {class: "eyebrow"}, "Model provider"), h("h2", {id: "acct-or"}, "OpenRouter")),
         this.badge),
       h("div", {class: "card-body"}, this.lede, this.facts, this.meter,
-        h("p", {class: "fine"}, "One message can use several requests. OpenRouter bills you directly."),
+        who.providerReady && h("p", {class: "fine"}, "One message can use several requests. OpenRouter bills the account configured on this host."),
         this.controls, this.form, locked));
 
-    this.planBadge = h("span", {class: "badge", "data-tone": "off"}, "Local sign-in");
-    this.planDetail = h("p", {class: "lede", hidden: true});
-    this.planLink = h("a", {class: "ghost", href: SETUP_URL, target: "_blank", rel: "noopener noreferrer"},
-      "OpenAI sign-in requirements");
-    const plan = h("section", {class: "card side", "aria-labelledby": "acct-gpt"},
-      h("div", {class: "card-head"},
-        h("span", {class: "icon gpt", "aria-hidden": "true"}, "◎"),
-        h("div", {class: "title"}, h("p", {class: "eyebrow"}, "OpenAI"), h("h2", {id: "acct-gpt"}, "ChatGPT")),
-        this.planBadge),
-      h("div", {class: "card-body"}, this.planDetail,
-        who.owner && h("p", {class: "lede"}, "On the computer running your browser, open a terminal in HirselOS and run ",
-          h("code", {}, "./run openai login"), ". Choose Continue with ChatGPT in the tab that opens."),
-        who.owner && h("p", {class: "lede"}, "Using a remote terminal? Run ",
-          h("code", {}, "./run openai login --remote"), " and paste the redirect address into the private terminal prompt."),
-        h("p", {class: "lede"}, "The session stays with the operator. Agents cannot use your ChatGPT plan."),
-        this.planLink));
-
     this.signIn = h("h2", {id: "acct-access", class: "small"});
-    const access = h("section", {class: "card side", "aria-labelledby": "acct-access"},
+    const access = h("aside", {class: "card", "aria-labelledby": "acct-access"},
       h("div", {class: "card-body"},
         h("p", {class: "eyebrow"}, "Hirsel OS sign-in"), this.signIn,
         h("p", {class: "lede"}, who.providerReady
@@ -202,7 +167,7 @@ export class Accounts {
           h("div", {}, h("h1", {}, "Accounts"), h("p", {class: "sub"}, "Your sign-in and model access for agents.")),
           h("span", {class: "role", "data-owner": who.owner ? "yes" : "no"}, who.owner ? "Owner" : "View only")),
         this.alert, this.notice,
-        h("div", {class: "grid"}, this.allowance, h("aside", {class: "stack"}, plan, access)),
+        h("div", {class: "grid"}, this.allowance, access),
         h("footer", {}, h("span", {}, "HIRSEL OS · ACCOUNTS"), this.checked)));
     this.root.replaceChildren(this.page);
   }
@@ -282,38 +247,13 @@ export class Accounts {
 
   async call(name, argument) {
     if (!this.wire) throw problem("unavailable", "Accounts is not connected.");
-    return settle(await this.wire.call(name, argument));
-  }
-
-  async readPlan(seq) {
-    const {personal, openai} = this.doc.documentElement.dataset;
-    if (personal !== "true" || openai !== "true") return;
-    let state;
-    try {
-      const response = await this.doc.defaultView.fetch("./openai.json", {
-        headers: {"X-Hirsel-App": "accounts"}, cache: "no-store", mode: "same-origin", redirect: "error",
-        signal: AbortSignal.timeout(5000),
-      });
-      if (response.ok) state = (await response.json()).connection;
-    } catch { /* The operator status can be unavailable independently of the Place. */ }
-    if (this.closed || seq !== this.seq) return;
-    const connected = state === "connected";
-    this.planBadge.textContent = connected ? "Connected" : state === "identity" ? "Signed in"
-      : state === "disconnected" ? "Signed out" : "Unknown";
-    this.planBadge.dataset.tone = connected ? "on" : "off";
-    this.planDetail.hidden = false;
-    this.planDetail.textContent = connected ? "Signed in to OpenAI with ChatGPT plan access."
-      : state === "identity" ? "Signed in to OpenAI without ChatGPT plan access."
-      : state === "disconnected" ? "No OpenAI account is connected." : "Could not check the OpenAI connection.";
-    this.planLink.href = connected ? "https://chatgpt.com/settings/usage" : SETUP_URL;
-    this.planLink.textContent = connected ? "Manage usage" : "OpenAI sign-in requirements";
+    return decodeStatus(await this.wire.call(name, argument));
   }
 
   // Only the newest read may paint, and never over a newer generation.
   async read(manual = false) {
-    if (!this.wire || this.closed) return;
+    if (!this.wire || this.closed || this.busy) return;
     const seq = ++this.seq;
-    void this.readPlan(seq);
     if (manual) this.refresh.disabled = true;
     try {
       const status = await this.call("status", undefined);
@@ -353,7 +293,8 @@ export class Accounts {
     if (this.review) { this.review = null; this.paint(); }
   }
 
-  prepare() {
+  async prepare() {
+    if (this.busy || this.review) return;
     const model = this.model.value.trim();
     const calls = requests(this.calls.value);
     const bad = [];
@@ -366,14 +307,16 @@ export class Accounts {
       return;
     }
     this.formHint.textContent = "";
-    this.review = {generation: this.status.generation, model, calls};
-    this.paint();
-    this.reviewBox.querySelector(".primary")?.focus();
+    const generation = this.status.generation;
+    await this.submit("review", actions.allow(model, calls), () => {
+      this.review = {generation, model, calls};
+      return "";
+    }, generation);
+    if (this.review && !this.closed) this.reviewBox.querySelector(".primary")?.focus();
   }
 
-  async change(act, done, guard) {
-    if (this.busy || !this.status || this.closed) return;
-    const expected = guard ?? this.status.generation;
+  async submit(operation, act, done, expected) {
+    if (this.busy || !this.status || this.closed || !this.form || this.link !== "open") return;
     if (expected !== this.status.generation) {
       this.review = null;
       this.dropping = null;
@@ -383,11 +326,13 @@ export class Accounts {
     }
     this.busy = true;
     this.seq++;
-    this.say("Saving…");
+    const reviewing = operation === "review";
+    this.say(reviewing ? "Checking allowance…" : "Saving…");
     this.paint();
     try {
-      const status = await this.call("configure", {expected: BigInt(expected), action: act});
+      const status = await this.call(operation, {expected: BigInt(expected), action: act});
       if (this.closed) return;
+      if (reviewing && status.generation !== expected) throw problem("stale", "The allowance changed during review.");
       this.review = null;
       this.dropping = null;
       this.accept(status);
@@ -397,9 +342,9 @@ export class Accounts {
       if (this.closed) return;
       this.review = null;
       this.dropping = null;
-      if (error?.code === "stale") this.say("Someone else changed the allowance. The current status is shown; nothing was applied.");
-      else if (error?.code === "unknown_outcome") this.say("The change was not confirmed. Check the current status before trying again.");
-      else { this.say(""); this.fail(error, "The change was not applied."); }
+      if (error?.code === "stale") this.say("Someone else changed the allowance. Check the current status and review again. Nothing was applied.");
+      else if (reviewing) this.say("Could not review the allowance. Nothing was applied.");
+      else this.say("The change was not confirmed. Check the current status before trying again.");
       this.busy = false;
       await this.read();
     } finally {
@@ -410,19 +355,19 @@ export class Accounts {
 
   confirm() {
     const {model, calls, generation} = this.review;
-    return this.change(actions.allow(model, calls),
+    return this.submit("configure", actions.allow(model, calls),
       s => "Enabled " + number.format(s.limit) + " requests to " + s.model + ".", generation);
   }
 
   controlButtons(s, asking) {
-    if (!this.who.owner || s.state === "Disconnected") return [];
+    if (!this.form || s.state === "Disconnected") return [];
     const out = [];
-    if (s.state === "Enabled") out.push(this.button("Pause", "secondary", () => this.change(actions.pause(), () => "Paused. No new requests can start.")));
-    if (s.state === "Paused" && this.who.providerReady) out.push(this.button("Resume", "secondary", () => this.change(actions.resume(), () => "Resumed.")));
+    if (s.state === "Enabled") out.push(this.button("Pause", "secondary", () => this.submit("configure", actions.pause(), () => "Paused. No new requests can start.", s.generation)));
+    if (s.state === "Paused") out.push(this.button("Resume", "secondary", () => this.submit("configure", actions.resume(), () => "Resumed.", s.generation)));
     if (asking) {
       out.push(this.h("span", {class: "ask"}, "Disconnect and clear usage?"),
         this.button("Cancel", "secondary", () => { this.dropping = null; this.paint(); }),
-        this.button("Disconnect", "danger", () => this.change(actions.disconnect(), () => "Disconnected. Agents can no longer spend.", s.generation)));
+        this.button("Disconnect", "danger", () => this.submit("configure", actions.disconnect(), () => "Disconnected. Agents can no longer spend.", s.generation)));
     } else {
       out.push(this.button("Disconnect…", "secondary danger-text", () => { this.dropping = s.generation; this.paint(); }));
     }
@@ -449,13 +394,13 @@ export class Accounts {
       return;
     }
     const writable = this.who.owner && this.link === "open" && !this.busy;
-    // Keep an existing allowance visible for review and withdrawal even after
-    // the operator removes the provider.
-    this.allowance.hidden = !this.who.providerReady && s.state === "Disconnected";
     const remaining = s.limit - s.used;
-    this.badge.textContent = {Enabled: "Active", Paused: "Paused", Disconnected: "Off"}[s.state];
-    this.badge.dataset.tone = {Enabled: "on", Paused: "wait", Disconnected: "off"}[s.state];
-    this.lede.textContent = s.state === "Disconnected"
+    const available = this.who.providerReady;
+    this.badge.textContent = available ? {Enabled: remaining ? "Active" : "Used up", Paused: "Paused", Disconnected: "Off"}[s.state] : "Unavailable";
+    this.badge.dataset.tone = available && remaining ? (s.state === "Enabled" ? "on" : "wait") : "off";
+    this.lede.textContent = !available
+      ? (s.state === "Disconnected" ? "No allowance is set." : "This saved allowance cannot be used while OpenRouter is unavailable.")
+      : s.state === "Disconnected"
       ? (this.who.owner
         ? "No allowance. Agents cannot reach OpenRouter through Accounts until you allow a model and a request cap."
         : "Sending is off. The owner hasn’t enabled a model for agents.")
@@ -466,6 +411,7 @@ export class Accounts {
           : "Agents may make up to " + number.format(remaining) + " more " + (remaining === 1 ? "request" : "requests") + " with this model.";
 
     const rows = s.state === "Disconnected" ? [] : [
+      ...(!available ? [["Saved state", s.state]] : []),
       ["Model", s.model],
       ["Used", number.format(s.used) + " of " + number.format(s.limit)],
       ["Remaining", number.format(remaining)],

@@ -38,6 +38,13 @@ type Install: codec + send {
     seed: Bytes
 }
 
+type UpgradePlan: codec + send {
+    key: Bytes,
+    current: places.Template,
+    template: places.Template,
+    fates: places.Fates
+}
+
 type Upgrade: codec + send {
     key: Bytes,
     expected: places.PlaceKey,
@@ -66,6 +73,7 @@ type Refusal: codec + send =
 
 type Command: send =
     ListApps(Page, Sender[Result[Inventory, Refusal]])
+    | ReadCatalog(Sender[Result[Catalog, Refusal]])
     | StartService(Provision, Sender[Result[places.Ensured, Refusal]])
     | ReadService(ServiceName, Sender[Result[Option[places.Child], Refusal]])
     | StopService(RetireService, Sender[Result[(), Refusal]])
@@ -191,6 +199,37 @@ fn explicit(fates: places.Fates) -> bool {
     true
 }
 
+// Only preparation observes current state. The saved Upgrade is the complete
+// input to the host receipt, independent of the Hub's volatile install revision.
+fn prepare_upgrade(plan: UpgradePlan, seen: Observation) -> Result[Upgrade, Refusal] {
+    if !explicit(plan.fates) { return Error(Invalid) }
+    let Some(child) = view seen.child else { return Error(Stale) }
+    let Some(activation) = seen.activation else { return Error(Stale) }
+    if !seen.active || child.key != plan.key { return Error(Stale) }
+    let mut request = Upgrade(
+        key: clone(plan.key), expected: clone(child.reach.place), activation,
+        request_id: b"", template: clone(plan.template), fates: clone(plan.fates),
+    )
+    let mut raw: Bytes = b"hirsel-os/upgrade/2\n"
+    let codec: std.codec.Codec[Upgrade] = std.codec.of()
+    std.codec.encode(codec, mut raw, request) ?=> |_| Invalid
+    let hash = std.sha256.hash(raw)
+    request.request_id = clone(bytebuf.view_inline(hash, 0, 16))
+    Ok(take request)
+}
+
+fn plan_upgrade(
+    g: Grant,
+    caller: runner.Caller,
+    take input: UpgradePlan,
+) -> Result[Result[Upgrade, Refusal], Capacity] waits {
+    let probe = Probe(key: clone(input.key), template: clone(input.current))
+    match reconcile(g, caller, take probe)? {
+        Error(take why) => Ok(Error(take why)),
+        Ok(seen) => Ok(prepare_upgrade(input, seen)),
+    }
+}
+
 // A retry has to reach the original host receipt even after another activation.
 // Never re-resolve the predecessor or spend a local one-shot token on this path.
 fn move_app(apps: places.Places, input: Upgrade) -> Result[places.Moved, Refusal] waits {
@@ -220,6 +259,9 @@ fn manage(take m: Manager) -> () waits {
     let mut revision = nonce(m.random)
     while let Ok(take command) = channel.receive(m.inbox) {
         match take command {
+            ReadCatalog(take reply) => {
+                let _ = channel.send(reply, read_catalog(m))
+            },
             StartService(take p, take reply) => {
                 let _ = channel.send(reply, launch_service(m, p))
             },

@@ -1,0 +1,264 @@
+fn fixture(dir: Dir, path: String, data: String) waits {
+    result.unwrap(write_asset(dir, path, string.as_bytes(data)))
+}
+
+fn stage_view(dir: Dir, name: String) waits {
+    let p = result.unwrap(plan(name))
+    let root = if p.app == "dev" {
+        "dev"
+    } else {
+        "\(p.app)/web"
+    }
+    let html = if p.app == "dev" {
+        "dev/bindings/index.html"
+    } else {
+        "\(root)/index.html"
+    }
+    fixture(dir, html, "selected html")
+    for path in p.assets {
+        fixture(dir, "\(root)/\(path)", path)
+    }
+    if list.len(p.registration) != 0 {
+        fixture(dir, "dev/bindings/start.js", "start")
+        fixture(dir, "dev/bindings/wire.js", "wire")
+        fixture(dir, "dev/bindings/view.js", "untrusted registration")
+    }
+}
+
+fn identity_array(identity: String) -> String {
+    let mut numbers = string.from("[")
+    for b in string.as_bytes(identity) {
+        if string.byte_len(numbers) > 1 {
+            string.push(mut numbers, ",")
+        }
+        string.push(mut numbers, "\(b)")
+    }
+    "\(numbers)]"
+}
+
+fn stage_sdk(dir: Dir, component: String, identity: String) waits {
+    let sdk = "clients/\(component)/sdk"
+    let root = "\(sdk)/\(component)"
+    fixture(
+        dir, "\(root)/modules.json",
+        "[\"codec.js\",\"entries.js\",\"manifest.json\",\"place.js\",\"modules.json\"]",
+    )
+    fixture(dir, "\(root)/codec.js", "codec")
+    fixture(dir, "\(root)/place.js", "place")
+    let id = identity_array(identity)
+    fixture(
+        dir, "\(root)/entries.js", "fixture\nexport const want = [\n{identity:Uint8Array.from(\(id)),args_fp:0n},\n];\n",
+    )
+    fixture(dir, "\(root)/manifest.json", "{\"version\":2,\"entries\":[{\"identity\":\(id)}]}")
+    let mut modules = string.from("[")
+    for path in browser_modules() {
+        if path != "modules.json" {
+            fixture(dir, "\(sdk)/client/\(path)", path)
+            string.push(mut modules, "\"\(path)\",")
+        }
+    }
+    fixture(dir, "\(sdk)/client/modules.json", "\(modules)\"modules.json\"]")
+    fixture(dir, "\(sdk)/client/unlisted.js", "unlisted")
+}
+
+@test
+fn closed_plans_and_paths() {
+    for name in ["", "home", "client", "agent", "mosaic/../dev", "accounts/extra", "unknown"] {
+        assert(result.is_err(plan(name)))
+    }
+    for path in [
+        "",
+        "/app.js",
+        "../x",
+        "a//b",
+        "a/./b",
+        "a/../b",
+        "a/.hidden.js",
+        "a\\b",
+        "a\0b",
+        ".env",
+        "a|b",
+        "a\"b",
+        "a%2fb",
+        "a?b",
+        "a#b",
+    ] {
+        assert(!plain(path))
+    }
+    assert(plain("sdk/client/protocol/step.js"))
+}
+
+@test
+fn module_lists_are_exact() {
+    let ok =
+        b"[\"entries.js\",\"modules.json\",\"codec.js\",\"place.js\",\"manifest.json\",\"http.js\"]"
+    assert(list.len(result.unwrap(inventory(ok, false))) == 6)
+    assert(result.is_err(inventory(ok, true)))
+    for raw in [b"null", b"[]", b"{}", b"[true]", b"[\"entries.js\"]", b"[\"entries.js\",]"] {
+        assert(result.is_err(inventory(raw, false)))
+    }
+    for bad in [
+        "../place.js",
+        "/place.js",
+        "place.js/.",
+        "node.js",
+        "keys.json",
+        "codec.js",
+        "x\\\\place.js",
+        "x/../place.js",
+        ".env.js",
+        "place.js\\u0000",
+        "modules.json",
+    ] {
+        let wire = "[\"entries.js\",\"modules.json\",\"codec.js\",\"\(bad)\",\"manifest.json\"]"
+        assert(result.is_err(inventory(string.as_bytes(wire), false)))
+    }
+}
+
+@test
+fn canonical_receipt() {
+    let mut bundle = empty_bundle()
+    result.unwrap(add(mut bundle, "index.html", b"abc"))
+    let sha = receipt(bundle)
+    assert(sha == "e98d8d8dab4233faf4275ad831692dca47b566d9038c39ef288e3694aadd0564")
+    assert(result.is_err(add(mut bundle, "index.html", b"abc")))
+    bundle.remaining = 1u64
+    assert(result.is_err(add(mut bundle, "app.js", b"abc")))
+}
+
+@test
+fn loops_isolated_and_reviewed(dir: Dir) waits {
+    stage_view(dir, "loops")
+    fixture(dir, "loops/web/private.js", "extra")
+    fixture(dir, "loops/web/profile.json", "extra")
+    fixture(dir, "loops/web/sub/test.js", "extra")
+    fixture(dir, "agents/web/entry.js", "other view")
+    let public = result.unwrap(public_files(dir, "loops"))
+    let sha = receipt(public)
+    assert(list.len(public.files) == 8)
+    assert(result.is_err(assemble(dir, dir, "loops", Some("wrong"))))
+    assert(result.is_err(std.dir.stat(dir, "web")))
+    let line = result.unwrap(assemble(dir, dir, "loops", Some(clone(sha))))
+    assert(string.contains(line, sha))
+    assert(
+        result.unwrap(read(dir, "web/routes", 4096u64))
+            == b"|app.js|icon.svg|library.js|loops.css|model.js|sound.js|",
+    )
+    assert(result.unwrap(read(dir, "web/index.html", 128u64)) == b"selected html")
+    for path in [
+        "web/private.js",
+        "web/profile.json",
+        "web/sub",
+        "web/bindings",
+        "web/sdk",
+        "web/entry.js",
+    ] {
+        assert(result.is_err(std.dir.stat(dir, path)))
+    }
+    let source = result.unwrap(std.dir.narrow(dir, "loops/web"))
+    result.unwrap(std.file.replace(source, "app.js", b"changed"))
+    assert(result.is_err(assemble(dir, dir, "loops", None)))
+    assert(result.unwrap(read(dir, "web/app.js", 128u64)) == b"app.js")
+    let changed = result.unwrap(public_files(dir, "loops"))
+    let new_sha = receipt(changed)
+    assert(sha != new_sha)
+}
+
+@test
+fn missing_nonregular_and_oversized_refused(dir: Dir) waits {
+    assert(result.is_err(public_files(dir, "loops")))
+    let _ = result.unwrap(std.dir.create_dir_all(dir, "loops/web/index.html"))
+    assert(result.is_err(public_files(dir, "loops")))
+    fixture(dir, "large", "abcd")
+    assert(result.is_err(read(dir, "large", 3u64)))
+    result.unwrap(write_asset(dir, "bad", b"\xff"))
+    assert(result.is_err(read(dir, "bad", 10u64)))
+}
+
+@test
+fn accounts_only_uses_its_client(dir: Dir) waits {
+    stage_view(dir, "accounts")
+    stage_sdk(dir, "accounts", "\x03hirsel%2Eai%2Finference@1/main/status()->()")
+    fixture(dir, "clients/agent/sdk/agent/modules.json", "not selected")
+    let line = result.unwrap(assemble(dir, dir, "accounts", None))
+    assert(string.contains(line, "accounts"))
+    assert(
+        result.unwrap(read(dir, "web/routes", 4096u64))
+            == b"|accounts.js|app.css|app.js|bindings/start.js|bindings/view.js|bindings/wire.js|entry.js|mark.svg|",
+    )
+    let js = result.unwrap(read(dir, "web/bindings/view.js", 1024u64))
+    assert(js == result.unwrap(plan("accounts")).registration)
+    assert(result.is_err(std.dir.stat(dir, "web/sdk/agent")))
+    assert(result.is_err(std.dir.stat(dir, "web/sdk/client/unlisted.js")))
+    assert(
+        result.unwrap(read(dir, "web/sdk/client/protocol/frame.js", 64u64)) == b"protocol/frame.js",
+    )
+    result.unwrap(std.file.remove(dir, "clients/accounts/sdk/client/memory.js"))
+    assert(result.is_err(public_files(dir, "accounts")))
+}
+
+@test
+fn agents_clients_must_agree(dir: Dir) waits {
+    stage_view(dir, "agents")
+    stage_sdk(dir, "agent", "\x03local%2Fagent_manager@1/main/create()->()")
+    assert(result.is_err(public_files(dir, "agents")))
+    stage_sdk(dir, "accounts", "\x03hirsel%2Eai%2Finference@1/main/status()->()")
+    let bundle = result.unwrap(public_files(dir, "agents"))
+    assert(list.len(bundle.files) == 10 + 10 + list.len(browser_modules()))
+    let client = result.unwrap(std.dir.narrow(dir, "clients/accounts/sdk/client"))
+    result.unwrap(std.file.replace(client, "live.js", b"different"))
+    assert(result.is_err(assemble(dir, dir, "agents", None)))
+    assert(result.is_err(std.dir.stat(dir, "web")))
+}
+
+@test
+fn dev_selects_compiler_explicitly(dir: Dir) waits {
+    stage_view(dir, "dev")
+    fixture(dir, "dev/web/test/unit.test.js", "tests")
+    fixture(dir, "dev/web/private.js", "extra")
+    fixture(dir, "dev/bindings/start.js", "other startup")
+    stage_sdk(dir, "codebase", "\x03hirsel%2Eai%2Fcodebase@1/codebase/create_target()->()")
+    assert(result.is_err(public_files(dir, "dev-compiler")))
+    stage_sdk(dir, "compiler", "\x03local%2Fanalysis_place@1/main/inspect_lock()->()")
+    let dev = result.unwrap(public_files(dir, "dev"))
+    let full = result.unwrap(public_files(dir, "dev-compiler"))
+    assert(list.len(full.files) == list.len(dev.files) + 5)
+    result.unwrap(publish(dir, dev))
+    for path in [
+        "web/web/test",
+        "web/web/private.js",
+        "web/bindings/start.js",
+        "web/bindings/view.js",
+        "web/sdk/compiler",
+    ] {
+        assert(result.is_err(std.dir.stat(dir, path)))
+    }
+    assert(result.unwrap(read(dir, "web/web/dev.js", 128u64)) == b"web/dev.js")
+}
+
+@test
+fn mosaic_requires_the_reviewed_identity_in_both_files(dir: Dir) waits {
+    stage_view(dir, "mosaic")
+    stage_sdk(dir, "mosaic", offers.MOSAIC_ENTRY)
+    let line = result.unwrap(assemble(dir, dir, "mosaic", None))
+    assert(string.contains(line, "mosaic"))
+    assert(
+        result.unwrap(read(dir, "web/routes", 4096u64))
+            == b"|app.css|app.js|bindings/start.js|bindings/view.js|bindings/wire.js|entry.js|model.js|",
+    )
+    let js = result
+        .unwrap(string.from_utf8(result.unwrap(read(dir, "web/bindings/view.js", 1024u64))))
+    assert(string.contains(js, "subject: \"artist\""))
+    let wrong = "\x03local%2Fmosaic@1/mosaic/agent_action()->()"
+    assert(!belongs("mosaic", wrong))
+    assert(!belongs("agent", offers.MOSAIC_ENTRY))
+    let sdk = result.unwrap(std.dir.narrow(dir, "clients/mosaic/sdk/mosaic"))
+    result.unwrap(std.file.replace(sdk, "entries.js", b"// missing want list"))
+    assert(result.is_err(public_files(dir, "mosaic")))
+    let entries = result.unwrap(read(dir, "web/sdk/mosaic/entries.js", 16384u64))
+    result.unwrap(std.file.replace(sdk, "entries.js", entries))
+    let wrong_manifest = "{\"version\":2,\"entries\":[{\"identity\":\(identity_array(wrong))}]}"
+    result.unwrap(std.file.replace(sdk, "manifest.json", string.as_bytes(wrong_manifest)))
+    assert(result.is_err(public_files(dir, "mosaic")))
+    assert(!valid_manifest("{\"version\":2,\"entries\":[{\"identity\":[3,256]}]}", "mosaic", ""))
+}

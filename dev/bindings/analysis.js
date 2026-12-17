@@ -73,7 +73,7 @@ async function workspace(client, compiler, entries, base, scope, options, questi
     const path = owner === "." ? name : name.slice(owner.length + 1);
     const content = await input(client, entry, options);
     size += content.byteLength + encoder.encode(name).length + 16;
-    if (size > 245760) throw problem("too_large", "Workspace sources exceed the browser call limit. Run tools/analysis.py.");
+    if (size > 786432) throw problem("too_large", "Workspace sources exceed the browser call limit. Use the native analysis CLI.");
     parts.get(owner).push({path, content});
     files.set(directory(owner) + "/" + path, {path: entry.path, content});
   }

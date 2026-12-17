@@ -1,35 +1,23 @@
 # External MCP agents
 
-`./run agent-mcp` lets an MCP client use the apps you have allowed for one of
-your Agents sessions. It runs the installed `hirsel mcp` stdio bridge against
-the Agents service. The client gets the same allowed tools, grants and tool
-execution as the native agent in that session, and nothing else.
+In Agents, open the session’s Apps dialog and expand **Use from an MCP client**.
+The command names the current session and birth. A replacement with the same
+name has a different birth. Set AGENTS_URL to the trusted Agents Wire URL on
+the owner's host. Use a private terminal with tracing off. Run from the
+HirselOS root with the frozen packages available.
 
-## Start it
-
-The owner starts the command for a chosen client and session. Configure the
-client to launch it over stdio:
-
-```
-./run agent-mcp --session NAME --birth BIRTH
+```sh
+AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp NAME BIRTH)" \
+  hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX \
+  --allow main/app_tools --allow main/app_call
 ```
 
-- `NAME` is the session name. `BIRTH` is the session's current birth as Agents
-  shows it. If the session was removed and recreated, it has a new birth and
-  the old one no longer works.
-- In Agents, open an agent's Apps dialog and expand "Use from an MCP client".
-  It shows this command for that agent's current name and birth, ready to
-  copy, and only offers it when both are in canonical form. Run it from the
-  HirselOS checkout. If you installed with `./run --state DIR`, pass the same
-  `--state DIR` before `agent-mcp`.
-- The Agents address comes from the local installation record (`dev.json` in
-  the state directory). It cannot be overridden.
-- The command signs a short-lived credential with the local Agents signer:
-  issuer `hirsel-os`, audience `agent-mcp`, subject
-  `sha256("personal\n" + NAME + "\n" + BIRTH)` as lowercase hex, valid for
-  15 minutes. The credential reaches the bridge only through its environment.
-  It never appears in arguments, tool listings or messages. When it expires,
-  restart the command.
+The [owner program](../owner/README.md) reads the Agents seed from a
+terminal. For a client that starts the bridge over stdio, issue the credential
+separately and supply it only to the bridge process as AGENT_MCP_JWT_HEX.
+Never give the client the seed. Issue a new credential after 15 minutes.
+The manager checks issuer `hirsel-os`, audience `agent-mcp` and the lowercase
+hex digest of `personal\nNAME\nBIRTH` on every connection.
 
 The Agents service decides everything else. It accepts this credential only
 for the two operations below and only for the session it names. The
@@ -59,8 +47,7 @@ text.
 - `Denied(text)`: finished without effect. The permission is missing or was
   revoked, the installation changed, or the app refused the arguments.
 - `Waiting`: still running. Call `app_call` again with the identical
-  `request`, `tool` and `arguments` until it returns another outcome. Polling
-  is safe: the same request never runs twice.
+  `request`, `tool` and `arguments` until it returns another outcome. Keep the same request ID throughout.
 - `Unknown`: the outcome cannot be confirmed. Stop. Do not retry, and never
   resend the action with a new `request`, because it may already have taken
   effect. Ask the owner to check the app in HirselOS.

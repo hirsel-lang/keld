@@ -1,0 +1,225 @@
+type Asset {
+    path: String,
+    body: Bytes,
+}
+
+type Bundle {
+    files: List[Asset],
+    remaining: u64,
+}
+
+fn empty_bundle() -> Bundle {
+    Bundle(files: list.new(), remaining: 33554432u64)
+}
+
+// Only reviewed ASCII paths enter the canonical manifest and the route list.
+fn plain(path: String) -> bool {
+    if !std.path.is_valid(path) || string.starts_with(path, ".") || string.contains(path, "/.") {
+        return false
+    }
+    for ch in string.as_bytes(path) {
+        if !(
+            ch >= b'a' && ch <= b'z'
+                || ch >= b'A' && ch <= b'Z'
+                || ch >= b'0' && ch <= b'9'
+                || ch == b'/'
+                || ch == b'.'
+                || ch == b'-'
+                || ch == b'_'
+        ) {
+            return false
+        }
+    }
+    true
+}
+
+// Narrow one component at a time. Even a link to another public input
+// directory must not substitute a different application's files.
+fn read(input: Dir, path: String, ceiling: u64) -> Result[Bytes, String] waits {
+    if !plain(path) {
+        return Error("invalid input path")
+    }
+    let mut parent = input
+    if let Some(prefix) = std.path.parent(path) {
+        let mut at = 0u64
+        while let Some((part, next)) = string.next_split(prefix, at, "/") {
+            parent = std.dir.narrow(parent, part) ?=> |_| "missing or invalid directory for \(path)"
+            at = next
+        }
+    }
+    let name = std.path.name(path)
+    let Ok(Stat(kind: File, ..)) = std.dir.stat(parent, name) else {
+        return Error("expected a regular file at \(path)")
+    }
+    let mut body: Bytes = list.new()
+    std.file.read_bounded(parent, mut body, name, ceiling) ?=> |_| "unreadable or oversized \(path)"
+    if list.len(body) == 0 || option.is_none(string.view_utf8(body)) {
+        return Error("expected nonempty UTF-8 at \(path)")
+    }
+    Ok(take body)
+}
+
+fn add(mut bundle: Bundle, path: String, take body: Bytes) -> Result[(), String] {
+    if !plain(path) {
+        return Error("invalid asset path")
+    }
+    for file in bundle.files {
+        if file.path == path {
+            if string.starts_with(path, "sdk/client/") && file.body == body {
+                return Ok(())
+            }
+            return Error("duplicate or inconsistent asset \(path)")
+        }
+    }
+    if list.len(body) > bundle.remaining {
+        return Error("bundle exceeds 32 MiB")
+    }
+    bundle.remaining -= list.len(body)
+    list.push(mut bundle.files, Asset(path: string.from(path), body: take body))
+    Ok(())
+}
+
+fn capture(
+    input: Dir,
+    source: String,
+    path: String,
+    mut bundle: Bundle,
+) -> Result[(), String] waits {
+    let body = read(input, source, 8388608u64)?
+    add(mut bundle, path, take body)
+}
+
+fn public_files(input: Dir, view_name: String) -> Result[Bundle, String] waits {
+    let p = plan(view_name)?
+    let mut bundle = empty_bundle()
+    view_files(input, p, mut bundle)?
+    for component in p.clients {
+        client_files(input, component, mut bundle)?
+    }
+    // The desktop reads the same inventory that is covered by the review digest.
+    let mut names: List[String] = list.new()
+    for file in bundle.files {
+        if file.path != "index.html" && !string.starts_with(file.path, "sdk/") {
+            list.push(mut names, clone(file.path))
+        }
+    }
+    list.sort(
+        mut names,
+        fn(a: String, b: String) -> Order {
+            order.cmp(string.as_bytes(a), string.as_bytes(b))
+        },
+    )
+    let mut routes = string.from("|")
+    for name in names {
+        string.push(mut routes, "\(name)|")
+    }
+    if routes == "|" || string.byte_len(routes) > 4096 {
+        return Error("invalid desktop asset allowlist")
+    }
+    add(mut bundle, "routes", string.into_bytes(take routes))?
+    list.sort(
+        mut bundle.files,
+        fn(a: Asset, b: Asset) -> Order {
+            order.cmp(string.as_bytes(a.path), string.as_bytes(b.path))
+        },
+    )
+    Ok(take bundle)
+}
+
+fn digest(raw: Bytes) -> String {
+    let mut out: Bytes = list.with_capacity(64)
+    for b in std.sha256.hash(raw) {
+        let (hi, lo) = std.hex.encode_byte(b, false)
+        list.push(mut out, hi)
+        list.push(mut out, lo)
+    }
+    result.unwrap(string.from_utf8(take out))
+}
+
+fn receipt(bundle: Bundle) -> String {
+    let mut text = string.from("{\"files\":[")
+    for i in 0u64 .. list.len(bundle.files) {
+        let file = view bundle.files[i]
+        if i != 0 {
+            string.push(mut text, ",")
+        }
+        string.push(
+            mut text, "{\"digest\":\"\(digest(file.body))\",\"len\":\(list.len(file.body)),\"path\":\"web/\(file.path)\"}",
+        )
+    }
+    string.push(mut text, "],\"roots\":[\"web\"]}")
+    digest(string.as_bytes(text))
+}
+
+fn write_asset(root: Dir, path: String, body: Bytes) -> Result[(), String] waits {
+    if !plain(path) {
+        return Error("invalid output path")
+    }
+    if let Some(parent) = std.path.parent(path) {
+        let _ = std.dir.create_dir_all(root, parent) ?=> |_| "cannot create asset directory"
+    }
+    let mut file = std.file.open(root, path, CreateNew) ?=> |_| "cannot create \(path)"
+    std.file.write_all(mut file, body) ?=> |_| "cannot write \(path)"
+    std.file.close(take file) ?=> |_| "cannot close \(path)"
+    Ok(())
+}
+
+fn publish(out: Dir, bundle: Bundle) -> Result[(), String] waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let temp = std.dir.create_temp(out, mut name) ?=> |_| "cannot create staging directory"
+    for file in bundle.files {
+        if let Error(take message) = write_asset(temp, file.path, file.body) {
+            let _ = std.dir.remove_all(out, name)
+            return Error(take message)
+        }
+    }
+    if let Error(_) = host.rename_dir(out, name, "web") {
+        let _ = std.dir.remove_all(out, name)
+        return Error("cannot install bundle into a fresh out/web")
+    }
+    Ok(())
+}
+
+fn assemble(
+    input: Dir,
+    out: Dir,
+    view_name: String,
+    expected: Option[String],
+) -> Result[String, String] waits {
+    let bundle = public_files(input, view_name)?
+    let sha = receipt(bundle)
+    if let Some(pin) = expected {
+        if pin != sha {
+            return Error("bundle differs from reviewed SHA-256")
+        }
+    }
+    publish(out, bundle)?
+    Ok("{\"view\":\"\(view_name)\",\"sha256\":\"\(sha)\"}")
+}
+
+pub fn main(
+    input: Dir,
+    out: Dir,
+    argv: Args,
+    output: Stdout,
+    errors: Stderr,
+) -> Result[(), Exit] waits {
+    if args.len(argv) < 1 || args.len(argv) > 2 {
+        let _ = stderr.write_line(errors, "usage: bundle VIEW [REVIEWED_SHA256]")
+        return Error(Exit(status: 2u8))
+    }
+    let pin = match args.get(argv, 1) {
+        Some(s) => Some(string.from(s)),
+        None => None,
+    }
+    let Some(view_name) = args.get(argv, 0) else {
+        return Error(Exit(status: 2u8))
+    }
+    match assemble(input, out, view_name, pin) {
+        Ok(line) => Ok(stdout.write_line(output, line) ?=> |_| Exit(status: 74u8)),
+        Error(message) => {
+            let _ = stderr.write_line(errors, message)
+            Error(Exit(status: 1u8))
+        },
+    }
+}

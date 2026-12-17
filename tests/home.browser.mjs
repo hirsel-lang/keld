@@ -29,7 +29,7 @@ const reach = (birth, port) => ({place: {text: birth}, base: `https://${birth}.a
 const hub = {
   apps: [{key: hex("Café"), activation: "18446744073709551615", reach: reach("p1", 8443)},
     {key: hex("Inventory ledger with a deliberately long descriptive name"), activation: "7", reach: reach("p3", 8443)}],
-  services: [{name: "agent", reach: {place: {text: "p2"}, base: "http://p2.localhost:31250/hirsel"}}, {name: "compiler", reach: null}],
+  services: [{name: "agent", reach: {tag: "Some", value: {place: {text: "p2"}, base: "http://p2.localhost:31250/hirsel"}}}, {name: "compiler", reach: {tag: "None"}}],
 };
 const linked = {session, hub: {apps: [], services: []}, links: five};
 const mixed = {session, hub, links: five};
@@ -40,6 +40,7 @@ const faults = [];
 
 const browser = await chromium.launch({
   headless: true, chromiumSandbox: true,
+  args: ["--disable-gpu", "--disable-software-rasterizer", "--num-raster-threads=1", "--renderer-process-limit=2"],
   executablePath: process.env.CHROME || resolve(homedir(), ".local/share/hirsel-browser/current/chrome"),
 });
 async function open(options) {

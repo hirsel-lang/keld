@@ -6,6 +6,7 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [("main.hirsel", "main"), ("auth.hirsel", "auth"), ("trust.hirsel", "trust")],
     dependencies: [
+        ("offers", Inherit),
         ("session", Path(package: "local/agent_session", major: 1, path: "../session", authority: [Args, Stderr, Dir, Net, Clock, Random, Tasks, Telemetry, Secret, Cred, Seed])),
         ("lash", Inherit),
         ("inference", Inherit),
@@ -17,8 +18,9 @@ pkg_v1.Package(
     build: Some(Build(root_limit: Some(1073741824))),
     program: Some(Program(
         module: Some("main"),
-        function: Some("standalone"),
+        function: Some("main"),
         grants: Some([
+            Places(parameter: "sessions", class: "sessions"),
             Dir("."),
             Clock,
             Random,

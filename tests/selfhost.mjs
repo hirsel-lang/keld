@@ -70,9 +70,9 @@ async function navigateInventory() {
   await screen("definition");
   await btn("DEPENDENTS").click();
   await result.getByText("DEPENDENTS", {exact: true}).waitFor();
-  assert.equal(await site.count(), 4);
+  assert.equal(await site.count(), 6);
   const bootSites = site.filter({hasText: "os/hub/boot.hirsel"});
-  assert.equal(await bootSites.count(), 2);
+  assert.equal(await bootSites.count(), 4);
   await bootSites.filter({hasText: "local/hub@1/main/main"}).click();
   await page.waitForFunction(() => document.querySelector(".ed-input")?.value.startsWith("pub fn main("));
   assert.deepEqual(await range(), [7, 11]);
@@ -108,7 +108,7 @@ async function reviewAgent() {
   await review.getByText("fn rejects_overrides_without_a_default()", {exact: false}).last().waitFor();
   await review.getByText("fn private_profiles_are_never_static_files()", {exact: false}).last().waitFor();
   assert.deepEqual(await review.locator(".diff-path").allTextContents(),
-    ["dev/desktop/tests.hirsel", "os/hub/laws.hirsel"]);
+    ["dev/desktop/place/tests.hirsel", "os/hub/laws.hirsel"]);
   await screen("agent-proposal");
   await page.locator(".mast-deck").getByRole("button", {name: "LAND → MAIN", exact: true}).click();
   const dialog = page.locator("dialog.dlg");
@@ -183,8 +183,8 @@ try {
     await btn("STOP CHECK").click();
     await page.getByText("Check stopped.", {exact: false}).first().waitFor();
     assert.equal(await page.locator(".verdict").count(), 0);
-    await coverage(4, ["dev/desktop", "os"]);
-    console.log("The focused Hub and desktop project returned all four coverage rows");
+    await coverage(32, ["dev/desktop", "."]);
+    console.log("The focused Hub and desktop project returned all 32 coverage rows");
   } else if (action === "verify" || action === "reopen") {
     await page.locator(".deck-title .state-landed").waitFor();
     await search.fill("LIFECYCLE   os\\hub");
@@ -199,7 +199,7 @@ try {
       assert.equal(await btn("NEW FILE").count(), 0);
       await select("os/hub/laws.hirsel", "fn rejects_overrides_without_a_default()");
       assert.ok(await editor.evaluate(input => input.readOnly));
-      await select("dev/desktop/tests.hirsel", "fn private_profiles_are_never_static_files()");
+      await select("dev/desktop/place/tests.hirsel", "fn private_profiles_are_never_static_files()");
       assert.ok(await editor.evaluate(input => input.readOnly));
       await screen("authored-laws");
       console.log("The rebuilt reader opened both accepted agent edits at the new head");
@@ -229,8 +229,8 @@ try {
   if (config.compiler && action !== "navigate") {
     if (action !== "verify") await navigateInventory();
     // Count each checked member and pin in its own workspace, including shared libraries.
-    await coverage(45, ["accounts", "agents", "dev/analysis", "dev/codebase", "dev/desktop", "mosaic", "os"]);
-    console.log("The installed Compiler returned complete coverage for all seven source roots");
+    await coverage(34, ["dev/desktop", ".", "mosaic"]);
+    console.log("The installed Compiler returned complete coverage for all three source roots");
   }
   assert.deepEqual(errors, []);
 } catch (error) {

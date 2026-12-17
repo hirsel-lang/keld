@@ -14,6 +14,7 @@ fn script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
     for msg in r.messages {
         if let User(s) = msg { prompt = clone(s) }
     }
+    if prompt == "Test overrides without a default and exclusion of private connection files. Check and propose the change." { return author_script(r) }
     if prompt == "count" || prompt == "revoke" { return counter_script(r, prompt == "revoke") }
     for msg in r.messages {
         if let User(prompt) = msg {

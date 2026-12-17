@@ -40,9 +40,11 @@ fn place(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Register
 }
 
 fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.RegisterError] {
+    runner.granted(mut reg, code.describe(catalog), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(list_apps), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(describe), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(reconcile), 524288u64, runner.DEFAULT_STEPS)?
+    runner.granted(mut reg, code.describe(plan_upgrade), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(install), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(upgrade), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(remove), 524288u64, runner.DEFAULT_STEPS)?
@@ -69,11 +71,17 @@ fn allow[A: codec, R: codec](
     result.unwrap(runner.triggers.allow(mut entries, result.unwrap(runner.triggers.granted(entry))))
 }
 
-fn startup() -> FrozenBytes {
+fn headless_startup() -> FrozenBytes { plan(list.new()) }
+
+fn startup() -> FrozenBytes { plan(service_slots()) }
+
+fn plan(services: List[u32]) -> FrozenBytes {
     let mut entries = runner.triggers.empty_entries()
+    allow(mut entries, code.describe(catalog))
     allow(mut entries, code.describe(list_apps))
     allow(mut entries, code.describe(describe))
     allow(mut entries, code.describe(reconcile))
+    allow(mut entries, code.describe(plan_upgrade))
     allow(mut entries, code.describe(install))
     allow(mut entries, code.describe(upgrade))
     allow(mut entries, code.describe(remove))
@@ -98,7 +106,7 @@ fn startup() -> FrozenBytes {
         ]),
     ]
     let mut slots: List[u32] = [2u32, 3u32, 5u32]
-    for slot in service_slots() {
+    for slot in services {
         list.push(mut slots, slot)
         list.push(mut plan.needs, runner.ProviderNeed(
             slot, kind: "Places", purpose: "call", operations: ["list", "ensure", "remove"],
@@ -184,16 +192,13 @@ fn trust(keys: String, clock: Clock) -> Result[jwtbind.PublicVerifier, Exit] {
     Ok(jwtbind.static_verifier(take issuer, keys, clock) ?=> |_| Exit(status: 2u8))
 }
 
-fn run(
-    dir: Dir,
+fn start_manager(
     clock: Clock,
     random: Random,
     tasks: Tasks,
-    args: Args,
     apps: places.Places,
     take services: List[Service],
-    entry: places.ServingEntry,
-) -> Result[(), Exit] waits {
+) -> Result[(Task[()], Inputs), Exit] waits {
     let verifier = trust(ADMIN_JWKS, clock)?
     let (take send, take inbox): (Sender[Command], Receiver[Command]) = channel.new(4u64)
     let worker = task.spawn(
@@ -202,12 +207,6 @@ fn run(
         Manager(apps, random, services: take services, inbox: take inbox),
         manage,
     )
-    let outcome = runner.serve_checked(
-        entry, args, setup(dir, clock, random, tasks, args)?,
-        code.describe(startup), code.describe(provide),
-        Inputs(verifier: jwtbind.public_grant(verifier), apps, inbox: take send),
-        None,
-    )
-    let _ = task.join(take worker)
-    take outcome
+    let inputs = Inputs(verifier: jwtbind.public_grant(verifier), apps, inbox: take send)
+    Ok((take worker, take inputs))
 }

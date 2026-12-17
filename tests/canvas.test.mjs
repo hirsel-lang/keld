@@ -107,7 +107,7 @@ test("The page shows real catalog items only, isolates every launch and drops ol
   const hex = text => Buffer.from(text).toString("hex");
   const reach = {place: {text: "p1"}, base: "https://p1.apps.example.test:8443/hirsel"};
   const hub = {apps: [{key: hex(label), activation: "18446744073709551615", reach}],
-    services: [{name: "compiler", reach: null}]};
+    services: [{name: "compiler", reach: {tag: "None"}}]};
   const links = [link("Hirsel Dev", "dev", {icon: "dev", access: "Owner"}), link("Mosaic", "mosaic", {icon: "javascript:x"})];
   let pending = {hub, links};
   Object.assign(globalThis, {

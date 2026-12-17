@@ -9,7 +9,7 @@ const dev = {name: "Hirsel Dev", view: "https://dev.example.test/", description:
 const reach = {place: {text: "p1"}, base: "https://p1.apps.example.test:8443/hirsel"};
 const app = {key: "436166c3a9", activation: "18446744073709551615", reach};
 const local = {place: {text: "p2"}, base: "http://p2.localhost:31250/hirsel"};
-const hub = {apps: [app], services: [{name:"agent", reach:local}, {name:"compiler", reach:null}]};
+const hub = {apps: [app], services: [{name:"agent", reach:{tag:"Some",value:local}}, {name:"compiler", reach:{tag:"None"}}]};
 
 test("Home keeps every activation digit and never infers a site from a service address", () => {
   const rows = catalog({hub, links: [dev]}, home);

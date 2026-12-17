@@ -88,7 +88,7 @@ pkg_v1.Lock(
         ("local/desktop@1", LockRow(
             kind: Member(
                 version: "1.0.0",
-                dir: ".",
+                dir: "place",
             ),
             edges: ["hirsel.ai/assets@1", "runner@1", "std@1", "store@1"],
         )),

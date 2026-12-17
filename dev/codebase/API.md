@@ -9,15 +9,16 @@ immutable revisions.
 
 ## Packages
 
-`dev/codebase` is a workspace of three members:
+The repository workspace has four members under `dev/codebase`.
 
 | Member | Package | Role |
 |---|---|---|
 | `lib/` | `hirsel.ai/codebase` | Request and result types, transactions, views, `register`, `schema` and the typed client entries. Reaches no capability. |
 | `place/` | `local/codebase_place` | The published Place: hosted serving, bind, verifier and `trust.hirsel`. Its laws need only `Clock` and `Random`. |
 | `served/` | `local/codebase_served` | Loopback transport laws (needs `Net`). Never published. |
+| `cli/` | `local/codebase_cli` | Native client for snapshots and guarded operations. Its offline laws need only a scratch directory. |
 
-Publish with `--package place`. The Hub's gate admits it because its tests take no
+Select `dev/codebase/place` for publication. The Hub's gate admits it because its tests take no
 `Net`; the transport laws live only in `served/`.
 
 ## Objects
@@ -86,8 +87,8 @@ A fork has a different Store and receives a new subject. The session signs a
 60-second project ticket for each permitted connection. Dev passes no bearer
 credential to Agents.
 
-`--credential-env VAR` takes the token as hex:
-`printf %s "$TOKEN" | xxd -p | tr -d '\n'`.
+The stock Hirsel commands take hex JWT bytes through `--credential-env VAR`.
+The [Codebase CLI](#native-codebase-cli) reads a compact JWT on private standard input.
 
 Native clients (MCP, `hirsel call`, the Lash agent) send no `Origin` and are
 admitted. A browser is admitted only from an exact origin listed in
@@ -189,13 +190,13 @@ types and callees only; `Tables` is opaque and no table handle or transaction bo
 is public.
 
 ```hcfg
-("codebase", Path(package: "hirsel.ai/codebase", major: 1, path: "<rel>/dev/codebase/lib", authority: []))
+("codebase", Inherit)
 ```
 
-A `Path` binding needs `lib/` to be a member of the consumer's workspace. From
+The root manifest binds `codebase` to `dev/codebase/lib` by path. From
 another workspace, `hirsel pack` the library (its name is scoped for this) and bind
 the archive with `Published(package: "hirsel.ai/codebase", major: 1, root: "sha256:…",
-locator: Archive("vendor/…"), authority: [])`, as `agents` does for Lash.
+locator: Archive("vendor/…"), authority: [])`.
 
 Writes are `runner.client.transact_entry` (recovered) callees, used with
 `runner.client.call(mut c, codebase.write_entry(), arg, deadline_ms)`:
@@ -237,55 +238,84 @@ are public too: `codebase.digest_of`, `codebase.tree_digest`, `codebase.part_cou
 `codebase.auth.role(caller)`. `served/laws.hirsel` drives every write and the reads
 through these entries over loopback.
 
-## Using it from a script
+## Native Codebase CLI
 
-After Dev setup, run `./run --state "$AGENTS" codebase` from the repository root
-with any of the commands below. The operator reads the installed Codebase URL,
-uses reader access for lookups and exports and opens the MCP bridge with only
-the write operations the command needs. It returns lookups as JSON. The local
-digest works without an installation. Keep your source and export directories
-separate from the private installation.
+Build the client from the repository root with
+`hirsel build dev/codebase/cli --frozen -o codebase`. Run it from a directory
+containing only project snapshots. Paths are relative to that directory.
 
-For a separate Place, `tools/codebase.py` accepts `CODEBASE_URL` (for example
-`ws://127.0.0.1:PORT/hirsel`) and the hex credential in `CODEBASE_CREDENTIAL`.
-Both forms drive the installed `hirsel mcp` over stdio through `tools/drive.py`.
+`digest` works offline. Every other command takes the project's WebSocket URL
+and reads one short-lived compact Codebase JWT from non-interactive standard
+input through EOF (16 KiB maximum). The native owner program issues these with
+`compact codebase reader:dev` for queries and export or `compact codebase owner`
+for owner operations. The Place enforces the
+[role table](#credentials) for every operation. This client has no issuer key,
+installation configuration, credential environment variable or automatic upgrade
+to owner. Keep private deployment files outside the granted directory.
 
-```sh
-codebase.py digest DIR [--skip .git]            # offline tree digest of DIR
-codebase.py target main                         # Owner: create an empty target
-codebase.py open fix-save --target main         # prints the starting REV:GEN
-codebase.py export REV DIR                      # write the exact tree, verify it
-codebase.py capture DIR --change fix-save --expect REV:GEN [--onto REV:GEN] [--skip .git]
-codebase.py propose fix-save --expect REV:GEN   # prints the proposal id
-codebase.py land main --expect REV:GEN --proposal ID   # Owner
-codebase.py head main | change NAME | proposal ID | conflict ID
+The URL must use `ws`, a local authority (`127.0.0.1`, `localhost`,
+`*.localhost` or the Hub's `*.apps.os.test`) and the exact path `/hirsel`.
+The client connects directly to
+127.0.0.1 with the supplied HTTP authority so Front can select the project.
+It uses the library's typed Runner entries for all calls and queries.
+
+```text
+codebase digest SNAPSHOT
+codebase URL target NAME
+codebase URL open CHANGE TARGET
+codebase URL export REV NEW_SNAPSHOT
+codebase URL capture SNAPSHOT CHANGE REV:GEN [ONTO_REV:ONTO_GEN]
+codebase URL propose CHANGE REV:GEN
+codebase URL land TARGET REV:GEN PROPOSAL_ID
+codebase URL head TARGET
+codebase URL change CHANGE
+codebase URL proposal ID
+codebase URL conflict ID
 ```
 
-`capture` reads every regular file, executable and symlink under `DIR`, refusing
-special files and non-UTF-8 paths. It diffs them against the `--onto` (or
-`--expect`) revision, uploads only files the Place lacks, and writes the edits as
-guarded batches of at most 256 edits, each batch guarded on the tip the previous
-one returned. It checks each batch against its expected digest and generation,
-then reads the change again to confirm the final `REV:GEN` and any requested base.
-Without `--onto`, an unchanged tree leaves a pending proposal intact. If a
-later batch fails, inspect the change before continuing. Earlier batches can
-already be visible. A `Competing` reply prints the conflict id and the current
-tip and exits 3. `export` writes into an empty directory, checks each file's
-`sha256`, and checks that both the listing and the written directory digest to the
-revision.
+A snapshot is a strict Hirsel typed JSON array. Each item contains its UTF-8
+path, explicit kind and padded base64 content. For example, this tree has an
+empty executable and a symlink whose target bytes spell `tool`.
 
-Coordinating agents pass only change names and `REV:GEN` refs. A second agent runs
-`export` on the tip it was given, edits, and `capture`s against that ref. Neither
-needs the other's checkout or conversation.
+```json
+[
+  {"path":"tool","kind":"Executable","content":""},
+  {"path":"link","kind":"Symlink","content":"dG9vbA=="}
+]
+```
 
-Through MCP directly, `hirsel mcp --url URL --credential-env VAR --allow codebase/write
---allow codebase/put_parts ...` exposes each allowed write as a tool named `codebase.write`
-and so on, and the reads as resources such as
-`hirsel://place/codebase/read_tree{?args}`, where `args` is the URL-encoded JSON
-argument.
+`digest` and `capture` sort entries by path bytes and use the library's canonical
+tree digest. The snapshot describes the **entire** desired tree. Omitted paths
+are deleted. An empty array explicitly requests the empty tree. The client
+accepts up to 48 MiB of JSON and 24 MiB of total file content per snapshot, in
+addition to the Place limits. It rejects malformed paths, duplicates, directory
+collisions and invalid link targets. `export` checks the pagination, ordering,
+tree digest, file sizes, part sizes and file hashes before creating a new file.
+It reopens the file and verifies the digest. A failed disk write can leave a
+partial file. Existing files are never replaced.
+
+`target`, `open`, `capture` and `land` print `REV:GEN`. Use the change tip as
+the guard for capture and proposal, and the target head for landing. `propose`
+prints the numeric proposal id. Point queries print the library's `Lookup` as
+strict typed JSON, where bytes are base64 and 64-bit integers are decimal
+strings. The revision text in command arguments is always 64 lowercase hex
+digits.
+
+`capture` compares the snapshot with the specified tip or explicit rebase head,
+uploads absent files, checks sealing receipts and rereads the snapshot before
+writing. It guards each batch on the preceding confirmed tip and checks both
+the predicted tree digest and generation. Only the first batch carries a rebase.
+It reads the change again to confirm the final tip and requested base. Without a
+rebase an unchanged tree leaves a pending proposal intact. A competing write
+prints the conflict id and current tip and exits 3. After any failed or
+unconfirmed operation, read the change or head before continuing. Earlier
+batches can already be visible.
 
 ## Limits and gaps
 
+- The CLI exchanges snapshots. Direct directory capture and checkout require
+  no-follow executable-mode inspection, byte-preserving symlink reads and
+  creation, and explicit file modes on creation in the Hirsel host API.
 - Paths must be UTF-8. Mode bits other than the executable bit, empty directories,
   ownership and timestamps are not recorded.
 - A capture of more than 256 edits is several guarded writes, so intermediate tips

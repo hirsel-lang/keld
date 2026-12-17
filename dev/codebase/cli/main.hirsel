@@ -1,0 +1,231 @@
+const USAGE: String = "expected digest SNAPSHOT or URL followed by a Codebase command (see API.md)"
+
+type Command =
+    Target(codebase.NewTarget)
+    | Open(codebase.OpenChange)
+    | Capture(String, String, codebase.Ref, Option[codebase.Ref])
+    | Export(Bytes, String)
+    | Propose(codebase.Propose)
+    | Land(codebase.Land)
+    | Head(String)
+    | Change(String)
+    | Proposal(u64)
+    | Conflict(u64)
+
+type Output = Printed(String) | Lost(codebase.ConflictRef)
+
+fn hex(data: Bytes) -> String {
+    let mut raw: Bytes = list.with_capacity(2 * list.len(data))
+    std.hex.append_from(
+        mut raw,
+        list.len(data),
+        scoped fn(i: u64) -> u8 {
+            data[i]
+        },
+    )
+    result.unwrap(string.from_utf8(take raw))
+}
+
+fn show(r: codebase.Ref) -> String {
+    "\(hex(r.rev)):\(r.generation)"
+}
+
+fn digest(text: String) -> Result[Bytes, String] {
+    let mut raw: Bytes = list.new()
+    if string.byte_len(text) != 64
+        || !std.hex.decode(mut raw, string.as_bytes(text))
+        || hex(raw) != text {
+        return Error("expected a lowercase revision digest")
+    }
+    Ok(take raw)
+}
+
+fn number(text: String) -> Result[u64, String] {
+    if string.byte_len(text) > 20 {
+        return Error("unsigned integer too long")
+    }
+    Ok(int.parse_uint(text, 10) ?=> |_| "expected an unsigned integer")
+}
+
+fn parse_ref(text: String) -> Result[codebase.Ref, String] {
+    let n = string.byte_len(text)
+    if n < 66 || string.as_bytes(text)[64] != b':' {
+        return Error("expected REV:GEN")
+    }
+    let rev = digest(string.slice(text, 0, 64))?
+    let generation = number(string.slice(text, 65, n))?
+    Ok(codebase.Ref(rev: take rev, generation))
+}
+
+fn parse(a: List[String]) -> Result[Command, String] {
+    let n = list.len(a)
+    if n < 2 {
+        return Error(USAGE)
+    }
+    match a[0] {
+        "target" if n == 2 => Ok(Target(codebase.NewTarget(name: clone(a[1])))),
+        "open" if n == 3 => Ok(Open(codebase.OpenChange(name: clone(a[1]), target: clone(a[2])))),
+        "export" if n == 3 => Ok(Export(digest(a[1])?, clone(a[2]))),
+        "capture" if n == 4 || n == 5 => {
+            let onto = if n == 5 {
+                Some(parse_ref(a[4])?)
+            } else {
+                None
+            }
+            Ok(Capture(clone(a[1]), clone(a[2]), parse_ref(a[3])?, take onto))
+        },
+        "propose" if n
+            == 3 => Ok(Propose(codebase.Propose(change: clone(a[1]), expected: parse_ref(a[2])?))),
+        "land" if n
+            == 4 => Ok(Land(codebase.Land(
+            target: clone(a[1]),
+            expected: parse_ref(a[2])?,
+            proposal: number(a[3])?,
+        ))),
+        "head" if n == 2 => Ok(Head(clone(a[1]))),
+        "change" if n == 2 => Ok(Change(clone(a[1]))),
+        "proposal" if n == 2 => Ok(Proposal(number(a[1])?)),
+        "conflict" if n == 2 => Ok(Conflict(number(a[1])?)),
+        _ => Error(USAGE),
+    }
+}
+
+fn execute(mut s: Session, dir: Dir, take cmd: Command) -> Result[Output, String] waits {
+    let line = match take cmd {
+        Target(take a) => show(call(mut s, codebase.create_target_entry(), take a)?),
+        Open(take a) => show(call(mut s, codebase.open_change_entry(), take a)?),
+        Propose(take a) => {
+            let id = call(mut s, codebase.propose_entry(), take a)?
+            "\(id)"
+        },
+        Land(take a) => show(call(mut s, codebase.land_entry(), take a)?),
+        Head(take key) => json(lookup(mut s, codebase.read_head_entry(), take key)?)?,
+        Change(take key) => json(lookup(mut s, codebase.read_change_entry(), take key)?)?,
+        Proposal(id) => json(lookup(mut s, codebase.read_proposal_entry(), id)?)?,
+        Conflict(id) => json(lookup(mut s, codebase.read_conflict_entry(), id)?)?,
+        Export(rev, path) => export_snapshot(mut s, dir, rev, path)?,
+        Capture(path, name, expected, onto) => {
+            match capture(mut s, dir, path, name, expected, onto)? {
+                Saved(tip) => show(tip),
+                Competing(take conflict) => return Ok(Lost(take conflict)),
+            }
+        },
+    }
+    Ok(Printed(take line))
+}
+
+fn endpoint(url: String) -> Result[std.websocket.Endpoint, String] {
+    let peer = std.websocket.endpoint(url) ?=> |_| "invalid Codebase URL"
+    if peer.secure
+        || peer.target != "/hirsel"
+        || !(
+            peer.host == "127.0.0.1"
+                || peer.host == "localhost"
+                || string.ends_with(peer.host, ".localhost")
+                || string.ends_with(peer.host, ".apps.os.test")
+        ) {
+        return Error("expected a loopback Codebase URL with path /hirsel")
+    }
+    Ok(take peer)
+}
+
+// A short-lived, already issued Codebase JWT arrives on private stdin. No
+// environment fallback, issuer key, installation directory or agent token mint.
+fn credential(input: Stdin) -> Result[Bytes, String] waits {
+    if stdin.is_terminal(input) {
+        return Error("supply the Codebase credential on private stdin")
+    }
+    let mut token: Bytes = list.with_capacity(16385)
+    loop {
+        let n = stdin.read(input, mut token, Never) ?=> |_| "credential read failed"
+        if list.len(token) > 16384 {
+            return Error("oversized credential")
+        }
+        if n == 0 {
+            break
+        }
+    }
+    let text = string.from_utf8(take token) ?=> |_| "invalid credential"
+    if string.trim_ascii(text) == "" {
+        return Error("missing credential")
+    }
+    Ok(clone(string.as_bytes(string.trim_ascii(text))))
+}
+
+fn run(
+    dir: Dir,
+    argv: Args,
+    input: Stdin,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    net: Net,
+) -> Result[Output, String] waits {
+    let Some(first) = args.get(argv, 0) else {
+        return Error(USAGE)
+    }
+    if first == "digest" && args.len(argv) == 2 {
+        let Some(path) = args.get(argv, 1) else {
+            return Error(USAGE)
+        }
+        let files = load(dir, path)?
+        return Ok(Printed(hex(codebase.tree_digest(index(files)?))))
+    }
+    let peer = endpoint(first)?
+    let mut words: List[String] = list.new()
+    for i in 1u64 .. args.len(argv) {
+        let Some(word) = args.get(argv, i) else {
+            return Error(USAGE)
+        }
+        list.push(mut words, string.from(word))
+    }
+    let cmd = parse(words)?
+    let keys = runner.client.entry_keys(code.describe(codebase.register))
+        ?=> |_| "invalid entry set"
+    let source = runner.credential.fixed(credential(input)?)
+    let socket = runner.wire_defaults(1048576u64, std.http_origin.native_origin()).socket
+    let client = runner.client.client_at(
+        tasks,
+        runner.client.client_cost(source),
+        net,
+        clock,
+        random,
+        keys,
+        socket,
+        std.net.localhost(peer.port),
+        string.as_bytes(peer.authority),
+        take source,
+        None,
+        DEADLINE,
+    )
+        ?=> |_| "Codebase session failed"
+    let mut s = Session(client: take client, tasks)
+    let output = execute(mut s, dir, take cmd)
+    let Session(client: take client, ..) = take s
+    runner.client.close(take client)
+    take output
+}
+
+pub fn main(
+    dir: Dir,
+    argv: Args,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    net: Net,
+) -> Result[(), Exit] waits {
+    match run(dir, argv, input, tasks, clock, random, net) {
+        Ok(Printed(line)) => Ok(stdout.write_line(out, line) ?=> |_| Exit(status: 74u8)),
+        Ok(Lost(c)) => {
+            let _ = stdout.write_line(out, "competing conflict=\(c.id) current=\(show(c.current))")
+            Error(Exit(status: 3u8))
+        },
+        Error(problem) => {
+            let _ = stderr.write_line(err, problem)
+            Error(Exit(status: 1u8))
+        },
+    }
+}

@@ -1,0 +1,79 @@
+// Deliberately omit the install revision and service keys from the display model.
+type AppRow: codec + send {
+    key: Bytes,
+    reach: places.Reach,
+    activation: String
+}
+
+type ServiceRow: codec + send {
+    name: String,
+    reach: Option[places.Reach]
+}
+
+type Catalog: codec + send {
+    apps: List[AppRow],
+    services: List[ServiceRow]
+}
+
+fn append_app(
+    mut rows: List[AppRow],
+    child: places.Child,
+    inspected: places.Inspection,
+) -> Result[(), Refusal] {
+    if child.reach.place != inspected.place {
+        return Error(InDoubt)
+    }
+    for row in rows {
+        if row.key == child.key || row.reach.place == child.reach.place {
+            return Error(InDoubt)
+        }
+    }
+    list.push(
+        mut rows,
+        AppRow(
+            key: clone(child.key),
+            reach: clone(child.reach),
+            activation: "\(inspected.activation)",
+        ),
+    )
+    Ok(())
+}
+
+// One manager turn covers the entire walk. No Hub mutation can run between
+// pages, or between a listed birth and its activation check.
+fn read_catalog(m: Manager) -> Result[Catalog, Refusal] waits {
+    let mut apps: List[AppRow] = list.new()
+    let mut after: Option[places.PlaceKey] = None
+    loop {
+        let rows = places.list(m.apps, after, 64u32) ?=> Registry
+        if list.len(rows) == 0u64 {
+            break
+        }
+        for child in rows {
+            let inspected = places.inspect(m.apps, child.key) ?=> Registry
+            append_app(mut apps, child, inspected)?
+            after = Some(clone(child.reach.place))
+        }
+    }
+    let mut services: List[ServiceRow] = list.new()
+    for s in m.services {
+        let reach = match lookup(s.pool, b"primary")? {
+            Some(child) => Some(clone(child.reach)),
+            None => None,
+        }
+        list.push(mut services, ServiceRow(name: clone(s.name), reach: take reach))
+    }
+    Ok(Catalog(apps: take apps, services: take services))
+}
+
+fn catalog(
+    g: Grant,
+    caller: runner.Caller,
+    take _input: (),
+) -> Result[Result[Catalog, Refusal], Capacity] waits {
+    let (
+        take send,
+        take reply,
+    ): (Sender[Result[Catalog, Refusal]], Receiver[Result[Catalog, Refusal]]) = channel.new(1u64)
+    dispatch(g, caller, ReadCatalog(take send), take reply)
+}

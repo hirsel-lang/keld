@@ -52,15 +52,12 @@ h1 { font-size: clamp(32px, 4vw, 46px); line-height: 1.08; letter-spacing: -.05e
 .notice:empty { display: none }
 
 .grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: clamp(24px, 4vw, 48px); align-items: start; margin-bottom: 48px }
-.stack { display: flex; flex-direction: column; gap: 18px; min-width: 0 }
-.allowance[hidden] + .stack { display: contents }
 .card { border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet); min-width: 0; overflow: hidden }
 .card-head { display: flex; align-items: center; gap: 14px; padding: 18px 22px; border-bottom: 1px solid var(--rule);
   background: radial-gradient(var(--grid) .85px, transparent 1px) center/12px 12px, var(--tone) }
 .title { flex: 1; min-width: 0 }
 .card-body { padding: 20px 22px 22px; display: flex; flex-direction: column; gap: 14px }
 .icon { display: grid; flex-shrink: 0; place-items: center; width: 44px; height: 44px; border-radius: 9px; font: bold 15px var(--mono); color: var(--sheet); background: var(--ink); box-shadow: 3px 3px 0 var(--grid) }
-.icon.gpt { font-size: 21px }
 .eyebrow,footer { font: 11px/1.5 var(--mono); color: var(--dim); text-transform: uppercase; letter-spacing: .09em }
 h2 { font-size: 23px; letter-spacing: -.035em; font-weight: 620; line-height: 1.15; overflow-wrap: anywhere }
 h2.small { font-size: 19px; margin-top: -8px }

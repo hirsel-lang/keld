@@ -1,0 +1,80 @@
+fn read_file(d: Dir, path: String, cap: u64) -> Result[Bytes, String] waits {
+    let mut body: Bytes = list.new()
+    let Ok(()) = std.file.read_bounded(d, mut body, path, cap) else {
+        return Error("missing or oversized input \(path)")
+    }
+    Ok(take body)
+}
+
+// A workspace declaration contributes only its manifest. Each member owns
+// the files below its directory up to the boundary of the next member.
+fn select(scope: std.lock.Inventory, path: String) -> Option[(u64, String)] {
+    let mut index = 0u64
+    let mut cut = 0u64
+    for i in 1u64 .. list.len(scope.locals) {
+        let prefix = "\(scope.locals[i].directory)/"
+        if string.byte_len(prefix) > cut && string.starts_with(path, prefix) {
+            index = i
+            cut = string.byte_len(prefix)
+        }
+    }
+    if index == 0 && scope.locals[0].identity == None && path != "hirsel.hcfg" {
+        return None
+    }
+    Some((index, string.from(string.slice(path, cut, string.byte_len(path)))))
+}
+
+fn collect(
+    root: Dir,
+    packages: Dir,
+    scope: std.lock.Inventory,
+) -> Result[compiler.Workspace, String] waits {
+    let mut members: List[compiler.WorkspaceMember] = list.new()
+    for local in scope.locals {
+        let directory = if local.directory == "." {
+            "ws"
+        } else {
+            "ws/\(local.directory)"
+        }
+        list.push(mut members, compiler.WorkspaceMember(directory: take directory, files: []))
+    }
+    let mut remaining = 33554432u64
+    let mut walk = std.dir.walk(root, None)
+    while let Some(entry) = (std.dir.next(mut walk) ?=> |_| "cannot walk workspace") {
+        let leaf = std.path.name(entry.name)
+        if string.starts_with(leaf, ".") || leaf == "vendor" || leaf == "node_modules" {
+            std.dir.skip(mut walk)
+            continue
+        }
+        match entry.kind {
+            Directory => continue,
+            File => (),
+            _ => return Error("unexpected file kind at \(entry.name)"),
+        }
+        if leaf != "hirsel.hcfg" && !string.ends_with(leaf, ".hirsel") {
+            continue
+        }
+        let Some((at, take path)) = select(scope, entry.name) else {
+            continue
+        }
+        let content = read_file(root, entry.name, remaining)?
+        remaining -= list.len(content)
+        list.push(
+            mut members[at].files,
+            compiler.WorkspaceFile(path: take path, content: take content),
+        )
+    }
+    let mut pins: List[compiler.LibraryEntry] = list.new()
+    for pin in scope.pins {
+        let path = "\(string.slice(pin.root, 0, 2))/\(string.slice(pin.root, 2, 64))"
+        let content = read_file(packages, path, remaining)?
+        remaining -= list.len(content)
+        list.push(mut pins, compiler.LibraryEntry(root: clone(pin.root), content: take content))
+    }
+    Ok(compiler.Workspace(
+        members: take members,
+        pins: take pins,
+        target: "host",
+        include_tests: true,
+    ))
+}

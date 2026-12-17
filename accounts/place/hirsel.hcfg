@@ -13,16 +13,12 @@ pkg_v1.Package(
     ],
     program: Some(Program(
         module: Some("main"),
-        function: Some("main"),
+        function: Some("offline"),
         grants: Some([
             Dir("."),
             Clock,
             Random,
             Tasks,
-            Net(Resolve("openrouter.ai")),
-            Net(Connect(cidr: "0.0.0.0/0", first_port: 443, last_port: 443, public_only: Some(true))),
-            Net(Tls("openrouter.ai 443-443 System")),
-            Secret(parameter: "api_key", source: Sealed("accounts_openrouter"), policy: "tls_send(openrouter.ai)"),
         ]),
     )),
     build: Some(Build(root_limit: Some(805306368))),

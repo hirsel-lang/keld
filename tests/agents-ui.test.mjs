@@ -470,8 +470,8 @@ test("A refresh shows another device's agents and messages without sending or re
 });
 
 test("The MCP command names one session exactly and refuses anything a shell or option parser would reinterpret", () => {
-  assert.equal(mcpCommand("menu-0a1b", "Qm9.x_y-z"), "./run agent-mcp --session menu-0a1b --birth Qm9.x_y-z");
-  assert.equal(mcpCommand("menu", "~home"), "./run agent-mcp --session menu --birth '~home'");
+  assert.equal(mcpCommand("menu-0a1b", "Qm9.x_y-z"), 'AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp menu-0a1b Qm9.x_y-z)" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call');
+  assert.equal(mcpCommand("menu", "~home"), `AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp menu '~home')" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call`);
   const bad = [
     ["menu", ""], ["menu", "a b"], ["menu", "a'b"], ["menu", "$(id)"], ["menu", "a;b"], ["menu", "a\nb"], ["menu", "é"],
     ["menu", "-x"], ["menu", "x".repeat(129)], ["menu", undefined], ["Menu", "b"], ["-menu", "b"], ["", "b"], ["a".repeat(65), "b"],

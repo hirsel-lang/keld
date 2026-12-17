@@ -1,0 +1,198 @@
+// A snapshot carries explicit kinds because Dir cannot expose execute bits
+// or read or create symlinks. Never infer Regular from an incomplete stat.
+type Source: codec {
+    path: String,
+    kind: codebase.Kind,
+    content: Bytes,
+}
+
+const CONTENT_MAX: u64 = 25165824u64
+
+const JSON_MAX: u64 = 50331648u64
+
+fn json[T: codec](value: T) -> Result[String, String] {
+    let format: std.json.Format[T] = std.json.typed() ?=> |_| "unsupported output"
+    let mut line = string.new()
+    let mut scratch: Bytes = list.new()
+    std.json.push_typed(mut line, format, value, mut scratch) ?=> |_| "invalid output"
+    Ok(take line)
+}
+
+fn load(dir: Dir, path: String) -> Result[List[Source], String] waits {
+    let Ok(Stat(kind: File, ..)) = std.dir.stat(dir, path) else {
+        return Error("expected a regular snapshot file")
+    }
+    let mut data: Bytes = list.new()
+    std.file.read_bounded(dir, mut data, path, JSON_MAX) ?=> |_| "missing or oversized snapshot"
+    let format: std.json.Format[List[Source]] = std.json.typed() ?=> |_| "unsupported snapshot"
+    let mut files = std.json.decode_typed(format, take data, 268435456u64)
+        ?=> |_| "invalid snapshot"
+    list.sort(
+        mut files,
+        fn(a: Source, b: Source) -> Order {
+            order.cmp(string.as_bytes(a.path), string.as_bytes(b.path))
+        },
+    )
+    Ok(take files)
+}
+
+fn store_snapshot(
+    dir: Dir,
+    path: String,
+    files: List[Source],
+    rev: Bytes,
+) -> Result[(), String] waits {
+    if codebase.tree_digest(index(files)?) != rev {
+        return Error("snapshot differs from the requested tree")
+    }
+    let line = json(files)?
+    if string.byte_len(line) > JSON_MAX {
+        return Error("oversized snapshot")
+    }
+    let mut out = std.file.open(dir, path, CreateNew) ?=> |_| "expected a new snapshot file"
+    std.file.write_all(mut out, string.as_bytes(line)) ?=> |_| "incomplete snapshot write"
+    std.file.close(take out) ?=> |_| "unconfirmed snapshot write"
+    if codebase.tree_digest(index(load(dir, path)?)?) != rev {
+        return Error("snapshot changed on disk")
+    }
+    Ok(())
+}
+
+fn index(files: List[Source]) -> Result[List[codebase.Entry], String] {
+    let mut entries: List[codebase.Entry] = list.new()
+    for f in files {
+        if let Symlink = f.kind {
+            if list.contains(f.content, 0u8) {
+                return Error("invalid symlink target")
+            }
+        }
+        list.push(
+            mut entries,
+            codebase.Entry(
+                path: clone(f.path),
+                kind: f.kind,
+                size: list.len(f.content),
+                file: codebase.digest_of(f.content),
+            ),
+        )
+    }
+    validate(entries)?
+    Ok(take entries)
+}
+
+fn validate(entries: List[codebase.Entry]) -> Result[(), String] {
+    let mut room = codebase.TREE_BYTES_MAX
+    let mut content = CONTENT_MAX
+    for i in 0u64 .. list.len(entries) {
+        let e = view entries[i]
+        if !codebase.valid_path(e.path) || list.len(e.file) != 32 || e.size > codebase.FILE_MAX {
+            return Error("invalid tree entry")
+        }
+        if let Symlink = e.kind {
+            if e.size == 0 || e.size > codebase.SYMLINK_MAX {
+                return Error("invalid symlink size")
+            }
+        }
+        if i > 0
+            && order.cmp(string.as_bytes(entries[i - 1].path), string.as_bytes(e.path)) != Less {
+            return Error("unsorted or duplicate path")
+        }
+        let cost = string.byte_len(e.path) + codebase.ENTRY_OVERHEAD
+        if cost > room || e.size > content {
+            return Error("tree exceeds snapshot limits")
+        }
+        room -= cost
+        content -= e.size
+    }
+    if let Some(_) = codebase.first_collision(entries) {
+        return Error("path is also a directory")
+    }
+    Ok(())
+}
+
+fn extend_page(mut entries: List[codebase.Entry], page: codebase.Listing) -> Result[(), String] {
+    let n = list.len(page.entries)
+    if let Some(cursor) = view page.next {
+        if n == 0 || cursor != page.entries[n - 1].path {
+            return Error("invalid tree cursor")
+        }
+    }
+    for e in page.entries {
+        let count = list.len(entries)
+        if count >= codebase.TREE_BYTES_MAX / codebase.ENTRY_OVERHEAD
+            || (
+                count > 0
+                    && order.cmp(string.as_bytes(entries[count - 1].path), string.as_bytes(e.path))
+                        != Less
+            ) {
+            return Error("invalid tree order or size")
+        }
+        list.push(mut entries, clone(e))
+    }
+    Ok(())
+}
+
+// Remove obsolete paths before puts so a file can become a directory or vice versa.
+fn difference(start: List[codebase.Entry], want: List[codebase.Entry]) -> List[codebase.Edit] {
+    let mut edits: List[codebase.Edit] = list.new()
+    for e in start {
+        if let Error(_) = codebase.find(want, string.as_bytes(e.path)) {
+            list.push(mut edits, Delete(path: clone(e.path)))
+        }
+    }
+    for e in want {
+        if let Ok(i) = codebase.find(start, string.as_bytes(e.path)) {
+            if start[i].file == e.file && same_kind(start[i].kind, e.kind) {
+                continue
+            }
+        }
+        list.push(mut edits, Put(path: clone(e.path), kind: e.kind, file: clone(e.file)))
+    }
+    take edits
+}
+
+// Compute the receipt locally, including intermediate trees. Only the exact
+// receipt checked below can authorize a subsequent batch.
+fn batch(
+    mut current: List[codebase.Entry],
+    want: List[codebase.Entry],
+    edits: List[codebase.Edit],
+    at: u64,
+) -> List[codebase.Edit] {
+    let mut used = 0u64
+    let mut group: List[codebase.Edit] = list.new()
+    for i in at .. list.len(edits) {
+        let cost = match edits[i] {
+            Delete(path: path) => string.byte_len(path),
+            Put(path: path, ..) => string.byte_len(path),
+        }
+        if list.len(group) == codebase.EDITS_MAX || used + cost + 96 > codebase.CALL_BYTES_MAX {
+            break
+        }
+        used += cost + 96
+        match edits[i] {
+            Delete(path: path) => {
+                let pos = result.unwrap(codebase.find(current, string.as_bytes(path)))
+                let _ = list.remove(mut current, pos)
+            },
+            Put(path: path, ..) => {
+                let e = result.unwrap(codebase.find(want, string.as_bytes(path)))
+                match codebase.find(current, string.as_bytes(path)) {
+                    Ok(pos) => {
+                        current[pos] = clone(want[e])
+                    },
+                    Error(pos) => list.insert(mut current, pos, clone(want[e])),
+                }
+            },
+        }
+        list.push(mut group, clone(edits[i]))
+    }
+    take group
+}
+
+fn same_kind(a: codebase.Kind, b: codebase.Kind) -> bool {
+    match (a, b) {
+        (Regular, Regular) | (Executable, Executable) | (Symlink, Symlink) => true,
+        _ => false,
+    }
+}

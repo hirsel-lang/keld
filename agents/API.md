@@ -7,13 +7,11 @@ disconnected account. Hosts that support forks can also branch a conversation
 without using a model. A model request needs a reviewed allowance in
 [Accounts](../accounts/README.md).
 
-[manager](manager/main.hirsel) owns a scoped session class. Use the
-[single-user app](app.hirsel) with the operator's public keys and loopback routes
-or the [Hub composition](../distribution/app.hirsel) with the manager as a child.
-Both serve the same interface. Each session runs the [session program](session/main.hirsel).
+[manager](manager/main.hirsel) owns the session class delegated by the
+[Hub composition](../app.hirsel). Each session runs the [session program](session/main.hirsel).
 Use a fresh deployment and Store for this session schema and manager seed.
 
-The [workspace](hirsel.hcfg) pins [Lash 2 at revision `f571f30f934d`](vendor/ORIGIN.md),
+The [workspace](../hirsel.hcfg) pins [Lash 2 at revision `f571f30f934d`](vendor/ORIGIN.md),
 [Codebase](../dev/codebase/lib), [Analysis](../dev/analysis/lib) and
 [Inference](../accounts/lib). Enrollment uses the `agents@1` profile and no plan
 credential. The Accounts service owns the model transport.
@@ -96,17 +94,12 @@ dispatch under that grant. An in-flight action may already have reached the app.
 
 ### Provisioning
 
-The operator stages `APP_MANIFESTS` in [manager trust](manager/trust.hirsel)
-as a JSON array with one reviewed row per tool. Each row has all `Permission`
-fields except `birth`, plus `entry`, the full UTF-8 PROG-9 identity including its
-leading version byte (`\u0003` in JSON). The [operator](../tools/distribution.py)
-flattens the selected app manifests and serializes each input schema.
-
-The 1,024-byte Hub seed carries `{origin, accounts, project, apps}`. Use the same
-shape in `STANDALONE` for a standalone manager. Set `project` to `null` without
+The manager joins the [reviewed Hirsel offers](offers/offers.hirsel) to
+the installation pins in its 1,024-byte Hub seed. The seed contains
+`{origin, accounts, project, apps}`. Set `project` to `null` without
 Dev or to `{url, compiler}` with an optional compiler. Each element of `apps`
 is a trusted `{app, birth, url}` pin from installation. Use `[]` when no apps are
-installed. The manager joins these pins to the staged rows and checks each local
+installed. The manager joins these pins to the reviewed rows and checks each local
 WebSocket URL for the exact birth as its first host label and `/hirsel` as its path.
 Unknown or duplicate pins, conflicting service routes and ambiguous tool names
 fail startup. The joined catalog supports 32 tools and at most 32,768 encoded
@@ -115,9 +108,8 @@ grant IDs.
 
 ### External MCP
 
-Run `./run --state "$OS_STATE" agent-mcp --session NAME --birth BIRTH` on the
-trusted host. The launcher restricts `hirsel mcp` to two granted entries.
-The manager independently enforces the same restriction. The operator signs a
+Use the [native owner and MCP commands](../docs/agent-mcp.md) on the trusted
+host. Expose only the two granted entries below. The manager independently enforces the same restriction. The operator signs a
 15-minute `hirsel-os` JWT for `agent-mcp` with the agent key. The subject is
 the lowercase hex SHA-256 digest of UTF-8 `personal\nNAME\nBIRTH` with literal
 line feeds and no final newline. The manager resolves that exact personal
@@ -207,77 +199,31 @@ charge automatically. See [installation](../README.md#install-agents).
 
   - `workspace_query{rev, workspace, operation, symbol?, path?, offset?, transitive?}` submits the exact files of one saved workspace to the compiler. Choose `diagnostics`, `references`, `dependents`, `authority` or `definition`. Definition takes a workspace-relative path and a zero-based byte offset. The three symbol queries take a name. Inspect the returned coverage, diagnostics and dropped counts before inferring absence.
 
-  Reads may run up to three times. Compiler queries may run twice. Writes run once. Project operations require the current Store and run. A query covers at most 4,096 tree entries, 240 KiB of source input, 128 result rows and a 64 KiB encoded answer. Larger inputs require the [standalone compiler](../dev/analysis/API.md).
+  Reads may run up to three times. Compiler queries may run twice. Writes run once. Project operations require the current Store and run. A query covers at most 4,096 tree entries, 768 KiB of source input, 128 result rows and a 64 KiB encoded answer. Larger inputs require the [standalone compiler](../dev/analysis/API.md).
 
 ## Tests
 
 `hirsel test agents/manager --frozen` checks signed audience and tenant
 separation, session birth binding, trusted provisioning, active tool selection
 and granted entry registration. It uses ephemeral signing keys and no model.
-The [installed app exercise](../tests/agent_apps.py) requires a fresh, isolated
-Agents Hub with Mosaic, a working owner route and the matching stock MCP query
-client. Use two separate [fixture launches](../tests/installed.py) on the same
-state and port. Pass `--command python3 tests/agent_apps.py begin "$STATE/checkpoint.json"`
-to the first launch. Let it exit before starting the second with
-`--command python3 tests/agent_apps.py recover "$STATE/checkpoint.json"`.
-Keep the state directory private and make no other changes during the test.
 
-The first phase withdraws full paint while retaining small sketches. The
-second checks the original session births, grants and durable request IDs,
-replays the surviving request and exercises reapproval and name reuse.
-A separate artist connection reads all 432 cells and the stroke history with
-no mutation entries allowed. These are acceptance conditions. A missing route
-or failed query blocks the exercise even when the agent reports success.
+The [session tests](session/tests.hirsel) exercise a scripted Lash turn
+against loopback Codebase, guarded writes, authorship, replay and proposals.
+The [app laws](session/app_laws.hirsel) cover permission changes, recovery
+and uncertain outcomes. Seeded tests need the installed Places harness.
 
-`hirsel test agents/session --frozen` exercises a scripted Lash turn against a
-real loopback Codebase. The tests check exact edited bytes, authorship, plan,
-proposal, replay, changed intent, concurrent and stranger refusals, workspace
-coverage and the absence of inherited authority on a fork. The fixture has a
-1.5 GiB root limit. It does not contact a model.
+The [authoring law](session/author.hirsel) uses the explicit selector
+`local/agent_session@1/agent/installed_author_round`. Run only in an
+isolated fixture with a disposable project, an installed compiler and
+Codebase, the fixture's sealed `author_fixture_seed` and a read-only
+`links` directory with `links.json` containing the two Wire URLs as
+`codebase` and `compiler`. It submits a real proposal. Check the original
+head, author and exact proposed bytes before owner review. The browser
+exercise in [selfhost.mjs](../tests/selfhost.mjs) requires an installed
+fixture and an independent review receipt.
 
-The [installed authoring exercise](../tests/author.py) stages the
-[authoring law](../tests/author.hirsel) with a read-only fixture of two service
-URLs. A separate Secret grant supplies the session signing seed to the native
-test. The test asks the compiler about each edited workspace and proposes the
-two-file change. An independent reader verifies the proposed bytes, unchanged
-head and Store-specific author. The owner reviews the same author and revision
-in a browser before landing.
-
-To offer **Fork**, the class must allow copying and the Catalog tenant must
-have a fork allocation. Check the tenant with `hirsel host quota get TENANT` on
-the selected operator context. In a development app the tenant is the root
-member name, such as `manager` in the standalone app. The allocation includes
-a worker count, capture and reseal byte limits and both per-job byte limits.
-An operator replacing a quota must preserve the tenant's other limits.
-A missing allocation can leave a request busy even with an approved class.
-
-Only set `forkReady` to `true` in the installation receipt or the personal
-Agents profile after a real branch has opened on that host. This controls the
-view. The manager and the host still check each request. When a fork is busy,
-keep its request ID, parent, version, destination and model for any retry.
-A busy response alone gives no evidence that the branch exists.
-
-The [installed lifecycle test](../tests/agent.py) uses a real session class without
-sending a model request. Set `OS_STATE` to the private Dev installation and
-`HUB_URL` to its loopback endpoint. Run each command against a separate boot
-of the same Hub, with the same state and port.
-
-```sh
-python3 -B tests/agent.py --park-fork "$OS_STATE/pending-fork.json"
-# Restart the Hub before continuing.
-python3 -B tests/agent.py --recover-fork "$OS_STATE/pending-fork.json"
-```
-
-The first invocation discards a successful fork response before the caller can
-read it. Refusals stay visible and fail the exercise.
-A second connection confirms the new birth. The file records the request, an
-independent observation, the delivery version and a hash of the discarded result.
-After restart the test removes the parent before retrying. It checks the
-complete result, including the exact cut, then reuses the parent name and checks
-that the original request still identifies the same fork. Use a fresh file for
-each new exercise.
-
-Use the [browser check](../tests/roundtrip.py) with `--action review` for the
-proposal, or `--action sessions` to fork and remove a test branch through the
-separate Agents view. The optional [provider check](../tests/provider.py)
-requires explicit consent and sends only a synthetic chat question.
+The installed MCP acceptance case requires a clean Hub, an explicitly
+pinned Mosaic birth and a separate artist reader. Withdraw full paint,
+retain small strokes, then reopen the same stores. Verify the session
+births, surviving consent and request replay, reapproval and name reuse.
+Check all cells and stroke history independently. No provider is needed.

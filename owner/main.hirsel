@@ -1,0 +1,196 @@
+type Output: key = Jwks | Hex | Compact
+
+type Request {
+    output: Output,
+    audience: String,
+    subject: String
+}
+
+// These are the installed owner identities. No free-form claims or lifetime.
+fn allowed(aud: String, sub: String, output: Output) -> bool {
+    if aud == "hub" {
+        return sub == "admin" && output == Hex
+    }
+    if aud == "accounts" {
+        return sub == "viewer" || sub == "owner"
+    }
+    if aud == "agent" {
+        return sub == "personal"
+    }
+    if aud == "codebase" {
+        return sub == "reader:dev" || sub == "owner"
+    }
+    if aud == "compiler" {
+        return sub == "dev" || (sub == "installer" && output == Hex)
+    }
+    aud == "mosaic" && sub == "artist"
+}
+
+fn session_subject(name: String, birth: String) -> Option[String] {
+    if string.byte_len(name) == 0 || string.byte_len(name) > 64 {
+        return None
+    }
+    for c in string.as_bytes(name) {
+        if !(c >= b'a' && c <= b'z') && !int.is_ascii_digit(c) && c != b'_' && c != b'-' {
+            return None
+        }
+    }
+    if string.byte_len(birth) == 0 || string.byte_len(birth) > 256 {
+        return None
+    }
+    for c in string.as_bytes(birth) {
+        if c < 33 || c > 126 {
+            return None
+        }
+    }
+    let hash = std.sha256.hash(string.as_bytes("personal\n\(name)\n\(birth)"))
+    let mut subject: Bytes = list.new()
+    std.hex.append_from(
+        mut subject,
+        32,
+        scoped fn(i: u64) -> u8 {
+            hash[i]
+        },
+    )
+    Some(result.unwrap(string.from_utf8(take subject)))
+}
+
+fn parse(words: List[String]) -> Option[Request] {
+    let count = list.len(words)
+    if count < 2 {
+        return None
+    }
+    let aud = view words[1]
+    if words[0] == "jwks" && count == 2 {
+        // Session trust is verifier-only here. Only Agents signs for its sessions.
+        if aud == "hub"
+            || aud == "agent"
+            || aud == "accounts"
+            || aud == "compiler"
+            || aud == "codebase"
+            || aud == "mosaic"
+            || aud == "session" {
+            return Some(Request(output: Jwks, audience: clone(aud), subject: ""))
+        }
+        return None
+    }
+    if words[0] == "hex" && aud == "agent-mcp" && count == 4 {
+        let subject = session_subject(words[2], words[3])?
+        return Some(Request(output: Hex, audience: "agent-mcp", subject: take subject))
+    }
+    if count != 3 || (words[0] != "compact" && words[0] != "hex") {
+        return None
+    }
+    let output: Output = if words[0] == "hex" {
+        Hex
+    } else {
+        Compact
+    }
+    if !allowed(aud, words[2], output) {
+        return None
+    }
+    Some(Request(output, audience: clone(aud), subject: clone(words[2])))
+}
+
+fn jwks(public: Bytes) -> String {
+    let mut text = string.from(
+        "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"local\",\"alg\":\"EdDSA\",\"x\":\"",
+    )
+    std.base64.encode_url(mut text, public, false)
+    string.push(mut text, "\"}]}")
+    take text
+}
+
+fn render(request: Request, seed: Secret, clock: Clock, random: Random) -> Result[String, String] {
+    let mut public: Bytes = list.with_capacity(32)
+    let key = secret.sign_key_from_seed(Ed25519, seed, "sign(ed25519)", mut public)
+        ?=> |_| "Expected an Ed25519 seed of exactly 32 bytes."
+    if request.output == Jwks {
+        return Ok(jwks(public))
+    }
+    let signer = std.jwt.signer_with_kid(std.jwt.signer(EdDsa, random, take key), "local")
+    let now = host.wall_ms(clock) / 1000u64
+    let end = now + 900u64
+    let claims = "{\"iss\":\"hirsel-os\",\"aud\":\"\(request.audience)\",\"sub\":\"\(request.subject)\",\"iat\":\(now),\"exp\":\(end)}"
+    let mut token = string.new()
+    std.jwt.sign_jwt(signer, mut token, claims) ?=> |_| "Signing failed."
+    if request.output == Compact {
+        return Ok(take token)
+    }
+    let raw = string.as_bytes(token)
+    let mut hex: Bytes = list.new()
+    std.hex.append_from(
+        mut hex,
+        list.len(raw),
+        scoped fn(i: u64) -> u8 {
+            raw[i]
+        },
+    )
+    Ok(result.unwrap(string.from_utf8(take hex)))
+}
+
+fn run(
+    argv: Args,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+    clock: Clock,
+    random: Random,
+) -> Result[(), String] waits {
+    let mut words: List[String] = list.new()
+    if args.len(argv) <= 5 {
+        for i in 0u64 .. args.len(argv) {
+            let word = option.unwrap(args.get(argv, i))
+            if string.byte_len(word) > 256 {
+                return Error("Argument too long.")
+            }
+            list.push(mut words, string.from(word))
+        }
+    }
+    if let Some(p) = profile(words) {
+        if stdout.is_terminal(out) || !stdin.is_terminal(input) || !stderr.is_terminal(err) {
+            return Error("Profiles require a private terminal and redirected output.")
+        }
+        let text = issue_profile(p, input, err, clock, random)?
+        stdout.write_line(out, text) ?=> |_| "Output failed."
+        return Ok(())
+    }
+    let Some(request) = parse(words) else {
+        return Error(
+            "Usage: jwks SERVICE | hex AUDIENCE SUBJECT | compact AUDIENCE SUBJECT | hex agent-mcp NAME BIRTH | profile VIEW ORIGIN WIRE [WIRE]",
+        )
+    }
+    if request.output != Jwks && stdout.is_terminal(out) {
+        return Error("Capture credential output privately. Refusing terminal output.")
+    }
+    if !stdin.is_terminal(input) || !stderr.is_terminal(err) {
+        return Error("Local terminals are required for secret input and the owner prompt.")
+    }
+    let prompt = if request.output == Jwks {
+        "Show public JWKS for \(request.audience)."
+    } else if request.audience == "agent-mcp" {
+        "Issue a 15-minute agent-mcp credential for \(words[2]) at birth \(words[3]) using the agent key."
+    } else {
+        "Issue a 15-minute \(request.audience) credential for \(request.subject)."
+    }
+    stderr.write(err, "\(prompt)\nEnter the 32-byte seed (hidden): ") ?=> |_| "Prompt failed."
+    let seed = stdin.read_secret(input, "seed(ed25519)", Never) ?=> |_| "Secret input failed."
+    let text = render(request, seed, clock, random)?
+    stdout.write_line(out, text) ?=> |_| "Output failed."
+    Ok(())
+}
+
+pub fn main(
+    argv: Args,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+    clock: Clock,
+    random: Random,
+) -> Result[(), Exit] waits {
+    if let Error(message) = run(argv, input, out, err, clock, random) {
+        let _ = stderr.write_line(err, message)
+        return Error(Exit(status: 1))
+    }
+    Ok(())
+}

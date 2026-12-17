@@ -1,5 +1,5 @@
 // The CLI and hosted service share the only code that operates a Compiler.
-fn failure(take error: compiler.WorkspaceError) -> analysis.Failure {
+pub fn failure(take error: compiler.WorkspaceError) -> analysis.Failure {
     match error {
         Cancelled => Cancelled,
         Evicted => Evicted,
@@ -77,7 +77,7 @@ fn evidence(e: compiler.Evidence) -> analysis.Evidence {
     )
 }
 
-fn reply(a: compiler.WorkspaceAnswer) -> analysis.Answer {
+pub fn reply(a: compiler.WorkspaceAnswer) -> analysis.Answer {
     let mut members: List[analysis.MemberResult] = list.new()
     for m in a.members {
         let mut rows: List[analysis.Diagnostic] = list.new()
@@ -184,11 +184,11 @@ pub fn edit(
     Ok(compiler.edit_workspace(base, edits) ?=> failure)
 }
 
-pub fn ask(
+pub fn query(
     snapshot: compiler.Snapshot,
     q: analysis.Question,
     max_rows: u64,
-) -> Result[analysis.Answer, analysis.Failure] waits {
+) -> Result[compiler.WorkspaceAnswer, analysis.Failure] waits {
     let query: compiler.WorkspaceQuery = match q {
         Diagnostics => WorkspaceDiagnostics,
         Definition(path, offset) => Definition(path: clone(path), offset),
@@ -196,8 +196,15 @@ pub fn ask(
         Dependents(name, transitive) => Dependents(name: clone(name), transitive),
         Authority(name) => Authority(clone(name)),
     }
-    let answer = compiler.query_workspace(snapshot, query, max_rows) ?=> failure
-    Ok(reply(answer))
+    Ok(compiler.query_workspace(snapshot, query, max_rows) ?=> failure)
+}
+
+pub fn ask(
+    snapshot: compiler.Snapshot,
+    q: analysis.Question,
+    max_rows: u64,
+) -> Result[analysis.Answer, analysis.Failure] waits {
+    Ok(reply(query(snapshot, q, max_rows)?))
 }
 
 fn answer_all(

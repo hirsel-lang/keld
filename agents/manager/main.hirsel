@@ -849,14 +849,6 @@ const BIND_BYTES: u64 = 2 * jwtbind.BIND_BYTES
 const BIND_STEPS: u64 = 2 * jwtbind.BIND_STEPS
 
 fn startup() -> FrozenBytes {
-    plan(true)
-}
-
-fn standalone_startup() -> FrozenBytes {
-    plan(false)
-}
-
-fn plan(browser_seed: bool) -> FrozenBytes {
     let mut closed = runner.empty_startup(1048576u64, 8u64, Some(1048576u64))
     closed.needs = [
         runner.ProviderNeed(slot: 1u32, kind: "Clock", purpose: "bind_and_call",
@@ -868,22 +860,16 @@ fn plan(browser_seed: bool) -> FrozenBytes {
         runner.ProviderNeed(slot: 7u32, kind: "Places", purpose: "call",
             operations: ["delegated_prefix", "within", "list", "ensure", "inspect",
                 "resolve_cut", "ensure_from", "remove", "wire"]),
+        runner.ProviderNeed(slot: 8u32, kind: "Seed", purpose: "browser_and_services", operations: ["seed_bytes"]),
     ]
-    let mut calls: List[u32] = [1u32, 2u32, 3u32, 5u32, 6u32, 7u32]
-    let mut origins: List[u32] = list.new()
-    if browser_seed {
-        list.push(mut closed.needs, runner.ProviderNeed(slot: 8u32, kind: "Seed",
-            purpose: "browser_and_services", operations: ["seed_bytes"]))
-        list.push(mut origins, 8u32)
-        list.push(mut calls, 8u32)
-    }
+    let calls: List[u32] = [1u32, 2u32, 3u32, 5u32, 6u32, 7u32, 8u32]
     closed.wire = Some(runner.GroupFact(
         mode: "DeadlineOnly",
         identities: [clone(code.identity(code.describe(bind)))],
         routes: list.new(),
         entries: runner.triggers.entry_facts(result.unwrap(allowed())),
         limits: [("bind_bytes", BIND_BYTES), ("bind_steps", BIND_STEPS)],
-        slots: take origins,
+        slots: [8u32],
     ))
     closed.bind = Some(runner.MintFact(
         identity: clone(code.identity(code.describe(mint))),
@@ -998,38 +984,6 @@ fn serve(
         args,
         hosted(data, clock, random, tasks, args, take origin)?,
         code.describe(startup),
-        code.describe(provide),
-        Manager(sessions, net, tasks, clock, random, key: secret.share(manager_key), services: take services),
-        None,
-    )
-}
-
-pub fn standalone(
-    data: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args, net: Net,
-    manager_key: Secret, sessions: places.Places,
-) -> Result[(), Exit] waits {
-    let Some(_) = runner.launch_factory(
-        clock, code.describe(place), code.describe(schema), code.describe(standalone_startup),
-        code.describe(serve_standalone),
-    )? else { return Ok(()) }
-    runner.store_hosted(
-        hosted(data, clock, random, tasks, args, std.http_origin.native_origin())?,
-        args,
-        code.describe(standalone_startup),
-    )
-}
-
-fn serve_standalone(
-    data: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args, net: Net,
-    manager_key: Secret, sessions: places.Places, entry: places.ServingEntry,
-) -> Result[(), Exit] waits {
-    let services = trust.services(string.into_bytes(trust.STANDALONE))?
-    let origin = trust.browser_origin(services)?
-    runner.serve_checked(
-        entry,
-        args,
-        hosted(data, clock, random, tasks, args, take origin)?,
-        code.describe(standalone_startup),
         code.describe(provide),
         Manager(sessions, net, tasks, clock, random, key: secret.share(manager_key), services: take services),
         None,

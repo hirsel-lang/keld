@@ -510,11 +510,11 @@ try {
     await mcp.getByText("Use from an MCP client").click();
     const birth = await p.evaluate(() => window.doubles.manager.places.get("menu").birth);
     const command = mcp.locator(".command");
-    assert.equal(await command.textContent(), "./run agent-mcp --session menu --birth " + birth);
+    assert.equal(await command.textContent(), 'AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp menu ' + birth + ')" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call');
     await mcp.getByText(/15 minutes/).waitFor();
     await mcp.getByRole("button", {name: "Copy command"}).click();
     await mcp.getByRole("status").getByText(/^Copied/).waitFor();
-    assert.equal(await p.evaluate(() => navigator.clipboard.readText()), "./run agent-mcp --session menu --birth " + birth);
+    assert.equal(await p.evaluate(() => navigator.clipboard.readText()), 'AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp menu ' + birth + ')" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call');
     await shot(p, label + "-access-mcp");
     await p.evaluate(() => {
       const m = window.doubles.manager;
@@ -528,7 +528,7 @@ try {
     await p.locator(".head .first").getByText("A new menu agent").waitFor();
     await p.locator(".head").getByRole("button", {name: "Apps"}).click();
     await dialog.locator("details.mcp summary").click();
-    assert.equal(await dialog.locator(".command").textContent(), "./run agent-mcp --session menu --birth " + reborn);
+    assert.equal(await dialog.locator(".command").textContent(), 'AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp menu ' + reborn + ')" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call');
     assert.equal(await dialog.locator(".copy-note").textContent(), "");
     await dialog.getByRole("button", {name: "Close"}).click();
 

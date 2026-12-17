@@ -45,7 +45,8 @@ export function catalog(data, home) {
     }
     for (const service of data.hub.services) {
       if (typeof service.name !== "string" || !service.name) throw new Error("Invalid service");
-      const details = service.reach === null ? {} : instance(service.reach, home);
+      if (service.reach?.tag !== "Some" && service.reach?.tag !== "None") throw new Error("Invalid service reach");
+      const details = service.reach.tag === "None" ? {} : instance(service.reach.value, home);
       rows.push({id: "service/" + service.name, name: service.name, type: "Services", ...details, view: null});
     }
   }

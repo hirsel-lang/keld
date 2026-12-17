@@ -1,5 +1,5 @@
-// Read one bounded, strictly typed request. Never open a path from the request.
-fn read(input: Stdin) -> Result[analysis.Request, Exit] waits {
+// Only typed queries come from stdin. Read sources and pins from separate read-only grants.
+fn read(input: Stdin) -> Result[List[analysis.Question], Exit] waits {
     let mut body: Bytes = list.new()
     loop {
         let mut block: Bytes = list.with_capacity(65536u64)
@@ -7,18 +7,60 @@ fn read(input: Stdin) -> Result[analysis.Request, Exit] waits {
         if count == 0u64 {
             break
         }
-        if list.len(body) + count > 33554432u64 {
+        if list.len(body) + count > 65536u64 {
             return Error(Exit(status: 65u8))
         }
         list.append(mut body, list.slice(block, 0u64, count))
     }
-    let format: std.json.Format[analysis.Request] = result.unwrap(std.json.typed())
-    Ok(std.json.decode_typed(format, take body, 201326592u64) ?=> |_| Exit(status: 65u8))
+    let format: std.json.Format[List[analysis.Question]] = result.unwrap(std.json.typed())
+    Ok(std.json.decode_typed(format, take body, 1048576u64) ?=> |_| Exit(status: 65u8))
 }
 
-pub fn main(input: Stdin, out: Stdout, c: Compiler) -> Result[(), Exit] waits {
-    let request = read(input)?
-    let answers = engine.run(c, request)
+fn analyze(
+    mut clean: bool,
+    source: Dir,
+    packages: Dir,
+    c: Compiler,
+    questions: List[analysis.Question],
+) -> Result[List[analysis.Answer], analysis.Failure] waits {
+    if list.is_empty(questions) || list.len(questions) > 16 {
+        return Error(Invalid("Supply one to sixteen questions."))
+    }
+    let raw = read_file(source, "hirsel.lock", 1048576) ?=> |why| Invalid(clone(why))
+    let scope = std.lock.inventory(raw, inventory.limits())
+        ?=> |_| Invalid("Invalid workspace lock.")
+    let inputs = collect(source, packages, scope) ?=> |why| Invalid(clone(why))
+    let snapshot = compiler.open_workspace(c, inputs) ?=> engine.failure
+    let mut answers: List[analysis.Answer] = list.new()
+    for q in questions {
+        let report = engine.query(snapshot, q, 2000)?
+        if !report.include_tests
+            || string.byte_len(report.revision) != 64
+            || report.compiler_id == ""
+            || report.target == ""
+            || result
+                .is_err(std.lock.require_coverage(scope, "ws", [], Some(view report.members))) {
+            clean = false
+        }
+        for row in report.members {
+            if row.diagnostics.dropped != 0 || !list.is_empty(row.diagnostics.rows) {
+                clean = false
+            }
+        }
+        list.push(mut answers, engine.reply(report))
+    }
+    Ok(take answers)
+}
+
+pub fn main(
+    source: Dir,
+    packages: Dir,
+    input: Stdin,
+    out: Stdout,
+    c: Compiler,
+) -> Result[(), Exit] waits {
+    let mut clean = true
+    let answers = analyze(mut clean, source, packages, c, read(input)?)
     let mut line = string.new()
     let mut scratch: Bytes = list.new()
     let format: std.json.Format[
@@ -26,5 +68,11 @@ pub fn main(input: Stdin, out: Stdout, c: Compiler) -> Result[(), Exit] waits {
     ] = result.unwrap(std.json.typed())
     std.json.push_typed(mut line, format, answers, mut scratch) ?=> |_| Exit(status: 70u8)
     stdout.write_line(out, line) ?=> |_| Exit(status: 74u8)
+    if result.is_err(answers) {
+        return Error(Exit(status: 2u8))
+    }
+    if !clean {
+        return Error(Exit(status: 1u8))
+    }
     Ok(())
 }

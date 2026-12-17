@@ -844,7 +844,7 @@ class View {
       if (!current || current !== command) { this.drawnAccess = ""; this.render(); return; }
       try {
         await navigator.clipboard.writeText(current);
-        this.copyNote(current, "Copied. Paste it into your MCP client's server command.");
+        this.copyNote(current, "Copied. Run this in your private terminal with tracing off.");
       } catch {
         const range = document.createRange();
         range.selectNodeContents(code);
@@ -864,9 +864,7 @@ class View {
           ? [h("div", {class: "command-row"}, code,
               h("button", {type: "button", class: "secondary", "aria-label": "Copy command", onclick: copy}, "Copy")),
             this.mcpNote,
-            h("p", {class: "muted"}, "Run it in your HirselOS folder as a stdio server. Each start signs in for 15 minutes; "
-              + "restart it after that. If you installed with ", h("code", {}, "--state DIR"),
-              ", add the same option before ", h("code", {}, "agent-mcp"), ".")]
+            h("p", {class: "muted"}, "Set AGENTS_URL to your trusted Agents Wire URL. Run from the HirselOS root with tracing off. Enter the Agents seed at the private terminal prompt. The credential lasts 15 minutes.")]
           : h("p", {class: "muted"}, "This agent's name or version can't be passed to the command safely, so no command is offered.")));
   }
 

@@ -1,4 +1,4 @@
-// Expected digests were computed offline by Python's hashlib over the API.md tree
+// Expected digests were computed offline by an independent SHA-256 implementation over the API.md tree
 // encoding, independently of this package.
 const EMPTY_TREE: String = "f2d713378755574141937f258ca83888196d54889ed12358a1f29c126c46bf53"
 
