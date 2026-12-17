@@ -105,6 +105,134 @@ fn put(take path: String, take kind: Kind, take file: Digest) -> Edit {
     Put(path: path, kind: kind, file: file)
 }
 
+// Each phase reopens the same store. Only the original review travels across
+// the restart. The owner loses the first landing reply.
+@test
+fn agent_proposal_survives_owner_restart(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let mut name = string.with_capacity(32u64)
+    let dir = host.mkdtemp(parent, mut name) ?=> |_| "directory"
+    let mut review: Option[(Land, Ref)] = None
+    for phase in 0u64 .. 3u64 {
+        let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options())
+            ?=> |_| "open"
+        let h = store.bind_declaration(
+            mut db,
+            if phase == 0 {
+                Migrate
+            } else {
+                Open
+            },
+            schema,
+        )
+            ?=> |_| "schema"
+        let result = store.run(
+            mut db,
+            None,
+            (store.copy_env(h), phase, take review),
+            fn(
+                mut tx: store.Tx,
+                env: (Tables, u64, Option[(Land, Ref)]),
+            ) -> Result[(Land, Ref), CodebaseError] {
+                let owner = who(b"owner")
+                let agent = store.Caller(
+                    issuer: 3u8,
+                    subject: b"agent:0011223344556677889900112233445566778899",
+                )
+                let h = store.copy_env(env.0)
+                if env.1 == 0 {
+                    let base = create_target(mut tx, h, owner, NewTarget(name: "main"))?
+                    let start = open_change(
+                        mut tx,
+                        h,
+                        agent,
+                        OpenChange(name: "laws", target: "main"),
+                    )?
+                    let file = upload(mut tx, h, agent, b"notes\n")?
+                    let Saved(
+                        tip,
+                    ) = write(
+                        mut tx,
+                        h,
+                        agent,
+                        Write(
+                            change: "laws",
+                            expected: take start,
+                            onto: None,
+                            edits: [put("notes.txt", Regular, take file)],
+                        ),
+                    )? else {
+                        fail("new change conflicted")
+                    }
+                    let id = propose(
+                        mut tx,
+                        h,
+                        agent,
+                        Propose(change: "laws", expected: clone(tip)),
+                    )?
+                    assert(head_of(tx, h) == base)
+                    return Ok((Land(target: "main", expected: take base, proposal: id), take tip))
+                }
+                let Some((request, tip)) = view env.2 else {
+                    fail("missing review")
+                }
+                let Some(
+                    p,
+                ) = store.seq_fetch(tx, h.proposals, request.proposal) ?=> |_| Store else {
+                    fail("lost proposal")
+                }
+                assert(p.proposer == agent.subject && p.base == request.expected && p.tip == tip)
+                assert(
+                    p.change == "laws"
+                        && p.target == request.target
+                        && tip.rev == hex(NOTES_ON_EMPTY),
+                )
+                let Error(Forbidden) = land(mut tx, h, agent, clone(request)) else {
+                    fail("agent landed")
+                }
+                if env.1 == 1 {
+                    let Pending = view p.state else {
+                        fail("unexpected proposal state")
+                    }
+                    assert(head_of(tx, h) == request.expected && p.lander == None)
+                    let _ = land(mut tx, h, owner, clone(request))?
+                } else {
+                    let Accepted(receipt) = view p.state else {
+                        fail("missing acceptance")
+                    }
+                    assert(p.lander == Some(clone(owner.subject)))
+                    assert(
+                        receipt.rev == tip.rev
+                            && receipt.generation == request.expected.generation + 1u64,
+                    )
+                    assert(head_of(tx, h) == receipt)
+                    assert(land(mut tx, h, owner, clone(request))? == receipt)
+                    let mut changed = clone(request)
+                    changed.expected = clone(receipt)
+                    let Error(Stale) = land(mut tx, h, owner, take changed) else {
+                        fail("a different predecessor replayed the owner receipt")
+                    }
+                    assert(head_of(tx, h) == receipt)
+                }
+                Ok((clone(request), clone(tip)))
+            },
+        )
+            ?=> |_| "transaction"
+        let Committed(saved) = take result else {
+            return Error("review refused")
+        }
+        store.durable(mut db, saved.ticket) ?=> |_| "durable"
+        review = Some(clone(saved.value))
+        store.close(take db) ?=> |_| "close"
+    }
+    std.dir.remove_all(parent, name) ?=> |_| "cleanup"
+    Ok(())
+}
+
 @test
 fn a_change_keeps_exact_bytes_and_lands_only_through_the_owner(
     clock: Clock,

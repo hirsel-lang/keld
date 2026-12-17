@@ -101,8 +101,11 @@ All writes are `transact_recovered`. A retry on the same stream position returns
 the committed reply. Each is also safe to repeat on a new stream after a lost reply:
 parts and files are content-addressed, a repeated `write` whose tree is already the
 change's next tip returns `Saved`, a repeated `propose` of an unchanged proposed tip
-returns the same id, and a repeated `land` of an accepted proposal returns the head
-it produced while that head still holds.
+returns the same id, and a repeated `land` with the original target, proposal
+and exact predecessor returns the accepted head while it still holds. Changing
+the predecessor on an accepted proposal returns `Stale`. The
+[restart law](lib/laws.hirsel) reopens after proposal and again after the
+unacknowledged owner commit, then verifies the head advanced once.
 
 An `Error` reply commits nothing. `CodebaseError` is
 `Forbidden | Invalid(String) | Missing(String) | Exists | Moved(Ref) | Stale | TooLarge | Store`.

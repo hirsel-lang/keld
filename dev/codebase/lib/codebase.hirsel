@@ -530,7 +530,7 @@ fn land(
             return Error(Stale)
         },
         Accepted(landed) => {
-            if head == landed {
+            if head == landed && l.expected == proposal.base {
                 return Ok(take head)
             }
             return Error(Stale)
