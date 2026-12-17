@@ -214,8 +214,20 @@ charge automatically. See [installation](../README.md#install-agents).
 `hirsel test agents/manager --frozen` checks signed audience and tenant
 separation, session birth binding, trusted provisioning, active tool selection
 and granted entry registration. It uses ephemeral signing keys and no model.
-The [installed app exercise](../tests/agent_apps.py) covers two permissions on
-one action, repeated calls, stale consent, revocation and session isolation.
+The [installed app exercise](../tests/agent_apps.py) requires a fresh, isolated
+Agents Hub with Mosaic, a working owner route and the matching stock MCP query
+client. Use two separate [fixture launches](../tests/installed.py) on the same
+state and port. Pass `--command python3 tests/agent_apps.py begin "$STATE/checkpoint.json"`
+to the first launch. Let it exit before starting the second with
+`--command python3 tests/agent_apps.py recover "$STATE/checkpoint.json"`.
+Keep the state directory private and make no other changes during the test.
+
+The first phase withdraws full paint while retaining small sketches. The
+second checks the original session births, grants and durable request IDs,
+replays the surviving request and exercises reapproval and name reuse.
+A separate artist connection reads all 432 cells and the stroke history with
+no mutation entries allowed. These are acceptance conditions. A missing route
+or failed query blocks the exercise even when the agent reports success.
 
 `hirsel test agents/session --frozen` exercises a scripted Lash turn against a
 real loopback Codebase. The tests check exact edited bytes, authorship, plan,

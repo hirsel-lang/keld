@@ -433,20 +433,26 @@ def require_reach(observed):
     return reach
 
 
+def reviewed_reach(session, state, url, key):
+    """Check the live child against its saved installation without ever creating one."""
+    record = state / (key + ".json")
+    private_path(record, stat.S_ISREG)
+    prior, _ = hub.predecessor(record, url, hub.name(key))
+    activation = hub.activation_of(prior)
+    current = hub.observe(session, url, hub.name(key), prior["template"])
+    if current["child"] != prior["child"]:
+        raise ValueError(f"The birth or address of {key} has changed. Inspect it before continuing.")
+    reach = require_reach(current)
+    if hub.activation_of(current) != activation:
+        raise ValueError(f"The activation of {key} has changed. Review it before continuing.")
+    return reach
+
+
 def install(session, state, url, key, workspace, package, directories, store):
     """Create new applications and return the issued reach. Never replace an unrelated or moved instance."""
     record = state / (key + ".json")
     if record.exists():
-        private_path(record, stat.S_ISREG)
-        prior, _ = hub.predecessor(record, url, hub.name(key))
-        activation = hub.activation_of(prior)
-        current = hub.observe(session, url, hub.name(key), prior["template"])
-        if current["child"] != prior["child"]:
-            raise ValueError(f"The birth or address of {key} has changed. Inspect it before continuing.")
-        reach = require_reach(current)
-        if hub.activation_of(current) != activation:
-            raise ValueError(f"The activation of {key} has changed. Review it before continuing.")
-        return reach
+        return reviewed_reach(session, state, url, key)
     if hub.observe(session, url, hub.name(key))["child"] != hub.NONE:
         raise ValueError(f"{key} already exists without a local receipt. Inspect it before continuing.")
     publication = hub.publish(session, workspace, package, [], directories, store)
