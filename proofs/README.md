@@ -68,12 +68,17 @@ npm test
 shots=$(mktemp -d)
 node tests/agents-ui-browser.mjs "$shots/agents"
 node tests/accounts-ui-browser.mjs "$shots/accounts"
+node tests/home.browser.mjs "$shots/home"
+node tests/canvas.browser.mjs "$shots/canvas"
 ```
 
 The browser tests use synthetic services. They open a separate Dev tab from
 Agents, check the exact proposal and cancel the dialog. The mounted Dev tests
 also exercise approval, lost replies, stale checks and competing writers.
 The Accounts scenes exercise saved usage, reconnect and uncertain edits.
+Home and Canvas keep installed rows inspection-only. These checks cover
+display behavior. [Authenticated site opening](../os/API.md#installed-sites)
+requires its own installed proof.
 
 ## Installed acceptance
 

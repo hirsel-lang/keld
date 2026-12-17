@@ -157,7 +157,7 @@ test("The page shows real catalog items only, isolates every launch and drops ol
   // Hub outage: operator links survive, installed apps vanish, and so does an inspector showing one.
   tiles()[2].dispatchEvent(new win.KeyboardEvent("keydown", {key: "Enter", bubbles: true}));
   assert.equal(byId("inspector").querySelector("a, .copy"), null);
-  assert.match(byId("inspector").textContent, /This app has no browser view/);
+  assert.match(byId("inspector").textContent, /Home cannot open this site/);
   assert.ok(byId("inspector").textContent.includes(reach.base));
   await refresh({hub: null, links: [links[0]]});
   assert.deepEqual(tiles().map(n => n.dataset.id), ["link/https://dev.example.test/"]);

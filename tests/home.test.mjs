@@ -33,6 +33,21 @@ test("Home keeps every activation digit and never infers a site from a service a
   assert.deepEqual(matching(rows, "Linked", "p1"), []);
 });
 
+test("a signed-in display catalog cannot publish an owner handoff as a launch link", () => {
+  const target = new URL("/hirsel/handoff", reach.base).href;
+  const marker = "fixture-only-code";
+  const data = {
+    session: {label: "Signed in", name: "Owner", method: "Fixture"},
+    hub: {...hub, apps: [{...app, view: target, handoff: {target, code: marker}}]},
+    links: [dev],
+  };
+  const rows = catalog(data, home);
+  assert.equal(rows[0].view, null);
+  assert.ok(!JSON.stringify(rows).includes(marker));
+  assert.deepEqual(rows.filter(item => item.view).map(item => item.view), [dev.view]);
+  assert.throws(() => catalog({...data, links: [{...dev, view: target}]}, home));
+});
+
 test("Binary keys stay inspectable and local Home also requires an explicit site", () => {
   const apps = ["ff00", "610a", "e280ae", ""].map(key => ({key, activation:"0", reach:local}));
   const feed = {hub:{apps, services:[]}, links:[]};
@@ -91,7 +106,7 @@ test("Home lists each app once, opens explicit links, keeps details and focus ac
   assert.equal(doc.querySelector("#results b"), null);
   assert.equal(doc.querySelectorAll("#results img").length, 0);
   assert.equal(named(label).querySelector("a, .copy"), null);
-  assert.equal(named(label).querySelector(".status").textContent, "No browser view");
+  assert.equal(named(label).querySelector(".status").textContent, "Site access unavailable");
   const link = named(dev.name).querySelector("a.go");
   assert.equal(link.href, dev.view);
   assert.equal(link.rel,"noopener noreferrer");

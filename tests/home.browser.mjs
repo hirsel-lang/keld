@@ -199,7 +199,8 @@ try {
     assert.ok((await agent.locator(".details dd").allTextContents()).includes("http://p2.localhost:31250/hirsel"));
     const cafe = items(page).filter({hasText: "Café"});
     assert.equal(await cafe.locator("a, .copy").count(), 0);
-    assert.equal(await cafe.locator(".status").textContent(), "No browser view");
+    assert.equal(await cafe.locator(".status").textContent(), "Site access unavailable");
+    assert.equal(await page.locator('form, input[name="code"]').count(), 0);
     await cafe.getByRole("button", {name: "Details for Café"}).click();
     assert.ok((await cafe.locator(".details dd").allTextContents()).includes("18446744073709551615"));
     await fits(page, `mixed-details-${width}-${colorScheme}`);

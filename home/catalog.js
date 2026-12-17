@@ -53,6 +53,8 @@ export function catalog(data, home) {
   for (const link of data.links) {
     if (typeof link.name !== "string" || !link.name) throw new Error("Invalid link");
     const url = address(link.view, home);
+    // Front reserves this path for a private form POST from the owner page.
+    if (url.pathname === "/hirsel/handoff") throw new Error("Handoff is not a display link");
     if (local(url.hostname) && !local(home.hostname)) throw new Error("Local link on a remote home");
     rows.push({id: "link/" + url.href, name: link.name, type: "Linked", view: url.href,
       description: link.description, access: link.access, icon: link.icon});

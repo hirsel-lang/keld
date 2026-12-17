@@ -70,6 +70,39 @@ A reach identifies an endpoint. It grants no browser handoff or authenticated
 view. A remote Home cannot open a loopback endpoint. Review a new observation
 before changing an instance.
 
+### Installed sites
+
+Home and Canvas display inventory. A session label in the catalog cannot
+authenticate an owner action. Site access is unavailable here, even when
+the Hub reports a current activation. This says nothing about whether the
+site is private. The [terminal owner tool](../owner/README.md) has no network
+grant and cannot retain a browser session. Keep the Front handoff endpoint
+out of linked views and keep all handoff data out of the catalog.
+
+Integration requires a trusted HTTPS owner page backed by a pinned operator
+client and the stock Hirsel binding. The acceptance sequence is as follows.
+
+1. Authenticate the owner and protect the **Open site** action against
+   cross-site requests. Bind the authority, tenant, installation, member,
+   current selection and initiating origin. Open a dedicated bounded grant
+   and confirm explicit consent by readback.
+2. Require `AppSiteAsk` to return `Bound`. Verify the page's actual HTTPS
+   origin against both the trusted serving configuration and the returned
+   origins. Distinguish `Private` from `Unavailable`.
+3. Use that grant, selection, publication and origin for `AppHandoffAsk`.
+   Only the initiating page may receive the private, no-store response.
+   Submit one top-level form to the returned HTTPS target with only the
+   hidden code, preserving Origin. Front sets the cookie. Never log, persist
+   or automatically replay the answer.
+4. Keep the grant alive after the response. End it with `AppEndAsk` on
+   explicit close, logout, abandoned issuance or session teardown. Report
+   uncertain termination honestly. Client loss leaves bounded expiry in
+   force. Opening again requires a fresh selection, consent and lookup.
+
+Installed acceptance requires a protected read after the issuing request
+ends, with separate checks for wrong origin, replay, logout, expiry, revoked
+consent, activation change, rebirth and an unaffected sibling.
+
 ## Publication recovery
 
 Use `main/publish` for the owner's open application class. Signed release
