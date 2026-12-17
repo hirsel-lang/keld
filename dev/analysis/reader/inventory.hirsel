@@ -47,3 +47,25 @@ pub fn inspect(input: Bytes) -> Result[Layout, String] {
     }
     Ok(Layout(members: take members, pins: take pins))
 }
+
+// Canonical package-store frame digest. The compiler still checks the closure.
+pub fn content_root(content: Bytes) -> String {
+    let domain = b"hirsel.library-root.v1"
+    let mut prefix: Bytes = list.new()
+    std.codec.put_u64(mut prefix, list.len(domain))
+    list.append(mut prefix, domain)
+    std.codec.put_u64(mut prefix, list.len(content))
+    let mut state = std.sha256.start()
+    std.sha256.add(mut state, prefix, 0, list.len(prefix))
+    std.sha256.add(mut state, content, 0, list.len(content))
+    let hash = std.sha256.finish(state)
+    let mut digits: Bytes = list.new()
+    std.hex.append_from(
+        mut digits,
+        32u64,
+        scoped fn(i: u64) -> u8 {
+            hash[i]
+        },
+    )
+    result.unwrap(string.from_utf8(take digits))
+}

@@ -5,7 +5,10 @@ fn staged_contents_are_verified_before_use(data: Dir) waits {
     let d = result.unwrap(cache_dir(tmp))
     let dev = store.Caller(issuer: 2u8, subject: b"dev")
     let owner = store.Caller(issuer: 2u8, subject: b"installer")
-    let agent = store.Caller(issuer: 3u8, subject: b"agent:0011223344556677889900112233445566778899")
+    let agent = store.Caller(
+        issuer: 3u8,
+        subject: b"agent:0011223344556677889900112233445566778899",
+    )
     assert(!analysis.main.admitted(store.Caller(issuer: 2u8, subject: clone(agent.subject))))
     assert(!analysis.main.installer(store.Caller(issuer: 3u8, subject: b"installer")))
     assert(analysis.main.admitted(agent) && !analysis.main.installer(agent))
@@ -24,7 +27,12 @@ fn staged_contents_are_verified_before_use(data: Dir) waits {
     let Error(Unavailable(_)) = load_pins(d, roots) else {
         fail("an unfinished package was visible")
     }
-    let damaged = analysis.main.Chunk(root: clone(root), offset: 65536, total: 65541, part: b"xtail")
+    let damaged = analysis.main.Chunk(
+        root: clone(root),
+        offset: 65536,
+        total: 65541,
+        part: b"xtail",
+    )
     let Error(Invalid(_)) = accept_part(d, damaged) else {
         fail("different contents accepted for a reviewed root")
     }
@@ -40,6 +48,11 @@ fn staged_contents_are_verified_before_use(data: Dir) waits {
     assert(list.len(pins) == 1 && pins[0].root == root && pins[0].content == part)
     let Error(Invalid(_)) = load_pins(d, ["../other"]) else {
         fail("invalid root accepted")
+    }
+    part[0] = b'x'
+    result.unwrap(std.file.replace(reopened, root, part))
+    let Error(Invalid(_)) = load_pins(reopened, roots) else {
+        fail("changed package bytes accepted under their original root")
     }
     result.unwrap(std.dir.remove_all(data, name))
 }

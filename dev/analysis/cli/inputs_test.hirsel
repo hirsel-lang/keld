@@ -67,4 +67,13 @@ fn frozen_inputs(source: Dir, packages: Dir) waits {
     for pin in inputs.pins {
         assert(string.byte_len(pin.root) == 64 && !list.is_empty(pin.content))
     }
+    for (name, count) in [("dev/desktop", 1u64), ("mosaic", 0u64)] {
+        let root = result.unwrap(std.dir.narrow(source, name))
+        let raw = result.unwrap(read_file(root, "hirsel.lock", 1048576))
+        let sub = result.unwrap(std.lock.inventory(raw, inventory.limits()))
+        let workspace = result.unwrap(collect(root, packages, sub))
+        assert(list.len(workspace.members) == 2 && list.len(workspace.pins) == count)
+        assert(workspace.members[1].directory == "ws/place")
+        assert(!list.is_empty(workspace.members[1].files))
+    }
 }

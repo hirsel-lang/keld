@@ -8,7 +8,10 @@ Use the registered Compiler worker, standard library and checked images.
 The [native CLI](cli/main.hirsel) reads a JSON list of one to sixteen questions
 (up to 64 KiB) on stdin. Grant the source workspace and package store separately.
 The [collector](cli/inputs.hirsel) reads the lock, selects the deepest declared
-member for each source and loads exact non-toolchain pins. The combined input
+member for each source and loads exact non-toolchain pins. Both the CLI and
+the service recompute each library root from the bytes they read before
+passing them to the compiler. The compiler checks the dependency closure.
+The combined input
 limit is 32 MiB. A query cannot choose another directory.
 
 ```sh
@@ -53,6 +56,16 @@ The Hub pins the [analysis Place](place/main.hirsel) in its own process. It acce
 - The `installer` role can only deposit canonical library contents. `main/deposit` takes the lowercase root without a prefix, a byte offset, the total length and a 64 KiB part. Only the final part may be shorter. The returned boolean confirms whether the whole package has been verified and atomically stored. The package limit is 8 MiB.
 - The browser role `dev` and a session with a 60-second `agent:` ticket naming its Store can inspect frozen locks and query workspaces. `main/inspect_lock` takes the lock bytes as `content` and returns the member directory and library root paired with each package identity. It neither compiles nor fetches dependencies. For `main/analyze`, each caller submits the library request with `roots` replacing `pins`. The service loads at most 16 MiB of verified dependencies. A single worker owns the compiler and serializes access. Sessions have no authority to name files on the machine. A missing root refuses the request.
 - The browser checks each frozen workspace found at a saved Codebase revision. The check covers the members in each lock, including test sources. The App composition and undeclared files require their own gates. The browser reports unavailable workspaces when a request or result exceeds a wire limit. Use the local program for a larger report.
+
+## Frozen input check
+
+Check the source inventory and pinned bytes for the root, Desktop and Mosaic
+without opening a compiler workspace. Use the same populated store as the build.
+
+```sh
+hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/frozen_inputs \
+  --package-store "$STORE" --rebind-dir "source=$PWD" --rebind-dir "packages=$STORE"
+```
 
 ## Installed checks
 

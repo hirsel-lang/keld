@@ -23,8 +23,9 @@ declares its own grants. Only the browser views and their tests use JavaScript.
 ## Frozen inputs
 
 Use a compatible toolchain with the Runner checked startup and four-argument
-Places publication APIs. The source baseline for this cutover is Hirsel
-`e6744bd0295b07a58fd2e16add30988e0b7c2e75`. [Lash](agents/vendor/ORIGIN.md)
+Places publication APIs. The frozen source checks use Hirsel libraries at
+`c6380cd5b3a27a77d89b10c9fac30bacc1c73444` with the `b53e4c84` driver.
+Installed qualification requires a matching kit. [Lash](agents/vendor/ORIGIN.md)
 is pinned to a private revision. The other OS libraries are workspace members.
 
 Set STORE to a fresh absolute package store. Import the Desktop closure first.

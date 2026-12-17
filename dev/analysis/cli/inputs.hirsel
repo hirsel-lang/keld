@@ -68,6 +68,9 @@ fn collect(
     for pin in scope.pins {
         let path = "\(string.slice(pin.root, 0, 2))/\(string.slice(pin.root, 2, 64))"
         let content = read_file(packages, path, remaining)?
+        if inventory.content_root(content) != pin.root {
+            return Error("Pinned package content does not match root \(pin.root).")
+        }
         remaining -= list.len(content)
         list.push(mut pins, compiler.LibraryEntry(root: clone(pin.root), content: take content))
     }
