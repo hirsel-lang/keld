@@ -163,7 +163,10 @@ fn observe(
     let mut active = false
     if let Some(live) = view child {
         let selected = places.on(apps, input.template)
-        if let Some(_) = lookup(selected, input.key)? {
+        if let Some(listed) = lookup(selected, input.key)? {
+            if listed.reach.place != live.reach.place {
+                return Error(InDoubt)
+            }
             let checked = places.inspect(selected, input.key) ?=> Registry
             if live.reach.place != checked.place || activation != Some(checked.activation) {
                 return Error(InDoubt)
@@ -232,13 +235,24 @@ fn plan_upgrade(
 
 // A retry has to reach the original host receipt even after another activation.
 // Never re-resolve the predecessor or spend a local one-shot token on this path.
-fn move_app(apps: places.Places, input: Upgrade) -> Result[places.Moved, Refusal] waits {
+fn begin_move(random: Random, mut revision: Bytes, input: Upgrade) -> Result[(), Refusal] {
     if !explicit(input.fates) || list.len(input.request_id) != 16u64 {
         return Error(Invalid)
     }
+    // Even a lost move reply can leave an earlier install observation stale.
+    revision = nonce(random)
+    Ok(())
+}
+
+fn move_app(
+    m: Manager,
+    mut revision: Bytes,
+    input: Upgrade,
+) -> Result[places.Moved, Refusal] waits {
+    begin_move(m.random, mut revision, input)?
     Ok(
         places.upgrade(
-            places.on(apps, input.template),
+            places.on(m.apps, input.template),
             input.key,
             input.expected,
             input.activation,
@@ -285,7 +299,7 @@ fn manage(take m: Manager) -> () waits {
                 let _ = channel.send(reply, create(m, mut revision, p))
             },
             Change(take p, take reply) => {
-                let _ = channel.send(reply, move_app(m.apps, p))
+                let _ = channel.send(reply, move_app(m, mut revision, p))
             },
             DropApp(take p, take reply) => {
                 let _ = channel.send(reply, retire(m, mut revision, p))

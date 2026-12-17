@@ -67,6 +67,11 @@ fn scoped_admin(clock: Clock, random: Random) waits {
     let Ok(Error(Denied)) = catalog(g, valid.caller, ()) else {
         fail("a verifier alone exposed the catalog")
     }
+    let Ok(
+        Error(Denied),
+    ) = publication_status(g, valid.caller, Receipt(ticket: b"one-publication!")) else {
+        fail("a verifier alone exposed a host receipt")
+    }
     let plan = UpgradePlan(
         key: b"app", current: sample_template(b"old"), template: sample_template(b"new"),
         fates: places.Fates(all: Some(Cancel), entries: []),
@@ -177,6 +182,67 @@ fn upgrade_intent_binds_the_reviewed_change() {
 }
 
 @test
+fn attempted_move_invalidates_install_but_preserves_retry(random: Random) {
+    let mut revision = nonce(random)
+    let before = clone(revision)
+    let mut saved = Upgrade(
+        key: b"app",
+        expected: sample_birth("first"),
+        activation: 17u64,
+        request_id: b"short",
+        template: sample_template(b"new"),
+        fates: places.Fates(all: Some(Cancel), entries: []),
+    )
+    let Error(Invalid) = begin_move(random, mut revision, saved) else {
+        fail("short upgrade ID")
+    }
+    assert(revision == before)
+    saved.request_id = b"saved-upgrade-id"
+    result.unwrap(begin_move(random, mut revision, saved))
+    let Error(Stale) = consume(random, mut revision, before) else {
+        fail("stale install after move")
+    }
+    let after = clone(revision)
+    result.unwrap(begin_move(random, mut revision, saved))
+    assert(revision != after)
+}
+
+@test
+fn lost_publication_reply_reads_only_the_original_ticket() waits {
+    let operation = b"one-publication!"
+    let mut reads: List[Bytes] = list.new()
+    let mut read = scoped fn(
+        ticket: Bytes,
+    ) -> Result[places.Published, places.PublishRefused] waits {
+        list.push(mut reads, clone(ticket))
+        Ok(places.Published(
+            template: sample_template(b"published"),
+            describe: b"checked",
+            pins: [places.PinRow(id: "lib", root: std.sha256.hash(b"lib"), usage: SuppliedPure)],
+        ))
+    }
+    let recovered = result.unwrap(resolve_admission(operation, Error(Unavailable), read))
+    assert(recovered.template == sample_template(b"published") && recovered.describe == b"checked")
+    assert(list.len(recovered.pins) == 1u64 && recovered.pins[0u64].id == "lib")
+    assert(list.len(recovered.pins[0u64].root) == 32u64)
+    let other = result.unwrap(resolve_admission(operation, Error(InDoubt), read))
+    assert(encoded(other) == encoded(recovered))
+    let Error(
+        PublicationFailed(Conflict),
+    ) = resolve_admission(operation, Error(Conflict), read) else {
+        fail("looked up a conflicting submission")
+    }
+    assert(reads == [clone(operation), clone(operation)])
+    let Error(PublicationFailed(InDoubt)) = host_receipt(Error(Gone)) else {
+        fail("missing host receipt")
+    }
+    let Error(PublicationFailed(Red(rows))) = host_receipt(Error(Red(["gate"]))) else {
+        fail("lost the host refusal")
+    }
+    assert(rows == ["gate"])
+}
+
+@test
 fn publication_worker_is_trigger_only() {
     let codec: std.codec.Codec[runner.StartupPlan] = std.codec.of()
     let Fixed(plan) = result.unwrap(std.codec.decode(codec, bytebuf.as_bytes(startup()))) else {
@@ -192,16 +258,20 @@ fn publication_worker_is_trigger_only() {
     assert(bind_fact.slots == [1u32])
     let mut display = false
     let mut planning = false
+    let mut readback = false
     for entry in wire.entries {
         assert(entry.path != attempts.entries[0u64].path)
         if runner.triggers.names_path(code.identity(code.describe(catalog)), entry.path) {
             display = entry.granted
         }
+        if runner.triggers.names_path(code.identity(code.describe(publication_status)), entry.path) {
+            readback = entry.granted
+        }
         if runner.triggers.names_path(code.identity(code.describe(plan_upgrade)), entry.path) {
             planning = entry.granted
         }
     }
-    assert(display && planning)
+    assert(display && planning && readback)
     for need in plan.needs { assert(need.slot != 7u32) }
 }
 
@@ -251,10 +321,11 @@ fn reservation_phase(
         let next = publish(mut tx, h, owner, clone(request))?
         let fresh = option.unwrap(result.unwrap(store.fetch(tx, h.requests, next)))
         assert(fresh.trigger != held.trigger)
-        let admitted = Publication(
-            template: sample_template(b"admitted"), describe: b"checked",
-            pins: [Pin(id: "lib", root: b"root", usage: SuppliedPure)],
-        )
+        let admitted = host_receipt(Ok(places.Published(
+            template: sample_template(b"admitted"),
+            describe: b"checked",
+            pins: [places.PinRow(id: "lib", root: std.sha256.hash(b"lib"), usage: SuppliedPure)],
+        )))?
         if phase == 2u64 {
             let pending = option.unwrap(result.unwrap(runner.triggers.fetch_pending(tx, h.attempts, fresh.trigger)))
             let Body(attempt) = result.unwrap(runner.triggers.start(mut tx, h.attempts, pending, b"test-image")) else {

@@ -105,12 +105,27 @@ hirsel call --url "$HUB_URL" --credential-env HUB_JWT_HEX \
   --stream "$STREAM" --each "$BUILD_JSONL" -- main/publish
 ```
 
-After a lost reply, mismatched echo or restart, read **only** `main/publication`
-with the original ticket on the same Hub. Repeat that read while the answer is
+After a lost reply, mismatched echo or restart, read `main/publication` with
+the original ticket on the same Hub. Repeat that read while the answer is
 `Ok(None)`. `Ok(Some(...))` contains the admitted `template`, `describe` bytes
-and checked `pins`. `PublicationFailed` retains the Places reason. A missing,
-parked or uncertain outcome can return `InDoubt`. Stop and retain the original
-ticket on uncertainty. Never start a fresh build to recover a missing reply.
+and checked `pins`. `PublicationFailed` retains the Places reason.
+
+The publication worker checks the same host ticket once if it gets `InDoubt`
+or `Unavailable` from Places. An uncertain result can persist in the Hub even
+after the host has finished. For `InDoubt` (including a nested one), a parked
+attempt or `PublicationFailed(Unavailable)`, read the host receipt directly.
+
+```bash
+"${hub[@]}" main/publication_status --ticket "$TICKET"
+```
+
+This administrator read returns `Ok(Publication)` directly on success. It only
+looks up the original operation in the current Hub and class scope. It cannot
+compare trees, change the Hub outcome, release a parked trigger or start a
+build. Never use it to override a conflict or to validate a reused ticket.
+A missing host receipt yields `PublicationFailed(InDoubt)`. If the read is
+uncertain or unavailable, keep the ticket and retry only the read. A changed
+Hub activation can deny access. Never start a fresh build to recover a reply.
 
 An exact repeat of a committed request returns its ticket. A changed tree or
 finished handle under that operation returns `Conflict`. Another operation
@@ -168,8 +183,10 @@ and copy the returned revision into `REVISION`. This example uses an empty seed.
 "${hub[@]}" main/reconcile --key "$KEY" --template "$CURRENT"
 ```
 
-The class-wide creation revision is single-use. Restart and even an uncertain
-removal invalidate it. Record the `Created` or `Exists` reach. Confirm
+The class-wide creation revision is single-use. Restart, removal and any
+upgrade sent to Places invalidate it, even if the reply is lost. After
+`Stale`, read and review a fresh description before installing.
+Record the `Created` or `Exists` reach. Confirm
 `active: true`, the same key and birth, and a present activation. On a lost
 reply inspect and reconcile before deciding whether another write is safe.
 
@@ -200,8 +217,10 @@ all 64 activation bits. Use the saved key, template and fates unchanged.
 
 The 16-byte request ID binds the key, birth, activation, target and fates. It
 survives a change of install revision. After uncertainty, repeat the **saved
-upgrade** against the same Hub to consult its host receipt. Never re-plan a
-retry. Keep older saved requests verbatim, including their original IDs.
+upgrade** against the same Hub. This can complete the guarded move or
+return its receipt. A filtered list can still show the old template after
+a lost reply, so `active: false` alone cannot establish failure. Never
+re-plan a retry. Keep older saved requests verbatim, including their IDs.
 `Moved` or `Current` can describe a historical receipt even after another
 upgrade. Confirm the same birth and active target with `reconcile` before
 reporting the current state.
@@ -250,5 +269,6 @@ display name or send a Hub credential to a child.
 From the repository root with the frozen packages available, run
 `hirsel check os/hub --frozen` and `hirsel test os/hub --frozen --rerun`.
 The [Hub laws](hub/laws.hirsel) exercise caller binding, catalog consistency,
-upgrade request identity and publication receipts across Store reopen.
+upgrade request identity, stale install revisions, lost-reply readback and
+publication receipts across Store reopen.
 They use local fixtures and do not deploy or contact a running Hub.

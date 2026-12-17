@@ -169,14 +169,53 @@ fn admit(
     let Publisher(apps) = view g else { return Ok(Error(Denied)) }
     if let Error(_) = runner.trigger_boundary(ctx) { return Ok(Error(InDoubt)) }
     // This is the owner's open class. Installed releases require separate review.
-    let answer = match places.publish(apps, build.tree, build.operation, None) {
-        Error(InDoubt) => match places.publication(apps, build.operation) {
-            Error(Gone) => Error(InDoubt),
-            take status => take status,
+    let answer = places.publish(apps, build.tree, build.operation, None)
+    Ok(resolve_admission(
+        build.operation,
+        take answer,
+        scoped fn(ticket: Bytes) -> Result[places.Published, places.PublishRefused] waits {
+            places.publication(apps, ticket)
         },
-        take other => take other,
+    ))
+}
+
+// Runner can report Unavailable when the relay loses the host reply. Only
+// consult the receipt. Submitting the tree again could start another build.
+fn resolve_admission(
+    operation: Bytes,
+    take answer: Result[places.Published, places.PublishRefused],
+    read: scoped fn(Bytes) -> Result[places.Published, places.PublishRefused] waits,
+) -> Result[Publication, Refusal] waits {
+    match take answer {
+        Error(InDoubt) | Error(Unavailable) => host_receipt(read(operation)),
+        take other => describe_publication(take other),
     }
-    Ok(describe_publication(take answer))
+}
+
+// A missing receipt does not prove that the original attempt failed.
+fn host_receipt(
+    take answer: Result[places.Published, places.PublishRefused],
+) -> Result[Publication, Refusal] {
+    match take answer {
+        Error(Gone) => Error(PublicationFailed(InDoubt)),
+        take other => describe_publication(take other),
+    }
+}
+
+// The covered Store read cannot consult Places once an attempt is parked
+// or has recorded an uncertain result. This entry only reads the host ticket.
+fn publication_status(
+    g: Grant,
+    caller: runner.Caller,
+    take input: Receipt,
+) -> Result[Result[Publication, Refusal], Capacity] waits {
+    let Some(apps) = authorized(g, caller) else {
+        return Ok(Error(Denied))
+    }
+    if list.len(input.ticket) != 16u64 {
+        return Ok(Error(Invalid))
+    }
+    Ok(host_receipt(places.publication(apps, input.ticket)))
 }
 
 fn describe_publication(

@@ -55,6 +55,7 @@ fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Regis
     runner.transact_recovered(mut reg, code.describe(publish), 16777216u64, runner.DEFAULT_STEPS)?
     runner.granted_attempt(mut reg, code.describe(admit), 33554432u64, runner.DEFAULT_STEPS)?
     runner.covered_read(mut reg, code.describe(publication), 4194304u64, runner.DEFAULT_STEPS)?
+    runner.granted(mut reg, code.describe(publication_status), 4194304u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(begin_assets), 4194304u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(begin_packages), 4194304u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(need), 524288u64, runner.DEFAULT_STEPS)?
@@ -88,6 +89,7 @@ fn plan(services: List[u32]) -> FrozenBytes {
     allow(mut entries, code.describe(provision))
     allow(mut entries, code.describe(service))
     allow(mut entries, code.describe(retire_service))
+    allow(mut entries, code.describe(publication_status))
     allow(mut entries, code.describe(begin_assets))
     allow(mut entries, code.describe(begin_packages))
     allow(mut entries, code.describe(need))
