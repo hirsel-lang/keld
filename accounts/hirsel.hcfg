@@ -3,10 +3,10 @@ pkg_v1.Workspace(
     dependencies: Some([
         ("lash", Published(
             package: "hirsel.ai/lash",
-            major: 1,
-            root: "sha256:afc2171d0228705d2dcffc9c8da41808f6aad88606bb0c442985a3d18b749370",
+            major: 2,
+            root: "sha256:26f544d0b87c0ea7aca24ba71eb8d7530a1f4e6e041edbf01b4d352b1978a354",
             locator: Store,
-            authority: [Dir, Net, Clock, Random, Telemetry, Tasks, Stdout, Secret, Cred, Places, Seed],
+            authority: [Dir, Net, Clock, Random, Telemetry, Tasks, Secret, Cred, Places, Seed],
         )),
     ]),
 )

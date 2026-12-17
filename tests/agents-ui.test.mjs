@@ -286,7 +286,7 @@ test("A long transcript is read page by page, and a reused name drops the old hi
   assert.deepEqual(next.messages.map(m => m.text), ["fresh"]);
 });
 
-// Lash aef32201 harness/settle.hirsel stops a run whose model call may have
+// Lash 2.0.0 harness/settle.hirsel stops a run whose model call may have
 // reached the provider with exactly "model call in doubt".
 test("A model call in doubt reads as an unknown outcome, while a known failure stays a failure", () => {
   const stopped = why => ({active: {tag: "None"}, last: {tag: "Some", value: [3n, {tag: "Finished", value: {tag: "Stopped", value: why}}]}});

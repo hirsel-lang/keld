@@ -18,16 +18,16 @@ pkg_v1.Workspace(
         ("inference", Published(
             package: "hirsel.ai/inference",
             major: 1,
-            root: "sha256:00923484074cc483af31e5ceaaf966395c4f49828f0ddd51fdbd0f79cee2a9df",
+            root: "sha256:40d0541f56abaa785d309a0af4ff3c1e1c4ab82c4e76d4f60b55cfbbb1f9905c",
             locator: Archive("vendor/inference.hpkg"),
-            authority: [Dir, Net, Clock, Random, Telemetry, Tasks, Stdout, Secret, Cred, Places, Seed],
+            authority: [Dir, Net, Clock, Random, Telemetry, Tasks, Secret, Cred, Places, Seed],
         )),
         ("lash", Published(
             package: "hirsel.ai/lash",
-            major: 1,
-            root: "sha256:afc2171d0228705d2dcffc9c8da41808f6aad88606bb0c442985a3d18b749370",
-            locator: Archive("vendor/lash-aef32201474b.hpkg"),
-            authority: [Dir, Net, Clock, Random, Telemetry, Tasks, Stdout, Secret, Cred, Places, Seed],
+            major: 2,
+            root: "sha256:26f544d0b87c0ea7aca24ba71eb8d7530a1f4e6e041edbf01b4d352b1978a354",
+            locator: Archive("vendor/lash-2.0.0.hpkg"),
+            authority: [Dir, Net, Clock, Random, Telemetry, Tasks, Secret, Cred, Places, Seed],
         )),
     ]),
 )

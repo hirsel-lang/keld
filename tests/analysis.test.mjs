@@ -55,7 +55,7 @@ test("workspace roots stop at toolchain edges and include the actual Lash closur
   assert.deepEqual(agent.dirs, ["manager", "session"]);
   assert.equal(agent.roots.length, 13);
   assert.ok(agent.roots.includes("c8a1354841aa1170e40040e4b0a913a1bdb32376905c3e09edebef773fc5df72"));
-  assert.ok(agent.roots.includes("afc2171d0228705d2dcffc9c8da41808f6aad88606bb0c442985a3d18b749370"));
+  assert.ok(agent.roots.includes("26f544d0b87c0ea7aca24ba71eb8d7530a1f4e6e041edbf01b4d352b1978a354"));
   assert.deepEqual(layout(await locked("dev/desktop")).dirs, ["."]);
   assert.throws(() => layout(bytes("// unfinished")), {code: "invalid"});
 });
@@ -200,7 +200,7 @@ test("a worker refusal retains every declared agent entry and the successful sib
   const names = new Set(unavailable.map(row => row.package));
   assert.equal(names.size, 16);
   for (const id of ["agents/ (workspace)", "local/agent_manager@1", "local/agent_session@1",
-                    "hirsel.ai/lash@1", "hirsel.ai/inference@1", "hirsel.ai/codebase@1", "hirsel.ai/analysis@1"]) assert.ok(names.has(id), id);
+                    "hirsel.ai/lash@2", "hirsel.ai/inference@1", "hirsel.ai/codebase@1", "hirsel.ai/analysis@1"]) assert.ok(names.has(id), id);
   assert.ok(!names.has("std@1") && !names.has("hirsel.ai/analytics@1"));
 });
 

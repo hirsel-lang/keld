@@ -52,7 +52,7 @@ class Recipes(unittest.TestCase):
         self.assertEqual(distribution.dev_args(self.state), expected)
         self.assertEqual((private / "state").read_bytes(), b"private host data")
         for file in ("manager/trust.hirsel", "session/agent.hirsel", "accounts/place/trust.hirsel",
-                     "hirsel.lock", "vendor/codebase.hpkg"):
+                     "hirsel.lock", "vendor/codebase.hpkg", "vendor/lash-2.0.0.hpkg"):
             with self.subTest(path=file):
                 source = self.root / file
                 original = source.read_bytes()
