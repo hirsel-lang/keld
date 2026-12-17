@@ -26,9 +26,9 @@ function view(input) {
 export function profile(text, origin) {
   let data;
   try { data = JSON.parse(text); }
-  catch { throw problem("invalid", "Choose a connection file made by ./run connect."); }
+  catch { throw problem("invalid", "Choose a connection file made by ./run connect --view dev."); }
   if (data && typeof data === "object" && Object.hasOwn(data, "agent")) {
-    throw problem("invalid", "This file grants an agent credential. Issue a fresh file with ./run connect.");
+    throw problem("invalid", "This file grants an agent credential. Issue a fresh file with ./run connect --view dev.");
   }
   if (!own(data, FIELDS) || data.version !== 1 || typeof data.project !== "string" || !data.project.trim()
       || data.browser !== origin || origin === "null") {

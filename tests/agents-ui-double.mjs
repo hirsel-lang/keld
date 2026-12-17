@@ -16,6 +16,8 @@ export class Manager {
     this.refusals = new Map(); // op -> code, thrown before applying
     this.forks = new Map();   // request_id hex -> Branch
     this.gates = new Map();   // op -> promise the next call waits on
+    this.apps = [];           // the operator's trusted session.agent.Installed permissions
+    this.moved = new Set();   // tools whose installed route or entry changed
   }
 
   drop(op) { this.drops.add(op); }
@@ -29,7 +31,7 @@ export class Manager {
 
   seed(name, {model = "acme/large-1", entries = [], plan = [], active = null} = {}) {
     const s = {birth: "birth-" + ++this.births, model, entries: [...entries], plan, active, runs: 0, version: 1n,
-      keys: new Map(), scope: null, last: null};
+      keys: new Map(), scope: null, last: null, access: {version: 0n, allowed: []}};
     this.places.set(name, s);
     return s;
   }
@@ -144,6 +146,43 @@ export class Manager {
     const branch = {name, place: copy.birth, cut: new Uint8Array(101).fill(7)};
     this.forks.set(key, branch);
     return branch;
+  }
+
+  // Design 5: the session holds grants; the manager joins them with the
+  // trusted list. A consent names the whole key and the version it saw.
+  // `routes` stands for the private route and entry the browser never sees.
+  catalog(s) {
+    const same = (a, b) => Object.keys(b).every(k => a[k] === b[k]);
+    const active = ({grant, permission: p}) => {
+      const held = s.access.allowed.filter(a => a.grant === grant);
+      const offered = this.apps.filter(q => q.app === p.app && q.birth === p.birth && q.key === p.key);
+      return held.length === offered.length && held.every(({permission}) =>
+        !this.moved.has(permission.tool) && offered.some(q => same(permission, q)));
+    };
+    return structuredClone({version: s.access.version, available: this.apps,
+      allowed: s.access.allowed.map(a => ({...a, active: active(a)}))});
+  }
+
+  permissions(instance) { return this.catalog(this.live(instance)); }
+
+  consent({session, choice}) {
+    const s = this.live(session);
+    const {app, birth, key, expected, allow} = choice;
+    if (typeof expected !== "bigint" || typeof allow !== "boolean") throw fail("invalid");
+    if (expected !== s.access.version) throw fail("stale");
+    const match = p => p.app === app && p.birth === birth && p.key === key;
+    const rest = s.access.allowed.filter(a => !match(a.permission));
+    if ((rest.length !== s.access.allowed.length) === allow) throw fail("stale");
+    if (allow) {
+      const offered = this.apps.filter(match);
+      if (!offered.length) throw fail("invalid");
+      const grant = s.access.version + 1n;
+      s.access.allowed = [...rest, ...offered.map(permission => ({permission: structuredClone(permission), grant}))];
+    } else {
+      s.access.allowed = rest;
+    }
+    s.access.version++;
+    return this.catalog(s);
   }
 
   remove(instance) {

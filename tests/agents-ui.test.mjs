@@ -3,7 +3,9 @@ import {after, test} from "node:test";
 import assert from "node:assert/strict";
 import {Agents} from "../agents/web/client.js";
 import {
-  allowance, baseOf, blocked, compose, decompose, explain, labels, parseContext, phase, slug, suggest, validModel, validName,
+  accessGroups, activeApps, allowance, baseOf, blocked, compose, decompose, explain, labels, mcpCommand, parseContext, phase, slug, suggest,
+  validModel,
+  validName,
 } from "../agents/web/model.js";
 import {Accounts, Manager} from "./agents-ui-double.mjs";
 
@@ -313,4 +315,166 @@ test("Stop cancels exactly the active run", async () => {
   assert.deepEqual(ops(manager, "cancel"), [{session: {name: "busy", expected: {text: "birth-1"}}, run: 2n}]);
   assert.equal(row.status.active.tag, "None");
   agents.close();
+});
+
+// Design 5: an app-defined key is the unit of consent. Two keys may name the
+// same callable, and HirselOS never merges or interprets them.
+const MOSAIC = "mosaic-birth-1";
+const perm = (key, action, tool, name) => ({app: "mosaic", birth: MOSAIC, key, action, name, description: name + " on the board",
+  tool, input: '{"type":"object"}'});
+const SMALL = perm("paint_small", "paint", "app_mosaic_paint_small", "Paint up to 4 tiles");
+const LARGE = perm("paint_large", "paint", "app_mosaic_paint_large", "Paint any number of tiles");
+const READ = perm("read", "read", "app_mosaic_read", "Read the board");
+const keyOf = (groups, key) => groups.flatMap(g => g.keys).find(k => k.key === key);
+
+test("Consent labels distinguish agents, installations and keys that look alike", () => {
+  const names = ["helper-123456abcdef0000", "helper-123456abcdef1111"];
+  assert.deepEqual([...labels(names).values()], names.map(name => "Helper · " + name));
+  const other = {...SMALL, birth: "mosaic-birth-2", tool: "app_second"};
+  const twin = {...SMALL, key: "paint-small", tool: "app_dashed"};
+  const groups = accessGroups({available: [SMALL, other, twin], allowed: []});
+  assert.deepEqual(groups.map(g => g.label), ["Mosaic · mosaic / mosaic-birth-1", "Mosaic · mosaic / mosaic-birth-2"]);
+  const first = keyOf(groups, SMALL.key);
+  const second = keyOf(groups, twin.key);
+  assert.equal(first.label, "Paint small · paint_small");
+  assert.equal(second.label, "Paint small · paint-small");
+  assert.deepEqual(first.shares, [second.label]);
+  assert.equal(groups[1].keys[0].label, "Paint small");
+});
+
+test("Keys over one callable are granted and revoked apart, and a changed key stays off until allowed again", async () => {
+  const {manager, agents} = await setup({sessions: {helper: {}}});
+  manager.apps = [SMALL, LARGE, READ];
+  const row = agents.rows.get("helper");
+  await agents.permissions(row);
+  assert.deepEqual(accessGroups(row.access).flatMap(g => g.keys.map(k => [k.key, k.state])),
+    [["paint_large", "off"], ["paint_small", "off"], ["read", "off"]]);
+  assert.deepEqual(activeApps(row.access), []);
+  await agents.consent(row, row.access, SMALL, true);
+  let groups = accessGroups(row.access);
+  assert.equal(keyOf(groups, "paint_small").state, "on");
+  assert.equal(keyOf(groups, "paint_large").state, "off");
+  assert.deepEqual(keyOf(groups, "paint_small").shares, ["Paint large"]);
+  assert.deepEqual(activeApps(row.access), ["Mosaic"]);
+  await agents.consent(row, row.access, LARGE, true);
+  await agents.consent(row, row.access, SMALL, false);
+  groups = accessGroups(row.access);
+  assert.deepEqual([keyOf(groups, "paint_small").state, keyOf(groups, "paint_large").state], ["off", "on"]);
+  assert.deepEqual(ops(manager, "consent").map(c => [c.choice.key, c.choice.allow, c.choice.expected]),
+    [["paint_small", true, 0n], ["paint_large", true, 1n], ["paint_small", false, 2n]]);
+  // The operator installs an update that widens paint_large, then drops it.
+  manager.apps = [SMALL, {...LARGE, description: "Paint and erase tiles"}, READ];
+  await agents.permissions(row);
+  assert.equal(keyOf(accessGroups(row.access), "paint_large").state, "review");
+  assert.deepEqual(activeApps(row.access), []);
+  await assert.rejects(agents.consent(row, row.access, LARGE, true), {code: "access_changed"});
+  const previous = row.access.allowed[0].grant;
+  await agents.consent(row, row.access, LARGE, false);
+  await agents.consent(row, row.access, LARGE, true);
+  assert.notEqual(row.access.allowed[0].grant, previous);
+  // A private route change leaves every visible field equal; the manager's flag decides.
+  assert.equal(keyOf(accessGroups(row.access), "paint_large").state, "on");
+  manager.moved.add(LARGE.tool);
+  await agents.permissions(row);
+  assert.equal(keyOf(accessGroups(row.access), "paint_large").state, "review");
+  manager.apps = [SMALL, READ];
+  await agents.permissions(row);
+  assert.equal(keyOf(accessGroups(row.access), "paint_large").state, "gone");
+  await agents.consent(row, row.access, LARGE, false);
+  assert.equal(keyOf(accessGroups(row.access), "paint_large"), undefined);
+  assert.deepEqual(ops(manager, "submit"), []);
+});
+
+test("A review applies only to the same agent and catalog, even across a pending refresh", async () => {
+  const {manager, agents} = await setup({sessions: {helper: {}}});
+  manager.apps = [SMALL];
+  const row = agents.rows.get("helper");
+  const reviewed = await agents.permissions(row);
+  assert.equal(await agents.permissions(row), reviewed);
+  const release = manager.pause("permissions");
+  const reading = agents.permissions(row);
+  const pending = agents.consent(row, reviewed, SMALL, true);
+  manager.apps = [{...SMALL, description: "Change up to 9 tiles"}];
+  release();
+  await reading;
+  await assert.rejects(pending, {code: "access_changed"});
+  assert.equal(row.access.version, reviewed.version);
+  assert.notEqual(row.access, reviewed);
+  const updated = row.access;
+  manager.refuse("permissions", "unavailable");
+  await agents.permissions(row);
+  assert.equal(row.access, null);
+  await assert.rejects(agents.consent(row, updated, SMALL, true), {code: "access_changed"});
+  await agents.permissions(row);
+  manager.seed("helper");
+  await agents.sync("helper");
+  await assert.rejects(agents.consent(row, row.access, SMALL, true), {code: "access_changed"});
+  assert.deepEqual(ops(manager, "consent"), []);
+});
+
+test("An edit and a concurrent refresh keep one grant for the entire reviewed key", async () => {
+  const {manager, agents} = await setup({sessions: {helper: {}}});
+  const extra = {...READ, key: SMALL.key};
+  manager.apps = [SMALL, extra, LARGE];
+  const row = agents.rows.get("helper");
+  const reviewed = await agents.permissions(row);
+  const release = manager.pause("consent");
+  const pending = agents.consent(row, reviewed, SMALL, true);
+  const reading = agents.permissions(row);
+  assert.equal(ops(manager, "permissions").length, 1);
+  release();
+  await Promise.all([pending, reading]);
+  assert.deepEqual(row.access.allowed.map(a => [a.grant, a.active]), [[1n, true], [1n, true]]);
+  await assert.rejects(agents.consent(row, reviewed, SMALL, false), {code: "access_changed"});
+  await agents.consent(row, row.access, LARGE, true);
+  manager.apps = [SMALL, LARGE];
+  await agents.permissions(row);
+  assert.deepEqual(row.access.allowed.map(a => a.active), [false, false, true]);
+  assert.equal(keyOf(accessGroups(row.access), SMALL.key).state, "review");
+  assert.equal(keyOf(accessGroups(row.access), LARGE.key).state, "on");
+});
+
+test("A consent conflict or lost reply reads access back and is never sent again", async () => {
+  const {manager, agents} = await setup({sessions: {helper: {}}});
+  manager.apps = [SMALL, READ];
+  const row = agents.rows.get("helper");
+  await agents.permissions(row);
+  // Another device revokes nothing but moves the version first.
+  manager.consent({session: {name: "helper", expected: {text: row.birth}}, choice: {...READ, expected: 0n, allow: true}});
+  await assert.rejects(agents.consent(row, row.access, SMALL, true), {code: "access_changed"});
+  assert.equal(row.access.version, 1n);
+  assert.equal(keyOf(accessGroups(row.access), "read").state, "on");
+  assert.equal(keyOf(accessGroups(row.access), "paint_small").state, "off");
+  manager.drop("consent");
+  await assert.rejects(agents.consent(row, row.access, SMALL, true), error => /couldn't confirm/.test(explain(error)));
+  assert.equal(keyOf(accessGroups(row.access), "paint_small").state, "on");
+  assert.equal(ops(manager, "consent").length, 2);
+});
+
+test("A refresh shows another device's agents and messages without sending or reopening anything", async () => {
+  const {manager, agents} = await setup({sessions: {notes: {entries: [{tag: "User", value: "first"}]}}});
+  const row = agents.rows.get("notes");
+  await agents.load(row);
+  row.pendingSend = {state: "doubt", request: {}, shown: {text: "held"}};
+  const s = manager.places.get("notes");
+  s.entries.push({tag: "Inform", value: "answered elsewhere"});
+  s.version++;
+  manager.seed("elsewhere");
+  await Promise.all([agents.refresh(), agents.refresh()]);
+  assert.equal(agents.rows.get("notes"), row);
+  assert.deepEqual(row.messages.map(m => m.text), ["first", "answered elsewhere"]);
+  assert.ok(agents.rows.has("elsewhere"));
+  assert.equal(row.pendingSend.state, "doubt");
+  assert.deepEqual(ops(manager, "submit"), []);
+  assert.equal(ops(manager, "sessions").length, 2);
+});
+
+test("The MCP command names one session exactly and refuses anything a shell or option parser would reinterpret", () => {
+  assert.equal(mcpCommand("menu-0a1b", "Qm9.x_y-z"), "./run agent-mcp --session menu-0a1b --birth Qm9.x_y-z");
+  assert.equal(mcpCommand("menu", "~home"), "./run agent-mcp --session menu --birth '~home'");
+  const bad = [
+    ["menu", ""], ["menu", "a b"], ["menu", "a'b"], ["menu", "$(id)"], ["menu", "a;b"], ["menu", "a\nb"], ["menu", "é"],
+    ["menu", "-x"], ["menu", "x".repeat(129)], ["menu", undefined], ["Menu", "b"], ["-menu", "b"], ["", "b"], ["a".repeat(65), "b"],
+  ];
+  for (const [name, birth] of bad) assert.equal(mcpCommand(name, birth), null, JSON.stringify([name, birth]));
 });

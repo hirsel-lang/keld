@@ -59,10 +59,12 @@ def greet(stdout, stderr, environ):
         stderr.flush()
 
 
-def launch_limits(dev):
-    if dev:
-        from analysis import WORKER_LIMITS
-        return (*PUBLICATION_LIMITS, *WORKER_LIMITS)
+def launch_limits(state, agents):
+    if agents:
+        from distribution import selection
+        if selection(state)["dev"]:
+            from analysis import WORKER_LIMITS
+            return (*PUBLICATION_LIMITS, *WORKER_LIMITS)
     return PUBLICATION_LIMITS
 
 
@@ -115,18 +117,21 @@ def mcp_credential(key, audience, subject):
     return issue(key, "hirsel-os", audience, subject).encode("ascii").hex()
 
 
-def prepare(state, *, dev=False, openrouter=None):
+def prepare(state, *, agents=False, openrouter=None, dev=None, apps=None):
+    """Write the private deployment. Agents choices persist until the owner changes them."""
     if state.resolve().is_relative_to(ROOT):
         raise ValueError("Choose a private state directory outside the source tree")
-    root = state / ("dev" if dev else "os")
-    existing = (state / "dev").exists() or (state / "os").exists()
+    root = state / ("agents" if agents else "os")
+    existing = (state / "agents").exists() or (state / "os").exists()
     key = issuer(state, "hub", create=not existing)
-    if dev:
-        from distribution import distribution, provider_enabled, public_keys
-        enabled = provider_enabled(root) if openrouter is None else openrouter
-        files = distribution(openrouter=enabled)
-        for service in ("agent", "compiler", "accounts", "session"):
-            signing = issuer(state, service, create=not root.exists())
+    if agents:
+        from distribution import SELECTION, choose, distribution, provider_enabled, public_keys
+        if openrouter is None:
+            provider_enabled(state)
+        choice = choose(state, openrouter=openrouter, dev=dev, apps=apps)
+        files = distribution(openrouter=choice["provider"] == "openrouter", dev=choice["dev"], apps=choice["apps"])
+        for service in ("agent", "accounts", "session", *(("compiler",) if choice["dev"] else ())):
+            signing = issuer(state, service, create=not (state / (service + ".key")).exists())
             public_keys(files, service, encoded(jwks(signing)))
     else:
         files = bundle.capture(ROOT / "os", ".")
@@ -150,15 +155,15 @@ def prepare(state, *, dev=False, openrouter=None):
         with open(tmp, "xb") as stream:
             stream.write(data)
         tmp.replace(dest)
-    if dev and openrouter is not None:
+    if agents:
         from workbench import save
-        save(state / "accounts-provider.json", {"provider": "openrouter" if openrouter else None}, replace=True)
+        save(state / SELECTION, choice, replace=True)
     return root
 
 
 def operator():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.set_defaults(dev=False, prepare_class=None)
+    cli.set_defaults(agents=False, prepare_class=None)
     cli.add_argument("--state", default=STATE, type=Path, help="directory for keys and the local deployment")
     commands = cli.add_subparsers(dest="action")
     start = commands.add_parser("start", help="run locally with Hirsel dev (default)")
@@ -166,55 +171,65 @@ def operator():
     start.add_argument("--json", action="store_true")
     start.add_argument("--approve-classes", metavar="DIGEST")
     prepare = commands.add_parser("prepare", help="prepare a pinned Hub tree for hirsel deploy and print its path")
-    prepare.add_argument("--openrouter", action=argparse.BooleanOptionalAction, default=None,
-                         help="include the sealed provider grant for Accounts in the reviewed composition")
     mcp = commands.add_parser("mcp", help="serve the Hub catalog over stdio with a fresh owner credential")
     mcp.add_argument("--url", default=os.environ.get("HUB_URL"))
     mcp.add_argument("--allow", action="append", default=[], metavar="main/OPERATION")
     hub.parser(commands.add_parser("apps", help="manage applications with a fresh owner credential"))
-    if not (ROOT / "dev").is_dir():
+    if not (ROOT / "distribution").is_dir():
         return cli
 
-    from distribution import TEMPLATES
-    from workbench import CLIENTS
-    start.add_argument("--prepare-class", choices=("hub/agents", "hub/sessions", "hub/compilers", "hub/accounts"),
-                       help="prepare one approved Dev class and exit without starting the Hub")
+    from distribution import TEMPLATES, app_has_view, discover_apps
+    from workbench import client_names
+    apps = list(discover_apps())
+    app_views = [app for app in apps if app_has_view(app, strict=False)]
     for command in (start, prepare):
-        command.add_argument("--dev", action="store_true", help="include the pinned Dev services and sessions")
-    recipe = commands.add_parser("recipe", help="build one pinned Dev template for class review")
+        command.add_argument("--agents", action="store_true", help="include the pinned Agents and Accounts services")
+    start.add_argument("--prepare-class", choices=("hub/agents", "hub/sessions", "hub/compilers", "hub/accounts"),
+                       help="prepare one approved pinned class and exit without starting the Hub")
+    prepare.add_argument("--openrouter", action=argparse.BooleanOptionalAction, default=None,
+                         help="include the sealed provider grant for Accounts")
+    prepare.add_argument("--dev", action=argparse.BooleanOptionalAction, default=None,
+                         help="include the compiler for Codebase projects and Hirsel Dev")
+    prepare.add_argument("--apps", nargs="*", choices=apps, metavar="APP",
+                         help="the complete set of installed apps agents may ask to use (none by default)")
+    recipe = commands.add_parser("recipe", help="build one pinned template for class review")
     recipe.add_argument("template", choices=TEMPLATES)
     if (ROOT / "dev/codebase/tools/codebase.py").is_file():
         from dev.codebase.tools import codebase
         project = commands.add_parser("codebase", help="work with source revisions in the installed Dev project")
         codebase.commands(project)
         project.set_defaults(execute=codebase.execute)
-    setup = commands.add_parser("setup", help="install the Hirsel Dev applications through the Hub")
+    setup = commands.add_parser("setup", help="install Agents, Accounts, selected apps or standalone Dev through the Hub")
     setup.add_argument("--url", default=os.environ.get("HUB_URL"))
-    setup.add_argument("--project", default="Hirsel")
-    setup.add_argument("--dev", action="store_true", help="provision the compiler, Accounts and Agents")
+    setup.add_argument("--project", default="Hirsel", help="the Dev project name")
     cache = Path(os.environ.get("HIRSEL_CACHE_DIR", Path.home() / ".cache/hirsel"))
-    setup.add_argument("--through", choices=["desktop", "codebase", "accounts", "agents"],
+    setup.add_argument("--through", choices=["accounts", "agents", "desktop", "codebase", *apps],
                        help="stop after installing the named app and saving its receipt")
     setup.add_argument("--bundle", nargs=2, metavar=("DIRECTORY", "SHA256"),
-                       help="use the reviewed browser files from the bundle command")
+                       help="use the reviewed Dev workbench from the bundle command")
     for name in ("agents", "accounts"):
         setup.add_argument(f"--{name}-bundle", nargs=2, metavar=("DIRECTORY", "SHA256"),
                            help=f"use the reviewed {name} view")
+    setup.add_argument("--app-bundle", nargs=3, action="append", default=[], metavar=("APP", "DIRECTORY", "SHA256"),
+                       help="use the reviewed view of a selected app")
     desktop = commands.add_parser("bundle", help="assemble the browser files and generated clients for publication")
     desktop.add_argument("--out", type=Path, required=True, help="a new directory outside the source checkout")
     desktop.add_argument("--dev", action="store_true", help="include the compiler in the Dev workbench")
-    desktop.add_argument("--view", choices=["dev", "accounts", "agents", "mosaic", "loops"], default="dev")
+    desktop.add_argument("--view", choices=["dev", "accounts", "agents", "loops", *app_views], default="dev")
     sdk = commands.add_parser("sdk", help="generate one browser client for a later bundle")
-    sdk.add_argument("component", choices=CLIENTS)
+    sdk.add_argument("component", choices=client_names())
     sdk.add_argument("--out", type=Path, required=True, help="directory for generated clients")
     source = desktop.add_mutually_exclusive_group()
     source.add_argument("--sdk", type=Path, help="use fully generated clients from this private directory")
     for command in (setup, source, recipe, sdk):
         command.add_argument("--store", default=cache / "packages", type=Path)
-    connect = commands.add_parser("connect", help="issue a short-lived sign-in file for this workspace")
+    connect = commands.add_parser("connect", help="issue a short-lived sign-in file for one installed view")
     connect.add_argument("--out", type=Path, help="a new file outside the source tree")
     connect.add_argument("--reader", action="store_true", help="issue a read-only Dev or Accounts profile")
-    connect.add_argument("--view", choices=["dev", "accounts", "agents"], default="dev")
+    connect.add_argument("--view", choices=["agents", "accounts", "dev", *app_views], default="agents")
+    agent = commands.add_parser("agent-mcp", help="serve one agent conversation's allowed app tools over stdio")
+    agent.add_argument("--session", required=True, help="the conversation name")
+    agent.add_argument("--birth", required=True, help="the conversation's issued birth")
     return cli
 
 
@@ -222,16 +237,23 @@ def main():
     os.umask(0o077)
     cli = operator()
     args = cli.parse_args()
-    if args.action == "start" and args.prepare_class and not (args.dev and args.approve_classes):
-        cli.error("--prepare-class requires --dev and the reviewed --approve-classes digest")
+    if args.action == "start" and args.prepare_class and not (args.agents and args.approve_classes):
+        cli.error("--prepare-class requires --agents and the reviewed --approve-classes digest")
+    if args.action == "prepare" and not args.agents and any(
+            getattr(args, k, None) is not None for k in ("openrouter", "dev", "apps")):
+        cli.error("Provider, Dev and app selections require --agents")
     tool = os.environ.get("HIRSEL", "hirsel")
     state = args.state.absolute()
     try:
         if args.action == "codebase":
             return args.execute(args, state=state)
+        if args.action == "agent-mcp":
+            import agent_mcp
+            args.state = state
+            return agent_mcp.run(args)
         if args.action == "recipe":
             from distribution import build_recipe
-            prepare(state, dev=True)
+            prepare(state, agents=True)
             print(encoded(build_recipe(state, tool, args.template, args.store.absolute())))
             return
         if args.action in ("setup", "connect", "bundle", "sdk"):
@@ -260,18 +282,17 @@ def main():
             for entry in args.allow:
                 cmd.extend(["--allow", entry])
         else:
-            if args.action == "prepare" and args.openrouter is not None and not args.dev:
-                cli.error("A provider selection requires --dev")
-            root = prepare(state, dev=args.dev, openrouter=getattr(args, "openrouter", None))
+            choices = {k: getattr(args, k, None) for k in ("openrouter", "dev", "apps")}
+            root = prepare(state, agents=args.agents, **choices)
             if args.action == "prepare":
                 print(root)
                 return
-            if args.dev:
-                from distribution import dev_args
-                cmd = [tool, "dev", *dev_args(state), "--no-reload"]
+            if args.agents:
+                from distribution import launch_args
+                cmd = [tool, "dev", *launch_args(state), "--no-reload"]
             else:
                 cmd = [tool, "dev", "."]
-            cmd.extend(launch_limits(args.dev))
+            cmd.extend(launch_limits(state, args.agents))
             if args.action == "start":
                 if args.port is not None:
                     cmd.extend(["--port", str(args.port)])

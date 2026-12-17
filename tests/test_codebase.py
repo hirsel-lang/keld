@@ -134,7 +134,7 @@ class InstalledCommands(unittest.TestCase):
 
     def test_installed_capture_does_not_transfer_private_deployment_state(self):
         with patch.object(codebase.drive, "bridge") as start:
-            for path in (self.state, self.state.parent, self.state / "dev"):
+            for path in (self.state, self.state.parent, self.state / "agents", self.state / "os"):
                 with self.subTest(path=path):
                     self.assertEqual(self.run_command("capture", path, "--change", "x", "--expect", "0"*64 + ":1"), 1)
             with self.assertRaises(SystemExit):

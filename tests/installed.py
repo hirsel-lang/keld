@@ -31,9 +31,11 @@ def prepared(output, target, recipe):
 
 def prepare(args):
     template = TEMPLATES[args.prepare_class]
+    if template not in distribution.templates(distribution.selection(args.state)):
+        raise ValueError(f"The prepared composition has no {args.prepare_class} class")
     receipt = json.loads((args.state / f"{template}.recipe.json").read_bytes())
     assert receipt["template"] == template
-    command = [ROOT / "run", "--state", args.state, "start", "--dev", "--json", "--port", str(args.port),
+    command = [ROOT / "run", "--state", args.state, "start", "--agents", "--json", "--port", str(args.port),
                "--approve-classes", args.approve_classes, "--prepare-class", args.prepare_class]
     result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
     print(result.stdout, end="", flush=True)
@@ -47,20 +49,26 @@ def as_owner(state, url, operations):
     return drive.bridge(url, "HUB_JWT_HEX", ["main/" + op for op in operations], credential=token)
 
 
+def services(state, agents):
+    if not agents:
+        return []
+    return ["agent", *(["compiler"] if distribution.selection(state)["dev"] else []), "accounts"]
+
+
 def fixture(args):
-    workspace = owner.prepare(args.state, dev=args.dev)
-    flags = [*owner.launch_limits(args.dev), "--port", str(args.port)]
+    workspace = owner.prepare(args.state, agents=args.agents)
+    flags = [*owner.launch_limits(args.state, args.agents), "--port", str(args.port)]
     if args.approve_classes:
         flags.extend(["--approve-classes", args.approve_classes])
     log = args.state / f"installed-{os.getpid()}.log"
     print("Serving log", log, flush=True)
-    inputs = distribution.dev_args(args.state) if args.dev else ["."]
+    inputs = distribution.launch_args(args.state) if args.agents else ["."]
     with serving(workspace, log, *flags, inputs=inputs) as address:
         url = workbench.wire(address)
         assert url == f"ws://127.0.0.1:{args.port}/hirsel", url
         with as_owner(args.state, url, ["list_apps"]) as session:
             page = session.call("main/list_apps", after=hub.NONE, limit=64)
-            assert page["services"] == (["agent", "compiler", "accounts"] if args.dev else []), page["services"]
+            assert page["services"] == services(args.state, args.agents), page["services"]
             print("Catalog", len(page["children"]), "applications,", page["services"], flush=True)
         print("Hub ready", flush=True)
         if sys.stdin.readline().rstrip() != "verified":
@@ -70,7 +78,7 @@ def fixture(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("state", type=Path)
-    parser.add_argument("--dev", action="store_true")
+    parser.add_argument("--agents", action="store_true", help="serve the prepared Agents composition")
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--approve-classes")
     parser.add_argument("--prepare-class", choices=TEMPLATES)
@@ -83,8 +91,8 @@ def main():
     args.state = args.state.absolute()
     os.umask(0o077)
     if args.prepare_class:
-        if not (args.dev and args.approve_classes) or args.host_only or args.command:
-            parser.error("Class preparation needs --dev, --approve-classes and no launch or client")
+        if not (args.agents and args.approve_classes) or args.host_only or args.command:
+            parser.error("Class preparation needs --agents, --approve-classes and no launch or client")
         return prepare(args)
     if args.host_only:
         return fixture(args)
@@ -94,8 +102,8 @@ def main():
            args.state, "--host-only", "--port", str(args.port)]
     if args.approve_classes:
         cmd.extend(["--approve-classes", args.approve_classes])
-    if args.dev:
-        cmd.append("--dev")
+    if args.agents:
+        cmd.append("--agents")
     with process(cmd, os.environ) as child:
         expect(child, "Hub ready")
         owner.private_path(args.state, stat.S_ISDIR)

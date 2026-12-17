@@ -174,7 +174,7 @@ if __name__ == "__main__":
             before = seed(state, places)
         if args.browser:
             profile = state / "profile.json"
-            workbench.save(profile, workbench.sign_in(state, places))
+            workbench.save(profile, workbench.sign_in(state, places, view="dev"))
             try:
                 print("Browser ready", flush=True)
                 if sys.stdin.readline().rstrip() != "verified":

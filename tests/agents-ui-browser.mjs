@@ -34,6 +34,16 @@ export function start(mount) {
     manager.seed("known-fail", {entries: [{tag: "User", value: "Check the release notes"}]});
     manager.places.get("known-fail").last = [0n, {tag: "Finished", value: {tag: "Stopped", value: "model failed"}}];
   }
+  if (q.get("apps") === "1") {
+    const perm = (key, action, name, description) => ({app: "mosaic", birth: "mosaic-birth-1", key, action, name, description,
+      tool: "app_mosaic_" + key, input: '{"type":"object"}'});
+    manager.apps = [
+      perm("paint_small", "paint", "Paint a few tiles", "Change up to 4 tiles at once."),
+      perm("paint_large", "paint", "Paint many tiles", "Change any number of tiles at once."),
+      perm("read", "read", "Look at the board", "See every tile's colour."),
+      {...perm("post", "post", "Post a note", "Pin a short note beside the board."), app: "notes", birth: "notes-birth-1", tool: "app_notes_post"},
+    ];
+  }
   const accounts = new Accounts({state: q.get("account") || "Enabled"});
   window.doubles = {manager, accounts};
   const profile = {
@@ -42,18 +52,22 @@ export function start(mount) {
     project: q.get("project") || undefined, forkReady: q.get("fork") !== "off",
   };
   const connect = async bindings => bindings.kind === "agent" ? manager : accounts;
-  return mount(document.getElementById("app"), profile, {agent: {kind: "agent"}, accounts: {kind: "accounts"}}, {connect});
+  const refreshMs = Number(q.get("refresh")) || undefined;
+  return mount(document.getElementById("app"), profile, {agent: {kind: "agent"}, accounts: {kind: "accounts"}}, {connect, refreshMs});
 }`;
 
 await mkdir(output, {recursive: true});
 const browser = await chromium.launch({
   headless: true, chromiumSandbox: true,
+  // This DOM-only suite shares the consumer's 128-task budget with Chrome.
+  args: ["--disable-gpu", "--disable-software-rasterizer", "--num-raster-threads=1", "--renderer-process-limit=2"],
   executablePath: process.env.CHROME || resolve(homedir(), ".local/share/hirsel-browser/current/chrome"),
 });
 const faults = [];
 
 async function page(viewport, colorScheme = "light") {
   const ctx = await browser.newContext({viewport, colorScheme});
+  await ctx.grantPermissions(["clipboard-read", "clipboard-write"], {origin: "http://agents.localhost"});
   const p = await ctx.newPage();
   p.setDefaultTimeout(8000);
   p.on("pageerror", e => faults.push(e.message));
@@ -415,6 +429,148 @@ try {
     await p.waitForFunction(n => window.doubles.manager.calls.filter(c => c[0] === "status").length > n, statusCalls);
     assert.equal((await calls(p, "submit")).length, 1);
     await shot(p, label + "-live-doubt");
+    await p.context().close();
+  }
+  // 7. App access: nothing is allowed until confirmed, two keys over one
+  // action are separate, revocation is immediate and the summary follows.
+  for (const [label, viewport] of [["desktop", {width: 1280, height: 800}], ["phone", {width: 390, height: 844}]]) {
+    const p = await page(viewport);
+    await p.goto("http://agents.localhost/?seed=1&apps=1");
+    await p.locator(".ticket[data-name=menu]").click();
+    await p.locator(".facts").getByRole("button", {name: "No app access"}).waitFor();
+    await p.locator(".head").getByRole("button", {name: "Apps"}).click();
+    const dialog = p.locator("dialog.access");
+    await dialog.getByRole("heading", {name: "Mosaic"}).waitFor();
+    await dialog.getByRole("heading", {name: "Notes"}).waitFor();
+    assert.equal(await dialog.locator(".badge.on").count(), 0);
+    await dialog.locator(".perm[data-key=paint_small]").getByText(/Separate from Paint large/).waitFor();
+    await shot(p, label + "-access-off");
+    await dialog.getByRole("button", {name: "Allow Mosaic Paint small"}).click();
+    assert.deepEqual(await calls(p, "consent"), []);
+    const confirmSmall = dialog.getByRole("group", {name: "Confirm Paint small"});
+    await confirmSmall.waitFor();
+    await p.evaluate(() => {
+      window.doubles.manager.apps[0].description = "Change up to 6 tiles at once.";
+      window.dispatchEvent(new Event("focus"));
+    });
+    await dialog.getByText("Change up to 6 tiles at once.").waitFor();
+    assert.equal(await confirmSmall.count(), 0);
+    assert.deepEqual(await calls(p, "consent"), []);
+    await dialog.getByRole("button", {name: "Allow Mosaic Paint small"}).click();
+    await confirmSmall.getByRole("button", {name: "Allow", exact: true}).click();
+    await dialog.locator(".perm[data-key=paint_small] .badge.on").waitFor();
+    assert.equal(await dialog.locator(".perm[data-key=paint_large] .badge.on").count(), 0);
+    const [grant] = await calls(p, "consent");
+    assert.deepEqual(grant.choice, {app: "mosaic", birth: "mosaic-birth-1", key: "paint_small", expected: "0n", allow: true});
+    await shot(p, label + "-access-on");
+    await dialog.getByRole("button", {name: "Close"}).click();
+    await p.locator(".facts").getByRole("button", {name: "Apps: Mosaic"}).waitFor();
+    await p.locator(".composer").getByText("Apps on: Mosaic").waitFor();
+    // The operator changes the key: it stays listed for revocation but is off.
+    await p.evaluate(() => { window.doubles.manager.apps[0].description = "Change up to 9 tiles."; window.dispatchEvent(new Event("focus")); });
+    await p.locator(".facts").getByRole("button", {name: "No app access"}).waitFor();
+    await p.locator(".facts").getByRole("button", {name: "No app access"}).click();
+    await dialog.locator(".perm[data-key=paint_small] .badge.review").waitFor();
+    await dialog.getByText(/Revoke the old permission/).waitFor();
+    assert.equal(await dialog.locator(".perm[data-key=paint_small] button").count(), 1);
+    await dialog.getByRole("button", {name: "Revoke Mosaic Paint small"}).click();
+    await dialog.locator(".perm[data-key=paint_small] .badge.off").waitFor();
+    assert.deepEqual((await calls(p, "consent")).map(c => c.choice.allow), [true, false]);
+    assert.deepEqual(await calls(p, "submit"), []);
+
+    // The MCP command sits below the grants, names this agent's current birth,
+    // and a same-name replacement never leaves the old command on screen.
+    const mcp = dialog.locator("details.mcp");
+    assert.equal(await mcp.getAttribute("open"), null);
+    assert.ok(await dialog.locator(".app").last().evaluate((app, d) => app.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING,
+      await mcp.elementHandle()));
+    await mcp.getByText("Use from an MCP client").click();
+    const birth = await p.evaluate(() => window.doubles.manager.places.get("menu").birth);
+    const command = mcp.locator(".command");
+    assert.equal(await command.textContent(), "./run agent-mcp --session menu --birth " + birth);
+    await mcp.getByText(/15 minutes/).waitFor();
+    await mcp.getByRole("button", {name: "Copy command"}).click();
+    await mcp.getByRole("status").getByText(/^Copied/).waitFor();
+    assert.equal(await p.evaluate(() => navigator.clipboard.readText()), "./run agent-mcp --session menu --birth " + birth);
+    await shot(p, label + "-access-mcp");
+    await p.evaluate(() => {
+      const m = window.doubles.manager;
+      m.places.delete("menu");
+      m.seed("menu", {entries: [{tag: "User", value: "A new menu agent"}]});
+      window.dispatchEvent(new Event("focus"));
+    });
+    await dialog.waitFor({state: "hidden"});
+    const reborn = await p.evaluate(() => window.doubles.manager.places.get("menu").birth);
+    assert.notEqual(reborn, birth);
+    await p.locator(".head .first").getByText("A new menu agent").waitFor();
+    await p.locator(".head").getByRole("button", {name: "Apps"}).click();
+    await dialog.locator("details.mcp summary").click();
+    assert.equal(await dialog.locator(".command").textContent(), "./run agent-mcp --session menu --birth " + reborn);
+    assert.equal(await dialog.locator(".copy-note").textContent(), "");
+    await dialog.getByRole("button", {name: "Close"}).click();
+
+    // Two installations can share a long birth prefix and two keys can
+    // have the same display text. Confirm the exact selection on both sizes.
+    const twinBirth = "mosaic-birth-" + "a".repeat(50);
+    await p.evaluate(birth => {
+      const m = window.doubles.manager;
+      const paint = m.apps[0];
+      m.apps.push({...paint, birth, tool: "app_other_paint"},
+        {...paint, birth, key: "paint-small", tool: "app_other_dashed"});
+    }, twinBirth);
+    await p.locator(".head").getByRole("button", {name: "Apps"}).click();
+    const twinLabel = "Mosaic · mosaic / " + twinBirth;
+    const twin = dialog.getByRole("region", {name: twinLabel, exact: true});
+    await twin.getByRole("button", {name: "Allow " + twinLabel + " Paint small · paint-small", exact: true}).click();
+    const review = twin.getByRole("group", {name: "Confirm Paint small · paint-small", exact: true});
+    assert.ok((await review.innerText()).includes(twinLabel));
+    assert.ok(await dialog.locator(".access-body").evaluate(n => n.scrollWidth <= n.clientWidth));
+    await review.getByRole("button", {name: "Allow", exact: true}).click();
+    await twin.locator(".perm[data-key=paint-small] .badge.on").waitFor();
+    assert.equal(await dialog.locator(".badge.on").count(), 1);
+    const chosen = (await calls(p, "consent")).at(-1);
+    assert.deepEqual(chosen.choice, {app: "mosaic", birth: twinBirth, key: "paint-small", expected: "0n", allow: true});
+    assert.equal(chosen.session.expected.text, reborn);
+    await dialog.getByRole("button", {name: "Close"}).click();
+
+    // A birth that isn't a canonical Place key gets no command at all.
+    await p.evaluate(() => {
+      const m = window.doubles.manager;
+      m.places.delete("menu");
+      m.seed("menu", {entries: [{tag: "User", value: "Odd birth"}]});
+      m.places.get("menu").birth = "x; rm -rf ~";
+      window.dispatchEvent(new Event("focus"));
+    });
+    await p.locator(".head .first").getByText("Odd birth").waitFor();
+    await p.locator(".head").getByRole("button", {name: "Apps"}).click();
+    await dialog.locator("details.mcp summary").click();
+    await dialog.getByText(/no command is offered/).waitFor();
+    assert.equal(await dialog.locator(".command").count(), 0);
+    assert.deepEqual(await calls(p, "submit"), []);
+    await p.context().close();
+  }
+
+  // 8. Freshness: another device's reply shows up on the visible page without
+  // a reload, and the draft, focus and selection being typed are untouched.
+  {
+    const p = await page({width: 1280, height: 800});
+    await p.goto("http://agents.localhost/?seed=1&refresh=400");
+    await p.locator(".ticket[data-name=menu]").click();
+    await p.locator(".log").getByText("I added a search field").waitFor();
+    const message = p.getByRole("textbox", {name: "Message"});
+    await message.fill("Typing while it updates");
+    await message.evaluate(node => node.setSelectionRange(3, 9));
+    await p.evaluate(() => {
+      const s = window.doubles.manager.places.get("menu");
+      s.entries.push({tag: "Inform", value: "Reply written on the phone."});
+      s.version++;
+      window.doubles.manager.seed("from-phone", {entries: [{tag: "User", value: "Started on the phone"}]});
+    });
+    await p.locator(".log").getByText("Reply written on the phone.").waitFor();
+    await p.locator(".ticket[data-name=from-phone]").waitFor();
+    assert.deepEqual(await message.evaluate(node => [node.value, node === document.activeElement, node.selectionStart, node.selectionEnd]),
+      ["Typing while it updates", true, 3, 9]);
+    assert.deepEqual(await calls(p, "submit"), []);
     await p.context().close();
   }
   assert.deepEqual(faults, []);

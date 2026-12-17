@@ -1,6 +1,11 @@
-// Every session binds an EdDSA JWT: issuer hirsel-os, audience mosaic, subject
-// artist, exp required, at most eight hours of life and no clock leeway.
+// An artist session binds an EdDSA JWT: issuer hirsel-os, audience mosaic, subject
+// artist, exp required, at most eight hours of life and no clock leeway. An agent call
+// binds a session JWT: issuer hirsel-agents, audience hirsel-app-mosaic, at most 60
+// seconds of life, whose subject the agent entry checks against the exact call. The bind
+// ties that subject to this installation's own birth, which only the launcher's seed gives.
 const CREDENTIAL_MAX_LIFE_S: u64 = 28800u64
+
+const AGENT_MAX_LIFE_S: u64 = 60u64
 
 pub fn verifier(keys: String, clock: Clock) -> Result[jwtbind.PublicVerifier, jwtbind.ConfigError] {
     let mut issuer = jwtbind.issuer_defaults(
@@ -14,31 +19,86 @@ pub fn verifier(keys: String, clock: Clock) -> Result[jwtbind.PublicVerifier, jw
     jwtbind.static_verifier(take issuer, keys, clock)
 }
 
+// A session key set with no usable key turns agents off; any other fault refuses to serve.
+pub fn agent_verifier(
+    keys: String,
+    clock: Clock,
+) -> Result[Option[jwtbind.PublicVerifier], jwtbind.ConfigError] {
+    let mut issuer = jwtbind.issuer_defaults(
+        mosaic.AGENT_ISSUER_URL,
+        mosaic.AGENT_AUDIENCE,
+        mosaic.AGENT_ISSUER,
+        std.jwt.allow(EdDsa),
+    )
+    issuer.max_life_s = AGENT_MAX_LIFE_S
+    issuer.leeway_s = 0u64
+    match jwtbind.static_verifier(take issuer, keys, clock) {
+        Ok(take v) => Ok(Some(take v)),
+        Error(NoUsableKey) => Ok(None),
+        Error(take e) => Error(take e),
+    }
+}
+
+pub fn keys_of(
+    artist: jwtbind.PublicVerifier,
+    agent: Option[jwtbind.PublicVerifier],
+    take birth: String,
+) -> mosaic.Keys {
+    let agent = match agent {
+        Some(v) => Some(jwtbind.public_grant(v)),
+        None => None,
+    }
+    mosaic.Keys(artist: jwtbind.public_grant(artist), agent: agent, birth: take birth)
+}
+
+// The launcher seeds every Hub child with its own birth at each start.
+pub fn own_birth(seed: places.Seed) -> String {
+    let place = places.seed_place(seed)
+    string.from(places.key_text(place))
+}
+
 fn mint(
-    seed: jwtbind.PublicGrant,
+    seed: mosaic.Keys,
     _tables: mosaic.Tables,
     _input: (),
-) -> Result[jwtbind.PublicGrant, Capacity] {
-    Ok(jwtbind.share_public(seed))
+) -> Result[mosaic.Keys, Capacity] {
+    Ok(mosaic.share_keys(seed))
+}
+
+fn named(take v: jwtbind.Verified) -> runner.BindAnswer[runner.BoundCaller] {
+    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, claims: _) = take v
+    Named(runner.BoundCaller(origin: None, caller: take caller, expires_at_ms: Some(expires)))
+}
+
+fn named_agent(birth: String, take v: jwtbind.Verified) -> runner.BindAnswer[runner.BoundCaller] {
+    let jwtbind.Verified(caller: take signed, expires_at_ms: expires, claims: _) = take v
+    let subject = mosaic.agent_subject(birth, signed.subject)
+    let caller = take signed with { subject: take subject }
+    Named(runner.BoundCaller(origin: None, caller: take caller, expires_at_ms: Some(expires)))
 }
 
 pub fn bind(
-    grant: jwtbind.PublicGrant,
+    keys: mosaic.Keys,
     credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, claims: _) =
-        jwtbind.verify_public(grant, credential)?
-    if !mosaic.is_artist(caller) {
-        return Error(Rejected)
+    if let Ok(take v) = jwtbind.verify_public(keys.artist, credential) {
+        if mosaic.is_artist(v.caller) {
+            return Ok(named(take v))
+        }
     }
-    Ok(Named(runner.BoundCaller(origin: None, caller: take caller, expires_at_ms: Some(expires))))
+    if let Some(agent) = keys.agent {
+        if let Ok(take v) = jwtbind.verify_public(agent, credential) {
+            if mosaic.is_agent(v.caller) {
+                return Ok(named_agent(keys.birth, take v))
+            }
+        }
+    }
+    Error(Rejected)
 }
 
-fn grants(
-    verifier: jwtbind.PublicVerifier,
-) -> runner.Grants[jwtbind.PublicGrant, mosaic.Tables, jwtbind.PublicGrant] {
+fn grants(take keys: mosaic.Keys) -> runner.Grants[mosaic.Keys, mosaic.Tables, mosaic.Keys] {
     let for_bind = runner.Mint(
-        seed: jwtbind.public_grant(verifier),
+        seed: take keys,
         mint: mint,
         mint_bytes: 65536u64,
         mint_steps: runner.DEFAULT_STEPS,
@@ -53,8 +113,8 @@ fn hosted[S: send](
     tasks: Tasks,
     args: Args,
     take origin: std.http_origin.OriginPolicy,
-    take issued: Option[runner.Grants[jwtbind.PublicGrant, mosaic.Tables, S]],
-) -> Result[runner.HostedConfig[jwtbind.PublicGrant, mosaic.Tables, S, ()], Exit] {
+    take issued: Option[runner.Grants[mosaic.Keys, mosaic.Tables, S]],
+) -> Result[runner.HostedConfig[mosaic.Keys, mosaic.Tables, S, ()], Exit] {
     let session = runner.wire_for_root(805306368u64, 8u64, 1048576u64, take origin) ?=> |_| Exit(status: 3u8)
     Ok(runner.HostedConfig(
         directory: dir,
@@ -80,7 +140,7 @@ fn hosted[S: send](
     ))
 }
 
-pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Result[(), Exit] waits {
+pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args, seed: places.Seed) -> Result[(), Exit] waits {
     let Some(_) = runner.launch_factory(
         clock,
         code.describe(mosaic.register),
@@ -89,23 +149,25 @@ pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) ->
     )? else {
         return Ok(())
     }
-    let none: Option[runner.Grants[jwtbind.PublicGrant, mosaic.Tables, ()]] = None
+    let none: Option[runner.Grants[mosaic.Keys, mosaic.Tables, ()]] = None
     runner.store_hosted(hosted(dir, clock, random, tasks, args, std.http_origin.native_origin(), take none)?)
 }
 
-// Default deny: the checked-in empty key set and empty origin list refuse to serve
-// any credential and admit no browser origin.
+// Default deny: the checked-in empty artist key set and empty origin list refuse to
+// serve any credential and admit no browser origin.
 fn serve(
     dir: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
     args: Args,
+    seed: places.Seed,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
     let refused = Exit(status: 2u8)
-    let verifier = verifier(trust.ISSUER_JWKS, clock) ?=> |_| refused
+    let artist = verifier(trust.ISSUER_JWKS, clock) ?=> |_| refused
+    let agent = agent_verifier(trust.SESSION_JWKS, clock) ?=> |_| refused
     let origin = std.http_origin.origin_policy(trust.trusted_origins(), false) ?=> |_| refused
-    let config = hosted(dir, clock, random, tasks, args, take origin, Some(grants(verifier)))?
+    let config = hosted(dir, clock, random, tasks, args, take origin, Some(grants(keys_of(artist, agent, own_birth(seed)))))?
     runner.serve_hosted(entry, args, take config)
 }

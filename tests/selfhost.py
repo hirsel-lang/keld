@@ -129,7 +129,7 @@ def exercise(state, places, work, source, action):
                 reviewed = read(client, "change", "agent-laws")
                 assert reviewed["state"]["tag"] == "Merged" and reviewed["tip"]["rev"] == after["rev"]
                 assert after["generation"] == before["generation"] + 2
-    workbench.save(profile, workbench.sign_in(state, places, reader=action == "reopen"))
+    workbench.save(profile, workbench.sign_in(state, places, view="dev", reader=action == "reopen"))
     try:
         print("Browser ready", flush=True)
         if sys.stdin.readline().rstrip() != "verified":

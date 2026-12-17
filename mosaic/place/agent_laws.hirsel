@@ -1,0 +1,329 @@
+// Agent calls go through the deployed bind and then the agent entry, one Store
+// transaction per call, as the runner serves them.
+type Turn: send {
+    h: mosaic.Tables,
+    caller: store.Caller,
+    call: mosaic.Call,
+}
+
+type Rig: send {
+    signer: std.jwt.Signer,
+    stranger: std.jwt.Signer,
+    keys: mosaic.Keys,
+    birth: String,
+    now: u64,
+}
+
+const BIRTH: String = "b7c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5"
+
+fn text(take b: Bytes) -> String {
+    let Ok(s) = string.from_utf8(take b) else { fail("hex is not text") }
+    s
+}
+
+fn id(n: u64) -> String {
+    let mut out: Bytes = list.new()
+    for i in 0u64 .. 8u64 {
+        let b: u8 = option.unwrap(int.try_narrow((n >> ((7u64 - i) * 8u64)) & 255u64))
+        let (hi, lo) = std.hex.encode_byte(b, false)
+        list.push(mut out, hi)
+        list.push(mut out, lo)
+    }
+    let s = text(take out)
+    "\(s)\(s)\(s)\(s)"
+}
+
+fn grant_id() -> String {
+    id(77u64)
+}
+
+// The subject the session signs: lowercase hex SHA-256 of the codec bytes of the call.
+fn subject(call: mosaic.Call) -> String {
+    let c: std.codec.Codec[mosaic.Call] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(c, mut raw, call))
+    let digits = b"0123456789abcdef"
+    let mut out: Bytes = list.new()
+    for b in std.sha256.hash(raw) {
+        list.push(mut out, digits[int.widen(b >> 4u8)])
+        list.push(mut out, digits[int.widen(b & 15u8)])
+    }
+    text(take out)
+}
+
+fn call_at(birth: String, key: String, action: String, request: u64, arguments: String) -> mosaic.Call {
+    (string.from("mosaic"), clone(birth), clone(key), clone(action), grant_id(), id(request), clone(arguments))
+}
+
+fn call(rig: Rig, key: String, action: String, request: u64, arguments: String) -> mosaic.Call {
+    call_at(rig.birth, key, action, request, arguments)
+}
+
+fn token(signer: std.jwt.Signer, iss: String, aud: String, sub: String, end: u64) -> Bytes {
+    let claims = "{\"iss\":\"\(iss)\",\"aud\":\"\(aud)\",\"sub\":\"\(sub)\",\"exp\":\(end)}"
+    let mut jwt = string.new()
+    result.unwrap(std.jwt.sign_jwt(signer, mut jwt, claims))
+    string.into_bytes(take jwt)
+}
+
+fn key_set(random: Random) -> (String, std.jwt.Signer) {
+    let mut public: Bytes = list.with_capacity(32u64)
+    let Ok(key) = secret.sign_key(Ed25519, random, "sign(ed25519)", mut public) else {
+        fail("key generation failed")
+    }
+    let mut jwks = string.from("{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",\"x\":\"")
+    std.base64.encode_url(mut jwks, public, false)
+    string.push(mut jwks, "\"}]}")
+    (take jwks, std.jwt.signer(EdDsa, random, take key))
+}
+
+fn bound(rig: Rig, credential: Bytes) -> Option[store.Caller] {
+    match bind(rig.keys, credential) {
+        Ok(Named(b)) => Some(clone(b.caller)),
+        _ => None,
+    }
+}
+
+fn agent(rig: Rig, c: mosaic.Call) -> store.Caller {
+    let sub = subject(c)
+    let Some(caller) = bound(rig, token(rig.signer, "hirsel-agents", "hirsel-app-mosaic", sub, rig.now + 60u64)) else {
+        fail("the session's agent credential did not bind")
+    }
+    caller
+}
+
+fn act(mut db: store.Db, h: mosaic.Tables, caller: store.Caller, c: mosaic.Call) -> Result[String, String] waits {
+    act_kept(mut db, h, caller, c, false)
+}
+
+fn act_kept(
+    mut db: store.Db,
+    h: mosaic.Tables,
+    caller: store.Caller,
+    c: mosaic.Call,
+    durable: bool,
+) -> Result[String, String] waits {
+    let turn = Turn(h: clone(h), caller: clone(caller), call: clone(c))
+    let tried = result.unwrap(store.run(
+        mut db,
+        None,
+        turn,
+        fn(mut tx, t) -> Result[Result[String, String], store.Error] {
+            Ok(mosaic.agent_action(mut tx, t.h, t.caller, clone(t.call)))
+        },
+    ))
+    match take tried {
+        Committed(d) => {
+            if durable {
+                result.unwrap(store.durable(mut db, d.ticket))
+            }
+            clone(d.value)
+        },
+        _ => fail("the agent transaction did not commit"),
+    }
+}
+
+fn read(mut db: store.Db, h: mosaic.Tables, rig: Rig, n: u64) -> String waits {
+    let c = call(rig, "board_read", "read_board", n, "{}")
+    let Ok(text) = act(mut db, h, agent(rig, c), c) else {
+        fail("a granted board read was refused")
+    }
+    text
+}
+
+fn cells(n: u64, from: u64, to: u64) -> String {
+    let mut out = string.from("{\"pixels\":[")
+    for i in 0u64 .. n {
+        if i > 0u64 {
+            string.push(mut out, ",")
+        }
+        string.push(mut out, "{\"at\":\(i * 3u64),\"from\":\(from),\"to\":\(to)}")
+    }
+    string.push(mut out, "]}")
+    out
+}
+
+fn blank_board() -> String {
+    let mut out = string.from("{\"version\":0,\"width\":24,\"height\":18,\"colours\":12,\"cells\":[0")
+    for _i in 1u64 .. 432u64 {
+        string.push(mut out, ",0")
+    }
+    string.push(mut out, "]}")
+    out
+}
+
+@test
+fn agent_keys_are_separate_exact_and_paint_once(clock: Clock, random: Random) -> Result[(), store.Error] waits {
+    let Ok(None) = agent_verifier("{\"keys\":[]}", clock) else {
+        fail("the empty session key set did not leave agents off")
+    }
+    let (artist_jwks, artist_signer) = key_set(random)
+    let (session_jwks, session_signer) = key_set(random)
+    let (_, stranger) = key_set(random)
+    let Ok(Some(agents)) = agent_verifier(session_jwks, clock) else {
+        fail("a session key set did not produce an agent verifier")
+    }
+    let rig = Rig(
+        signer: session_signer,
+        stranger: stranger,
+        keys: keys_of(result.unwrap(verifier(artist_jwks, clock)), Some(agents), string.from(BIRTH)),
+        birth: string.from(BIRTH),
+        now: host.wall_ms(clock) / 1000u64,
+    )
+    let options = store.writer_opening(Memory, 268435456u64, store.default_settings())
+    let mut db = result.unwrap(store.memory(clock, random, options))
+    let mut declaration = store.declare(db, Migrate)?
+    let h = mosaic.schema(mut declaration)?
+    let _ = store.seal(mut db, take declaration)?
+
+    assert(read(mut db, h, rig, 1u64) == blank_board())
+
+    // Credentials that are not this session's, for this app, within 60 s, do not bind.
+    let small = call(rig, "sketch_small", "paint", 2u64, cells(2u64, 0u64, 4u64))
+    let sub = subject(small)
+    for bad in [
+        token(rig.stranger, "hirsel-agents", "hirsel-app-mosaic", sub, rig.now + 60u64),
+        token(rig.signer, "hirsel-agents", "hirsel-app-notes", sub, rig.now + 60u64),
+        token(rig.signer, "hirsel-os", "hirsel-app-mosaic", sub, rig.now + 60u64),
+        token(rig.signer, "hirsel-agents", "hirsel-app-mosaic", sub, rig.now + 61u64),
+        token(rig.signer, "hirsel-agents", "hirsel-app-mosaic", "artist", rig.now + 60u64),
+        token(rig.signer, "hirsel-agents", "mosaic", sub, rig.now + 60u64),
+    ] {
+        assert(option.is_none(bound(rig, bad)))
+    }
+    // The session key cannot mint an artist, and the artist key cannot mint an agent.
+    let Some(artist) = bound(rig, token(artist_signer, "hirsel-os", "mosaic", "artist", rig.now + 600u64)) else {
+        fail("the artist credential no longer binds")
+    }
+    assert(option.is_none(bound(rig, token(artist_signer, "hirsel-agents", "hirsel-app-mosaic", sub, rig.now + 60u64))))
+    assert(option.is_none(bound(rig, token(rig.signer, "hirsel-os", "mosaic", "artist", rig.now + 600u64))))
+
+    // A bound caller acts only on the exact call it was signed for.
+    let Error(_) = act(mut db, h, artist, small) else { fail("the artist acted as an agent") }
+    let for_small = agent(rig, small)
+    let mutated: List[mosaic.Call] = [
+        call(rig, "paint_full", "paint", 2u64, cells(2u64, 0u64, 4u64)),
+        call(rig, "sketch_small", "paint", 2u64, cells(2u64, 0u64, 5u64)),
+        call(rig, "sketch_small", "paint", 3u64, cells(2u64, 0u64, 4u64)),
+        (string.from("notes"), clone(rig.birth), string.from("sketch_small"), string.from("paint"), grant_id(), id(2u64), cells(2u64, 0u64, 4u64)),
+    ]
+    for m in mutated {
+        let Error(_) = act(mut db, h, for_small, m) else { fail("a credential acted on a call it was not signed for") }
+    }
+    assert(!mosaic.is_artist(for_small))
+
+    // Each key admits only its own action; a mismatch changes nothing.
+    for wrong in [
+        call(rig, "board_read", "paint", 4u64, cells(1u64, 0u64, 4u64)),
+        call(rig, "sketch_small", "read_board", 4u64, "{}"),
+        call(rig, "artist", "paint", 4u64, cells(1u64, 0u64, 4u64)),
+        call(rig, "sketch_small", "undo", 4u64, "{\"stroke\":0}"),
+        call(rig, "sketch_small", "paint", 4u64, "{\"pixels\":[{\"at\":0,\"from\":0,\"to\":4}],\"device\":\"x\"}"),
+    ] {
+        let Error(_) = act(mut db, h, agent(rig, wrong), wrong) else { fail("a key ran an action it does not cover") }
+    }
+    assert(read(mut db, h, rig, 5u64) == blank_board())
+
+    // One 17-cell stroke: the small sketch key refuses it with nothing written, the full
+    // paint key paints it, and a retry of that request paints nothing more.
+    let big = cells(17u64, 0u64, 7u64)
+    let as_small = call(rig, "sketch_small", "paint", 6u64, clone(big))
+    let Error(why) = act(mut db, h, agent(rig, as_small), as_small) else {
+        fail("the small sketch key painted 17 cells")
+    }
+    assert(why == "This permission paints at most 16 cells per stroke; this stroke changes 17.")
+    assert(read(mut db, h, rig, 7u64) == blank_board())
+    let as_full = call(rig, "paint_full", "paint", 8u64, clone(big))
+    let full_caller = agent(rig, as_full)
+    let Ok(done) = act(mut db, h, full_caller, as_full) else { fail("the full paint key was refused") }
+    assert(done == "Painted 17 cells as stroke 0. The board is now at version 1.")
+    let Ok(again) = act(mut db, h, full_caller, as_full) else { fail("a retried request was refused") }
+    assert(again == done)
+    let after = read(mut db, h, rig, 9u64)
+    assert(string.starts_with(after, "{\"version\":1,") && string.contains(after, "\"cells\":[7,0,0,7,0,0,7"))
+
+    // The same request id with another call is refused, not replayed or painted.
+    let reused = call(rig, "paint_full", "paint", 8u64, cells(1u64, 7u64, 1u64))
+    let Error(_) = act(mut db, h, agent(rig, reused), reused) else { fail("a reused request id painted") }
+    // A small stroke within its limit paints, from a view that is current.
+    let ok_small = call(rig, "sketch_small", "paint", 10u64, cells(16u64, 7u64, 2u64))
+    let Ok(sketched) = act(mut db, h, agent(rig, ok_small), ok_small) else { fail("a 16-cell sketch was refused") }
+    assert(sketched == "Painted 16 cells as stroke 1. The board is now at version 2.")
+    assert(string.starts_with(read(mut db, h, rig, 11u64), "{\"version\":2,"))
+    store.close(take db)
+}
+
+fn open(tasks: Tasks, dir: Dir, clock: Clock, random: Random, mode: store.Mode) -> (store.Db, mosaic.Tables) waits {
+    let options = store.writer_opening(Directory, 268435456u64, store.default_settings())
+    let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
+    let mut declaration = result.unwrap(store.declare(db, mode))
+    let h = result.unwrap(mosaic.schema(mut declaration))
+    let _ = result.unwrap(store.seal(mut db, take declaration))
+    (take db, h)
+}
+
+// The serving entry's own birth comes from the launcher's seed. A call signed for any other
+// installation changes nothing here, and a painted request keeps its receipt past history
+// and a reopen: the identical call answers the first paint and a changed one is refused.
+@test
+fn agent_calls_reach_only_this_birth_and_paint_once_for_good(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    seed: places.Seed,
+) waits {
+    let (artist_jwks, _) = key_set(random)
+    let (session_jwks, session_signer) = key_set(random)
+    let (_, stranger) = key_set(random)
+    let Ok(Some(agents)) = agent_verifier(session_jwks, clock) else {
+        fail("a session key set did not produce an agent verifier")
+    }
+    let birth = own_birth(seed)
+    assert(!string.is_empty(birth) && birth != BIRTH)
+    let rig = Rig(
+        signer: session_signer,
+        stranger: stranger,
+        keys: keys_of(result.unwrap(verifier(artist_jwks, clock)), Some(agents), clone(birth)),
+        birth: clone(birth),
+        now: host.wall_ms(clock) / 1000u64,
+    )
+    let mut name = string.with_capacity(32u64)
+    let dir = result.unwrap(host.mkdtemp(parent, mut name))
+    let (opened, h) = open(tasks, dir, clock, random, Migrate)
+    let mut db = take opened
+
+    // A credential the session really signed, for a call naming another installation.
+    for other in [string.from(BIRTH), "\(birth)x", string.new()] {
+        let wrong = call_at(other, "paint_full", "paint", 1u64, cells(2u64, 0u64, 4u64))
+        let Error(why) = act(mut db, h, agent(rig, wrong), wrong) else { fail("a call for another birth acted") }
+        assert(why == "This caller may not act for an agent.")
+    }
+    assert(read(mut db, h, rig, 2u64) == blank_board())
+
+    let first = call(rig, "paint_full", "paint", 3u64, cells(2u64, 0u64, 4u64))
+    let Ok(painted) = act(mut db, h, agent(rig, first), first) else { fail("a call for this birth was refused") }
+    assert(painted == "Painted 2 cells as stroke 0. The board is now at version 1.")
+    for i in 0u64 .. 97u64 {
+        let other = call(rig, "paint_full", "paint", 1000u64 + i, "{\"pixels\":[{\"at\":431,\"from\":\(i % 2u64),\"to\":\((i + 1u64) % 2u64)}]}")
+        let Ok(_) = act_kept(mut db, h, agent(rig, other), other, i == 96u64) else { fail("a later stroke was refused") }
+    }
+    result.unwrap(store.close(take db))
+
+    let (opened, h) = open(tasks, dir, clock, random, Open)
+    let mut db = take opened
+    assert(string.starts_with(read(mut db, h, rig, 4u64), "{\"version\":98,"))
+    let Ok(again) = act(mut db, h, agent(rig, first), first) else { fail("the identical call was refused") }
+    assert(again == painted)
+    for changed in [
+        call(rig, "paint_full", "paint", 3u64, cells(2u64, 0u64, 5u64)),
+        call(rig, "sketch_small", "paint", 3u64, cells(2u64, 0u64, 4u64)),
+    ] {
+        let Error(why) = act(mut db, h, agent(rig, changed), changed) else { fail("a changed call reused a painted request id") }
+        assert(why == "This request id was already used for a different call.")
+    }
+    let after = read(mut db, h, rig, 5u64)
+    assert(string.starts_with(after, "{\"version\":98,") && string.contains(after, "\"cells\":[4,0,0,4,0,0,0"))
+    result.unwrap(store.close(take db))
+    result.unwrap(std.dir.remove_all(parent, name))
+}

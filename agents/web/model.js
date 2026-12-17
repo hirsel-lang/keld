@@ -4,7 +4,9 @@
 export const DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1214";
 export const CONTEXT_PREFIX = "Hirsel Dev saved context ";
 export const SCOPES = ["Chat", "ReadProject", "Propose"];
-export const SCOPE_LABEL = {Chat: "Chat", ReadProject: "Read project", Propose: "Propose changes"};
+// Project access for one message. Allowed apps stay available under every
+// choice, including "No project".
+export const SCOPE_LABEL = {Chat: "No project", ReadProject: "Read project", Propose: "Propose changes"};
 export const TEXT_MAX = 16384;
 export const INSTRUCTIONS_MAX = 65536;
 const SELECTIONS_MAX = 32;
@@ -69,7 +71,9 @@ export function labels(names) {
   }
   const out = new Map();
   for (const [label, group] of groups) {
-    for (const name of group) out.set(name, group.length === 1 ? label : label + " · " + (SUFFIX.exec(name)?.[2] ?? name).slice(0, 6));
+    const tags = group.map(name => (SUFFIX.exec(name)?.[2] ?? name).slice(0, 6));
+    const unique = new Set(tags).size === group.length;
+    group.forEach((name, i) => out.set(name, group.length === 1 ? label : label + " · " + (unique ? tags[i] : name)));
   }
   return out;
 }
@@ -259,6 +263,8 @@ const COPY = {
   too_large: "That's larger than the agent accepts.",
   unavailable: "Agents is unavailable. Try again in a moment.",
   unknown_outcome: "The reply was lost. The request may have gone through.",
+  access_changed: "App access changed meanwhile. Check the current access and choose again.",
+  access_doubt: "We couldn't confirm that change. Check app access before choosing again.",
 };
 
 export function explain(error) {
@@ -275,3 +281,123 @@ export function explain(error) {
 }
 
 export const inDoubt = error => error?.code === "unknown_outcome";
+
+// ---------- app permissions ----------
+// The manager's Catalog joins the operator's trusted app list (`available`)
+// with this agent's grants (`allowed`). Apps define what a key means; the
+// owner grants or revokes a whole key, never a single tool.
+
+const PERMISSION_FIELDS = ["action", "app", "birth", "description", "input", "key", "name", "tool"];
+const word = value => typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
+
+function permission(value) {
+  if (!plainObject(value, PERMISSION_FIELDS)) return false;
+  return PERMISSION_FIELDS.every(k => typeof value[k] === "string")
+    && word(value.app) && word(value.key) && word(value.action) && word(value.tool) && value.birth.length > 0;
+}
+
+const unreadable = () => fault("unavailable", "The agent service sent unreadable app access.");
+
+export function catalog(value) {
+  if (!plainObject(value, ["allowed", "available", "version"]) || typeof value.version !== "bigint"
+      || !Array.isArray(value.available) || !Array.isArray(value.allowed)) throw unreadable();
+  if (!value.available.every(permission)) throw unreadable();
+  if (!value.allowed.every(a => plainObject(a, ["active", "grant", "permission"]) && typeof a.grant === "bigint"
+      && typeof a.active === "boolean" && permission(a.permission))) {
+    throw unreadable();
+  }
+  return value;
+}
+
+const samePermission = (a, b) => PERMISSION_FIELDS.every(k => a[k] === b[k]);
+// A change to an offer need not advance the session's grant version.
+export function sameCatalog(a, b) {
+  return a?.version === b.version && a.available.length === b.available.length && a.allowed.length === b.allowed.length
+    && a.available.every((p, i) => samePermission(p, b.available[i]))
+    && a.allowed.every(({permission, grant, active}, i) => grant === b.allowed[i].grant && active === b.allowed[i].active
+      && samePermission(permission, b.allowed[i].permission));
+}
+
+const keyId = p => p.app + "\n" + p.birth + "\n" + p.key;
+
+export function humanize(id) {
+  const words = String(id).replace(/[-_]+/g, " ").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : String(id);
+}
+
+// App names and permission keys are opaque. Two distinct identifiers can
+// read identically after replacing punctuation and capitalizing the label.
+function distinguish(items, identity) {
+  const labels = items.map(item => item.label);
+  const repeated = new Set(labels.filter((label, i) => labels.indexOf(label) !== i));
+  for (const item of items) {
+    if (repeated.has(item.label)) item.label += " · " + identity(item);
+  }
+}
+
+// Catalog → apps → independently grantable keys.
+// A key's state. The manager marks each grant `active` only while it matches
+// the current installation exactly, including parts the browser can't see,
+// so `active` decides; inactive grants stay listed so the owner can revoke them.
+//   on      every callable the app offers under it has an active grant
+//   off     nothing under it is granted
+//   review  granted before, but the app changed what the key covers
+//   gone    granted, but the app no longer offers the key (revoke only)
+// `shares` names other keys of the same installation over the same action,
+// so the owner sees they are separate grants for one callable.
+export function accessGroups(value) {
+  if (!value) return [];
+  const keys = new Map();
+  const entry = p => {
+    const id = keyId(p);
+    let k = keys.get(id);
+    if (!k) keys.set(id, k = {id, app: p.app, birth: p.birth, key: p.key, label: humanize(p.key), offered: [], held: []});
+    return k;
+  };
+  for (const p of value.available) entry(p).offered.push(p);
+  for (const a of value.allowed) entry(a.permission).held.push(a);
+  const apps = new Map();
+  for (const k of keys.values()) {
+    const covered = k.offered.every(p => k.held.some(a => a.active && samePermission(a.permission, p)));
+    k.state = !k.held.length ? "off" : !k.offered.length ? "gone" : covered && k.held.every(a => a.active) ? "on" : "review";
+    k.callables = k.offered.length ? k.offered : k.held.map(a => a.permission);
+    const appId = k.app + "\n" + k.birth;
+    let app = apps.get(appId);
+    if (!app) apps.set(appId, app = {id: appId, app: k.app, birth: k.birth, label: humanize(k.app), keys: []});
+    app.keys.push(k);
+  }
+  const groups = [...apps.values()].sort((a, b) => a.label.localeCompare(b.label) || a.birth.localeCompare(b.birth));
+  distinguish(groups, g => g.app + " / " + g.birth);
+  for (const g of groups) {
+    distinguish(g.keys, k => k.key);
+    g.keys.sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
+    for (const k of g.keys) {
+      const actions = new Set(k.callables.map(p => p.action));
+      k.shares = g.keys.filter(o => o !== k && o.callables.some(p => actions.has(p.action))).map(o => o.label);
+    }
+    g.active = g.keys.filter(k => k.state === "on").length;
+  }
+  return groups;
+}
+
+// Apps this agent can use right now, by label.
+export function activeApps(value) {
+  return accessGroups(value).filter(g => g.active).map(g => g.label);
+}
+
+// `./run agent-mcp` for one session, as the owner types it in their HirselOS
+// checkout, or null when the name or birth isn't in canonical form. A birth is
+// a routable Place key; only `~` needs quoting, and nothing may read as an option.
+const MCP_BIRTH = /^[A-Za-z0-9._~-]{1,128}$/;
+const shellWord = value => /^[A-Za-z0-9._-]+$/.test(value) ? value : "'" + value + "'";
+
+export function mcpCommand(name, birth) {
+  if (!validName(name) || typeof birth !== "string" || !MCP_BIRTH.test(birth) || name[0] === "-" || birth[0] === "-") return null;
+  return "./run agent-mcp --session " + name + " --birth " + shellWord(birth);
+}
+
+// A tool result names the callable; show the app's name for it when known.
+export function toolLabel(value, tool) {
+  const p = value?.available.find(p => p.tool === tool) ?? value?.allowed.find(a => a.permission.tool === tool)?.permission;
+  return p ? humanize(p.app) + " · " + p.name : tool;
+}

@@ -1,17 +1,53 @@
-// Only public verification material and operator-selected routes belong here.
+// The operator stages reviewed tool definitions with the verifier. Only the
+// per-installation pins need to fit the 1024-byte class seed.
 pub const ISSUER_JWKS: String = "{\"keys\":[]}"
 pub const STANDALONE: String = ""
+pub const APP_MANIFESTS: String = "[]"
 
-pub type Services: codec + send {
+type Manifest: codec {
+    app: String,
+    entry: String,
+    key: String,
+    action: String,
+    name: String,
+    description: String,
+    tool: String,
+    input: String
+}
+
+type Pin: codec {
+    app: String,
+    birth: String,
+    url: String
+}
+
+type Links: codec {
     origin: String,
     accounts: String,
     project: Option[session.agent.Project],
+    apps: List[Pin]
+}
+
+pub type Services: send {
+    origin: String,
+    accounts: String,
+    project: Option[session.agent.Project],
+    apps: Arc[List[session.agent.Installed]]
+}
+
+pub fn share(s: Services) -> Services {
+    Services(origin: clone(s.origin), accounts: clone(s.accounts), project: clone(s.project),
+        apps: arc.share(s.apps))
 }
 
 pub fn services(take raw: Bytes) -> Result[Services, Exit] {
+    provision(take raw, APP_MANIFESTS)
+}
+
+pub fn provision(take raw: Bytes, manifests: String) -> Result[Services, Exit] {
     let bad = Exit(status: 2u8)
-    let format: std.json.Format[Services] = std.json.interop(RejectUnknown) ?=> |_| bad
-    let links = std.json.decode_typed(format, take raw, 4096) ?=> |_| bad
+    let format: std.json.Format[Links] = std.json.interop(RejectUnknown) ?=> |_| bad
+    let links = std.json.decode_typed(format, take raw, 65536) ?=> |_| bad
     if !session.agent.local(links.accounts) {
         return Error(bad)
     }
@@ -25,7 +61,47 @@ pub fn services(take raw: Bytes) -> Result[Services, Exit] {
             }
         }
     }
-    Ok(take links)
+    let definitions: std.json.Format[List[Manifest]] = std.json.interop(RejectUnknown) ?=> |_| bad
+    let rows = std.json.from_string(definitions, manifests, 1048576) ?=> |_| bad
+    let mut apps: List[session.agent.Installed] = list.new()
+    for i in 0 .. list.len(links.apps) {
+        let pin = view links.apps[i]
+        for j in 0 .. i {
+            let other = view links.apps[j]
+            if pin.app == other.app || pin.birth == other.birth || pin.url == other.url {
+                return Error(bad)
+            }
+        }
+        if pin.url == links.accounts {
+            return Error(bad)
+        }
+        if let Some(p) = view links.project {
+            if pin.url == p.url || p.compiler == Some(clone(pin.url)) {
+                return Error(bad)
+            }
+        }
+        let before = list.len(apps)
+        for row in rows {
+            if row.app == pin.app {
+                let permission = session.agent.Permission(
+                    app: clone(pin.app), birth: clone(pin.birth), key: clone(row.key),
+                    action: clone(row.action), name: clone(row.name), description: clone(row.description),
+                    tool: clone(row.tool), input: clone(row.input),
+                )
+                list.push(mut apps, session.agent.Installed(
+                    url: clone(pin.url), entry: clone(row.entry), permission: take permission,
+                ))
+            }
+        }
+        if list.len(apps) == before {
+            return Error(bad)
+        }
+    }
+    if !session.agent.valid_apps(apps) {
+        return Error(bad)
+    }
+    Ok(Services(origin: clone(links.origin), accounts: clone(links.accounts),
+        project: clone(links.project), apps: arc.new(take apps)))
 }
 
 pub fn browser_origin(links: Services) -> Result[std.http_origin.OriginPolicy, Exit] {

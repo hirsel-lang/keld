@@ -51,9 +51,16 @@ fn strokes_are_guarded_replayed_once_and_undone_only_when_safe(
         tables,
         fn(mut tx, h) -> Result[(), store.Error] {
             let a = artist()
-            for c in [store.Caller(issuer: 3u8, subject: b"artist"), store.Caller(issuer: 2u8, subject: b"owner")] {
+            let agent = store.Caller(issuer: 3u8, subject: string.into_bytes(string.from("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")))
+            for c in [store.Caller(issuer: 3u8, subject: b"artist"), store.Caller(issuer: 2u8, subject: b"owner"), clone(agent)] {
                 let Error(Forbidden) = paint(mut tx, h, c, brush(90, [px(0, 0, 1)])) else {
                     fail("a non-artist painted")
+                }
+                let Error(Forbidden) = undo(mut tx, h, c, back(90, 0u64)) else {
+                    fail("a non-artist undid a stroke")
+                }
+                let Ok(runner.Answer(value: Refused, covers: _)) = board(tx, h, c, ()) else {
+                    fail("a non-artist read the board")
                 }
             }
             let invalid: List[Paint] = [

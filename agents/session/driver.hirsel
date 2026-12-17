@@ -76,7 +76,8 @@ fn test_advance(
     _caller: store.Caller,
     take wake: runner.park.ParkId,
 ) -> Result[(), lash.Refused] {
-    lash.advance_park(mut tx, h.harness, test_agent(h.tables), test_wired()?, take wake)
+    let a = configured(tx, h, test_agent(h.tables)) ?=> |_| Storage
+    lash.advance_park(mut tx, h.harness, a, test_wired()?, take wake)
 }
 
 fn test_effect(
@@ -84,10 +85,7 @@ fn test_effect(
     _caller: store.Caller,
     take key: lash.EffectKey,
 ) -> Result[lash.Worked, Capacity] waits {
-    let Some(ctx) = view g.context else {
-        fail("only an attempt's G reaches an effect")
-    }
-    lash.effect(ctx, g.handles.harness, for_run(g, ctx, key.run), take key, test_agent(g.handles.tables), code.describe(test_settle), None)
+    work(g, take key, test_agent(g.handles.tables), code.describe(test_settle))
 }
 
 fn test_settle(
@@ -99,7 +97,8 @@ fn test_settle(
     let Ok(w) = test_wired() else {
         return Error(Missing("harness: wiring"))
     }
-    lash.settle(mut tx, h.harness, test_agent(h.tables), w, a, take m)
+    let configured = configured(tx, h, test_agent(h.tables))?
+    lash.settle(mut tx, h.harness, configured, w, a, take m)
 }
 
 fn test_place(mut r: runner.Registry[Grants, Handles]) -> Result[(), runner.RegisterError] {
@@ -111,7 +110,8 @@ fn test_place(mut r: runner.Registry[Grants, Handles]) -> Result[(), runner.Regi
         harness_handles,
         8388608u64,
         16777216u64,
-    )
+    )?
+    runner.granted(mut r, code.describe(external), 16777216u64, runner.DEFAULT_STEPS)
 }
 
 fn test_mint(s: TestSeed, h: Handles, ctx: runner.TriggerContext) -> Result[Grants, Capacity] {
@@ -120,7 +120,7 @@ fn test_mint(s: TestSeed, h: Handles, ctx: runner.TriggerContext) -> Result[Gran
         class_session: Some(clone(s.child)),
         context: Some(runner.share_trigger_context(ctx)),
         clock: s.clock,
-        run: None,
+        effect: None,
         link: Some(Link(net: s.link.net, tasks: s.link.tasks, random: s.link.random, key: secret.share(s.link.key))),
     ))
 }
@@ -172,7 +172,7 @@ fn run_place(
         wire: None,
         grants: Some(take grants),
         triggers: Some(runner.TriggerConfig(
-            entries: lash.entries(test_wired() ?=> |_| "wiring"),
+            entries: triggers(test_wired() ?=> |_| "wiring"),
             author: store.Caller(issuer: 0u8, subject: list.new()),
         )),
         idle: Some(200u64),
@@ -195,4 +195,24 @@ fn run_place(
         Ok(Error(problem)) => Error(runner.start_text(problem)),
         _ => Error("Runner did not stop cleanly"),
     }
+}
+
+// A fresh Ed25519 key and the JWKS that publishes its public half.
+fn test_key(random: Random, kid: Option[String]) -> (String, Secret) {
+    let mut public: Bytes = list.with_capacity(32u64)
+    let Ok(key) = secret.sign_key(Ed25519, random, "sign(ed25519)", mut public) else {
+        fail("key generation failed")
+    }
+    let mut jwks = string.from("{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",")
+    if let Some(name) = view kid {
+        string.push(mut jwks, "\"kid\":\"\(name)\",")
+    }
+    string.push(mut jwks, "\"x\":\"")
+    std.base64.encode_url(mut jwks, public, false)
+    string.push(mut jwks, "\"}]}")
+    (take jwks, take key)
+}
+
+fn message(key: String, text: String, a: Access) -> Message {
+    Message(client_key: string.from(key), text: string.from(text), access: clone(a))
 }

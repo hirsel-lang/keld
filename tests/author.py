@@ -17,7 +17,8 @@ SELECTOR = "local/agent_session@1/agent/test_codebase_tool_round"
 CHANGE = "agent-laws"
 # The session names itself by its Store identity; only the writer form may author.
 SESSION_AUTHOR = re.compile(rb"agent:[0-9a-f]{40}")
-RUN = b"TestRun(\n            place_seed:"
+# The selected run only; other runs in the manifest carry their own seeds.
+RUN = f'("{SELECTOR}", TestRun(\n            place_seed:'.encode()
 
 # Independent byte oracle for the two files written by the tools.
 ADDITIONS = {
@@ -136,7 +137,7 @@ def review(state, places, source, work):
     workbench.save(work / "review.json", dict(tip=tip, head=before, proposal=offer, author=author), replace=True)
     profile = work / "profile.json"
     minimal = {k: places[k] for k in ("project", "desktop", "codebase")}
-    workbench.save(profile, workbench.sign_in(state, minimal))
+    workbench.save(profile, workbench.sign_in(state, minimal, view="dev"))
     try:
         print("Browser ready", flush=True)
         if sys.stdin.readline().rstrip() != "verified":

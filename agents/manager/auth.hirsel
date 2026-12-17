@@ -1,24 +1,51 @@
 const ISSUER: u8 = 2u8
+const MCP: u8 = 4u8
 
-const CREDENTIAL_MAX_LIFE_S: u64 = 3600u64
-
-const SUBJECT_MAX: u64 = 64u64
-
-pub const ISSUER_URL: String = "hirsel-os"
-
-pub const AUDIENCE: String = "agent"
-
-pub fn verifier(
-    keys: String,
-    clock: Clock,
-) -> Result[jwtbind.PublicVerifier, jwtbind.ConfigError] {
-    let mut issuer = jwtbind.issuer_defaults(ISSUER_URL, AUDIENCE, ISSUER, std.jwt.allow(EdDsa))
-    issuer.max_life_s = CREDENTIAL_MAX_LIFE_S
+pub fn verifier(keys: String, clock: Clock, mcp: bool) -> Result[jwtbind.PublicVerifier, jwtbind.ConfigError] {
+    let audience = if mcp { "agent-mcp" } else { "agent" }
+    let id = if mcp { MCP } else { ISSUER }
+    let mut issuer = jwtbind.issuer_defaults("hirsel-os", take audience, id, std.jwt.allow(EdDsa))
+    issuer.max_life_s = if mcp { 900u64 } else { 3600u64 }
     issuer.leeway_s = 0u64
     jwtbind.static_verifier(take issuer, keys, clock)
 }
 
-// Every subject of this issuer is its own tenant.
-pub fn admitted(caller: runner.Caller) -> bool {
-    caller.issuer == ISSUER && list.len(caller.subject) > 0u64 && list.len(caller.subject) <= SUBJECT_MAX
+pub fn verify(
+    users: jwtbind.PublicGrant, clients: jwtbind.PublicGrant, credential: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
+    let verified = match jwtbind.verify_public(users, credential) {
+        Ok(take user) => take user,
+        Error(Rejected) => {
+            let client = jwtbind.verify_public(clients, credential)?
+            if !external(client.caller) { return Error(Rejected) }
+            take client
+        },
+        Error(e) => return Error(e),
+    }
+    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, ..) = take verified
+    Ok(Named(runner.BoundCaller(origin: None, caller: take caller, expires_at_ms: Some(expires))))
+}
+
+pub fn tenant(caller: runner.Caller) -> bool {
+    caller.issuer == ISSUER && !list.is_empty(caller.subject) && list.len(caller.subject) <= runner.SUBJECT_MAX
+}
+
+pub fn personal() -> runner.Caller {
+    store.Caller(issuer: ISSUER, subject: b"personal")
+}
+
+pub fn external(caller: runner.Caller) -> bool {
+    if caller.issuer != MCP || list.len(caller.subject) != 64 { return false }
+    for c in caller.subject {
+        if !int.is_ascii_digit(c) && !(c >= b'a' && c <= b'f') { return false }
+    }
+    true
+}
+
+pub fn targets(caller: runner.Caller, name: String, birth: String) -> bool {
+    if !external(caller) { return false }
+    let hash = std.sha256.hash(string.as_bytes("personal\n\(name)\n\(birth)"))
+    let mut subject: Bytes = list.new()
+    std.hex.append_from(mut subject, 32, scoped fn(i: u64) -> u8 { hash[i] })
+    caller.subject == subject
 }

@@ -1,0 +1,272 @@
+// Agent actions reach Mosaic through one entry. The owner grants each permission key on
+// its own; Mosaic alone decides what a key allows. Both paint keys reach the same paint
+// stroke and differ only in how many cells one stroke may change.
+pub const APP: String = "mosaic"
+
+pub const AGENT_ISSUER: u8 = 3u8
+
+pub const AGENT_ISSUER_URL: String = "hirsel-agents"
+
+pub const AGENT_AUDIENCE: String = "hirsel-app-mosaic"
+
+pub const KEY_READ: String = "board_read"
+
+pub const KEY_SKETCH: String = "sketch_small"
+
+pub const KEY_PAINT: String = "paint_full"
+
+pub const ACTION_READ: String = "read_board"
+
+pub const ACTION_PAINT: String = "paint"
+
+pub const SKETCH_CELLS: u64 = 16u64
+
+const ARGUMENT_BYTES: u64 = 16384u64
+
+const ARGUMENT_DECODE_BYTES: u64 = 1048576u64
+
+const BIRTH_MAX: u64 = 128u64
+
+const ID_HEX: u64 = 64u64
+
+pub type Call = (String, String, String, String, String, String, String)
+
+// `birth` is this installation's own birth, from the launcher's seed, never from a caller.
+pub type Keys: send {
+    artist: jwtbind.PublicGrant,
+    agent: Option[jwtbind.PublicGrant],
+    birth: String,
+}
+
+// One committed agent paint, kept for good under its full request id apart from the
+// stroke history, so a retry after any number of later strokes still finds it. `call` is
+// the digest of the exact call that painted.
+pub type AgentReceipt: codec + send {
+    call: Bytes,
+    stroke: u64,
+    version: u64,
+    cells: u64,
+}
+
+type Cell: codec {
+    at: u32,
+    from: u8,
+    to: u8,
+}
+
+type Strokes: codec {
+    pixels: List[Cell],
+}
+
+type Nothing: codec {
+}
+
+type Rule: send = Read | PaintUpTo(u64, String)
+
+pub fn share_keys(k: Keys) -> Keys {
+    let agent = match k.agent {
+        Some(g) => Some(jwtbind.share_public(g)),
+        None => None,
+    }
+    Keys(artist: jwtbind.share_public(k.artist), agent: agent, birth: clone(k.birth))
+}
+
+fn lower_hex(b: Bytes, n: u64) -> bool {
+    if list.len(b) != n {
+        return false
+    }
+    for c in b {
+        if !((c >= 48u8 && c <= 57u8) || (c >= 97u8 && c <= 102u8)) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn is_agent(caller: runner.Caller) -> bool {
+    caller.issuer == AGENT_ISSUER && lower_hex(caller.subject, ID_HEX)
+}
+
+fn hex_digest(raw: Bytes) -> Bytes {
+    let mut out: Bytes = list.with_capacity(ID_HEX)
+    for b in std.sha256.hash(raw) {
+        let (hi, lo) = std.hex.encode_byte(b, false)
+        list.push(mut out, hi)
+        list.push(mut out, lo)
+    }
+    out
+}
+
+pub fn call_digest(call: Call) -> Bytes {
+    let tuple: std.codec.Codec[Call] = std.codec.of()
+    let mut encoded: Bytes = list.new()
+    let Ok(()) = std.codec.encode(tuple, mut encoded, call) else {
+        fail("mosaic: an agent call does not encode")
+    }
+    hex_digest(encoded)
+}
+
+// The subject the bind names for a verified agent credential: the credential's subject
+// (the session's digest of the call) tied to this installation's own birth. The agent
+// entry rebuilds it from the call's birth, so a call naming any other installation
+// matches no bound agent.
+pub fn agent_subject(birth: String, signed: Bytes) -> Bytes {
+    let tuple: std.codec.Codec[(String, String, Bytes)] = std.codec.of()
+    let mut encoded: Bytes = list.new()
+    let Ok(()) = std.codec.encode(tuple, mut encoded, (string.from("mosaic agent subject"), clone(birth), clone(signed))) else {
+        fail("mosaic: an agent subject does not encode")
+    }
+    hex_digest(encoded)
+}
+
+fn rule(key: String, action: String) -> Option[Rule] {
+    if key == KEY_READ && action == ACTION_READ {
+        return Some(Read)
+    }
+    if action != ACTION_PAINT {
+        return None
+    }
+    if key == KEY_SKETCH {
+        return Some(PaintUpTo(SKETCH_CELLS, "Agent (small sketch)"))
+    }
+    if key == KEY_PAINT {
+        return Some(PaintUpTo(CELLS, "Agent (full paint)"))
+    }
+    None
+}
+
+// A stroke records a 16-byte request. An agent stroke records a digest of its id under its
+// own label, so it never meets a browser request. Replay goes through the receipts.
+fn agent_request(request_id: String) -> Bytes {
+    let mut tagged = string.from("mosaic agent request ")
+    string.push(mut tagged, request_id)
+    let digest = std.sha256.hash(string.as_bytes(tagged))
+    let mut out: Bytes = list.with_capacity(REQUEST_BYTES)
+    for i in 0u64 .. REQUEST_BYTES {
+        list.push(mut out, digest[i])
+    }
+    out
+}
+
+fn painted(n: u64, r: Receipt) -> String {
+    "Painted \(n) cells as stroke \(r.stroke). The board is now at version \(r.version)."
+}
+
+fn board_text(b: Board) -> String {
+    let mut out = string.from("{\"version\":\(b.version),\"width\":\(WIDTH),\"height\":\(HEIGHT),\"colours\":\(COLOURS),\"cells\":[")
+    let mut first = true
+    for c in b.cells {
+        if !first {
+            string.push(mut out, ",")
+        }
+        first = false
+        string.push(mut out, "\(c)")
+    }
+    string.push(mut out, "]}")
+    out
+}
+
+fn refusal(e: MosaicError) -> String {
+    match e {
+        Forbidden => string.from("This caller may not paint."),
+        Invalid(why) => "The stroke is invalid: \(why).",
+        Missing(what) => "Not found: \(what).",
+        Stale => string.from("The stroke is stale."),
+        Store => string.from("The board could not be read or written."),
+    }
+}
+
+fn agent_paint(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    limit: u64,
+    take device: String,
+    request_id: String,
+    call: Bytes,
+    arguments: String,
+) -> Result[String, String] {
+    if let Some(done) = store.fetch(tx, t.receipts, request_id) ?=> |_| refusal(Store) {
+        if done.call != call {
+            return Error(string.from("This request id was already used for a different call."))
+        }
+        return Ok(painted(done.cells, Receipt(stroke: done.stroke, version: done.version)))
+    }
+    let format: std.json.Format[Strokes] = std.json.interop(RejectUnknown) ?=> |_| string.from("The paint arguments could not be prepared.")
+    let Ok(take wanted) = std.json.from_string(format, arguments, ARGUMENT_DECODE_BYTES) else {
+        return Error(string.from("The arguments must be {\"pixels\":[{\"at\",\"from\",\"to\"}, ...]} with no other members."))
+    }
+    let n = list.len(wanted.pixels)
+    if n > limit {
+        return Error("This permission paints at most \(limit) cells per stroke; this stroke changes \(n).")
+    }
+    let mut pixels: List[Pixel] = list.with_capacity(n)
+    for c in wanted.pixels {
+        list.push(mut pixels, Pixel(at: c.at, from: c.from, to: c.to))
+    }
+    check_pixels(pixels) ?=> |e| refusal(e)
+    let board = load(tx, t) ?=> |e| refusal(e)
+    let mut stale: List[u32] = list.new()
+    for px in pixels {
+        if board.cells[int.widen(px.at)] != px.from {
+            list.push(mut stale, px.at)
+        }
+    }
+    if !list.is_empty(stale) {
+        let mut cells = string.new()
+        for at in stale {
+            if !string.is_empty(cells) {
+                string.push(mut cells, ",")
+            }
+            string.push(mut cells, "\(at)")
+        }
+        return Error("Nothing was painted: cells [\(cells)] no longer hold the expected colour at board version \(board.version). Read the board and try again.")
+    }
+    let receipt = commit(mut tx, t, caller, take board, agent_request(request_id), take device, take pixels, None)
+        ?=> |e| refusal(e)
+    let kept = AgentReceipt(call: clone(call), stroke: receipt.stroke, version: receipt.version, cells: n)
+    store.put(mut tx, t.receipts, clone(request_id), kept) ?=> |_| refusal(Store)
+    Ok(painted(n, receipt))
+}
+
+// Mosaic serves an agent only through this entry, only with a credential from the agent
+// issuer whose subject is the digest of this exact call, bound to this installation's birth.
+pub fn agent_action(
+    mut tx: store.Tx,
+    h: Tables,
+    caller: store.Caller,
+    take call: (String, String, String, String, String, String, String),
+) -> Result[String, String] {
+    let digest = call_digest(call)
+    let (app, birth, key, action, grant_id, request_id, arguments) = take call
+    if caller.issuer != AGENT_ISSUER || caller.subject != agent_subject(birth, digest) {
+        return Error(string.from("This caller may not act for an agent."))
+    }
+    if app != APP {
+        return Error(string.from("This call is for another app."))
+    }
+    let birth_len = string.byte_len(birth)
+    if birth_len == 0u64 || birth_len > BIRTH_MAX {
+        return Error(string.from("The installation is not named."))
+    }
+    if !lower_hex(string.as_bytes(grant_id), ID_HEX) || !lower_hex(string.as_bytes(request_id), ID_HEX) {
+        return Error(string.from("The grant or request id is malformed."))
+    }
+    let size = string.byte_len(arguments)
+    if size == 0u64 || size > ARGUMENT_BYTES {
+        return Error(string.from("The arguments are empty or too large."))
+    }
+    let Some(r) = rule(key, action) else {
+        return Error(string.from("This permission does not allow that action."))
+    }
+    match r {
+        Read => {
+            let format: std.json.Format[Nothing] = std.json.interop(RejectUnknown) ?=> |_| string.from("The read arguments could not be prepared.")
+            let Ok(_) = std.json.from_string(format, arguments, ARGUMENT_DECODE_BYTES) else {
+                return Error(string.from("Reading the board takes no arguments: send {}."))
+            }
+            Ok(board_text(load(tx, h) ?=> |e| refusal(e)))
+        },
+        PaintUpTo(limit, take device) => agent_paint(mut tx, h, caller, limit, take device, request_id, digest, arguments),
+    }
+}

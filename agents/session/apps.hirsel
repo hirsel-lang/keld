@@ -1,0 +1,475 @@
+// Reviewed installation metadata travels only over the manager's private
+// session wire. The public projection never carries an endpoint or a ticket.
+pub type Permission: key + shareable + codec + send {
+    app: String,
+    birth: String,
+    key: String,
+    action: String,
+    name: String,
+    description: String,
+    tool: String,
+    input: String
+}
+
+pub type Installed: key + shareable + codec + send {
+    url: String,
+    entry: String,
+    permission: Permission
+}
+
+pub type Consent: codec + send {
+    app: String,
+    birth: String,
+    key: String,
+    expected: u64,
+    allow: bool
+}
+
+pub type Change: codec + send {
+    choice: Consent,
+    installed: List[Installed]
+}
+
+pub type Allowed: codec + send {
+    permission: Permission,
+    grant: u64,
+    active: bool
+}
+
+pub type Permissions: codec + send {
+    version: u64,
+    allowed: List[Allowed]
+}
+
+pub type Invocation: codec + send {
+    request: String,
+    tool: String,
+    grant: u64,
+    arguments: String
+}
+
+pub type Outcome: codec + send = Waiting | Returned(String) | Denied(String) | Unknown
+
+pub type Binding: key + codec + send {
+    installed: Installed,
+    grant: u64
+}
+
+type Book: codec + send {
+    store: store.StoreId,
+    version: u64,
+    tools: List[Binding]
+}
+
+type External: codec + send {
+    intent: Inline[u8, 32],
+    trigger: runner.triggers.Id
+}
+
+pub type AppTables: shareable + send {
+    book: store.Table[u64, Book],
+    requests: store.Table[Bytes, External]
+}
+
+fn declare_apps(mut d: store.Declare) -> Result[AppTables, store.Error] {
+    let book: store.TableDecl[u64, Book] = store.declare_table(mut d, "agents.permissions")?
+    let grants = store.finish(mut d, take book)?
+    let req: store.TableDecl[Bytes, External] = store.declare_table(mut d, "agents.requests")?
+    Ok(AppTables(book: take grants, requests: store.finish(mut d, take req)?))
+}
+
+fn identifier(s: String) -> bool {
+    if string.byte_len(s) == 0 || string.byte_len(s) > 64 { return false }
+    for ch in string.as_bytes(s) {
+        if !(ch >= b'a' && ch <= b'z' || ch >= b'A' && ch <= b'Z'
+            || ch >= b'0' && ch <= b'9' || ch == b'_' || ch == b'-') {
+            return false
+        }
+    }
+    true
+}
+
+fn unique_members(x: std.json.Json) -> bool {
+    match x {
+        Obj(fields) => {
+            if std.json.has_duplicates(std.json.index(fields)) { return false }
+            for field in fields {
+                if !unique_members(field.value) { return false }
+            }
+        },
+        Arr(items) => {
+            for item in items {
+                if !unique_members(item) { return false }
+            }
+        },
+        _ => (),
+    }
+    true
+}
+
+fn object(s: String, schema: bool) -> bool {
+    if string.byte_len(s) > 16384 { return false }
+    region r {
+        match std.json.parse(r, s) {
+            Ok(doc) => {
+                if !unique_members(doc) { return false }
+                let Obj(fields) = doc else { return false }
+                if !schema { return true }
+                let Some(t) = std.json.find(fields, "type") else { return false }
+                std.json.as_text(t) == Some("object")
+            },
+            _ => false,
+        }
+    }
+}
+
+fn encoded[T: codec](value: T) -> Result[Bytes, lash.Refused] {
+    let mut raw: Bytes = list.new()
+    let c: std.codec.Codec[T] = std.codec.of()
+    std.codec.encode(c, mut raw, value) ?=> |_| TooLarge
+    Ok(take raw)
+}
+
+pub fn valid_apps(apps: List[Installed]) -> bool {
+    if list.len(apps) > 32 { return false }
+    let Ok(data) = encoded(apps) else { return false }
+    if list.len(data) > 32768 { return false }
+    for i in 0u64 .. list.len(apps) {
+        let row = view apps[i]
+        let p = view row.permission
+        let Some(peer) = codebase_endpoint(row.url) else { return false }
+        if peer.port == 0 || string.byte_len(row.url) > REPO_URL_MAX
+            || !identifier(p.birth) || !string.starts_with(peer.host, "\(p.birth).")
+            || !identifier(p.app) || !identifier(p.key) || !identifier(p.action)
+            || !identifier(p.tool) || !string.starts_with(p.tool, "app_")
+            || p.name == "" || p.description == "" || !object(p.input, true)
+            || string.byte_len(row.entry) < 2 || string.as_bytes(row.entry)[0] != 3u8 {
+            return false
+        }
+        for j in 0u64 .. i {
+            let other = view apps[j]
+            let q = view other.permission
+            if p.tool == q.tool { return false }
+            if p.birth == q.birth {
+                if p.app != q.app || row.url != other.url || row.entry != other.entry
+                    || p.key == q.key && p.action == q.action {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+fn current_book(tx: store.Tx, h: Handles, id: store.StoreId) -> Result[Book, lash.Refused] {
+    match store.fetch(tx, h.apps.book, 0u64) ?=> |_| Storage {
+        Some(take book) if book.store == id => Ok(take book),
+        _ => Ok(Book(store: id, version: 0u64, tools: [])),
+    }
+}
+
+// One grant covers the whole key. Compare the complete set of approved
+// actions with the current offer, independent of declaration order.
+fn approved(b: Binding, tools: List[Binding], apps: List[Installed]) -> bool {
+    let p = view b.installed.permission
+    let mut held = 0u64
+    for saved in tools {
+        if saved.grant != b.grant { continue }
+        held += 1
+        let mut found = false
+        for row in apps {
+            if row == saved.installed {
+                found = true
+                break
+            }
+        }
+        if !found { return false }
+    }
+    let mut offered = 0u64
+    for row in apps {
+        let q = view row.permission
+        if p.app == q.app && p.birth == q.birth && p.key == q.key { offered += 1 }
+    }
+    held != 0 && held == offered
+}
+
+fn projected(book: Book, apps: List[Installed]) -> Permissions {
+    let mut rows: List[Allowed] = list.new()
+    for b in book.tools {
+        list.push(mut rows, Allowed(permission: clone(b.installed.permission), grant: b.grant, active: approved(b, book.tools, apps)))
+    }
+    Permissions(version: book.version, allowed: take rows)
+}
+
+pub fn permissions(
+    mut tx: store.Tx, h: Handles, caller: store.Caller, take apps: List[Installed],
+) -> Result[Permissions, lash.Refused] {
+    let _ = admit(tx, h, caller)?
+    let id = store.info(mut tx).id.store
+    if !valid_apps(apps) { return Error(Malformed("installed apps")) }
+    Ok(projected(current_book(tx, h, id)?, apps))
+}
+
+fn selected(c: Consent, p: Permission) -> bool {
+    c.app == p.app && c.birth == p.birth && c.key == p.key
+}
+
+pub fn consent(
+    mut tx: store.Tx, h: Handles, caller: store.Caller, take change: Change,
+) -> Result[Permissions, lash.Refused] {
+    let _ = admit(tx, h, caller)?
+    let id = store.info(mut tx).id.store
+    let book = current_book(tx, h, id)?
+    let c = view change.choice
+    if c.expected != book.version { return Error(Conflict) }
+    if !valid_apps(change.installed) { return Error(Malformed("installed apps")) }
+    let next = book.version + 1u64
+    let mut tools: List[Binding] = list.new()
+    let mut entries: List[Installed] = list.new()
+    let mut exists = false
+    for b in book.tools {
+        if selected(c, b.installed.permission) {
+            exists = true
+        } else {
+            list.push(mut tools, clone(b))
+            list.push(mut entries, clone(b.installed))
+        }
+    }
+    if exists == c.allow { return Error(Conflict) }
+    if c.allow {
+        let before = list.len(tools)
+        for row in change.installed {
+            if selected(c, row.permission) {
+                list.push(mut tools, Binding(installed: clone(row), grant: next))
+                list.push(mut entries, clone(row))
+            }
+        }
+        if before == list.len(tools) { return Error(NotAllowed) }
+        if !valid_apps(entries) { return Error(Conflict) }
+    }
+    let updated = Book(store: id, version: next, tools: take tools)
+    let reply = projected(updated, change.installed)
+    store.put(mut tx, h.apps.book, 0u64, take updated) ?=> |_| Storage
+    Ok(take reply)
+}
+
+fn turn_tools(
+    tx: store.Tx, h: Handles, id: store.StoreId, apps: List[Installed],
+) -> Result[List[Binding], lash.Refused] {
+    let book = current_book(tx, h, id)?
+    let mut tools: List[Binding] = list.new()
+    for b in book.tools {
+        if approved(b, book.tools, apps) { list.push(mut tools, clone(b)) }
+    }
+    Ok(take tools)
+}
+
+// The attachment freezes the exact tool definitions for a run. Rebuilding
+// Lash after a restart must neither add new grants nor retarget old tools.
+fn add_apps(mut a: lash.Agent[Grants, Tables], tools: List[Binding]) {
+    for b in tools {
+        let p = view b.installed.permission
+        let mut tool: lash.Tool[Grants, Tables] = lash.outside(
+            clone(p.tool), clone(p.description), clone(p.input), Once, code.describe(app_action),
+        )
+        tool.rev = b.grant
+        list.push(mut a.tools, take tool)
+    }
+}
+
+pub fn configured(
+    tx: store.Tx, h: Handles, take base: lash.Agent[Grants, Tables],
+) -> Result[lash.Agent[Grants, Tables], store.Error] {
+    let mut a = take base
+    if let Some(row) = store.fetch(tx, h.repo, 0u64)? {
+        add_apps(mut a, row.tools)
+    }
+    Ok(take a)
+}
+
+pub fn work[F](
+    g: Grants, take key: lash.EffectKey, take base: lash.Agent[Grants, Tables], settle: StaticFn[F],
+) -> Result[lash.Worked, Capacity] waits {
+    let Some(ctx) = view g.context else { return Ok(Skipped) }
+    let mut a = take base
+    if key.kind == lash.TOOL {
+        let Ok((r, snap)) = runner.trigger_snapshot(ctx) else { return Ok(Lost) }
+        let Ok(Some(row)) = store.get(r, snap, g.handles.repo, 0u64) else { return Ok(Lost) }
+        if row.store != store.snapshot_identity(snap) || row.run != key.run { return Ok(Skipped) }
+        add_apps(mut a, row.tools)
+    }
+    lash.effect(ctx, g.handles.harness, for_effect(g, ctx, key), take key, a, settle, None)
+}
+
+// Lash records an ambiguous Once reply as InDoubt. Stop before asking
+// Accounts for another generation, including after deadline recovery.
+fn uncertain(request: lash.Request) -> bool {
+    let mut unknown = false
+    for msg in request.messages {
+        match msg {
+            User(_) => { unknown = false },
+            ToolResult(_, InDoubt, _) => { unknown = true },
+            _ => (),
+        }
+    }
+    unknown
+}
+
+// One transaction binds the caller's idempotency key and the exact operation
+// to one durable Runner trigger. Polls only read its terminal reply.
+pub fn invoke(
+    mut tx: store.Tx, h: Handles, caller: store.Caller, take input: (Invocation, List[Installed]),
+) -> Result[Outcome, lash.Refused] {
+    let _ = admit(tx, h, caller)?
+    let (take call, take apps) = take input
+    if !valid_apps(apps) || call.request == "" || string.byte_len(call.request) > 128
+        || !identifier(call.tool) || !object(call.arguments, false) {
+        return Error(Malformed("app request"))
+    }
+    let id = store.info(mut tx).id.store
+    let key = encoded((id, clone(call.request)))?
+    let intent = std.sha256.hash(encoded(call)?)
+    let prior = store.fetch(tx, h.apps.requests, key) ?=> |_| Storage
+    if let Some(record) = view prior {
+        if record.intent != intent { return Error(Conflict) }
+    }
+    let book = current_book(tx, h, id)?
+    for b in book.tools {
+        if b.installed.permission.tool == call.tool && b.grant == call.grant && approved(b, book.tools, apps) {
+            if let Some(record) = view prior {
+                let t = view h.harness.triggers
+                return match runner.triggers.fetch_outcome(tx, t, record.trigger) ?=> |_| Storage {
+                    Some(Returned(raw)) => {
+                        let c: std.codec.Codec[Outcome] = std.codec.of()
+                        Ok(std.codec.decode(c, raw) ?=> |_| Storage)
+                    },
+                    Some(_) => Ok(Unknown),
+                    None => {
+                        let pending = runner.triggers.fetch_pending(tx, t, record.trigger) ?=> |_| Storage
+                        if option.is_some(pending) { Ok(Waiting) } else { Ok(Unknown) }
+                    },
+                }
+            }
+            let target = runner.triggers.granted(code.describe(external)) ?=> |_| Storage
+            let mut entries = runner.triggers.empty_entries()
+            runner.triggers.allow(mut entries, target) ?=> |_| Storage
+            let trigger = runner.triggers.write(
+                mut tx, h.harness.triggers, entries, target, (clone(b), clone(call)), AfterCommit,
+            ) ?=> |_| Storage
+            store.put(mut tx, h.apps.requests, take key, External(intent, trigger)) ?=> |_| Storage
+            return Ok(Waiting)
+        }
+    }
+    Error(NotAllowed)
+}
+
+pub fn triggers(w: lash.Wiring) -> runner.triggers.Entries {
+    let mut entries = lash.entries(w)
+    result.unwrap(runner.triggers.allow(mut entries, result.unwrap(runner.triggers.granted(code.describe(external)))))
+    take entries
+}
+
+pub fn external(
+    g: Grants, _caller: store.Caller, take work: (Binding, Invocation),
+) -> Result[Outcome, Capacity] waits {
+    let Some(ctx) = view g.context else { return Ok(Denied("not a trigger")) }
+    let attempt = runner.trigger_attempt(ctx)
+    if !runner.triggers.is_first_attempt(attempt) { return Ok(Unknown) }
+    let Ok((r, snap)) = runner.trigger_snapshot(ctx) else { return Ok(Unknown) }
+    let id = store.snapshot_identity(snap)
+    let (take b, take call) = take work
+    let Ok(key) = encoded((id, clone(call.request))) else { return Ok(Unknown) }
+    let Ok(Some(row)) = store.get(r, snap, g.handles.apps.requests, key) else { return Ok(Unknown) }
+    if runner.triggers.run_id(attempt) != row.trigger { return Ok(Unknown) }
+    Ok(dispatch(g, id, b, "external/\(call.request)", call.arguments))
+}
+
+fn app_action(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
+    let Some(ctx) = view g.context else { return Error(Unavailable) }
+    let Some(key) = g.effect else { return Error(Unavailable) }
+    let (r, snap) = runner.trigger_snapshot(ctx) ?=> |_| Unavailable
+    let id = store.snapshot_identity(snap)
+    let Some(turn) = store.get(r, snap, g.handles.repo, 0u64) ?=> |_| Unavailable else {
+        return Error(Refused("no turn"))
+    }
+    let Some(e) = lash.read_effect(r, snap, g.handles.harness, key) ?=> |_| Unavailable else {
+        return Error(Refused("no tool call"))
+    }
+    let Some(call) = view e.call else { return Error(Refused("no tool call")) }
+    if turn.run != key.run || turn.store != id || e.trigger != Some(runner.triggers.run_id(runner.trigger_attempt(ctx))) {
+        return Error(Refused("stale app call"))
+    }
+    let arguments = string.from_utf8(take raw) ?=> |_| BadArgs("expected UTF8 JSON")
+    if !object(arguments, false) { return Error(BadArgs("expected JSON object up to 16384 bytes")) }
+    for b in turn.tools {
+        if b.installed.permission.tool == call.name {
+            let request = "lash/\(key.run)/\(key.round)/\(key.ordinal)"
+            return match dispatch(g, id, b, request, arguments) {
+                Returned(take text) => Ok(string.into_bytes(take text)),
+                Denied(take reason) => Error(Refused(take reason)),
+                _ => Error(Unavailable),
+            }
+        }
+    }
+    Error(Refused("tool was not granted to this turn"))
+}
+
+fn live_grant(g: Grants, id: store.StoreId, b: Binding) -> bool waits {
+    let Some(ctx) = view g.context else { return false }
+    let Ok((r, snap)) = runner.trigger_snapshot(ctx) else { return false }
+    if store.snapshot_identity(snap) != id { return false }
+    if let Some(key) = g.effect {
+        let Ok(Some(s)) = store.get(r, snap, g.handles.harness.session, 0u64) else { return false }
+        if s.active_run != Some(key.run) { return false }
+    }
+    let Ok(Some(book)) = store.get(r, snap, g.handles.apps.book, 0u64) else { return false }
+    if book.store != id { return false }
+    for current in book.tools {
+        if current == b { return true }
+    }
+    false
+}
+
+// Only the app decides the meaning of key/action and decodes the JSON
+// against its typed argument. The wire identity and codecs come from the
+// reviewed installation and this protocol, never from tool arguments.
+type Action = (String, String, String, String, String, String, String)
+
+fn action_entry(entry: String) -> runner.client.Callee[Action, Result[String, String]] {
+    let ca: std.codec.Codec[Action] = std.codec.of()
+    let cr: std.codec.Codec[Result[String, String]] = std.codec.of()
+    runner.client.remote_callee(
+        string.as_bytes(entry), result.unwrap(std.codec.schema_fingerprint(ca)),
+        result.unwrap(std.codec.schema_fingerprint(cr)), Transact, Some(Recovered),
+    )
+}
+
+fn dispatch(g: Grants, id: store.StoreId, b: Binding, request: String, args: String) -> Outcome waits {
+    let Some(link) = view g.link else { return Denied("no app signing key") }
+    if !live_grant(g, id, b) { return Denied("grant is inactive") }
+    let p = view b.installed.permission
+    let Ok(grant) = encoded((id, b.grant, clone(p.app), clone(p.birth), clone(p.key))) else { return Unknown }
+    let Ok(req) = encoded((id, clone(request))) else { return Unknown }
+    let call: Action = (clone(p.app), clone(p.birth), clone(p.key), clone(p.action),
+        hex(codebase.digest_of(grant)), hex(codebase.digest_of(req)), clone(args))
+    let Ok(raw) = encoded(call) else { return Unknown }
+    let sub = hex(codebase.digest_of(raw))
+    let Ok(token) = sign_ticket(g, link, "hirsel-app-\(p.app)", sub) else { return Denied("cannot sign app call") }
+    let entry = action_entry(b.installed.entry)
+    let Ok(take opened) = dial(g, b.installed.url, token, [runner.client.entry_key(entry)]) else {
+        return Denied("app did not admit this session")
+    }
+    let mut peer = take opened
+    // Dial can block. Fence again immediately before the single send.
+    if !live_grant(g, id, b) {
+        close(take peer)
+        return Denied("grant is inactive")
+    }
+    let reply = runner.client.call(mut peer.client, entry, take call, int.truncate(REPO_MS))
+    close(take peer)
+    match take reply {
+        Ok(runner.client.Replied(answer: Returned(Ok(take text)), ..)) => Returned(take text),
+        Ok(runner.client.Replied(answer: Returned(Error(take why)), ..)) => Denied(take why),
+        _ => Unknown,
+    }
+}

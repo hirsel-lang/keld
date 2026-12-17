@@ -1,16 +1,17 @@
 # Agents
 
-Agents is a top-level inbox. A named agent keeps a Lash transcript, a plan and a
-model in its own Store. Creating, reading and removing agents work with a
+A named agent keeps a Lash transcript, a plan, a model and its app permissions
+in its own Store. Native turns and external MCP clients use the same approved app
+tools. Neither needs a project. Creating, reading and removing agents work with a
 disconnected account. Hosts that support forks can also branch a conversation
 without using a model. A model request needs a reviewed allowance in
-[Accounts](../accounts/README.md). A project is optional.
+[Accounts](../accounts/README.md).
 
 [manager](manager/main.hirsel) owns a scoped session class. Use the
 [single-user app](app.hirsel) with the operator's public keys and loopback routes
 or the [Hub composition](../distribution/app.hirsel) with the manager as a child.
 Both serve the same interface. Each session runs the [session program](session/main.hirsel).
-Use a fresh deployment and Store for the changed enrollment and transcript contract.
+Use a fresh deployment and Store for this session schema and manager seed.
 
 The [workspace](hirsel.hcfg) pins published [Lash 2.0.0](vendor/ORIGIN.md) (`v2.0.0`, `d836328af92f`),
 [Codebase](../dev/codebase/lib), [Analysis](../dev/analysis/lib) and
@@ -29,6 +30,8 @@ SDK exposes the following entries in module `main`.
 | `fork` | `{from, name, expected_source, version, request_id, model}` | `{name, place, cut}` |
 | `remove` | `Instance{name, expected}` | `()` |
 | `sessions` | `()` | `List[String]` |
+| `permissions` | `Instance` | `Catalog` |
+| `consent` | `{session: Instance, choice: {app, birth, key, expected, allow}}` | `Catalog` |
 | `submit` | `{session: Instance, client_key, text, offer: {generation, model}, scope}` | `{run, before, user_pos}` |
 | `status` | `Instance` | `{model, scope, version, next_pos, active, last, plan}` |
 | `transcript` | `{session: Instance, from, limit}` | `{entries, next_pos}` |
@@ -60,24 +63,96 @@ and its allowance are still the ones the user reviewed.
 A fork uses the parent's model, a retained Store version from `status.version` or
 `Turn.before` and a fresh 16-byte request ID. Preserve both names, model, original
 birth, version and ID if a reply is lost. A retry resolves the same retained cut,
-including after a parent was removed. The fork gets no permission to edit or spend
-from the copied transcript. Removing a conversation leaves proposals intact.
+including after a parent was removed. A fork starts without app grants or
+permission to edit or spend. App receipts and grants are bound to the Store
+that created them. Removing a conversation leaves proposals intact.
+
+### App permissions
+
+Only the `personal` owner can read or change the catalog. Pass the session name
+and inspected session birth in `Instance`. A `Catalog` contains the following fields.
+
+| Field | Meaning |
+| --- | --- |
+| `version` | Session permission version, a `u64` represented as `bigint` in the browser SDK |
+| `available` | Reviewed `Permission` rows for installed apps |
+| `allowed` | Saved `{permission, grant, active}` rows, including inactive grants for review and revocation |
+
+A `Permission` has `app, birth, key, action, name, description, tool, input`.
+Here `birth` identifies the installed app. The app supplies the permission
+semantics and the JSON Schema object encoded in `input`. A key can cover
+several actions. Independent keys can share an action, each with a distinct tool
+name. A grant covers the whole `(app, birth, key)` selection.
+
+Send `consent` with the reviewed selection, `expected` equal to the last catalog
+version and `allow` set to grant or revoke. A stale version returns `Conflict`.
+After a lost response, read `permissions` again before deciding whether to edit.
+A changed route, callable or tool definition, or a change to the set of actions,
+deactivates the entire key. An unrelated key stays usable. The browser cancels
+an open confirmation when the reviewed catalog changes, even at the same
+grant version. A failed refresh clears the choices until access can be read.
+Revoke the old key before approving its replacement. Revocation prevents future
+dispatch under that grant. An in-flight action may already have reached the app.
+
+### Provisioning
+
+The operator stages `APP_MANIFESTS` in [manager trust](manager/trust.hirsel)
+as a JSON array with one reviewed row per tool. Each row has all `Permission`
+fields except `birth`, plus `entry`, the full UTF-8 PROG-9 identity including its
+leading version byte (`\u0003` in JSON). The [operator](../tools/distribution.py)
+flattens the selected app manifests and serializes each input schema.
+
+The 1,024-byte Hub seed carries `{origin, accounts, project, apps}`. Use the same
+shape in `STANDALONE` for a standalone manager. Set `project` to `null` without
+Dev or to `{url, compiler}` with an optional compiler. Each element of `apps`
+is a trusted `{app, birth, url}` pin from installation. Use `[]` when no apps are
+installed. The manager joins these pins to the staged rows and checks each local
+WebSocket URL for the exact birth as its first host label and `/hirsel` as its path.
+Unknown or duplicate pins, conflicting service routes and ambiguous tool names
+fail startup. The joined catalog supports 32 tools and at most 32,768 encoded
+bytes. The browser and model cannot provide destinations, entry identities or
+grant IDs.
+
+### External MCP
+
+Run `./run --state "$OS_STATE" agent-mcp --session NAME --birth BIRTH` on the
+trusted host. The launcher restricts `hirsel mcp` to two granted entries.
+The manager independently enforces the same restriction. The operator signs a
+15-minute `hirsel-os` JWT for `agent-mcp` with the agent key. The subject is
+the lowercase hex SHA-256 digest of UTF-8 `personal\nNAME\nBIRTH` with literal
+line feeds and no final newline. The manager resolves that exact personal
+session on each call. Reusing the name after removal invalidates the old token.
+
+| Entry | Argument | Success |
+| --- | --- | --- |
+| `main/app_tools` | `()` | Active `{tool, description, input}` rows |
+| `main/app_call` | `{request, tool, arguments}` | `Waiting`, `Returned(text)`, `Denied(reason)` or `Unknown` |
+
+Choose a unique request ID of 1–128 UTF-8 bytes and send the tool's arguments
+as JSON object text of at most 16,384 UTF-8 bytes. The manager selects the grant
+from the current catalog. The session checks it against the installation and
+records the request before dispatch. Poll `Waiting` with identical fields.
+After an uncertain connection failure, preserve all fields for reconciliation.
+Changing the tool, arguments or grant for an existing request conflicts.
+Stop on `Unknown` and check the app before taking further action. A new ID
+could duplicate the effect.
 
 ### Project access
 
-Only the operator's `personal` subject can submit. Choose access for every message.
+Only the operator's `personal` subject can submit. Choose Dev access for every message.
+Approved app tools remain available in all three scopes.
 
 | Scope | Authority |
 | --- | --- |
-| Chat | No project or tools |
+| Chat | No project access |
 | ReadProject | Plan, project reads and compiler questions |
 | Propose | All of the above plus a new change, guarded writes and a proposal |
 
 The operator supplies separate local service addresses. A message carries the
 chosen scope and the reviewed model and generation. The manager selects the
-project and Accounts routes. The session binds all fields to the submit key in
-its own Store and binds the resulting access to that run. Repeating an exact
-request returns its original turn. Reusing the key with a different message,
+project, Accounts and installed app routes. The session binds all fields to the
+submit key in its own Store and binds the resulting access to that run.
+Repeating an exact request returns its original turn. Reusing the key with a different message,
 access choice or allowance returns `Conflict`. A second turn must wait for the
 first to finish. Only the owner can land a reviewed proposal in Dev.
 
@@ -87,7 +162,7 @@ once read. The handoff sends neither a credential nor an unsaved edit.
 
 ## Identity and approval
 
-The manager accepts Ed25519 JWTs issued by `hirsel-os` for `agent` with at most
+For user connections the manager accepts Ed25519 JWTs issued by `hirsel-os` for `agent` with at most
 one hour of validity and zero leeway. Operator files expire after 15 minutes.
 Each browser has its own approved origin. Native callers omit Origin.
 The checked-in trust files contain no usable public key.
@@ -98,13 +173,18 @@ Hub delegation permits Ensure, List, Fork and Remove at depth one, with eight
 children in the class. The manager cannot publish new session programs.
 
 A session signs short-lived tickets with sealed `agents_session_seed` as
-`hirsel-agents`. Its subject uses 40 lowercase hex digits derived from its Store ID.
+`hirsel-agents`. For an app, a 60-second ticket targets `hirsel-app-<app>`.
+The subject binds the exact encoded app, birth, key, action, grant ID,
+request ID and argument text by SHA-256. The receiving app authenticates this
+tuple, enforces its key semantics and deduplicates the request ID.
+For Dev and Accounts, subjects include 40 lowercase hex digits derived from
+the Store ID.
 Codebase accepts a 60-second `reader:` or `agent:` ticket for that project role.
 The compiler accepts a separate 60-second ticket for queries. Accounts accepts a
 120-second ticket for a single model request against an exact offer. Only Accounts
 can hold a provider key. Its ledger reserves a request before contacting the
 provider and rejects a repeated attempt. A failed reply never triggers a second
-charge automatically. See [installation](../README.md#install-hirsel-dev).
+charge automatically. See [installation](../README.md#install-agents).
 
 ## Agent tools
 
@@ -130,6 +210,12 @@ charge automatically. See [installation](../README.md#install-hirsel-dev).
   Reads may run up to three times. Compiler queries may run twice. Writes run once. Project operations require the current Store and run. A query covers at most 4,096 tree entries, 240 KiB of source input, 128 result rows and a 64 KiB encoded answer. Larger inputs require the [standalone compiler](../dev/analysis/API.md).
 
 ## Tests
+
+`hirsel test agents/manager --frozen` checks signed audience and tenant
+separation, session birth binding, trusted provisioning, active tool selection
+and granted entry registration. It uses ephemeral signing keys and no model.
+The [installed app exercise](../tests/agent_apps.py) covers two permissions on
+one action, repeated calls, stale consent, revocation and session isolation.
 
 `hirsel test agents/session --frozen` exercises a scripted Lash turn against a
 real loopback Codebase. The tests check exact edited bytes, authorship, plan,

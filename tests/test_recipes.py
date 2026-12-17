@@ -16,7 +16,7 @@ class Recipes(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.state = Path(tmp.name)
-        self.root = owner.prepare(self.state, dev=True)
+        self.root = owner.prepare(self.state, agents=True, dev=True)
         self.store = self.state / "packages"
 
     def report(self, command, root):
@@ -33,7 +33,7 @@ class Recipes(unittest.TestCase):
         for i, (name, path) in enumerate([("agent", "manager"), ("session", "session"),
                                          ("analysis", "analysis/place"), ("accounts", "accounts/place")]):
             with self.assertRaisesRegex(ValueError, "Build the " + name):
-                distribution.dev_args(self.state)
+                distribution.launch_args(self.state)
             digest = str(i + 1) * 64
 
             def emit(cmd, **kwargs):
@@ -44,12 +44,12 @@ class Recipes(unittest.TestCase):
             pins.append(self.build(name, emit))
             expected.extend(["--recipe", f"{name}={digest}"])
         self.assertEqual(len(set(p["workspace"] for p in pins)), 1)
-        self.assertEqual(distribution.dev_args(self.state), expected)
+        self.assertEqual(distribution.launch_args(self.state), expected)
         private = self.root / ".hirsel-dev"
         private.mkdir(mode=0o700)
         (private / "state").write_bytes(b"private host data")
-        self.assertEqual(owner.prepare(self.state, dev=True), self.root)
-        self.assertEqual(distribution.dev_args(self.state), expected)
+        self.assertEqual(owner.prepare(self.state, agents=True), self.root)
+        self.assertEqual(distribution.launch_args(self.state), expected)
         self.assertEqual((private / "state").read_bytes(), b"private host data")
         for file in ("manager/trust.hirsel", "session/agent.hirsel", "accounts/place/trust.hirsel",
                      "hirsel.lock", "vendor/codebase.hpkg", "vendor/lash-2.0.0.hpkg"):
@@ -58,11 +58,11 @@ class Recipes(unittest.TestCase):
                 original = source.read_bytes()
                 source.write_bytes(original + b"\n")
                 with self.assertRaisesRegex(ValueError, "Rebuild"):
-                    distribution.dev_args(self.state)
+                    distribution.launch_args(self.state)
                 source.write_bytes(original)
         (self.state / "session.recipe.json").write_text(json.dumps(pins[0]))
         with self.assertRaisesRegex(ValueError, "Rebuild the session"):
-            distribution.dev_args(self.state)
+            distribution.launch_args(self.state)
 
     def test_only_the_hosted_manager_reaches_the_delegated_sessions(self):
         standalone = (distribution.ROOT / "agents/manager/hirsel.hcfg").read_text()
@@ -126,7 +126,7 @@ class Recipes(unittest.TestCase):
         self.assertEqual(pin.read_bytes(), saved)
         self.assertEqual(pin.stat().st_mode & 0o777, 0o600)
 
-    def test_only_dev_gets_the_four_pins_and_approval_is_always_explicit(self):
+    def test_only_agents_gets_the_pins_and_approval_is_always_explicit(self):
         for i, key in enumerate(distribution.TEMPLATES):
             self.build(key, lambda cmd, **kw: self.report(cmd, str(i) * 64))
 
@@ -136,26 +136,26 @@ class Recipes(unittest.TestCase):
                     patch("owner.shutil.which", return_value="/local/hirsel"), \
                     patch("owner.os.chdir") as move, patch("owner.os.execv") as launch:
                 owner.main()
-                move.assert_called_once_with(self.root if "--dev" in args else self.state / "os")
+                move.assert_called_once_with(self.root if "--agents" in args else self.state / "os")
                 return launch.call_args.args[1]
 
         limits = ["--set", "host.places.image_bytes=67108864", "--set", "host.places.publish.memory_bytes=1073741824"]
         compiler = ["--set", "host.registry.check.cpu_seconds=20", "--set", "host.registry.check.wall_ms=20000",
                     "--set", "host.registry.check.memory_bytes=536870912"]
-        args = ["/local/hirsel", "dev", *distribution.dev_args(self.state), "--no-reload", *limits, *compiler]
-        self.assertEqual(command("--dev"), args)
-        self.assertEqual(command("--dev", "--approve-classes", "a" * 64), args + ["--approve-classes", "a" * 64])
+        args = ["/local/hirsel", "dev", *distribution.launch_args(self.state), "--no-reload", *limits, *compiler]
+        self.assertEqual(command("--agents"), args)
+        self.assertEqual(command("--agents", "--approve-classes", "a" * 64), args + ["--approve-classes", "a" * 64])
         self.assertEqual(command(), ["/local/hirsel", "dev", ".", *limits])
         review = ["--json", "--approve-classes", "a" * 64]
         for name in ("hub/agents", "hub/compilers", "hub/sessions", "hub/accounts"):
             with self.subTest(name=name):
                 stage = [*review, "--prepare-class", name]
-                self.assertEqual(command("--dev", *stage), args + stage)
+                self.assertEqual(command("--agents", *stage), args + stage)
 
     def test_partial_or_open_class_preparation_is_rejected_before_launch(self):
-        for args in (["--dev", "--prepare-class", "hub/agents"],
+        for args in (["--agents", "--prepare-class", "hub/agents"],
                      ["--approve-classes", "a" * 64, "--prepare-class", "hub/sessions"],
-                     ["--dev", "--approve-classes", "a" * 64, "--prepare-class", "hub/apps"]):
+                     ["--agents", "--approve-classes", "a" * 64, "--prepare-class", "hub/apps"]):
             with self.subTest(args=args), patch.object(sys, "argv", ["run", "start", *args]), \
                     patch("owner.prepare") as stage, patch("sys.stderr"), self.assertRaises(SystemExit) as exc:
                 owner.main()

@@ -19,12 +19,12 @@ fn test_keys(random: Random) -> (String, std.jwt.Signer) {
 // Only an artist credential from the deployment's own key, issuer and audience binds.
 @test
 fn only_the_artist_binds(clock: Clock, random: Random) {
-    let Error(_) = verifier(trust.ISSUER_JWKS, clock) else {
-        fail("the shipped empty key set produced a verifier")
+    let Error(_) = verifier("{\"keys\":[]}", clock) else {
+        fail("the empty key set produced a verifier")
     }
     let (keys, signer) = test_keys(random)
     let (_, stranger) = test_keys(random)
-    let g = jwtbind.public_grant(result.unwrap(verifier(keys, clock)))
+    let g = keys_of(result.unwrap(verifier(keys, clock)), None, string.from("artist-only"))
     let now = host.wall_ms(clock) / 1000u64
     let end = now + 600u64
     for bad in [

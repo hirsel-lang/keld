@@ -78,7 +78,7 @@ def release(client, state, url, key):
     present = hub.observe(client, url, hub.name(key), receipt["template"])
     assert present["active"] and present["child"] == receipt["child"]
     assert present["activation"] == receipt["activation"]
-    address = workbench.require_origin(present)
+    address = workbench.reach_origin(workbench.require_reach(present))
     content(address, key)
     return record, present, birth, address
 
@@ -122,7 +122,7 @@ def check(client, state, url, step, store):
               "--template", second["template"]["hash"]]
     moved = operate(*change)
     assert moved["upgrade"]["outcome"] == "Moved"
-    assert moved["activation"] != first["activation"] and workbench.require_origin(moved) == a
+    assert moved["activation"] != first["activation"] and workbench.reach_origin(workbench.require_reach(moved)) == a
     replayed = operate(*change)
     assert replayed["upgrade"]["request_id"] == moved["upgrade"]["request_id"]
     assert replayed["upgrade"]["outcome"] == "Current" and replayed["activation"] == moved["activation"]
@@ -133,7 +133,7 @@ def check(client, state, url, step, store):
     inventory(client, second)
     withdrawn(a)
     born = operate("install", "copper", "--template", first["template"]["hash"])
-    replacement = workbench.require_origin(born)
+    replacement = workbench.reach_origin(workbench.require_reach(born))
     assert replacement not in (a, b)
     assert born["child"]["value"]["reach"]["place"] != old
     try:

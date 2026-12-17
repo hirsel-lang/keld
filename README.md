@@ -17,7 +17,7 @@ decides what lands. Loops and Mosaic demonstrate branching and shared editing.
 | Home and Canvas | [App catalog](home), [spatial view](home/canvas) |
 | Accounts | [Model access and request limits](accounts/README.md) |
 | Demos | [Loops](loops/web), [Mosaic](mosaic/web) |
-| Installation policy | [Base classes](os/app.hirsel), [Dev composition](distribution/app.hirsel) |
+| Installation policy | [Base classes](os/app.hirsel), [Agents composition](distribution/app.hirsel) |
 | Project storage and review | [Codebase](dev/codebase/API.md) |
 | Compiler queries | [Analysis](dev/analysis/API.md) |
 | Manager, sessions and tools | [Lash integration](agents/API.md) |
@@ -28,7 +28,7 @@ decides what lands. Loops and Mosaic demonstrate branching and shared editing.
 
 Use a matched Hirsel installation with the CLI, platform host, compiler worker,
 standard library, checked toolchain packages and images. The Hub needs typed
-class policy and guarded lifecycle operations. Dev also requires workspace
+class policy and guarded lifecycle operations. Agents also requires workspace
 queries, `std.lock.inventory`, `hirsel lock inspect --stdin --json`,
 `hirsel dev --prepare-class`, worker limits for pinned children and Compiler
 tests, and `hirsel secret init --app`.
@@ -150,8 +150,13 @@ ticket on stderr and returns a JSON object with the admitted template's hash.
 ./run --state "$STATE" apps inspect sample --template "$HASH"
 ~~~
 
-For a web Place, open the origin of `child.value.reach.base` in the install receipt.
-The `/hirsel` path is the service endpoint. Local children use a separate listener.
+The install receipt's `child.value.reach.base` describes the service endpoint.
+It does not establish a browser site. Private classes and Wire-only publication
+provide no site. Open a private web app only through an authenticated Hub
+handoff to its explicitly approved, distinct per-birth HTTPS hostname. Without
+that handoff the browser view is unavailable. Ordinary development routes are
+unchanged.
+
 Keep the issued hostname and port. Restart the Hub with the same state and fixed
 port to retain each child's address. To upgrade, publish the next workspace,
 review the saved instance and select an explicit fate for pending work.
@@ -168,11 +173,19 @@ queried with `apps publication "$TICKET"`. Keep observations in separate files.
 Removing an instance requires an observation of that birth. See the [Hub
 contract](os/API.md) for staging, limits and recovery.
 
-## Install Hirsel Dev
+## Install Agents
+
+The Agents composition runs Agents, sessions and Accounts on one Hub. It installs no
+project, compiler or workbench. Hirsel Dev and app access are separate choices.
+
+App offers are selected at preparation time. Changing the offers requires
+rebuilding and reviewing the affected classes. Component tests use a scripted
+model. Dynamic app installation and the complete installed grant, call,
+revocation and restart flow are still awaiting verification.
 
 From the full checkout, import the desktop libraries once into a new package
 store. Fetch the agent dependencies and verify each frozen workspace before
-building the Dev applications.
+building the applications.
 
 ~~~sh
 if [ ! -d "$STORE" ]; then
@@ -189,117 +202,172 @@ The first fetch reads the [local agent archives](agents/vendor/ORIGIN.md).
 The [desktop package set](dev/desktop/vendor/ORIGIN.md) supplies the frozen
 libraries used by the application class. Preserve the package store between runs.
 
-Use a separate state directory and port for the Dev composition. It contains
-the same application class plus four pinned programs for Agents, sessions, compiler and Accounts.
-The preparation command writes public verification keys into a private
-deployment copy. The checked-in keys authorize nobody.
+Use a separate state directory and port for this installation. The preparation
+command writes public verification keys into a private deployment copy. The
+checked-in keys authorize nobody. It records three choices, and each one stays off
+until you select it:
+
+- `--dev` adds the compiler, Codebase and the workbench for one project.
+- `--openrouter` gives Accounts its OpenRouter network grant.
+- `--apps <app>...` lets agents ask to use each selected opt-in app declaring
+  `<app>/agent-tools.json` (for example `--apps mosaic`, which stages the
+  reviewed tools from [`mosaic/agent-tools.json`](mosaic/agent-tools.json) into
+  the manager). Agents still asks the owner before each grant.
+
+A choice persists until you change it. `--no-dev`, `--no-openrouter` and
+`--apps` with no names remove them. Changing a choice or an app's tools changes
+the classes, so rebuild and review them again.
 
 ~~~sh
-export DEV="$HOME/.local/state/hirsel-dev"
-DEV_APP=$(./run --state "$DEV" prepare --dev)
+export AGENTS="$HOME/.local/state/hirsel-agents"
+AGENTS_APP=$(./run --state "$AGENTS" prepare --agents --apps mosaic)
 ~~~
 
 Initialize the local seal once, before the first launch. Keep a random 32-byte recovery key in private
 storage separate from the deployment. Set `RECOVERY_KEY` to that file's path.
 Record the public recipient printed by the initialization command. The manager
 requires a fresh 32-byte MAC key. The session seed must match the public verifier
-written into Accounts and the compiler at preparation and Codebase at installation. These commands
-keep the bytes out of arguments and the source tree.
+written into Accounts, each app and, with Dev, the compiler and Codebase. These
+commands keep the bytes out of arguments and the source tree.
 
 ~~~sh
 recipient=$("$HIRSEL" secret recovery-public < "$RECOVERY_KEY")
-"$HIRSEL" secret init --app "$DEV_APP" --recovery-recipient "$recipient"
-head -c 32 /dev/urandom | "$HIRSEL" secret set agents_manager_key --app "$DEV_APP"
-"$HIRSEL" secret set agents_session_seed --app "$DEV_APP" < "$DEV/session.key"
-"$HIRSEL" secret status --app "$DEV_APP" --manifest "$DEV_APP"
+"$HIRSEL" secret init --app "$AGENTS_APP" --recovery-recipient "$recipient"
+head -c 32 /dev/urandom | "$HIRSEL" secret set agents_manager_key --app "$AGENTS_APP"
+"$HIRSEL" secret set agents_session_seed --app "$AGENTS_APP" < "$AGENTS/session.key"
+"$HIRSEL" secret status --app "$AGENTS_APP" --manifest "$AGENTS_APP"
 ~~~
 
 By default Accounts has no external network access or provider key. For a paid
-OpenRouter installation, explicitly select `prepare --dev --openrouter` before building
-the recipes. Set the key through `hirsel secret set accounts_openrouter --app "$DEV_APP"`
-and review a model and request limit in Accounts before sending. Use
-`prepare --dev --no-openrouter` to remove those grants in a new build.
+OpenRouter installation, select `prepare --agents --openrouter` before building
+the recipes. Set the key through `hirsel secret set accounts_openrouter --app "$AGENTS_APP"`
+and review a model and request limit in Accounts before sending.
 [ChatGPT plan sign-in](accounts/README.md#chatgpt) requires a supported, registered
 client. The personal network login grants no model allowance.
 
 Stop the App before inspecting or rotating its secrets. Reuse the same deployment
 directory. `hirsel dev --fresh` discards its Catalog, including sealed values.
 
-Build each pinned template in the prepared workspace. Keep the same installed
-compiler, cache and state for the four builds, class review and launch.
-Each build prints its recipe hash. After changing the deployment sources,
-public verifiers, locked libraries or toolchain, rebuild all four.
+Build each pinned template in the prepared workspace: `agent`, `session` and
+`accounts`, plus `analysis` with Dev. Keep the same installed compiler, cache and
+state for the builds, class review and launch. Each build prints its recipe hash.
+After changing the deployment sources, choices, public verifiers, locked libraries
+or toolchain, rebuild all of them.
 
 ~~~sh
-for template in agent session analysis accounts
+for template in agent session accounts
 do
-  ./run --state "$DEV" recipe "$template" --store "$STORE" || exit 1
+  ./run --state "$AGENTS" recipe "$template" --store "$STORE" || exit 1
 done
-./run --state "$DEV" start --dev --port 31247 --json </dev/null
+./run --state "$AGENTS" start --agents --port 31247 --json </dev/null
 ~~~
 
-On the first run the command stops for class approval. Check the four recipe
-hashes against the build output. Review all five classes
-and their grants. The manager can ensure, list, fork and remove sessions.
-Only Accounts can have a provider binding. The compiler receives its own process.
-Set `DEV_DIGEST` to the digest from the reviewed `class-approval` event.
+On the first run the command stops for class approval. Check the recipe hashes
+against the build output. Review the classes and their grants. The manager can
+ensure, list, fork and remove sessions. Only Accounts can have a provider binding.
+With Dev, the compiler receives its own process. Set `AGENTS_DIGEST` to the
+digest from the reviewed `class-approval` event.
 
 On a cold installation, prepare one pinned class per invocation. Each command
-uses the full review and all four recipes, then exits without starting the Hub.
-Use the same state and port throughout. The final command runs the Hub.
+uses the full review and all recipes, then exits without starting the Hub. Use
+the same state and port throughout. Add `hub/compilers` with Dev. The final
+command runs the Hub.
 
 ~~~sh
-for class in hub/agents hub/compilers hub/sessions hub/accounts
+for class in hub/agents hub/sessions hub/accounts
 do
-  ./run --state "$DEV" start --dev --port 31247 --approve-classes "$DEV_DIGEST" \
+  ./run --state "$AGENTS" start --agents --port 31247 --approve-classes "$AGENTS_DIGEST" \
     --prepare-class "$class" || exit 1
 done
-./run --state "$DEV" start --dev --port 31247 --approve-classes "$DEV_DIGEST"
+./run --state "$AGENTS" start --agents --port 31247 --approve-classes "$AGENTS_DIGEST"
 ~~~
 
 From the second terminal, generate each browser client once into a new private
 directory. `bundle` checks the compiler, workspace and exact module bytes against
 each generation receipt. If any of those have changed, use a fresh directory.
-Review the bundle, keep the printed SHA-256 digest and use it in the first
-setup stage.
+Review each bundle and keep its printed SHA-256 digest for its setup stage.
 
 ~~~sh
 export HUB_URL=ws://127.0.0.1:31247/hirsel
-for client in codebase agent compiler accounts
+for client in agent accounts mosaic
 do
-  ./run sdk "$client" --out "$DEV/clients" --store "$STORE" || exit 1
+  ./run sdk "$client" --out "$AGENTS/clients" --store "$STORE" || exit 1
 done
-./run bundle --dev --sdk "$DEV/clients" --out "$DEV/release"
-./run bundle --view accounts --sdk "$DEV/clients" --out "$DEV/accounts"
-./run bundle --view agents --sdk "$DEV/clients" --out "$DEV/agents"
-# Review the three digests and set BUNDLE_SHA, ACCOUNTS_SHA and AGENTS_SHA.
-./run --state "$DEV" setup --dev --bundle "$DEV/release" "$BUNDLE_SHA" --through desktop
-./run --state "$DEV" setup --dev --through codebase
-./run --state "$DEV" setup --dev --accounts-bundle "$DEV/accounts" "$ACCOUNTS_SHA" --through accounts
-./run --state "$DEV" setup --dev --agents-bundle "$DEV/agents" "$AGENTS_SHA" --through agents
-./run --state "$DEV" setup --dev
-./run --state "$DEV" connect --view dev
-./run --state "$DEV" connect --view agents
-./run --state "$DEV" connect --view accounts
+./run bundle --view accounts --sdk "$AGENTS/clients" --out "$AGENTS/accounts"
+./run bundle --view agents --sdk "$AGENTS/clients" --out "$AGENTS/agents"
+./run bundle --view mosaic --sdk "$AGENTS/clients" --out "$AGENTS/mosaic"
+# Review the digests and set ACCOUNTS_SHA, AGENTS_SHA and MOSAIC_SHA.
+./run --state "$AGENTS" setup --accounts-bundle "$AGENTS/accounts" "$ACCOUNTS_SHA" --through accounts
+./run --state "$AGENTS" setup --agents-bundle "$AGENTS/agents" "$AGENTS_SHA" --through agents
+./run --state "$AGENTS" setup --app-bundle mosaic "$AGENTS/mosaic" "$MOSAIC_SHA" --through mosaic
+./run --state "$AGENTS" setup
+./run --state "$AGENTS" connect --view agents
+./run --state "$AGENTS" connect --view accounts
+./run --state "$AGENTS" connect --view mosaic
 ~~~
 
 Each completed stage saves an installation receipt. Continue with the next
 stage using the same Hub address and state. A changed birth, endpoint or activation
-needs explicit review, even when the template matches. The final setup provisions
-the services, loads the compiler's library inputs and creates the project target
-`main`.
+needs explicit review, even when the template matches. Setup refuses a Hub whose
+services differ from the prepared choices, and app tools that changed after
+preparation. The final setup provisions the services. The manager learns each
+selected app's birth and address from the Hub's own install record. The browser
+never chooses them.
 
 Each connection file is for one view and expires 15 minutes after issue. Open its
 printed URL and choose that file. Keep it private and delete it when done.
-`connect --reader` grants read-only project access. `connect --view accounts --reader`
-grants status access. Agents has its own personal identity and read-only access
-to account status. Dev credentials never pass to Agents. **Ask an agent** opens
-a draft with the saved revision. Check the context and select Chat, Read project
-or Propose changes before sending.
-Sending a Lash message uses the configured provider and can incur charges.
-On an idle thread, **Fork** copies the conversation at the displayed version.
-**Remove** retires only that instance. Neither command sends a model request.
-Saving or removing a conversation keeps the project's changes intact.
+`connect --view accounts --reader` grants status access. Agents has its own
+personal identity and read-only access to account status. An agent can call
+Mosaic only through a tool the owner granted to that session. Sending a Lash
+message uses the configured provider and can incur charges. On an idle thread,
+**Fork** copies the conversation at the displayed version. **Remove** retires
+only that instance. Neither command sends a model request.
+
+To use a session's tools from a local MCP client, run
+`./run --state "$AGENTS" agent-mcp --session NAME --birth BIRTH` with the name
+and birth shown in Agents. It reads the installation from the state directory
+and keeps its credential out of arguments.
+
+### Add Hirsel Dev
+
+Hirsel Dev edits a project held by Codebase and checks saved revisions with the
+compiler. It can send a saved revision and selection to Agents for review. The
+project owner decides what lands. Select it with `prepare --agents --dev`, build
+the `analysis` template as well, approve `hub/compilers` with the other classes
+and generate the `codebase` and `compiler` clients. Install the workbench and
+Codebase before the final setup.
+
+~~~sh
+./run sdk codebase --out "$AGENTS/clients" --store "$STORE"
+./run sdk compiler --out "$AGENTS/clients" --store "$STORE"
+./run bundle --dev --sdk "$AGENTS/clients" --out "$AGENTS/release"
+# Review the digest and set BUNDLE_SHA.
+./run --state "$AGENTS" setup --bundle "$AGENTS/release" "$BUNDLE_SHA" --through desktop
+./run --state "$AGENTS" setup --through codebase --project Hirsel
+./run --state "$AGENTS" setup
+./run --state "$AGENTS" connect --view dev
+~~~
+
+With Dev, the final setup also loads the compiler's library inputs and creates the
+project target `main`. `connect --view dev --reader` grants read-only project access. Dev
+credentials never pass to Agents. **Ask an agent** opens a draft with the saved
+revision. Check the context and select Chat, Read project or Propose changes
+before sending. Saving or removing a conversation keeps the project's changes intact.
+
+To install Hirsel Dev and Codebase alone on a plain Hub with no Agents, Accounts,
+compiler or model, start the Hub with `./run --state "$STATE" start --port 31249`
+(without `--agents`), generate only the `codebase` client, bundle without `--dev`
+and run `setup` against that state directory:
+
+~~~sh
+./run sdk codebase --out "$STATE/clients" --store "$STORE"
+./run bundle --sdk "$STATE/clients" --out "$STATE/release"
+# Review the digest and set BUNDLE_SHA.
+./run --state "$STATE" setup --bundle "$STATE/release" "$BUNDLE_SHA" --through desktop
+./run --state "$STATE" setup --through codebase --project Hirsel
+./run --state "$STATE" setup
+./run --state "$STATE" connect --view dev
+~~~
 
 ## Work on a project
 
@@ -312,9 +380,9 @@ a clean export of this repository and an empty `main` target.
 WORK=$(mktemp -d)
 mkdir "$WORK/source"
 git archive HEAD | tar -x -C "$WORK/source"
-BASE=$(./run --state "$DEV" codebase open first-import --target main)
-TIP=$(./run --state "$DEV" codebase capture "$WORK/source" --change first-import --expect "$BASE")
-./run --state "$DEV" codebase export "${TIP%:*}" "$WORK/readback"
+BASE=$(./run --state "$AGENTS" codebase open first-import --target main)
+TIP=$(./run --state "$AGENTS" codebase capture "$WORK/source" --change first-import --expect "$BASE")
+./run --state "$AGENTS" codebase export "${TIP%:*}" "$WORK/readback"
 diff -r --no-dereference "$WORK/source" "$WORK/readback"
 ~~~
 

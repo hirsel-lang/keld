@@ -239,7 +239,7 @@ through these entries over loopback.
 
 ## Using it from a script
 
-After Dev setup, run `./run --state "$DEV" codebase` from the repository root
+After Dev setup, run `./run --state "$AGENTS" codebase` from the repository root
 with any of the commands below. The operator reads the installed Codebase URL,
 uses reader access for lookups and exports and opens the MCP bridge with only
 the write operations the command needs. It returns lookups as JSON. The local

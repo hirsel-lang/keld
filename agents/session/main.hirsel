@@ -24,7 +24,8 @@ fn advance(
     _caller: store.Caller,
     take wake: runner.park.ParkId,
 ) -> Result[(), lash.Refused] {
-    lash.advance_park(mut tx, h.harness, session(h.tables), wired()?, take wake)
+    let a = agent.configured(tx, h, session(h.tables)) ?=> |_| Storage
+    lash.advance_park(mut tx, h.harness, a, wired()?, take wake)
 }
 
 fn effect(
@@ -32,10 +33,7 @@ fn effect(
     _caller: store.Caller,
     take key: lash.EffectKey,
 ) -> Result[lash.Worked, Capacity] waits {
-    let Some(ctx) = view g.context else {
-        fail("only an attempt's G reaches an effect")
-    }
-    lash.effect(ctx, g.handles.harness, agent.for_run(g, ctx, key.run), take key, session(g.handles.tables), code.describe(settle), None)
+    agent.work(g, take key, session(g.handles.tables), code.describe(settle))
 }
 
 fn settle(
@@ -47,7 +45,8 @@ fn settle(
     let Ok(w) = wired() else {
         return Error(Missing("harness: wiring"))
     }
-    lash.settle(mut tx, h.harness, session(h.tables), w, a, take m)
+    let configured = agent.configured(tx, h, session(h.tables))?
+    lash.settle(mut tx, h.harness, configured, w, a, take m)
 }
 
 fn initialize(
@@ -105,11 +104,27 @@ pub fn place(mut r: runner.Registry[agent.Grants, agent.Handles]) -> Result[(), 
         ENTRY_BYTES,
         EFFECT_BYTES,
     )?
+    runner.granted(mut r, code.describe(agent.external), EFFECT_BYTES, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(agent.consent), ENTRY_BYTES, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(agent.invoke), ENTRY_BYTES, runner.DEFAULT_STEPS)?
+    runner.transact_unrecovered(mut r, code.describe(agent.permissions), READ_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut r, code.describe(initialize), ENTRY_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut r, code.describe(submit), ENTRY_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut r, code.describe(cancel), ENTRY_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_unrecovered(mut r, code.describe(status), READ_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_unrecovered(mut r, code.describe(transcript), READ_BYTES, runner.DEFAULT_STEPS)
+}
+
+pub fn permissions_entry() -> runner.client.Callee[List[agent.Installed], Result[agent.Permissions, lash.Refused]] {
+    runner.client.unrecovered_entry(code.describe(agent.permissions))
+}
+
+pub fn consent_entry() -> runner.client.Callee[agent.Change, Result[agent.Permissions, lash.Refused]] {
+    runner.client.transact_entry(code.describe(agent.consent))
+}
+
+pub fn invoke_entry() -> runner.client.Callee[(agent.Invocation, List[agent.Installed]), Result[agent.Outcome, lash.Refused]] {
+    runner.client.transact_entry(code.describe(agent.invoke))
 }
 
 pub fn open_entry() -> runner.client.Callee[lash.ClassOpening, Result[(), lash.Refused]] {
@@ -144,7 +159,7 @@ fn grants_of(s: Seed, h: agent.Handles, take ctx: Option[runner.TriggerContext])
         class_session: Some(clone(s.child)),
         context: take ctx,
         clock: s.clock,
-        run: None,
+        effect: None,
         link: agent.share_link(s.link),
     )
 }
@@ -195,7 +210,7 @@ fn config[S: send](
         wire: Some(runner.wire(code.describe(bind), 16384u64, runner.DEFAULT_STEPS)),
         grants: take grants,
         triggers: Some(runner.TriggerConfig(
-            entries: lash.entries(result.unwrap(wired())),
+            entries: agent.triggers(result.unwrap(wired())),
             author: store.Caller(issuer: 0u8, subject: list.new()),
         )),
         idle: Some(10000u64),

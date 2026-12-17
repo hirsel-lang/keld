@@ -53,9 +53,9 @@ def served(origin, directory, digest):
 
 def observation(client, url, path, origin):
     prior, _ = hub.predecessor(path, url, KEY)
-    assert workbench.require_origin(prior) == origin
+    assert workbench.reach_origin(workbench.require_reach(prior)) == origin
     current = hub.observe(client, url, KEY, prior["template"])
-    assert workbench.require_origin(current) == origin
+    assert workbench.reach_origin(workbench.require_reach(current)) == origin
     assert current["child"] == prior["child"] and hub.activation_of(current) == hub.activation_of(prior)
     return prior
 
@@ -68,7 +68,7 @@ def move(client, url, observation_file, template, origin):
     assert active["upgrade"]["outcome"] == "Moved"
     assert hub.activation_of(active) != hub.activation_of(prior) and active["child"] == prior["child"]
     assert active["template"] == template
-    assert workbench.require_origin(active) == origin
+    assert workbench.reach_origin(workbench.require_reach(active)) == origin
     print("Activated", template["hash"], "at", origin, active["activation"], flush=True)
     return active
 

@@ -1,29 +1,11 @@
+pub const VIEW_TITLE: String = "Hirsel Dev"
+pub const VIEW_ASSETS: String = ""
+
 fn schema(mut _d: store.Declare) -> Result[(), store.Error] {
     Ok(())
 }
 
-fn asset(path: Bytes) -> Option[assets.SiteAsset] {
-    if path == b"/" || path == b"/index.html" {
-        return Some(assets.SiteAsset(name: "index.html", content_type: "text/html; charset=utf-8"))
-    }
-    let Some(route) = string.view_utf8(path) else {
-        return None
-    }
-    if !string.starts_with(route, "/web/") && !string.starts_with(route, "/bindings/") {
-        match route {
-            "/entry.js" | "/app.js" | "/accounts.js" | "/model.js" | "/client.js" | "/library.js"
-            | "/sound.js" | "/agents.css" | "/app.css" | "/loops.css" => (),
-            "/mark.svg" | "/icon.svg" => return Some(assets.SiteAsset(
-                name: string.from(string.slice(route, 1u64, list.len(path))),
-                content_type: "image/svg+xml",
-            )),
-            _ => return None,
-        }
-    }
-    let name = string.slice(route, 1u64, list.len(path))
-    if !std.path.is_valid(name) {
-        return None
-    }
+fn site_asset(name: String, allow_svg: bool) -> Option[assets.SiteAsset] {
     if string.ends_with(name, ".js") {
         return Some(assets.SiteAsset(
             name: string.from(name),
@@ -36,7 +18,53 @@ fn asset(path: Bytes) -> Option[assets.SiteAsset] {
             content_type: "text/css; charset=utf-8",
         ))
     }
+    if allow_svg && string.ends_with(name, ".svg") {
+        return Some(assets.SiteAsset(
+            name: string.from(name),
+            content_type: "image/svg+xml",
+        ))
+    }
     None
+}
+
+fn allowlisted(allowlist: String, name: String) -> bool {
+    if string.is_empty(name) || string.contains(name, "|") {
+        return false
+    }
+    let mut needle = string.from("|")
+    string.push(mut needle, name)
+    string.push(mut needle, "|")
+    string.contains(allowlist, needle)
+}
+
+fn asset_for(path: Bytes, allowlist: String) -> Option[assets.SiteAsset] {
+    if path == b"/" || path == b"/index.html" {
+        return Some(assets.SiteAsset(name: "index.html", content_type: "text/html; charset=utf-8"))
+    }
+    let Some(route) = string.view_utf8(path) else {
+        return None
+    }
+    if !string.starts_with(route, "/") {
+        return None
+    }
+    let name = string.slice(route, 1u64, list.len(path))
+    if !std.path.is_valid(name) || string.starts_with(name, "sdk/") {
+        return None
+    }
+    if string.is_empty(allowlist) {
+        if !string.starts_with(route, "/web/") && !string.starts_with(route, "/bindings/") {
+            return None
+        }
+        return site_asset(name, false)
+    }
+    if !allowlisted(allowlist, name) {
+        return None
+    }
+    site_asset(name, true)
+}
+
+fn asset(path: Bytes) -> Option[assets.SiteAsset] {
+    asset_for(path, VIEW_ASSETS)
 }
 
 fn respond(
@@ -62,7 +90,7 @@ fn respond(
 }
 
 fn title(_tx: store.Tx, _state: (), take _arg: ()) -> Result[runner.Answer[String], Capacity] {
-    Ok(runner.Answer(value: "Hirsel Dev", covers: runner.covers()))
+    Ok(runner.Answer(value: string.from(VIEW_TITLE), covers: runner.covers()))
 }
 
 fn place(mut reg: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {

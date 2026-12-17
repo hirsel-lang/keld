@@ -28,12 +28,14 @@ pub type Access: codec + send {
     offer: inference.main.Offer,
     scope: Scope,
     project: Option[Project],
+    apps: List[Installed],
 }
 
 pub type Attached: codec + send {
     store: store.StoreId,
     run: u64,
     access: Access,
+    tools: List[Binding],
 }
 
 fn attached(r: store.Reader, snap: store.Snapshot, h: Handles, run: u64) -> Result[Option[Access], store.Error] waits {
@@ -73,6 +75,10 @@ fn ticket(g: Grants, audience: String, writer: bool) -> Result[Bytes, lash.Fault
     let Some(ctx) = view g.context else { return Error(Unavailable) }
     let Ok((_, snap)) = runner.trigger_snapshot(ctx) else { return Error(Unavailable) }
     let id = subject(store.snapshot_identity(snap), writer)
+    sign_ticket(g, link, audience, id)
+}
+
+fn sign_ticket(g: Grants, link: Link, audience: String, id: String) -> Result[Bytes, lash.Fault] {
     let signer = std.jwt.signer_with_kid(std.jwt.signer(EdDsa, link.random, secret.share(link.key)), "local")
     let now = host.wall_ms(g.clock) / 1000u64
     let end = now + if audience == "accounts" { 120u64 } else { 60u64 }
@@ -87,6 +93,7 @@ pub fn local(url: String) -> bool {
 }
 
 pub fn validate(a: Access) -> Result[(), lash.Refused] {
+    if !valid_apps(a.apps) { return Error(Malformed("installed apps")) }
     if !local(a.accounts) || a.offer.generation == 0 || !inference.main.valid_model(a.offer.model) {
         return Error(Malformed("account"))
     }
@@ -207,7 +214,8 @@ fn access(g: Grants) -> Result[Access, lash.Fault] waits {
     let Ok((reader, snap)) = runner.trigger_snapshot(ctx) else {
         return Error(Unavailable)
     }
-    let Some(run) = g.run else { return Error(Unavailable) }
+    let Some(key) = g.effect else { return Error(Unavailable) }
+    let run = key.run
     let Ok(Some(s)) = store.get(reader, snap, g.handles.harness.session, 0u64) else {
         return Error(Unavailable)
     }

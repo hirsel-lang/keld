@@ -85,9 +85,9 @@ class Workspace(unittest.TestCase):
         shutil.copytree(owner.ROOT / "os", self.workspace / "os")
         state = self.root / "private"
         command = [self.workspace / "run", "--state", state]
-        refused = subprocess.run([*command, "start", "--dev"], capture_output=True, text=True)
+        refused = subprocess.run([*command, "start", "--agents"], capture_output=True, text=True)
         self.assertEqual(refused.returncode, 2)
-        self.assertIn("unrecognized arguments: --dev", refused.stderr)
+        self.assertIn("unrecognized arguments: --agents", refused.stderr)
         self.assertFalse(state.exists())
         root = Path(subprocess.check_output([*command, "prepare"], text=True).strip())
         self.assertEqual(root, state / "os")
@@ -96,23 +96,23 @@ class Workspace(unittest.TestCase):
 
     def test_prepare_prints_a_private_app_directory_for_hirsel_to_provision(self):
         state = self.root / "private"
-        with patch.object(sys, "argv", ["run", "--state", str(state), "prepare", "--dev"]), \
+        with patch.object(sys, "argv", ["run", "--state", str(state), "prepare", "--agents"]), \
                 patch("sys.stdout", new_callable=io.StringIO) as out:
             owner.main()
         app = Path(out.getvalue().strip())
-        self.assertEqual(app, state / "dev")
+        self.assertEqual(app, state / "agents")
         self.assertEqual(app.stat().st_mode & 0o777, 0o700)
         self.assertTrue((app / "app.hirsel").is_file())
         self.assertFalse((app / ".hirsel-dev").exists())
-        self.assertEqual(owner.prepare(state, dev=True), app)
+        self.assertEqual(owner.prepare(state, agents=True), app)
         app.chmod(0o755)
         with self.assertRaisesRegex(ValueError, "must be private"):
-            owner.prepare(state, dev=True)
+            owner.prepare(state, agents=True)
         other = self.root / "redirect"
         app.rename(other)
         app.symlink_to(other, target_is_directory=True)
         with self.assertRaisesRegex(ValueError, "Invalid deployment directory"):
-            owner.prepare(state, dev=True)
+            owner.prepare(state, agents=True)
 
     def test_verifier_and_persistence(self):
         private = self.root / "private"

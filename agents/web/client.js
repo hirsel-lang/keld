@@ -2,7 +2,7 @@
 // `manager.call(name, argument)` and `accounts.call(name, argument)` follow
 // bindings/wire.js: they answer the Ok value or throw {code, message}.
 import {
-  INSTRUCTIONS_MAX, allowance, blocked, bytes, compose, fault, hex, inDoubt, newName, project, slug, some, validModel, validName,
+  INSTRUCTIONS_MAX, allowance, blocked, bytes, catalog, compose, fault, hex, inDoubt, newName, project, sameCatalog, slug, some, validModel, validName,
 } from "./model.js";
 
 const PAGE = 64;
@@ -24,6 +24,7 @@ export class Agents {
     this.listed = false;
     this.listError = null;
     this.listeners = new Set();
+    this.refreshing = null;
     this.closed = false;
   }
 
@@ -61,6 +62,7 @@ export class Agents {
     const row = {
       name, birth, status: null, model: null, title: null, messages: [], from: 0, tools: new Map(),
       loaded: false, error: null, pendingSend: null, timer: null, reading: null,
+      access: null, accessError: null, accessReading: null, accessWriting: null,
       replaced: Boolean(prior?.birth && birth),
     };
     this.rows.set(name, row);
@@ -135,6 +137,76 @@ export class Agents {
     for (const row of this.rows.values()) if (row.status && some(row.status.active) != null) this.follow(row);
     this.emit();
     return [...this.rows.values()];
+  }
+
+  // Catch up with the server: the list, the allowance, any new messages in
+  // conversations already open here and their app access. Reads only, so a
+  // refresh never resends anything and never touches a draft. Overlapping
+  // calls share one pass.
+  refresh() {
+    this.refreshing ??= (async () => {
+      await Promise.allSettled([this.list(), this.refreshAccount()]);
+      await Promise.allSettled([...this.rows.values()].flatMap(row => [
+        row.loaded && row.status && Number(row.status.next_pos) > row.from ? this.load(row) : null,
+        row.access || row.accessError ? this.permissions(row) : null,
+      ]));
+    })().finally(() => { this.refreshing = null; });
+    return this.refreshing;
+  }
+
+  // ---------- app access ----------
+
+  // Order reads after any pending edit. A failed refresh retires the
+  // snapshot so stale offers cannot remain actionable.
+  permissions(row) {
+    row.accessReading ??= (async () => {
+      try {
+        if (row.accessWriting) await row.accessWriting.catch(() => {});
+        const value = catalog(await this.manager.call("permissions", instance(row)));
+        if (this.rows.get(row.name) !== row) return row.access;
+        if (!sameCatalog(row.access, value)) row.access = value;
+        row.accessError = null;
+      } catch (error) {
+        row.access = null;
+        row.accessError = error;
+        if (error?.code === "stale" && this.rows.get(row.name) === row) {
+          try { await this.sync(row.name); } catch { /* the list reports it */ }
+        }
+      } finally {
+        row.accessReading = null;
+        this.emit();
+      }
+      return row.access;
+    })();
+    return row.accessReading;
+  }
+
+  // Grant or revoke one whole app key, against the version the owner saw.
+  // A conflict or a lost reply is never retried: the current access is read
+  // back and the owner chooses again.
+  async consent(row, reviewed, {app, birth, key}, allow) {
+    if (row.accessReading) await row.accessReading;
+    if (this.closed || this.rows.get(row.name) !== row || !reviewed || reviewed !== row.access || row.accessWriting) {
+      throw fault("access_changed", "Review app access again.");
+    }
+    const choice = {app, birth, key, expected: reviewed.version, allow: Boolean(allow)};
+    let value;
+    try {
+      row.accessWriting = this.manager.call("consent", {session: instance(row), choice});
+      value = catalog(await row.accessWriting);
+    } catch (error) {
+      if (error?.code !== "stale" && !inDoubt(error)) throw error;
+      await this.permissions(row);
+      throw fault(inDoubt(error) ? "access_doubt" : "access_changed", error.message);
+    } finally {
+      row.accessWriting = null;
+    }
+    if (this.rows.get(row.name) === row) {
+      row.access = value;
+      row.accessError = null;
+    }
+    this.emit();
+    return value;
   }
 
   // Read the transcript from the last held position. A page spans exactly the

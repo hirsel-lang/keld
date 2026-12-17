@@ -45,8 +45,8 @@ def review(state, places, source, work):
         print("Lost write reply confirmed on a second connection and replayed once", flush=True)
 
     direct = {key: places[key] for key in ("project", "desktop", "codebase")}
-    login = workbench.sign_in(state, direct)
-    agent = workbench.sign_in(state, direct)
+    login = workbench.sign_in(state, direct, view="dev")
+    agent = workbench.sign_in(state, direct, view="dev")
     agent["codebase"]["token"] = issue(issuer(state, "codebase"), "hirsel-os", "codebase", author)
     profile = work / "profile.json"
     writer = work / "editor.json"

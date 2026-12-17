@@ -1,0 +1,121 @@
+{
+  "app": "mosaic",
+  "subject": "artist",
+  "entry": "\u0003local%2Fmosaic@1/mosaic/agent_action(mut store@1/store/Tx,local%2Fmosaic@1/mosaic/Tables,store@1/store/Caller,take(core@1/core/String,core@1/core/String,core@1/core/String,core@1/core/String,core@1/core/String,core@1/core/String,core@1/core/String))->core@1/core/Result[core@1/core/String,core@1/core/String]",
+  "permissions": [
+    {
+      "key": "board_read",
+      "action": "read_board",
+      "name": "See the board",
+      "description": "Read the shared 24 x 18 Mosaic board: its version and every cell's colour (0 bare, 1-12 colours), row by row.",
+      "tool": "app_mosaic_read_board",
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "key": "sketch_small",
+      "action": "paint",
+      "name": "Sketch small strokes",
+      "description": "Paint one stroke of at most 16 cells on the shared Mosaic board. Name each cell's current colour; if any changed since you read the board, nothing is painted.",
+      "tool": "app_mosaic_paint_small",
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pixels"
+        ],
+        "properties": {
+          "pixels": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "description": "Cells to change in one stroke. Each cell at most once. The stroke applies whole or not at all.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "at",
+                "from",
+                "to"
+              ],
+              "properties": {
+                "at": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 431,
+                  "description": "Cell index: row * 24 + column, rows 0-17 top to bottom, columns 0-23 left to right."
+                },
+                "from": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 12,
+                  "description": "The colour the cell holds now, from read_board (0 is bare, 1-12 are colours). If any cell changed, nothing is painted."
+                },
+                "to": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 12,
+                  "description": "The new colour (0 clears the cell). Must differ from 'from'."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "key": "paint_full",
+      "action": "paint",
+      "name": "Paint full strokes",
+      "description": "Paint one stroke of up to all 432 cells on the shared Mosaic board. Name each cell's current colour; if any changed since you read the board, nothing is painted.",
+      "tool": "app_mosaic_paint",
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pixels"
+        ],
+        "properties": {
+          "pixels": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 432,
+            "description": "Cells to change in one stroke. Each cell at most once. The stroke applies whole or not at all.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "at",
+                "from",
+                "to"
+              ],
+              "properties": {
+                "at": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 431,
+                  "description": "Cell index: row * 24 + column, rows 0-17 top to bottom, columns 0-23 left to right."
+                },
+                "from": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 12,
+                  "description": "The colour the cell holds now, from read_board (0 is bare, 1-12 are colours). If any cell changed, nothing is painted."
+                },
+                "to": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 12,
+                  "description": "The new colour (0 clears the cell). Must differ from 'from'."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

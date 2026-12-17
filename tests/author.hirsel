@@ -124,6 +124,7 @@ fn test_codebase_tool_round(
         ?=> |_| "session seed key"
     let child = lash.class_session(seed) ?=> |_| "session seed"
     let access = Access(
+        apps: list.new(),
         accounts: ACCOUNTS,
         offer: inference.main.Offer(generation: 1u64, model: lash.class_model(child)),
         scope: Propose,

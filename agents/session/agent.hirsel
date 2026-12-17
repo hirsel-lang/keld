@@ -27,6 +27,7 @@ pub type Handles: shareable + send {
     harness: lash.Handles,
     tables: Tables,
     turns: store.Table[Bytes, Receipt],
+    apps: AppTables,
     repo: store.Table[u64, Attached]
 }
 
@@ -40,6 +41,7 @@ pub fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
     Ok(Handles(
         harness: take harness,
         tables: Tables(plan: take plan_table),
+        apps: declare_apps(mut d)?,
         turns: take turns_table,
         repo: store.finish(mut d, take repo)?,
     ))
@@ -116,18 +118,18 @@ pub type Grants: send {
     class_session: Option[lash.ClassSession],
     context: Option[runner.TriggerContext],
     clock: Clock,
-    run: Option[u64],
+    effect: Option[lash.EffectKey],
     link: Option[Link]
 }
 
 // A delayed effect cannot pick up a newer run's project or allowance.
-pub fn for_run(g: Grants, ctx: runner.TriggerContext, run: u64) -> Grants {
+fn for_effect(g: Grants, ctx: runner.TriggerContext, key: lash.EffectKey) -> Grants {
     Grants(
         handles: clone(g.handles),
         class_session: None,
         context: Some(runner.share_trigger_context(ctx)),
         clock: g.clock,
-        run: Some(run),
+        effect: Some(key),
         link: share_link(g.link),
     )
 }
@@ -159,6 +161,7 @@ fn generate(
     take request: lash.Request,
     mut _draft: Option[lash.preview.Source],
 ) -> Result[lash.Answer, lash.ModelFault] waits {
+    if uncertain(request) { return Error(Rejected("tool result in doubt, review before continuing")) }
     let a = access(g) ?=> |_| Rejected("no allowance for this turn")
     let entry = inference.main.generate_entry()
     let keys: List[Bytes] = [runner.client.entry_key(entry)]
@@ -269,7 +272,7 @@ pub fn admit(tx: store.Tx, h: Handles, caller: store.Caller) -> Result[lash.Sess
 pub fn submit(
     mut tx: store.Tx,
     h: Handles,
-    agent: lash.Agent[Grants, Tables],
+    take agent: lash.Agent[Grants, Tables],
     w: lash.Wiring,
     caller: store.Caller,
     take m: Message,
@@ -300,23 +303,32 @@ pub fn submit(
     }
     validate(m.access)?
     let name = hex(codebase.digest_of(key))
-    let narrow: lash.Narrow = match m.access.scope {
-        Chat => Only([]),
-        ReadProject => Only(["update_plan", "read_head", "read_tree", "read_file", "read_change", "workspace_query"]),
-        Propose => All,
+    let tools = turn_tools(tx, h, current.store, m.access.apps)?
+    let mut enabled: List[String] = match m.access.scope {
+        Chat => [],
+        ReadProject => ["update_plan", "read_head", "read_tree", "read_file", "read_change", "workspace_query"],
+        Propose => ["update_plan", "read_head", "read_tree", "read_file", "read_change", "workspace_query",
+            "open_change", "write_files", "propose"],
     }
-    let Applied = lash.command(mut tx, h.harness, agent, w, caller, "tools-\(name)", Narrow(take narrow))? else {
+    for b in tools {
+        list.push(mut enabled, clone(b.installed.permission.tool))
+    }
+    let no_tools = list.len(enabled) == 0u64
+    let narrow: lash.Narrow = Only(take enabled)
+    let mut configured = take agent
+    add_apps(mut configured, tools)
+    let Applied = lash.command(mut tx, h.harness, configured, w, caller, "tools-\(name)", Narrow(take narrow))? else {
         return Error(Conflict)
     }
     let chat = lash.ChatSubmit(
         message: lash.Submit(client_key: "message-\(name)", text: clone(m.text)),
-        no_tools: m.access.scope == Chat,
+        no_tools,
     )
-    let Placed(run) = lash.submit_chat(mut tx, h.harness, agent, w, caller, take chat)? else {
+    let Placed(run) = lash.submit_chat(mut tx, h.harness, configured, w, caller, take chat)? else {
         return Error(Conflict)
     }
     let receipt = Turn(run, before: current.version - 1u64, user_pos: s.next_pos)
-    let row = Attached(store: current.store, run, access: clone(m.access))
+    let row = Attached(store: current.store, run, access: clone(m.access), tools: take tools)
     store.put(mut tx, h.repo, 0u64, take row) ?=> |_| Storage
     store.put(mut tx, h.turns, take key, Receipt(intent, turn: clone(receipt))) ?=> |_| Storage
     Ok(take receipt)

@@ -17,3 +17,223 @@ fn local_front_keeps_the_issued_birth_and_authority() {
         assert(option.is_none(local_front("child", base)))
     }
 }
+
+fn test_signer(random: Random) -> (String, std.jwt.Signer) {
+    let mut public: Bytes = list.with_capacity(32u64)
+    let key = result.unwrap(secret.sign_key(Ed25519, random, "sign(ed25519)", mut public))
+    let mut keys = string.from("{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",\"x\":\"")
+    std.base64.encode_url(mut keys, public, false)
+    string.push(mut keys, "\"}]}")
+    (take keys, std.jwt.signer(EdDsa, random, take key))
+}
+
+fn test_ticket(k: std.jwt.Signer, audience: String, subject: String, end: u64) -> Bytes {
+    let mut token = string.new()
+    let claims = "{\"iss\":\"hirsel-os\",\"aud\":\"\(audience)\",\"sub\":\"\(subject)\",\"exp\":\(end)}"
+    result.unwrap(std.jwt.sign_jwt(k, mut token, claims))
+    string.into_bytes(take token)
+}
+
+fn denied[T](take reply: Result[Result[T, Failure], Capacity]) {
+    let Ok(Error(Unauthorized)) = take reply else { fail("request escaped its authority") }
+}
+
+const BINDING: String = "3452a736d41380dd14bba68d2a0ff5b57d7fcf975cc6b1ff55f7a30a73bd8b6b"
+
+@test
+fn external_sign_in_cannot_become_a_tenant_or_consent(clock: Clock, random: Random) waits {
+    let (keys, signer) = test_signer(random)
+    let (_, wrong) = test_signer(random)
+    let users = result.unwrap(auth.verifier(keys, clock, false))
+    let clients = result.unwrap(auth.verifier(keys, clock, true))
+    let g: Grants = Verify(jwtbind.public_grant(users), jwtbind.public_grant(clients))
+    let end = host.wall_ms(clock) / 1000 + 60
+    for bad in [
+        test_ticket(wrong, "agent-mcp", BINDING, end),
+        test_ticket(signer, "agent-mcp", "personal", end),
+        test_ticket(signer, "agent-mcp", BINDING, end + 1000),
+        test_ticket(signer, "agent-mcp", BINDING, end - 120),
+        test_ticket(signer, "accounts", BINDING, end),
+    ] {
+        let Error(Rejected) = bind(g, bad) else { fail("unexpected caller") }
+    }
+    let Ok(Named(client)) = bind(g, test_ticket(signer, "agent-mcp", BINDING, end)) else {
+        fail("valid MCP client refused")
+    }
+    assert(auth.targets(client.caller, "alpha", "born-here"))
+    assert(!auth.targets(client.caller, "beta", "born-here"))
+    assert(!auth.targets(client.caller, "alpha", "replacement"))
+    let Error(Unauthorized) = tenant_of(client.caller) else { fail("MCP gained tenant access") }
+    let Ok(Named(owner)) = bind(g, test_ticket(signer, "agent", "personal", end)) else {
+        fail("owner refused")
+    }
+    let Ok(Named(other)) = bind(g, test_ticket(signer, "agent", BINDING, end)) else {
+        fail("other tenant refused")
+    }
+    assert(!auth.targets(other.caller, "alpha", "born-here"))
+    assert(result.unwrap(tenant_of(other.caller)) != result.unwrap(tenant_of(owner.caller)))
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.put_string(mut raw, "born-here"))
+    let birth: places.PlaceKey = result.unwrap(std.codec.decode(std.codec.of(), raw))
+    let target = Instance(name: "alpha", expected: clone(birth))
+    let mcp = view client.caller
+    denied(create(g, mcp, Create(name: "alpha", system: None, model: "org/test")))
+    denied(inspect(g, mcp, "alpha"))
+    denied(sessions(g, mcp, ()))
+    denied(fork(g, mcp, Fork(from: "alpha", name: "beta", expected_source: take birth,
+        version: 1, request_id: b"0123456789abcdef", model: "org/test")))
+    denied(remove(g, mcp, clone(target)))
+    denied(status(g, mcp, clone(target)))
+    denied(transcript(g, mcp, Read(session: clone(target), from: 0, limit: 1)))
+    denied(cancel(g, mcp, Cancel(session: clone(target), run: 1)))
+    for stranger in [clone(mcp), clone(other.caller)] {
+        denied(permissions(g, stranger, clone(target)))
+        denied(submit(g, stranger, Say(session: clone(target), client_key: "k", text: "hello",
+            offer: inference.main.Offer(generation: 1, model: "org/test"), scope: Chat)))
+        for allow in [true, false] {
+            denied(consent(g, stranger, Selection(session: clone(target), choice: choice("small", allow))))
+        }
+    }
+    denied(app_tools(g, owner.caller, ()))
+    denied(app_call(g, other.caller, app_request("app_append_small")))
+    // Correct roles reach the capability check. A verifier has no session class.
+    let Ok(Error(Unavailable(_))) = app_tools(g, mcp, ()) else { fail("MCP tools scope") }
+    let Ok(Error(Unavailable(_))) = app_call(g, mcp, app_request("app_append_small")) else { fail("MCP call scope") }
+    let Ok(Error(Unavailable(_))) = permissions(g, owner.caller, clone(target)) else { fail("owner scope") }
+    let Ok(Error(Unavailable(_))) = sessions(g, other.caller, ()) else { fail("tenant scope") }
+    let edit = result.unwrap(change(fixture(), choice("small", true)))
+    assert(edit.choice.key == "small" && edit.choice.expected == 7 && edit.choice.allow)
+    assert(list.len(edit.installed) == 2 && edit.installed[0].permission.key == "small")
+    assert(edit.installed[1].permission.key == "large")
+}
+
+const PINS: String = "{\"app\":\"notes\",\"birth\":\"app-1\",\"url\":\"ws://app-1.localhost:31248/hirsel\"}"
+
+fn seed(pins: String) -> Bytes {
+    string.into_bytes("{\"origin\":\"\",\"accounts\":\"ws://accounts.localhost:31248/hirsel\",\"project\":null,\"apps\":[\(pins)]}")
+}
+
+fn definition(key: String) -> String {
+    "{\"app\":\"notes\",\"entry\":\"\\u0003local/notes@1/main/action\",\"key\":\"\(key)\",\"action\":\"append\",\"name\":\"Append\",\"description\":\"Append \(key)\",\"tool\":\"app_append_\(key)\",\"input\":\"{\\\"type\\\":\\\"object\\\"}\"}"
+}
+
+fn definitions() -> String {
+    let a = definition("small")
+    let b = definition("large")
+    "[\(a),\(b)]"
+}
+
+fn fixture() -> trust.Services {
+    result.unwrap(trust.provision(seed(PINS), definitions()))
+}
+
+fn choice(key: String, allow: bool) -> session.agent.Consent {
+    session.agent.Consent(app: "notes", birth: "app-1", key: clone(key), expected: 7u64, allow)
+}
+
+@test
+fn only_pinned_apps_can_be_granted_and_stale_grants_can_be_revoked() {
+    let s = fixture()
+    assert(option.is_none(s.project))
+    let apps = installed(s)
+    assert(list.len(apps) == 2 && apps[0].entry == apps[1].entry)
+    assert(apps[0].permission.action == apps[1].permission.action)
+    assert(apps[0].url == "ws://app-1.localhost:31248/hirsel" && apps[0].permission.birth == "app-1")
+    let Error(Unauthorized) = change(s, choice("unknown", true)) else { fail("invented key") }
+    let mut stale = choice("small", true)
+    stale.birth = "replacement"
+    let Error(Unauthorized) = change(s, clone(stale)) else { fail("retargeted consent") }
+    stale.allow = false
+    let edit = result.unwrap(change(s, take stale))
+    assert(!edit.choice.allow && edit.choice.birth == "replacement")
+    let empty = result.unwrap(trust.provision(seed(""), definitions()))
+    assert(list.is_empty(installed(empty)))
+    let Error(Unauthorized) = change(empty, choice("small", true)) else { fail("uninstalled app") }
+    for pins in [
+        "\(PINS),\(PINS)",
+        "{\"app\":\"other\",\"birth\":\"app-1\",\"url\":\"ws://app-1.localhost:31248/hirsel\"}",
+        "{\"app\":\"notes\",\"birth\":\"app-1\",\"url\":\"ws://app-2.localhost:31248/hirsel\"}",
+        "{\"app\":\"notes\",\"birth\":\"app-1\",\"url\":\"ws://app-1.example:31248/hirsel\"}",
+        "{\"app\":\"notes\",\"birth\":\"app-1\",\"url\":\"ws://app-1.localhost:31248/hirsel\",\"entry\":\"other\"}",
+    ] {
+        let Error(_) = trust.provision(seed(pins), definitions()) else { fail("bad pin") }
+    }
+    let row = definition("small")
+    let Error(_) = trust.provision(seed(PINS), "[\(row),\(row)]") else { fail("ambiguous tool") }
+}
+
+fn app_request(tool: String) -> AppCall {
+    AppCall(request: "request-1", tool: clone(tool), arguments: "{\"text\":\"hello\"}")
+}
+
+@test
+fn only_current_exact_permissions_reach_dispatch() waits {
+    let s = fixture()
+    let apps = installed(s)
+    let mut state = session.agent.Permissions(version: 7, allowed: [
+        session.agent.Allowed(permission: clone(apps[0].permission), grant: 3, active: true),
+        session.agent.Allowed(permission: clone(apps[1].permission), grant: 6, active: false),
+    ])
+    let owner = catalog(s, clone(state))
+    assert(owner.version == 7 && list.len(owner.available) == 2)
+    assert(owner.allowed[1].permission.key == "large" && !owner.allowed[1].active)
+    let listable = tools(state)
+    assert(list.len(listable) == 1 && listable[0].tool == "app_append_small")
+    assert(listable[0].input == "{\"type\":\"object\"}" && listable[0].description == "Append small")
+    let reject = scoped fn(take _call: session.agent.Invocation) -> Result[session.agent.Outcome, Failure] waits {
+        fail("unauthorized invocation delivered")
+    }
+    for name in ["app_append_large", "append", "small", "unknown"] {
+        let Error(Unauthorized) = dispatch(state, app_request(name), reject) else { fail("wrong key") }
+    }
+    let answer = dispatch(state, app_request("app_append_small"),
+        scoped fn(take call: session.agent.Invocation) -> Result[session.agent.Outcome, Failure] waits {
+            assert(call.grant == 3 && call.request == "request-1" && call.tool == "app_append_small")
+            assert(call.arguments == "{\"text\":\"hello\"}")
+            Ok(Returned("delivered"))
+        },
+    )
+    let Ok(Returned(text)) = answer else { fail("active grant refused") }
+    assert(text == "delivered")
+    state.allowed = []
+    assert(list.is_empty(tools(state)))
+    let Error(Unauthorized) = dispatch(state, app_request("app_append_small"), reject) else {
+        fail("revoked grant revived")
+    }
+}
+
+@test
+fn manager_exports_the_permission_and_mcp_entries() {
+    let keys = result.unwrap(runner.client.entry_keys(code.describe(place)))
+    let _ = result.unwrap(allowed())
+    for key in [
+        runner.client.entry_key(permissions_entry()), runner.client.entry_key(consent_entry()),
+        runner.client.entry_key(app_tools_entry()), runner.client.entry_key(app_call_entry()),
+    ] {
+        let mut found = false
+        for registered in keys {
+            if key == registered { found = true }
+        }
+        assert(found)
+    }
+}
+
+@test
+fn app_access_needs_no_project_and_cannot_create_one() {
+    let offer = inference.main.Offer(generation: 9, model: "org/test")
+    let s = fixture()
+    let chat = result.unwrap(turn_access(s, clone(offer), Chat))
+    assert(chat.accounts == "ws://accounts.localhost:31248/hirsel" && chat.offer == offer)
+    assert(chat.scope == Chat && option.is_none(chat.project) && chat.apps == installed(s))
+    let scopes: List[session.agent.Scope] = [ReadProject, Propose]
+    for scope in scopes {
+        let Error(Unauthorized) = turn_access(s, clone(offer), scope) else { fail("unexpected project") }
+    }
+    let links = b"{\"origin\":\"\",\"accounts\":\"ws://account.localhost:31248/hirsel\",\"project\":{\"url\":\"ws://code.localhost:31248/hirsel\",\"compiler\":null},\"apps\":[]}"
+    let dev = result.unwrap(trust.provision(take links, definitions()))
+    let read = result.unwrap(turn_access(dev, clone(offer), ReadProject))
+    assert(read.scope == ReadProject && list.is_empty(read.apps))
+    let Some(p) = view read.project else { fail("missing project") }
+    assert(p.url == "ws://code.localhost:31248/hirsel" && option.is_none(p.compiler))
+    assert(option.is_none(result.unwrap(turn_access(dev, take offer, Chat)).project))
+}

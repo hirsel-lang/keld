@@ -10,6 +10,11 @@ const EDITED: String = "fn main() {}\nfn added() {}\n"
 // Each round asks for the next step only once the previous tools returned what the
 // Codebase and the plan section must show; any other request is refused.
 fn script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
+    let mut prompt = string.new()
+    for msg in r.messages {
+        if let User(s) = msg { prompt = clone(s) }
+    }
+    if prompt == "count" || prompt == "revoke" { return counter_script(r, prompt == "revoke") }
     for msg in r.messages {
         if let User(prompt) = msg {
             if prompt == "Answer without a project" {
@@ -70,22 +75,6 @@ fn signed(signer: std.jwt.Signer, sub: String, end: u64) -> Bytes {
     let mut jwt = string.new()
     result.unwrap(std.jwt.sign_jwt(signer, mut jwt, claims))
     string.into_bytes(take jwt)
-}
-
-// A fresh Ed25519 key and the JWKS that publishes its public half.
-fn test_key(random: Random, kid: Option[String]) -> (String, Secret) {
-    let mut public: Bytes = list.with_capacity(32u64)
-    let Ok(key) = secret.sign_key(Ed25519, random, "sign(ed25519)", mut public) else {
-        fail("key generation failed")
-    }
-    let mut jwks = string.from("{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",")
-    if let Some(name) = view kid {
-        string.push(mut jwks, "\"kid\":\"\(name)\",")
-    }
-    string.push(mut jwks, "\"x\":\"")
-    std.base64.encode_url(mut jwks, public, false)
-    string.push(mut jwks, "\"}]}")
-    (take jwks, take key)
 }
 
 fn codebase_mint(seed: codebase.auth.Keys, _t: codebase.Tables, _input: ()) -> Result[codebase.auth.Keys, Capacity] {
@@ -261,10 +250,6 @@ type Admitted: send {
     stranger: Result[Turn, lash.Refused]
 }
 
-fn message(key: String, text: String, a: Access) -> Message {
-    Message(client_key: string.from(key), text: string.from(text), access: clone(a))
-}
-
 // One turn through the real class session: the agent plans, reads the landed file,
 // opens a change, rewrites the file and proposes it, all through the Codebase's typed
 // entries over loopback with the ticket the session signs for its own Store.
@@ -297,6 +282,7 @@ fn test_codebase_tool_round(
 
     let child = lash.class_session(seed) ?=> |_| "class seed"
     let access = Access(
+        apps: [],
         accounts: "ws://accounts.localhost:1/hirsel",
         offer: inference.main.Offer(generation: 1u64, model: lash.class_model(child)),
         scope: Propose,
@@ -315,19 +301,18 @@ fn test_codebase_tool_round(
         (clone(child), store.copy_env(h), take w, store.copy_env(reader), store.copy_env(stranger), take access),
         fn(mut tx: store.Tx, env: (lash.ClassSession, Handles, lash.Wiring, store.Caller, store.Caller, Access)) -> Result[Admitted, lash.Refused] {
             lash.start_class_session(mut tx, env.1.harness, env.0)?
-            let a = test_agent(env.1.tables)
             let said = "add a function to src/main.hirsel and propose it"
-            let first = submit(mut tx, env.1, a, env.2, env.3, message("k1", said, env.5))?
-            let retry = submit(mut tx, env.1, a, env.2, env.3, message("k1", said, env.5))?
-            let changed_text = submit(mut tx, env.1, a, env.2, env.3, message("k1", "delete src/main.hirsel", env.5))
+            let first = submit(mut tx, env.1, test_agent(env.1.tables), env.2, env.3, message("k1", said, env.5))?
+            let retry = submit(mut tx, env.1, test_agent(env.1.tables), env.2, env.3, message("k1", said, env.5))?
+            let changed_text = submit(mut tx, env.1, test_agent(env.1.tables), env.2, env.3, message("k1", "delete src/main.hirsel", env.5))
             let mut narrower = clone(env.5)
             narrower.scope = ReadProject
-            let changed_scope = submit(mut tx, env.1, a, env.2, env.3, message("k1", said, narrower))
+            let changed_scope = submit(mut tx, env.1, test_agent(env.1.tables), env.2, env.3, message("k1", said, narrower))
             let mut newer = clone(env.5)
             newer.offer.generation = 2u64
-            let changed_offer = submit(mut tx, env.1, a, env.2, env.3, message("k1", said, newer))
-            let second = submit(mut tx, env.1, a, env.2, env.3, message("k2", "again", env.5))
-            let outside = submit(mut tx, env.1, a, env.2, env.4, message("k1", "hi", env.5))
+            let changed_offer = submit(mut tx, env.1, test_agent(env.1.tables), env.2, env.3, message("k1", said, newer))
+            let second = submit(mut tx, env.1, test_agent(env.1.tables), env.2, env.3, message("k2", "again", env.5))
+            let outside = submit(mut tx, env.1, test_agent(env.1.tables), env.2, env.4, message("k1", "hi", env.5))
             let here = store.info(mut tx).id.store
             Ok(Admitted(store: here, first, retry, changed_text, changed_scope, changed_offer, second, stranger: outside))
         },
@@ -452,6 +437,7 @@ fn test_codebase_tool_round(
     let _ = take fork_snap
     let _ = take fork_reader
     let chat = Access(
+        apps: [],
         accounts: "ws://accounts.localhost:1/hirsel",
         offer: inference.main.Offer(generation: 1u64, model: lash.class_model(child)),
         scope: Chat,
@@ -537,6 +523,7 @@ fn workspace_queries_preserve_scope_and_unicode() {
 fn access_routes_stay_local_and_match_scope() {
     let project = Project(url: "ws://project.localhost:4000/hirsel", compiler: Some("ws://compiler.localhost:4001/hirsel"))
     let good = Access(
+        apps: [],
         accounts: "ws://accounts.localhost:4002/hirsel",
         offer: inference.main.Offer(generation: 1u64, model: "deepseek/deepseek-v4.1-flash-1214"),
         scope: Propose,

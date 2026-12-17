@@ -3,8 +3,8 @@
 // Credentials stay in memory; nothing is written to browser storage.
 import {Agents} from "./client.js";
 import {
-  DEFAULT_MODEL, INSTRUCTIONS_MAX, SCOPE_LABEL, SCOPES, baseOf, bytes, contextLabel, displayName, explain, inDoubt, labels, parseContext, phase, slug,
-  some, suggest, validModel, viewLink,
+  DEFAULT_MODEL, INSTRUCTIONS_MAX, SCOPE_LABEL, SCOPES, accessGroups, activeApps, baseOf, bytes, contextLabel, displayName, explain, inDoubt,
+  labels, mcpCommand, parseContext, phase, slug, some, suggest, toolLabel, validModel, viewLink,
 } from "./model.js";
 
 const emptyDraft = () => ({text: "", context: null, scope: "Chat"});
@@ -43,6 +43,7 @@ const icon = {
   refresh: "M11.5 5A5 5 0 1 0 12 8M11.5 2v3h-3",
   close: "M3 3l8 8M11 3l-8 8",
   out: "M8 2h4v4M12 2 6.5 7.5M10 8.5V12H2V4h3.5",
+  apps: "M2.5 2.5h3.5v3.5H2.5zM8 2.5h3.5v3.5H8zM2.5 8h3.5v3.5H2.5zM8 8h3.5v3.5H8z",
 };
 
 function glyph(name) {
@@ -76,6 +77,14 @@ class View {
     this.notices = [];
     this.busy = new Set();
     this.drawnLog = "";
+    this.drawnHead = "";
+    this.drawnList = "";
+    this.accessFor = null;    // the agent whose app access dialog is open
+    this.confirming = null;   // the key id awaiting an explicit Allow
+    this.drawnAccess = "";
+    this.mcpOpen = false;     // the access dialog's MCP section is expanded
+    this.mcpCopied = null;    // the command the copy note refers to
+    this.mcpNote = h("p", {class: "copy-note", role: "status", "aria-live": "polite"});
     this.narrow = window.matchMedia?.(NARROW);
     this.build();
   }
@@ -98,7 +107,11 @@ class View {
       this.list);
     this.pane = h("section", {class: "pane", "aria-live": "polite"});
     this.toasts = h("div", {class: "toasts", role: "alert", "aria-live": "assertive"});
-    this.dialog = h("dialog", {class: "dialog"});
+    this.dialog = h("dialog", {class: "dialog", onclose: () => {
+      this.accessFor = null; this.confirming = null; this.accessNote = null; this.drawnAccess = ""; this.drawnCatalog = null;
+      this.mcpOpen = false; this.copyNote(null, "");
+      this.dialog.classList.remove("access");
+    }});
     this.root.replaceChildren(this.header, this.toasts, h("div", {class: "shell"}, this.rail, this.pane), this.dialog);
     this.root.classList.add("agents");
     this.buildComposer();
@@ -111,7 +124,7 @@ class View {
       oninput: () => { if (this.draft) this.draft.text = this.input.value; this.refreshComposer(); },
       onkeydown: e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); this.submit(); } },
     });
-    this.scopes = h("div", {class: "scopes", role: "radiogroup", "aria-label": "Access for this message"});
+    this.scopes = h("div", {class: "scopes", role: "radiogroup", "aria-label": "Project access for this message"});
     for (const scope of SCOPES) {
       const radio = h("input", {type: "radio", name: "scope", value: scope,
         onchange: () => { if (this.draft) this.draft.scope = scope; this.refreshComposer(); }});
@@ -154,9 +167,10 @@ class View {
     this.chip = h("div", {class: "chips"});
     this.reason = h("p", {class: "reason"});
     this.send = h("button", {type: "submit", class: "primary send"});
+    this.appsNote = h("button", {type: "button", class: "apps-note", onclick: () => this.row && this.accessDialog(this.row)});
     this.composer = h("form", {class: "composer", onsubmit: e => { e.preventDefault(); this.submit(); }},
       this.chip, this.input,
-      h("div", {class: "composer-foot"}, this.scopes, this.modelRow, h("div", {class: "send-wrap"}, this.reason, this.send)));
+      h("div", {class: "composer-foot"}, this.scopes, this.appsNote, this.modelRow, h("div", {class: "send-wrap"}, this.reason, this.send)));
   }
 
   // ---------- state ----------
@@ -266,11 +280,22 @@ class View {
       }
       this.loose = null;
     }
+    this.drawnHead = "";
     if (row && !row.loaded) this.act("load:" + row.name, () => this.agents.load(row));
+    if (row && !row.access) this.agents.permissions(row);
     if (name === "new" && !this.fresh.model) this.fresh.model = this.agents?.allowance().model ?? DEFAULT_MODEL;
     this.loadComposer();
     this.render();
     if (name) queueMicrotask(() => this.input.focus({preventScroll: true}));
+  }
+
+  // Read-only catch-up with the server. Drafts, focus and pending sends stay.
+  async refresh() {
+    const open = this.row;
+    await this.agents.refresh();
+    if (open && this.selected === null && !this.agents.rows.has(open.name)) {
+      this.notify("That agent was removed elsewhere.");
+    }
   }
 
   submit() {
@@ -361,6 +386,7 @@ class View {
     this.renderList();
     this.renderPane();
     this.refreshComposer();
+    if (this.accessFor) this.renderAccess();
     this.root.dataset.view = this.selected ? "detail" : "list";
   }
 
@@ -381,6 +407,13 @@ class View {
   renderList() {
     const {agents} = this;
     const rows = [...agents.rows.values()];
+    // Unchanged rows keep their nodes, so a background refresh keeps focus.
+    const signature = JSON.stringify([this.selected, agents.listed, agents.listError?.message ?? null, this.busy.has("retry"),
+      agents.unconfirmed.map(u => [u.kind, u.argument.name]),
+      rows.map(r => [r.name, r.birth, this.labelOf(r), r.title, r.model, r.error ? 1 : 0, r.pendingSend?.state ?? null,
+        r.status ? phase(r.status).label : null])]);
+    if (signature === this.drawnList) return;
+    this.drawnList = signature;
     const items = [];
     if (agents.unconfirmed.length) {
       items.push(h("p", {class: "kicker"}, "Needs you"));
@@ -403,7 +436,7 @@ class View {
     if (!agents.listed && !agents.listError) items.push(h("p", {class: "sub pad"}, "Loading agents…"));
     if (agents.listed && !rows.length && !agents.listError) {
       items.push(h("div", {class: "rail-empty"}, h("p", {}, "No agents yet."),
-        h("p", {class: "sub"}, "Create a named agent with its own instructions. Drafts stay in this tab.")));
+        h("p", {class: "sub"}, "An agent keeps its conversation on your server, so it's here on every device you sign in on.")));
     }
     const groups = [["Working", r => phase(r.status).kind === "working" || r.pendingSend],
       ["Agents", () => true]];
@@ -444,7 +477,8 @@ class View {
     this.pane.replaceChildren(h("div", {class: "empty"},
       h("p", {class: "kicker"}, "Agents"),
       h("h1", {}, listed && !this.agents.rows.size ? "Start your first agent" : "Choose an agent"),
-      h("p", {class: "sub"}, "Give an agent a name and instructions. Each agent keeps its own conversation and plan."),
+      h("p", {class: "sub"}, "Give an agent a name and instructions. Each agent keeps its own conversation, plan and app access, "
+        + "and keeps working while this page is closed."),
       h("div", {class: "row-actions"},
         button("New agent", {class: "primary", onclick: () => this.select("new")}, "plus"),
         this.links.accounts && h("a", {class: "secondary", href: this.links.accounts, target: "_blank", rel: "noopener noreferrer"}, "Open Accounts")),
@@ -455,9 +489,9 @@ class View {
 
   // The draft's nodes are kept, so a re-render never drops focus from the name.
   renderDraft() {
-    this.draftSub.textContent = this.project
-      ? "Chat by default. You can let it read " + this.project + " or propose changes for each message."
-      : "Chat only. No project is linked to Agents.";
+    this.draftSub.textContent = (this.project
+      ? "No project access by default. You can let it read " + this.project + " or propose changes for each message. "
+      : "") + "It starts with no app access. Allow apps after you create it.";
     this.nameInput.placeholder = displayName(suggest("agent", this.agents.rows.keys()));
     const request = this.pendingCreate;
     this.instructions.disabled = this.nameInput.disabled = this.model.disabled = Boolean(request) || this.busy.has("create");
@@ -486,13 +520,15 @@ class View {
         ? button("Retry fork", {class: "secondary", disabled: this.busy.has("retry"), onclick: () => this.retry(pending)}, "fork")
         : button("Fork", {class: "ghost", disabled: !row.status || this.busy.has("fork") || this.busy.has("retry"),
           onclick: () => this.forkDialog(row)}, "fork"),
+      button("Apps", {class: "ghost", disabled: !row.birth, onclick: () => this.accessDialog(row)}, "apps"),
       button("Remove", {class: "ghost danger", disabled: !row.birth, onclick: () => this.removeDialog(row)}, "trash"),
       h("button", {type: "button", class: "icon", title: "Refresh", "aria-label": "Refresh",
         onclick: () => this.act("load:" + row.name, () => this.agents.load(row))}, glyph("refresh")));
     const facts = h("p", {class: "facts"},
       h("span", {class: "state " + p.kind}, h("i", {class: "dot " + p.kind, "aria-hidden": "true"}), p.label),
       row.model && h("code", {}, row.model),
-      scope && h("span", {}, "Last access: " + SCOPE_LABEL[scope]),
+      h("button", {type: "button", class: "access-fact", onclick: () => this.accessDialog(row)}, this.accessSummary(row)),
+      scope && h("span", {}, "Last message: " + SCOPE_LABEL[scope]),
       row.status && h("span", {class: "muted", title: "A fork copies this exact version"}, "version " + row.status.version));
     const head = h("div", {class: "head"}, this.back(),
       h("div", {class: "head-text"}, h("h1", {}, this.labelOf(row)),
@@ -507,9 +543,18 @@ class View {
     if (row.error) notes.push(h("div", {class: "banner warn"}, explain(row.error), " ",
       h("button", {type: "button", class: "link", onclick: () => this.act("load:" + row.name, () => this.agents.load(row))}, "Try again")));
     const log = this.renderLog(row);
+    // Keep the textarea attached while status or account updates arrive, and
+    // keep the header and plan nodes while nothing they show has changed.
+    const key = JSON.stringify([row.name, row.birth, p, row.model, row.title, scope ?? null, String(row.status?.version ?? ""),
+      pending?.argument.name ?? null, row.replaced, row.error?.message ?? null, this.accessSummary(row), this.profile.forkReady ?? null,
+      ["stop", "fork", "retry"].map(k => this.busy.has(k)), JSON.stringify(row.status?.plan ?? [])]);
+    if (this.pane.lastChild === this.composer && this.drawnHead === key) {
+      if (!log.isConnected) this.pane.querySelector(".conversation > .log")?.replaceWith(log);
+      return;
+    }
+    this.drawnHead = key;
     const plan = this.renderPlan(row);
     const body = h("div", {class: "body"}, h("div", {class: "conversation"}, ...notes, log), plan);
-    // Keep the textarea attached while status or account updates arrive.
     if (this.pane.lastChild === this.composer) {
       this.pane.firstChild.replaceWith(head);
       this.composer.previousSibling.replaceWith(body);
@@ -521,10 +566,10 @@ class View {
   renderLog(row) {
     const pending = row.pendingSend;
     const key = row.name + "|" + row.birth + "|" + row.messages.length + "|" + (pending?.state ?? "") + "|" + row.loaded
-      + "|" + this.busy.has("retry-send") + "|" + (phase(row.status).kind);
+      + "|" + this.busy.has("retry-send") + "|" + (phase(row.status).kind) + "|" + (row.access?.version ?? "");
     if (this.drawnLog === key && this.logNode) return this.logNode;
     const stick = !this.logNode || this.logNode.scrollHeight - this.logNode.scrollTop - this.logNode.clientHeight < 48;
-    const items = row.messages.map(m => this.message(m));
+    const items = row.messages.map(m => this.message(m, row));
     if (pending) items.push(this.pendingMessage(row, pending));
     if (phase(row.status).kind === "working" && !pending) items.push(h("div", {class: "msg agent thinking", "aria-label": "Working"}, h("i"), h("i"), h("i")));
     if (!items.length) items.push(h("p", {class: "sub pad"}, row.loaded ? "No messages yet." : "Loading conversation…"));
@@ -535,10 +580,12 @@ class View {
     return node;
   }
 
-  message(m) {
+  message(m, row) {
     if (m.role === "tool") {
+      const label = toolLabel(row.access, m.name);
       return h("details", {class: "msg tool " + (m.ok ? "ok" : "bad")},
-        h("summary", {}, h("code", {}, m.name), m.ok ? "" : h("span", {class: "bad"}, " failed")),
+        h("summary", {}, label === m.name ? h("code", {}, m.name) : h("span", {class: "app-tool", title: m.name}, label),
+          m.ok ? "" : h("span", {class: "bad"}, " failed")),
         m.text && h("pre", {}, m.text));
     }
     return h("div", {class: "msg " + m.role},
@@ -583,9 +630,14 @@ class View {
       radio.disabled = !allowed;
       radio.checked = value === scope;
       label.hidden = !allowed;
-      label.title = value === "Chat" ? "No project access" : (value === "Propose" ? "May edit a change and propose it to " : "May read ") + this.project;
+      label.title = value === "Chat" ? "No project access. Apps you allowed still work."
+        : (value === "Propose" ? "May edit a change and propose it to " : "May read ") + this.project;
     }
     this.scopes.hidden = !this.project;
+    const apps = row?.access ? activeApps(row.access) : [];
+    this.appsNote.hidden = draft || !apps.length;
+    this.appsNote.textContent = apps.length ? "Apps on: " + apps.join(", ") : "";
+    this.appsNote.title = "Allowed apps work with any project setting. Select to review or revoke.";
     const owner = this.draft;
     this.chip.replaceChildren(...(context ? [h("span", {class: "chip attach"},
       "From Dev · " + contextLabel(context),
@@ -634,6 +686,8 @@ class View {
   // ---------- dialogs ----------
 
   showDialog(title, body, confirm) {
+    this.accessFor = null;
+    this.dialog.classList.remove("access");
     const form = h("form", {method: "dialog"},
       h("h2", {}, title), ...body,
       h("div", {class: "row-actions end"},
@@ -668,6 +722,160 @@ class View {
     });
   }
 
+  accessSummary(row) {
+    if (!row.access) return row.accessError ? "App access unavailable" : "Checking app access…";
+    const apps = activeApps(row.access);
+    return apps.length ? "Apps: " + apps.join(", ") : "No app access";
+  }
+
+  // App access for one agent: each app's permission keys, granted or revoked
+  // one whole key at a time. Nothing is allowed until the owner confirms it.
+  accessDialog(row) {
+    this.accessFor = row;
+    this.confirming = null;
+    this.accessNote = null;
+    this.drawnAccess = "";
+    this.renderAccess();
+    if (!this.dialog.open) {
+      if (this.dialog.showModal) this.dialog.showModal(); else this.dialog.setAttribute("open", "");
+    }
+    this.agents.permissions(row);
+  }
+
+  renderAccess() {
+    const row = this.accessFor;
+    if (this.agents.rows.get(row.name) !== row) { this.closeDialog(); return; }
+    const busy = this.busy.has("consent:" + row.name);
+    const reviewed = row.access;
+    if (this.drawnCatalog !== reviewed) {
+      this.drawnCatalog = reviewed;
+      this.drawnAccess = "";
+      if (this.confirming) {
+        this.confirming = null;
+        this.accessNote = {text: "App access changed. Review the current permissions before allowing access.", info: false};
+      }
+    }
+    const key = JSON.stringify([row.name, row.birth, row.accessError?.message ?? null,
+      Boolean(row.accessReading), busy, this.confirming, this.accessNote?.text ?? null]);
+    if (key === this.drawnAccess) return;
+    this.drawnAccess = key;
+    const groups = accessGroups(row.access);
+    // Results show inside the dialog, which sits above the page's notices.
+    const choose = async (k, allow) => {
+      const busyKey = "consent:" + row.name;
+      if (this.busy.has(busyKey)) return;
+      this.busy.add(busyKey);
+      this.confirming = null;
+      this.accessNote = null;
+      this.render();
+      try {
+        await this.agents.consent(row, reviewed, k, allow);
+        if (this.accessFor !== row) return;
+        this.accessNote = {text: (allow ? "Allowed " : "Revoked ") + k.label + ".", info: true};
+      } catch (error) {
+        if (this.accessFor === row) this.accessNote = {text: explain(error), info: false};
+      } finally {
+        this.busy.delete(busyKey);
+        this.drawnAccess = "";
+        this.render();
+      }
+    };
+    const STATE = {on: "Allowed", off: "Not allowed", review: "Changed by the app", gone: "No longer offered"};
+    const card = (k, appLabel) => {
+      const confirming = this.confirming === k.id;
+      return h("li", {class: "perm " + k.state, "data-key": k.key},
+        h("div", {class: "perm-head"}, h("strong", {}, k.label), h("span", {class: "badge " + k.state}, STATE[k.state])),
+        h("ul", {class: "callables"}, k.callables.map(p => h("li", {}, h("span", {class: "callable"}, p.name),
+          p.description && h("span", {class: "sub"}, p.description)))),
+        k.shares.length > 0 && h("p", {class: "muted shares"},
+          "Separate from " + k.shares.join(", ") + ", which uses the same action. Each is allowed on its own."),
+        k.state === "review" && h("p", {class: "muted"}, "This permission changed and is off. Revoke the old permission before allowing the new one."),
+        k.state === "gone" && h("p", {class: "muted"}, "The app no longer offers this. It can't be used. Revoke it to tidy up."),
+        confirming
+          ? h("div", {class: "confirm", role: "group", "aria-label": "Confirm " + k.label},
+            h("p", {}, "Let this agent use " + appLabel + " · " + k.label + " without asking each time? You can revoke it whenever you like."),
+            h("div", {class: "row-actions"},
+              h("button", {type: "button", class: "primary", disabled: busy, onclick: () => choose(k, true)}, "Allow"),
+              h("button", {type: "button", class: "ghost", disabled: busy, onclick: () => { this.confirming = null; this.renderAccess(); }}, "Cancel")))
+          : h("div", {class: "row-actions"},
+            k.state === "off" && h("button", {type: "button", class: "secondary", disabled: busy || !row.access,
+              "aria-label": "Allow " + appLabel + " " + k.label,
+              onclick: () => { this.confirming = k.id; this.accessNote = null; this.renderAccess(); }}, "Allow…"),
+            k.state !== "off" && h("button", {type: "button", class: "ghost danger", disabled: busy,
+              "aria-label": "Revoke " + appLabel + " " + k.label, onclick: () => choose(k, false)}, "Revoke")));
+    };
+    const body = [];
+    if (this.accessNote) body.push(h("p", {class: "banner" + (this.accessNote.info ? "" : " warn"), role: "status"}, this.accessNote.text));
+    if (row.accessError) {
+      body.push(h("div", {class: "banner warn"}, explain(row.accessError), " ",
+        h("button", {type: "button", class: "link", onclick: () => this.agents.permissions(row)}, "Try again")));
+    }
+    if (!row.access && !row.accessError) body.push(h("p", {class: "sub pad"}, "Checking app access…"));
+    if (row.access && !groups.length) {
+      body.push(h("div", {class: "access-empty"}, h("p", {}, "No installed app offers permissions yet."),
+        h("p", {class: "sub"}, "This agent can still chat. When an app offers permissions, they appear here, all off until you allow them.")));
+    }
+    for (const g of groups) {
+      body.push(h("section", {class: "app", "aria-label": g.label},
+        h("div", {class: "app-head"}, h("h3", {}, g.label),
+          h("span", {class: "muted"}, g.active ? g.active + " of " + g.keys.length + " allowed" : "Nothing allowed")),
+        h("ul", {class: "perms"}, g.keys.map(k => card(k, g.label)))));
+    }
+    if (row.access) body.push(this.mcpSection(row, groups.some(g => g.active)));
+    this.dialog.classList.add("access");
+    this.dialog.replaceChildren(h("div", {class: "access-panel"},
+      h("div", {class: "access-top"},
+        h("div", {}, h("h2", {}, "App access · " + this.labelOf(row)),
+          h("p", {class: "sub"}, "Apps can do only what you allow for this agent. Each permission is separate, and allowed apps work "
+            + "with any project setting.")),
+        h("button", {type: "button", class: "icon", "aria-label": "Close", onclick: () => this.closeDialog()}, glyph("close"))),
+      h("div", {class: "access-body", "aria-busy": String(Boolean(row.accessReading))}, body)));
+  }
+
+  // Connects an external MCP client to this agent. Shown only once the agent
+  // service has confirmed this sign-in manages the agent's access, and built
+  // from the birth on screen, so a replaced agent never shows an old command.
+  mcpSection(row, allowed) {
+    const command = mcpCommand(row.name, row.birth);
+    if (this.mcpCopied !== command) this.copyNote(null, "");
+    const copy = async () => {
+      const current = this.accessFor === row && this.agents.rows.get(row.name) === row ? mcpCommand(row.name, row.birth) : null;
+      if (!current || current !== command) { this.drawnAccess = ""; this.render(); return; }
+      try {
+        await navigator.clipboard.writeText(current);
+        this.copyNote(current, "Copied. Paste it into your MCP client's server command.");
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        getSelection()?.removeAllRanges();
+        getSelection()?.addRange(range);
+        this.copyNote(current, "Couldn't copy automatically. The command is selected; copy it with your keyboard.");
+      }
+    };
+    const code = command && h("code", {class: "command", tabindex: "0", "aria-label": "Command for " + this.labelOf(row)}, command);
+    return h("details", {class: "mcp", open: this.mcpOpen, ontoggle: e => { this.mcpOpen = e.currentTarget.open; }},
+      h("summary", {}, "Use from an MCP client"),
+      h("div", {class: "mcp-body"},
+        h("p", {class: "sub"}, "Lets an MCP client on this computer use the app permissions allowed above for "
+          + this.labelOf(row) + ", and nothing else. "
+          + (allowed ? "Revoking here applies to the client's next call." : "Nothing is allowed yet, so a client sees no tools.")),
+        command
+          ? [h("div", {class: "command-row"}, code,
+              h("button", {type: "button", class: "secondary", "aria-label": "Copy command", onclick: copy}, "Copy")),
+            this.mcpNote,
+            h("p", {class: "muted"}, "Run it in your HirselOS folder as a stdio server. Each start signs in for 15 minutes; "
+              + "restart it after that. If you installed with ", h("code", {}, "--state DIR"),
+              ", add the same option before ", h("code", {}, "agent-mcp"), ".")]
+          : h("p", {class: "muted"}, "This agent's name or version can't be passed to the command safely, so no command is offered.")));
+  }
+
+  copyNote(command, text) {
+    this.mcpCopied = command;
+    this.mcpNote.textContent = text;
+    clearTimeout(this.mcpTimer);
+    if (text) this.mcpTimer = setTimeout(() => { if (this.mcpCopied === command) this.copyNote(null, ""); }, 6000);
+  }
+
   removeDialog(row) {
     const confirm = h("button", {type: "button", class: "primary danger"}, "Remove");
     this.showDialog("Remove “" + this.labelOf(row) + "”?", [
@@ -688,14 +896,22 @@ export async function mount(root, profile, sdk, deps = {}) {
   let manager, accounts, agents, closed = false;
   const stops = [];
   const onHash = () => view.takeContext(location.hash);
-  const onFocus = () => { agents?.refreshAccount(); agents?.list().catch(() => {}); };
+  // Catch up whenever the page comes back into view, and every ~30 s while it
+  // stays visible, so a conversation continued on another device shows here.
+  const visible = () => document.visibilityState !== "hidden";
+  const onFocus = () => { if (agents && !closed) view.refresh(); };
+  const onVisibility = () => { if (visible()) onFocus(); };
+  const ticker = setInterval(onVisibility, deps.refreshMs ?? 30000);
   window.addEventListener("hashchange", onHash);
   window.addEventListener("focus", onFocus);
+  document.addEventListener("visibilitychange", onVisibility);
   const unmount = async () => {
     if (closed) return;
     closed = true;
     window.removeEventListener("hashchange", onHash);
     window.removeEventListener("focus", onFocus);
+    document.removeEventListener("visibilitychange", onVisibility);
+    clearInterval(ticker);
     view.off?.();
     agents?.close();
     for (const stop of stops) stop?.();

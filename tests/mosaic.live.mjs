@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import {createPrivateKey, generateKeyPairSync, sign} from "node:crypto";
 import {existsSync} from "node:fs";
-import {cp, mkdir, readFile, rm, writeFile} from "node:fs/promises";
+import {cp, mkdir, readFile, writeFile} from "node:fs/promises";
 import {homedir} from "node:os";
 import {join, resolve} from "node:path";
 import {pathToFileURL} from "node:url";
@@ -23,15 +23,22 @@ const origin = "http://mosaic.localhost";
 const W = 24;
 
 if (mode === "stage" && dir) {
-  await rm(dir, {recursive: true, force: true});
+  await mkdir(dir, {mode: 0o700});
   const ws = join(dir, "ws");
   await cp(join(repo, "mosaic"), ws, {recursive: true, filter: src => !src.includes(".hirsel-dev") && !src.endsWith("/web")});
   const {publicKey, privateKey} = generateKeyPairSync("ed25519");
   const pub = publicKey.export({format: "jwk"});
   await writeFile(join(dir, "key.json"), JSON.stringify(privateKey.export({format: "jwk"})), {mode: 0o600});
   const jwks = JSON.stringify({keys: [{kty: "OKP", crv: "Ed25519", alg: "EdDSA", x: pub.x}]});
-  await writeFile(join(ws, "place/trust.hirsel"),
-    `pub const ISSUER_JWKS: String = ${JSON.stringify(jwks)}\n\npub fn trusted_origins() -> List[String] {\n    [${JSON.stringify(origin)}]\n}\n`);
+  const trust = join(ws, "place/trust.hirsel");
+  const source = await readFile(trust, "utf8");
+  const empty = JSON.stringify('{"keys":[]}');
+  const issuer = `pub const ISSUER_JWKS: String = ${empty}`;
+  assert.ok(source.includes(issuer) && source.includes("list.new()"));
+  assert.ok(source.includes(`pub const SESSION_JWKS: String = ${empty}`));
+  await writeFile(trust, source
+    .replace(issuer, `pub const ISSUER_JWKS: String = ${JSON.stringify(jwks)}`)
+    .replace("list.new()", `[${JSON.stringify(origin)}]`));
   // wire.js reaches the generated client at ../sdk/client, so the page root mirrors that.
   await mkdir(join(dir, "web/bindings"), {recursive: true});
   await cp(join(repo, "dev/bindings/wire.js"), join(dir, "web/bindings/wire.js"));
