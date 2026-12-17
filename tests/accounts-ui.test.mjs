@@ -128,6 +128,8 @@ test("A working OS sign-in grants neither ChatGPT access nor a model allowance",
   for (const personal of [true, false]) {
     const {app, $, root, p} = await setup(t, "viewer", false, status("Disconnected", 0), personal);
     assert.equal($("#acct-access").textContent, "Signed in through " + (personal ? "your private network" : "a connection file"));
+    assert.ok($(".allowance").hidden);
+    assert.match(root.textContent, /Agent sending is off/);
     assert.equal($(".badge").textContent, "Off");
     const plan = $("section[aria-labelledby=acct-gpt]");
     assert.equal(plan.querySelector(".badge").textContent, "Local sign-in");
@@ -186,6 +188,7 @@ test("a viewer sees real usage with no controls, and an owner without a provider
   assert.match(viewer.$(".locked").textContent, /View only/);
   assert.match(viewer.$(".facts").textContent, /40 of 100.*60/s);
   const owner = await setup(t, "owner", false, status("Paused", 9, "a/b", 100, 40));
+  assert.equal(owner.$(".allowance").hidden, false);
   assert.ok(owner.$("form.allow") === null);
   assert.ok(!owner.has("Resume"));
   owner.button("Disconnect…").click();
@@ -193,5 +196,6 @@ test("a viewer sees real usage with no controls, and an owner without a provider
   await tick();
   assert.deepEqual(owner.p.calls.find(c => c[0] === "configure")[1], {expected: 9n, action: {tag: "Disconnect"}});
   assert.equal(owner.$(".badge").textContent, "Off");
+  assert.ok(owner.$(".allowance").hidden);
   assert.equal(owner.root.querySelectorAll('input[type="password"]').length, 0);
 });

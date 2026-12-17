@@ -53,6 +53,7 @@ h1 { font-size: clamp(32px, 4vw, 46px); line-height: 1.08; letter-spacing: -.05e
 
 .grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: clamp(24px, 4vw, 48px); align-items: start; margin-bottom: 48px }
 .stack { display: flex; flex-direction: column; gap: 18px; min-width: 0 }
+.allowance[hidden] + .stack { display: contents }
 .card { border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet); min-width: 0; overflow: hidden }
 .card-head { display: flex; align-items: center; gap: 14px; padding: 18px 22px; border-bottom: 1px solid var(--rule);
   background: radial-gradient(var(--grid) .85px, transparent 1px) center/12px 12px, var(--tone) }

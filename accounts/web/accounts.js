@@ -157,7 +157,7 @@ export class Accounts {
         "An administrator installs the provider key on the Accounts host. It is never entered here. Pause and disconnect still work."))
       : h("p", {class: "locked"}, h("strong", {}, "View only. "), "The owner manages this allowance.");
 
-    const allowance = h("section", {class: "card allowance", "aria-labelledby": "acct-or"},
+    this.allowance = h("section", {class: "card allowance", "aria-labelledby": "acct-or", hidden: !who.providerReady},
       h("div", {class: "card-head"},
         h("span", {class: "icon or", "aria-hidden": "true"}, "OR"),
         h("div", {class: "title"}, h("p", {class: "eyebrow"}, "Model provider"), h("h2", {id: "acct-or"}, "OpenRouter")),
@@ -187,7 +187,9 @@ export class Accounts {
     const access = h("section", {class: "card side", "aria-labelledby": "acct-access"},
       h("div", {class: "card-body"},
         h("p", {class: "eyebrow"}, "Hirsel OS sign-in"), this.signIn,
-        h("p", {class: "lede"}, "You can create agents and write drafts without a model. Sending a message needs an active allowance."),
+        h("p", {class: "lede"}, who.providerReady
+          ? "You can create agents and write drafts without a model. Sending a message needs an active allowance."
+          : "Agent sending is off. You can create agents and write drafts."),
         who.agents && h("a", {class: "ghost", href: who.agents, target: "_blank", rel: "noopener noreferrer"},
           "Open Agents", h("span", {class: "arrow", "aria-hidden": "true"}, "↗"))));
 
@@ -200,7 +202,7 @@ export class Accounts {
           h("div", {}, h("h1", {}, "Accounts"), h("p", {class: "sub"}, "Your sign-in and model access for agents.")),
           h("span", {class: "role", "data-owner": who.owner ? "yes" : "no"}, who.owner ? "Owner" : "View only")),
         this.alert, this.notice,
-        h("div", {class: "grid"}, allowance, h("aside", {class: "stack"}, plan, access)),
+        h("div", {class: "grid"}, this.allowance, h("aside", {class: "stack"}, plan, access)),
         h("footer", {}, h("span", {}, "HIRSEL OS · ACCOUNTS"), this.checked)));
     this.root.replaceChildren(this.page);
   }
@@ -447,6 +449,9 @@ export class Accounts {
       return;
     }
     const writable = this.who.owner && this.link === "open" && !this.busy;
+    // Keep an existing allowance visible for review and withdrawal even after
+    // the operator removes the provider.
+    this.allowance.hidden = !this.who.providerReady && s.state === "Disconnected";
     const remaining = s.limit - s.used;
     this.badge.textContent = {Enabled: "Active", Paused: "Paused", Disconnected: "Off"}[s.state];
     this.badge.dataset.tone = {Enabled: "on", Paused: "wait", Disconnected: "off"}[s.state];

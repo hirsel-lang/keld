@@ -33,6 +33,7 @@ const scenes = [
   ["owner-off", {sub: "owner", ready: true, row: ["Disconnected", "deepseek/deepseek-v4.1-flash-1214", 0, 0]}],
   ["owner-noprovider", {sub: "owner", ready: false, row: ["Paused", "openai/gpt-oss-120b", 50, 50]}],
   ["viewer", {sub: "viewer", ready: true, row: ["Enabled", "anthropic/claude-sonnet-5.5", 1000, 12]}],
+  ["viewer-no-provider", {sub: "viewer", ready: false, row: ["Disconnected", "a/b", 0, 0]}],
   ["offline", {sub: "viewer", ready: true, row: null}],
 ];
 const faults = [];
@@ -58,7 +59,12 @@ try {
     for (const [name, scene, review] of scenes) {
       await page.goto(origin + "/#" + encodeURIComponent(JSON.stringify(scene)));
       await page.reload();
-      await page.locator(".badge").first().filter({hasNotText: "Loading"}).waitFor();
+      await page.locator(".allowance .badge").filter({hasNotText: "Loading"}).waitFor({state: "attached"});
+      if (name === "viewer-no-provider") {
+        assert.ok(await page.locator("#acct-or").isHidden());
+        await page.getByText(/Agent sending is off/).waitFor();
+      }
+      if (name === "owner-noprovider") await page.locator("#acct-or").waitFor();
       const login = page.locator("section[aria-labelledby=acct-gpt] code");
       assert.deepEqual(await login.allTextContents(), scene.sub === "owner"
         ? ["./run openai login", "./run openai login --remote"] : []);
