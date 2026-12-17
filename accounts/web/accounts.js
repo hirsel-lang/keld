@@ -166,19 +166,22 @@ export class Accounts {
         h("p", {class: "fine"}, "One message can use several requests. OpenRouter bills you directly."),
         this.controls, this.form, locked));
 
+    this.planBadge = h("span", {class: "badge", "data-tone": "off"}, "Local sign-in");
+    this.planDetail = h("p", {class: "lede", hidden: true});
+    this.planLink = h("a", {class: "ghost", href: SETUP_URL, target: "_blank", rel: "noopener noreferrer"},
+      "OpenAI sign-in requirements");
     const plan = h("section", {class: "card side", "aria-labelledby": "acct-gpt"},
       h("div", {class: "card-head"},
         h("span", {class: "icon gpt", "aria-hidden": "true"}, "◎"),
         h("div", {class: "title"}, h("p", {class: "eyebrow"}, "OpenAI"), h("h2", {id: "acct-gpt"}, "ChatGPT")),
-        h("span", {class: "badge", "data-tone": "off"}, "Local sign-in")),
-      h("div", {class: "card-body"},
+        this.planBadge),
+      h("div", {class: "card-body"}, this.planDetail,
         who.owner && h("p", {class: "lede"}, "On the computer running your browser, open a terminal in HirselOS and run ",
           h("code", {}, "./run openai login"), ". Choose Continue with ChatGPT in the tab that opens."),
         who.owner && h("p", {class: "lede"}, "Using a remote terminal? Run ",
           h("code", {}, "./run openai login --remote"), " and paste the redirect address into the private terminal prompt."),
         h("p", {class: "lede"}, "The session stays with the operator. Agents cannot use your ChatGPT plan."),
-        h("a", {class: "ghost", href: SETUP_URL, target: "_blank", rel: "noopener noreferrer"},
-          "OpenAI sign-in requirements", h("span", {class: "arrow", "aria-hidden": "true"}, "↗"))));
+        this.planLink));
 
     this.signIn = h("h2", {id: "acct-access", class: "small"});
     const access = h("section", {class: "card side", "aria-labelledby": "acct-access"},
@@ -280,10 +283,35 @@ export class Accounts {
     return settle(await this.wire.call(name, argument));
   }
 
+  async readPlan(seq) {
+    const {personal, openai} = this.doc.documentElement.dataset;
+    if (personal !== "true" || openai !== "true") return;
+    let state;
+    try {
+      const response = await this.doc.defaultView.fetch("./openai.json", {
+        headers: {"X-Hirsel-App": "accounts"}, cache: "no-store", mode: "same-origin", redirect: "error",
+        signal: AbortSignal.timeout(5000),
+      });
+      if (response.ok) state = (await response.json()).connection;
+    } catch { /* The operator status can be unavailable independently of the Place. */ }
+    if (this.closed || seq !== this.seq) return;
+    const connected = state === "connected";
+    this.planBadge.textContent = connected ? "Connected" : state === "identity" ? "Signed in"
+      : state === "disconnected" ? "Signed out" : "Unknown";
+    this.planBadge.dataset.tone = connected ? "on" : "off";
+    this.planDetail.hidden = false;
+    this.planDetail.textContent = connected ? "Signed in to OpenAI with ChatGPT plan access."
+      : state === "identity" ? "Signed in to OpenAI without ChatGPT plan access."
+      : state === "disconnected" ? "No OpenAI account is connected." : "Could not check the OpenAI connection.";
+    this.planLink.href = connected ? "https://chatgpt.com/settings/usage" : SETUP_URL;
+    this.planLink.textContent = connected ? "Manage usage" : "OpenAI sign-in requirements";
+  }
+
   // Only the newest read may paint, and never over a newer generation.
   async read(manual = false) {
     if (!this.wire || this.closed) return;
     const seq = ++this.seq;
+    void this.readPlan(seq);
     if (manual) this.refresh.disabled = true;
     try {
       const status = await this.call("status", undefined);

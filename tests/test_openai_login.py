@@ -128,6 +128,24 @@ class Login(unittest.TestCase):
     def saved(self):
         return json.loads(self.file.read_bytes())
 
+    def test_view_status_is_anonymous_and_does_not_block_during_sign_in(self):
+        def view():
+            out = StringIO()
+            with redirect_stdout(out):
+                oa.execute(Namespace(operation="status", view=True), state=self.state)
+            return json.loads(out.getvalue())
+
+        self.assertEqual(view(), {"connection": "disconnected"})
+        self.assertFalse(self.file.exists())
+        self.run_cli("login")
+        with oa.vault(self.state):
+            self.assertEqual(view(), {"connection": "connected"})
+        self.granted = oa.IDENTITY
+        self.run_cli("login")
+        self.assertEqual(view(), {"connection": "identity"})
+        self.run_cli("logout")
+        self.assertEqual(view(), {"connection": "disconnected"})
+
     def test_remote_command_hides_paste_and_refuses_wrong_callback_before_exchange(self):
         master, slave = pty.openpty()
         self.addCleanup(os.close, master)

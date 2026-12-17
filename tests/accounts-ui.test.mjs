@@ -141,6 +141,35 @@ test("A working OS sign-in grants neither ChatGPT access nor a model allowance",
   }
 });
 
+test("the private view refreshes plan consent independently and clears stale status", async t => {
+  const {app, $, doc, root} = await setup(t, "viewer", false, status("Disconnected", 0), true);
+  const plan = $("section[aria-labelledby=acct-gpt]");
+  const badge = () => plan.querySelector(".badge").textContent;
+  doc.documentElement.dataset.openai = "true";
+  const pending = [];
+  doc.defaultView.fetch = (url, opts) => {
+    assert.equal(url, "./openai.json");
+    assert.equal(opts.headers["X-Hirsel-App"], "accounts");
+    assert.equal(opts.mode, "same-origin");
+    return new Promise(resolve => pending.push(connection => resolve({ok: true,
+      json: async () => ({connection, email: "private@example.test"})})));
+  };
+  await app.read();
+  await app.read(true);
+  pending[1]("connected"); await tick();
+  assert.equal(badge(), "Connected");
+  assert.equal(plan.querySelector("a").href, "https://chatgpt.com/settings/usage");
+  assert.doesNotMatch(root.textContent, /private@example/);
+  pending[0]("disconnected"); await tick();
+  assert.equal(badge(), "Connected");
+  for (const [state, expected] of [["identity", "Signed in"], ["disconnected", "Signed out"], ["invalid", "Unknown"]]) {
+    await app.read();
+    pending.at(-1)(state); await tick();
+    assert.equal(badge(), expected);
+    assert.equal($(".badge").textContent, "Off");
+  }
+});
+
 test("the owner sees the local ChatGPT command without a credential form or a provider call", async t => {
   const {p, $} = await setup(t, "owner", false, status("Disconnected", 0));
   const plan = $("section[aria-labelledby=acct-gpt]");

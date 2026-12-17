@@ -66,6 +66,16 @@ each command to choose a private location. The operator writes credentials to an
 owner-only file in `accounts-openai` under that state directory. Keep it private.
 Logout retains the account and client association for the next sign-in.
 
+The personal Accounts host can display the connection to a signed-in viewer.
+Set `data-openai="true"` alongside `data-personal="true"` on the Accounts HTML
+element only when the host serves `./openai.json` from `./run openai status --view`.
+Use the same operator state as login. Require the authenticated personal owner,
+a same-origin GET and `X-Hirsel-App: accounts`. Disable caching. This read-only
+response contains one field, `connection`, with value `connected`, `identity` or
+`disconnected`. It summarizes saved consent across local registrations. It does
+not check current entitlement with OpenAI or authorize an agent. Never serve
+the state directory or the full status output.
+
 This uses [OpenAI's local client flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in).
 Eligibility and consent are determined by OpenAI. You can [manage usage in ChatGPT](https://chatgpt.com/settings/usage).
 The Hub, browser views and Agents do not receive OAuth tokens. Connecting an

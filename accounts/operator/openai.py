@@ -423,7 +423,27 @@ def summary(record):
                 expires_at=record["expires_at"], agent_access=False)
 
 
+def view_status(state):
+    """Read the last atomic snapshot without acquiring the interactive login lock."""
+    directory = state / "accounts-openai"
+    path = directory / "registrations.json"
+    try:
+        private_path(state, stat.S_ISDIR)
+        private_path(directory, stat.S_ISDIR)
+        private_path(path, stat.S_ISREG)
+        accounts = json.loads(path.read_bytes())["accounts"]
+    except FileNotFoundError:
+        return "disconnected"
+    signed_in = [summary(record) for record in accounts.values()]
+    if any(item.get("plan_consent") for item in signed_in):
+        return "connected"
+    return "identity" if any(item["signed_in"] for item in signed_in) else "disconnected"
+
+
 def execute(args, *, state):
+    if args.operation == "status" and getattr(args, "view", False):
+        print(json.dumps({"connection": view_status(state)}))
+        return
     label = args.account
     require(re.fullmatch(r"[a-z0-9_-]{1,48}", label), "Use a short lowercase account label.")
     with vault(state) as (data, commit):
@@ -452,7 +472,8 @@ def commands(parser):
     mode.add_argument("--no-browser", action="store_true", help="print the local sign-in page without opening it")
     mode.add_argument("--remote", action="store_true", help="open OpenAI on another device and paste the redirect here")
     sign_in.add_argument("--port", type=int, default=0, help="loopback port, automatically selected by default")
-    actions.add_parser("status", help="list saved registrations without showing credentials")
+    status = actions.add_parser("status", help="list saved registrations without showing credentials")
+    status.add_argument("--view", action="store_true", help="only report whether a sign-in and plan consent exist")
     for action in (sign_in, actions.add_parser("models", help="read the account's visible ChatGPT models"),
                    actions.add_parser("logout", help="revoke this session and clear its local tokens")):
         action.add_argument("--account", default="personal", help="separate local label for each user and workspace")
