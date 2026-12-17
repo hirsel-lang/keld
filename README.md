@@ -34,6 +34,7 @@ queries, `std.lock.inventory`, `hirsel lock inspect --stdin --json`,
 tests, and `hirsel secret init --app`.
 The Hub, Codebase, compiler, Accounts, Mosaic and Lash sessions run in Hirsel. The local operator
 and its end-to-end harness use Python 3.10 or later with `cryptography`.
+OpenAI sign-in and its tests also use `PyJWT[crypto]>=2.7,<3`.
 The [native checks](#native-checks) only need Hirsel and the fetched packages.
 The browser tests use Node.
 
@@ -243,8 +244,12 @@ By default Accounts has no external network access or provider key. For a paid
 OpenRouter installation, select `prepare --agents --openrouter` before building
 the recipes. Set the key through `hirsel secret set accounts_openrouter --app "$AGENTS_APP"`
 and review a model and request limit in Accounts before sending.
-[ChatGPT plan sign-in](accounts/README.md#chatgpt) requires a supported, registered
-client. The personal network login grants no model allowance.
+
+For [Sign in with ChatGPT](accounts/README.md#chatgpt), run `./run openai login`
+or `./run openai login --remote` when the browser is on a different computer.
+Review plan access with OpenAI and use `./run openai models` to check the
+available models. The session belongs to the local operator. Agents still need
+an OpenRouter allowance to send messages.
 
 Stop the App before inspecting or rotating its secrets. Reuse the same deployment
 directory. `hirsel dev --fresh` discards its Catalog, including sealed values.

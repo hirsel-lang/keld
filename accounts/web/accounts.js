@@ -1,7 +1,7 @@
 // Accounts owns the provider key. This page only reads the allowance and asks
 // the owner Place to change it; it never sees, takes or stores a provider key.
 export const LIMIT = 1000;
-export const SETUP_URL = "https://developers.openai.com/siwc/quickstart";
+export const SETUP_URL = "https://developers.openai.com/siwc/token-sharing-open-source/sign-in";
 const POLL_MS = 20000;
 const STATES = new Set(["Disconnected", "Enabled", "Paused"]);
 const number = new Intl.NumberFormat("en");
@@ -169,11 +169,14 @@ export class Accounts {
     const plan = h("section", {class: "card side", "aria-labelledby": "acct-gpt"},
       h("div", {class: "card-head"},
         h("span", {class: "icon gpt", "aria-hidden": "true"}, "◎"),
-        h("div", {class: "title"}, h("p", {class: "eyebrow"}, "Plan"), h("h2", {id: "acct-gpt"}, "ChatGPT")),
-        h("span", {class: "badge", "data-tone": "off"}, "Not available")),
+        h("div", {class: "title"}, h("p", {class: "eyebrow"}, "OpenAI"), h("h2", {id: "acct-gpt"}, "ChatGPT")),
+        h("span", {class: "badge", "data-tone": "off"}, "Local sign-in")),
       h("div", {class: "card-body"},
-        h("p", {class: "lede"}, "ChatGPT sign-in isn’t available on this host. OpenAI requires an eligible app to connect your plan."),
-        h("p", {class: "lede"}, "Signing in to Hirsel OS alone gives agents no access to ChatGPT."),
+        who.owner && h("p", {class: "lede"}, "On the computer running your browser, open a terminal in HirselOS and run ",
+          h("code", {}, "./run openai login"), ". Choose Continue with ChatGPT in the tab that opens."),
+        who.owner && h("p", {class: "lede"}, "Using a remote terminal? Run ",
+          h("code", {}, "./run openai login --remote"), " and paste the redirect address into the private terminal prompt."),
+        h("p", {class: "lede"}, "The session stays with the operator. Agents cannot use your ChatGPT plan."),
         h("a", {class: "ghost", href: SETUP_URL, target: "_blank", rel: "noopener noreferrer"},
           "OpenAI sign-in requirements", h("span", {class: "arrow", "aria-hidden": "true"}, "↗"))));
 

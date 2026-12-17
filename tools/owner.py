@@ -178,6 +178,8 @@ def operator():
     if not (ROOT / "distribution").is_dir():
         return cli
 
+    from accounts.operator import openai
+    openai.commands(commands.add_parser("openai", help="manage local Sign in with ChatGPT"))
     from distribution import TEMPLATES, app_has_view, discover_apps
     from workbench import client_names
     apps = list(discover_apps())
@@ -245,7 +247,7 @@ def main():
     tool = os.environ.get("HIRSEL", "hirsel")
     state = args.state.absolute()
     try:
-        if args.action == "codebase":
+        if args.action in ("codebase", "openai"):
             return args.execute(args, state=state)
         if args.action == "agent-mcp":
             import agent_mcp

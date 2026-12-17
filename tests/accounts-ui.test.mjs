@@ -130,8 +130,8 @@ test("A working OS sign-in grants neither ChatGPT access nor a model allowance",
     assert.equal($("#acct-access").textContent, "Signed in through " + (personal ? "your private network" : "a connection file"));
     assert.equal($(".badge").textContent, "Off");
     const plan = $("section[aria-labelledby=acct-gpt]");
-    assert.equal(plan.querySelector(".badge").textContent, "Not available");
-    assert.equal(plan.querySelector("a").href, "https://developers.openai.com/siwc/quickstart");
+    assert.equal(plan.querySelector(".badge").textContent, "Local sign-in");
+    assert.equal(plan.querySelector("a").href, "https://developers.openai.com/siwc/token-sharing-open-source/sign-in");
     assert.equal(plan.querySelector("button"), null);
     assert.doesNotMatch(root.textContent, /Continue with ChatGPT/);
     app.link = "closed";
@@ -139,6 +139,16 @@ test("A working OS sign-in grants neither ChatGPT access nor a model allowance",
     assert.equal($("#acct-access").textContent, "Sign-in unavailable");
     assert.ok(p.calls.every(([op]) => op === "status"));
   }
+});
+
+test("the owner sees the local ChatGPT command without a credential form or a provider call", async t => {
+  const {p, $} = await setup(t, "owner", false, status("Disconnected", 0));
+  const plan = $("section[aria-labelledby=acct-gpt]");
+  assert.equal(plan.querySelector("code").textContent, "./run openai login");
+  assert.match(plan.textContent, /openai login --remote/);
+  assert.match(plan.textContent, /Agents cannot use your ChatGPT plan/);
+  assert.equal(plan.querySelector("form, input, button"), null);
+  assert.deepEqual(p.calls, [["status", undefined]]);
 });
 
 test("a viewer sees real usage with no controls, and an owner without a provider can only stop spending", async t => {

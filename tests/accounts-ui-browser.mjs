@@ -59,6 +59,9 @@ try {
       await page.goto(origin + "/#" + encodeURIComponent(JSON.stringify(scene)));
       await page.reload();
       await page.locator(".badge").first().filter({hasNotText: "Loading"}).waitFor();
+      const login = page.locator("section[aria-labelledby=acct-gpt] code");
+      assert.deepEqual(await login.allTextContents(), scene.sub === "owner"
+        ? ["./run openai login", "./run openai login --remote"] : []);
       if (review) {
         await page.locator("#acct-calls").fill("250");
         await page.getByRole("button", {name: "Review"}).click();
