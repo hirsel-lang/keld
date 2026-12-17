@@ -74,6 +74,7 @@ and an agent role sees no land control.
 | `codebase.propose` | `propose` |
 | `codebase.land` | `land` |
 | `compiler.check` | `check` |
+| `compiler.draft` | `checkDraft` |
 | `compiler.query` | `query` |
 
 ## Codebase
@@ -149,7 +150,8 @@ type CheckReport = {
 type Diagnostic = {
   severity: "error" | "warning" | "note",
   code?: string, message: string, package?: string,
-  path: string, start: number, end: number,            // byte offsets at report.rev
+  path: string, start: number, end: number,            // byte offsets in the checked snapshot
+  external?: boolean,
   notes?: { message: string, path?: string, start?: number, end?: number }[],
   fixes?: { title: string, edits: { path: string, start: number, end: number, replacement: string }[] }[],
 }
@@ -168,6 +170,7 @@ type SymbolReport = CheckReport & {
   } | null,
 }
 client.check(rev: Digest) → CheckReport
+client.checkDraft(rev: Digest, writes: Write[]) → CheckReport
 client.query(rev: Digest, question: Question) → SymbolReport
 ```
 
@@ -177,6 +180,20 @@ text. Dependents includes transitive callers. The workbench keeps a result with 
 saved revision and disables navigation after the tip moves or the destination changes.
 Pinned libraries outside the tree are visible as references only.
 
+`checkDraft` captures the selected bytes before reading the verified base
+revision. It supplies additions, replacements and deletions as a single
+edit batch per affected frozen workspace. Only Hirsel sources participate.
+Manifest or lock changes, duplicate paths, unsupported source kinds and
+edits outside declared members prevent a draft check. At most 256 writes
+and 768 KiB of edited content are accepted. Each workspace must also fit
+the browser input limit with its saved sources and edits combined.
+
+For drafts, `report.rev` identifies the saved base. The workbench keeps the
+draft report separate from the saved report used for review. Editing, saving,
+recovery or a competing tip invalidates the draft and discards late answers.
+Retrying a draft always calls `checkDraft`. No compiler operation writes to
+Codebase or executes project tests.
+
 The UI applies the following rules to a report.
 
 - It shows "no diagnostics" as clean only when every member is `complete` and `truncated` is
@@ -185,9 +202,9 @@ The UI applies the following rules to a report.
   and each supplied library. A workspace refusal keeps each known entry visible as
   `unavailable`. If the lock itself cannot be read, a single unavailable row names the
   workspace. Other workspaces retain their results.
-- It draws a diagnostic range, or applies a fix, only on a buffer that is byte-identical to that
-  file at `report.rev`.
-- It checks saved revisions only and says how many unsaved files a check leaves out.
+- It draws ranges on matching saved bytes or the current draft. All files in a
+  fix must still match the active report and be editable.
+- It labels draft results and says how many unsaved files a saved check leaves out.
 - If `compiler.check` is not in `operations`, Dev shows no compiler panel and no CHECK. It never
   invents a result.
 

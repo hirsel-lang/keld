@@ -23,7 +23,10 @@ function renderCompiler(ws, ui, el) {
   }
   if (!o) { swap(el, rule("COMPILER"), h("p", { class: "empty" }, "Open a change to check it.")); return; }
   const c = o.check;
-  const dirty = ws.dirtyPaths().length;
+  const paths = ws.dirtyPaths();
+  const dirty = paths.length;
+  const draft = ws.canCheckDraft(paths);
+  const offline = s.connection.state !== "open";
   const parts = [
     rule("COMPILER"),
     h(
@@ -31,20 +34,30 @@ function renderCompiler(ws, ui, el) {
       { class: "check-head" },
       c.status === "pending"
         ? cmd("STOP CHECK", () => ws.stopCheck(), { key: "run-check" })
-        : cmd("CHECK SAVED TIP", () => ws.check(), { tone: "primary", key: "run-check" }),
+        : [
+          draft ? cmd("CHECK DRAFT", () => ws.check({draft: true}), {tone: "primary", key: "run-draft", disabled: offline}) : null,
+          cmd("CHECK SAVED TIP", () => ws.check(), { tone: draft ? null : "primary", key: "run-check", disabled: offline }),
+        ],
       revChip(o.pinned),
     ),
   ];
   if (ws.can("compiler.query")) parts.push(symbolLookup(ws, ui, o));
-  if (dirty) parts.push(h("p", { class: "quiet-note" }, `${dirty} unsaved file${dirty === 1 ? "" : "s"} not included. Checks read saved revisions only.`));
-  if (c.status === "idle") parts.push(h("p", { class: "empty" }, "No check has run for this change in this session."));
+  if (c.draft) {
+    const n = c.draft.count;
+    parts.push(h("p", {class: "quiet-note draft-scope"}, `Draft · ${n} unsaved Hirsel file${n === 1 ? "" : "s"} · Nothing saved. Tests were not run.`));
+  } else if (dirty) {
+    const hint = draft ? "Check Draft sends unsaved Hirsel source to the attached compiler."
+      : paths.some(p => /(^|\/)hirsel\.(hcfg|lock)$/.test(p)) ? "Save manifest or lock changes before checking a draft." : "";
+    parts.push(h("p", {class: "quiet-note"}, `Saved checks exclude ${dirty} unsaved file${dirty === 1 ? "" : "s"}. ${hint}`));
+  }
+  if (c.status === "idle") parts.push(h("p", { class: "empty" }, "No saved tip check has run for this change in this session."));
   else if (c.status === "pending") {
     const p = c.progress;
     parts.push(h("p", { class: "pending", role: "status" }, "Checking ", revChip(c.rev),
       p ? h("span", { class: "check-progress", dataset: { index: p.index } },
         " · " + p.index + " of " + p.total + " · " + p.workspace) : null));
   } else if (c.status === "stopped") parts.push(h("p", { class: "quiet-note" }, "Check stopped. No verdict for ", revChip(c.rev), "."));
-  else if (c.status === "error") parts.push(h("div", { class: "fail", role: "alert" }, h("p", null, c.error.message), cmd("RETRY", () => ws.check(), { key: "check-retry" })));
+  else if (c.status === "error") parts.push(h("div", { class: "fail", role: "alert" }, h("p", null, c.error.message), cmd("RETRY", () => ws.check({draft: Boolean(c.draft)}), { key: "check-retry", disabled: offline })));
   else parts.push(...reportView(ws, ui, c));
   swap(el, ...parts);
 }
@@ -157,7 +170,8 @@ function reportView(ws, ui, c) {
   for (const d of r.diagnostics) counts[d.severity] = (counts[d.severity] || 0) + 1;
   let verdict;
   if (!r.diagnostics.length && complete && r.rev !== o.pinned.rev) verdict = h("p", { class: "verdict verdict-warn" }, "Only the previous revision passed this check.");
-  else if (!r.diagnostics.length && complete) verdict = h("p", { class: "verdict verdict-ok" }, "✓ No diagnostics. Every member was fully covered.");
+  else if (!r.diagnostics.length && complete) verdict = h("p", { class: "verdict verdict-ok" },
+    c.draft ? "✓ No diagnostics in the checked draft workspaces." : "✓ No diagnostics. Every member was fully covered.");
   else if (!r.diagnostics.length) verdict = h("p", { class: "verdict verdict-warn" }, r.truncated
     ? "The report is incomplete. Some diagnostics were omitted."
     : "Coverage is incomplete. See the affected entries below.");
@@ -182,11 +196,14 @@ function reportView(ws, ui, c) {
       out.push(h("ul", { class: "diags", role: "list" }, list.sort((a, b) => a.start - b.start).map((d, i) => diagItem(ws, ui, d, `${path}:${i}`))));
     }
   }
-  out.push(h("p", { class: "quiet-note" }, `Checked at ${clock(c.at)} · ${r.diagnostics.length} diagnostics · ${modKey()}S then CHECK to re-run after saving.`));
+  out.push(h("p", { class: "quiet-note" }, c.draft
+    ? `Draft checked at ${clock(c.at)} · ${modKey()}S to save, then check the saved tip for review.`
+    : `Saved tip checked at ${clock(c.at)} · ${r.diagnostics.length} diagnostics.`));
   return out;
 }
 
 function diagLocation(ws, d) {
+  if (d.external) return "external";
   const o = ws.state.open;
   const buf = o.buffers.get(d.path);
   if (buf && ws.diagnosticsApply(d.path)) {
@@ -198,13 +215,14 @@ function diagLocation(ws, d) {
 }
 
 function diagItem(ws, ui, d, key) {
+  const check = ws.state.open.check;
   const sev = { error: "E", warning: "W", note: "N" }[d.severity] || "?";
-  const exists = ws.paths().includes(d.path);
+  const exists = !d.external && ws.paths().includes(d.path);
   const fixes = (d.fixes || []).map((f, i) =>
     cmd(`FIX: ${f.title}`, async () => {
-      const ok = await ws.applyFix(f);
+      const ok = await ws.applyFix(f, check);
       if (!ok) ws.notify("warn", "This fix no longer applies: a file it edits differs from the checked revision.");
-    }, { key: `fix:${key}:${i}`, disabled: !f.edits.every((e) => !ws.state.open.buffers.has(e.path) || ws.diagnosticsApply(e.path)) }),
+    }, { key: `fix:${key}:${i}`, disabled: !ws.canChangeFiles() || !f.edits.every((e) => !ws.state.open.buffers.has(e.path) || ws.diagnosticsApply(e.path)) }),
   );
   return h(
     "li",
@@ -216,7 +234,7 @@ function diagItem(ws, ui, d, key) {
         class: "diag-jump",
         disabled: !exists,
         dataset: { focusKey: `diag:${key}` },
-        onClick: () => ui.jumpTo(d),
+        onClick: () => ui.jumpTo(d, check.rev, check),
       },
       h("span", { class: "diag-sev", "aria-label": d.severity }, `[${sev}]`),
       h("span", { class: "diag-msg" }, d.message),

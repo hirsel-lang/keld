@@ -117,7 +117,12 @@ export function renderMast(ws, el, ui) {
       );
     }
     if (ws.can("compiler.check")) {
-      cmds.append(cmd(o.check.status === "pending" ? "CHECKING" : "CHECK", () => { ui.side(); ws.check(); }, { disabled: o.check.status === "pending", key: "check" }));
+      const draft = ws.canCheckDraft(dirty);
+      cmds.append(cmd(o.check.status === "pending" ? "CHECKING" : draft ? "CHECK DRAFT" : "CHECK",
+        () => { ui.side(); ws.check({draft}); }, {
+          disabled: o.check.status === "pending" || ws.state.connection.state !== "open",
+          title: draft ? "Check unsaved Hirsel source with the attached compiler" : "Check the saved tip", key: "check",
+        }));
     }
     const p = ws.proposal();
     const pending = ws.pendingReviews().length;

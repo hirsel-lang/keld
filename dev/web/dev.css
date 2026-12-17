@@ -255,6 +255,7 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .hd .deck-by, .hd .deck-lede { color: var(--ink-3); font-size: 12px; }
+.hd .deck-by { overflow-wrap: anywhere; }
 .hd .state { padding: 0 5px; border: 1px solid currentColor; font-size: 10px; letter-spacing: 0.12em; line-height: 15px; }
 .hd .state-open { color: var(--ink-2); }
 .hd .state-proposed { color: var(--info); }

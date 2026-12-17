@@ -27,8 +27,10 @@ for Agents and Dev. Set the same project label, use `--dev` on Agents and
 `--agents` on Dev. Use `dev` to read or `dev-owner` to edit and approve.
 Each view authenticates separately.
 
-1. In Dev, save your work and choose **Ask an agent**. Choose **Propose changes**
-   in Agents when you want it to write a draft. Sending needs a working model.
+1. In Dev, edit in memory. With a compiler attached, choose **Check Draft**
+   to check unsaved Hirsel source. Save your work and choose **Ask an agent**.
+   Choose **Propose changes** in Agents when you want it to write a draft.
+   Sending needs a working model.
 2. In **Project work**, choose **Review in Dev**. Existing proposals are also
    available in Dev under **Pending review**, even with the model offline.
 3. Inspect the diff and select **Check this tip** with a compiler attached.
@@ -132,6 +134,8 @@ The shared installed kit still needs end-to-end qualification. Automatic
 host setup, local workspace upload, Home catalog refresh and personal session
 renewal require host integration. [Home](home) and [Canvas](home/canvas)
 consume a display catalog. Never distribute a Hub credential to them.
-Codebase exchanges typed snapshots until the filesystem can round-trip
-executable modes and symbolic links. A successful recipe build or SDK export
-does not establish an installed service, a working provider or a deployment.
+Dev works directly on verified Codebase bytes without a filesystem checkout.
+Compiler diagnostics include test sources. Project builds and test execution
+from those bytes still need upstream Hirsel support. A successful recipe
+build or SDK export does not establish an installed service, a working
+provider or a deployment.

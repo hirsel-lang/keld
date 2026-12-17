@@ -56,32 +56,58 @@ async function input(client, entry, options) {
   return client.file(entry.file, options);
 }
 
-async function workspace(client, compiler, entries, base, scope, options, question) {
+const directory = d => d === "." ? "ws" : "ws/" + d;
+const manifest = /(^|\/)hirsel\.(hcfg|lock)$/;
+const sourceLimit = 786432;
+
+// The member that owns a workspace-relative name, or null when no declared
+// member does. The workspace manifest always belongs to the root.
+function place(name, dirs) {
+  const owner = dirs.filter(d => d !== "." && name.startsWith(d + "/"))
+    .sort((a, b) => b.length - a.length)[0] ?? ".";
+  if (owner === "." && !dirs.includes(".") && name !== "hirsel.hcfg") return null;
+  return {owner, path: owner === "." ? name : name.slice(owner.length + 1)};
+}
+
+async function workspace(client, compiler, entries, base, scope, options, question, drafts = []) {
   const {dirs, roots, names} = scope;
   const parts = new Map(dirs.map(dir => [dir, []]));
   const files = new Map();
   if (!parts.has(".")) parts.set(".", []);
-  const prefixes = dirs.filter(d => d !== ".").sort((a, b) => b.length - a.length);
-  const directory = d => d === "." ? "ws" : "ws/" + d;
   let size = 0;
+  const admit = (name, content) => {
+    size += content.byteLength + encoder.encode(name).length + 16;
+    if (size > sourceLimit) throw problem("too_large", "Workspace sources exceed the browser call limit.");
+  };
   for (const entry of entries) {
     if (!entry.path.startsWith(base)) continue;
     const name = entry.path.slice(base.length);
     if (!name.endsWith(".hirsel") && !/(^|\/)hirsel\.hcfg$/.test(name)) continue;
-    const owner = prefixes.find(d => name.startsWith(d + "/")) ?? ".";
-    if (owner === "." && !dirs.includes(".") && name !== "hirsel.hcfg") continue;
-    const path = owner === "." ? name : name.slice(owner.length + 1);
+    const at = place(name, dirs);
+    if (!at) continue;
     const content = await input(client, entry, options);
-    size += content.byteLength + encoder.encode(name).length + 16;
-    if (size > 786432) throw problem("too_large", "Workspace sources exceed the browser call limit. Use the native analysis CLI.");
-    parts.get(owner).push({path, content});
-    files.set(directory(owner) + "/" + path, {path: entry.path, content});
+    admit(name, content);
+    parts.get(at.owner).push({path: at.path, content});
+    files.set(directory(at.owner) + "/" + at.path, {path: entry.path, content});
   }
+  // Unsaved edits apply over the saved snapshot; diagnostics map onto the edited bytes.
+  const changes = drafts.map(draft => {
+    const name = draft.path.slice(base.length);
+    const {owner, path} = place(name, dirs);
+    const key = directory(owner) + "/" + path;
+    if (draft.delete) {
+      files.delete(key);
+      return {tag: "Delete", values: [directory(owner), path]};
+    }
+    admit(name, draft.bytes);
+    files.set(key, {path: draft.path, content: draft.bytes});
+    return {tag: "Put", values: [directory(owner), {path, content: draft.bytes}]};
+  });
   const members = [...parts.keys()].sort().map(d => ({directory: directory(d), files: parts.get(d)}));
   const query = question ? namedQuery(question, files, base) : {tag: "Diagnostics"};
   checkAbort(options);
   const reply = await compiler.call("analyze", {
-    members, roots, include_tests: true, changes: [], queries: [query], max_rows: 2000n,
+    members, roots, include_tests: true, changes, queries: [query], max_rows: 2000n,
   }, options);
   checkAbort(options);
   const [answer] = reply;
@@ -145,8 +171,7 @@ function namedQuery(q, files, base) {
 export async function queryRevision(client, compiler, rev, question, options) {
   if (!compiler) throw problem("forbidden", "No compiler is attached.");
   const tree = await client.revision(rev, options);
-  const locks = tree.filter(e => /(^|\/)hirsel\.lock$/.test(e.path))
-    .map(lock => ({lock, base: lock.path.slice(0, -"hirsel.lock".length)}))
+  const locks = frozen(tree)
     .filter(({base}) => question.path.startsWith(base)).sort((a, b) => b.base.length - a.base.length);
   if (!locks.length) throw problem("missing", "There is no frozen workspace for this file.");
   const {base, lock} = locks[0];
@@ -154,33 +179,117 @@ export async function queryRevision(client, compiler, rev, question, options) {
   return {rev, ...await workspace(client, compiler, tree, base, scope, options, question)};
 }
 
+const frozen = tree => tree.filter(e => /(^|\/)hirsel\.lock$/.test(e.path))
+  .map(lock => ({lock, base: lock.path.slice(0, -"hirsel.lock".length)}));
+
+// One workspace's rows. A failure anywhere marks every declared entry
+// unavailable so a refusal can never read as a clean verdict.
+async function gather(result, unit, index, total, options, run) {
+  checkAbort(options);
+  const {base} = unit;
+  const label = base.slice(0, -1) || ".";
+  options?.progress?.({index, total, workspace: label});
+  try {
+    if (unit.error) throw unit.error;
+    const report = await run();
+    result.members.push(...report.members.map(row => ({...row, workspace: label})));
+    result.diagnostics.push(...report.diagnostics);
+    result.truncated ||= report.truncated;
+  } catch (error) {
+    checkAbort(options);
+    if (error.code === "cancelled") throw error;
+    const names = unit.scope ? unit.scope.names.values() : [base || "."];
+    for (const name of names) {
+      result.members.push({workspace: label, package: name || (base || ".") + " (workspace)",
+                           coverage: "unavailable", reason: error.message});
+    }
+  }
+}
+
 export async function checkRevision(client, compiler, rev, options) {
   if (!compiler) throw problem("forbidden", "No compiler is attached.");
   const tree = await client.revision(rev, options);
-  const locks = tree.filter(e => /(^|\/)hirsel\.lock$/.test(e.path));
-  if (!locks.length) throw problem("missing", "This revision contains no frozen Hirsel workspace.");
+  const units = frozen(tree);
+  if (!units.length) throw problem("missing", "This revision contains no frozen Hirsel workspace.");
   const result = {rev, members: [], diagnostics: [], truncated: false};
-  for (const [index, lock] of locks.entries()) {
+  for (const [index, unit] of units.entries()) {
+    await gather(result, unit, index + 1, units.length, options, async () => {
+      unit.scope = await client.inspectLock(await input(client, unit.lock, options), options);
+      return workspace(client, compiler, tree, unit.base, unit.scope, options);
+    });
+  }
+  return result;
+}
+
+// Unsaved compiler sources, validated before anything is read. Other files
+// cannot change a verdict and are ignored; a manifest or lock edit would need
+// an inventory the saved revision does not freeze.
+function sources(writes) {
+  if (!Array.isArray(writes)) throw problem("invalid", "Supply the draft as a list of writes.");
+  if (writes.length > 256) throw problem("too_large", "A change can save at most 256 paths at once.");
+  const seen = new Set(), drafts = [];
+  let size = 0;
+  for (const write of writes) {
+    const path = write?.path;
+    if (typeof path !== "string" || !path) throw problem("invalid", "Each draft write names a path.");
+    if (seen.has(path)) throw problem("invalid", "The draft writes " + path + " twice.");
+    seen.add(path);
+    if (!path.endsWith(".hirsel") && !manifest.test(path)) continue;
+    if (/[\\\0]/.test(path) || path.split("/").some(part => !part || part === "." || part === "..")) {
+      throw problem("invalid", "Invalid draft path " + path + ".");
+    }
+    if (manifest.test(path)) {
+      throw problem("invalid", "Save " + path + " before checking: a draft check uses the saved manifests and lock.");
+    }
+    if (write.delete) {
+      drafts.push({path, delete: true});
+      continue;
+    }
+    if (write.kind === "symlink") throw problem("invalid", "A compiler input is a symbolic link.");
+    if (write.kind !== "file" && write.kind !== "executable") throw problem("invalid", "Unknown kind for " + path + ".");
+    if (!(write.bytes instanceof Uint8Array)) throw problem("invalid", "The draft of " + path + " has no bytes.");
+    size += write.bytes.byteLength;
+    if (size > sourceLimit) throw problem("too_large", "Draft sources exceed the browser call limit.");
+    // Capture the exact selection before the first asynchronous Codebase read.
+    drafts.push({path, bytes: new Uint8Array(write.bytes)});
+  }
+  if (!drafts.length) throw problem("invalid", "The draft changes no Hirsel source.");
+  return drafts;
+}
+
+export async function checkDraft(client, compiler, rev, writes, options) {
+  if (!compiler) throw problem("forbidden", "No compiler is attached.");
+  const drafts = sources(writes);
+  const tree = await client.revision(rev, options);
+  const saved = new Set(tree.map(entry => entry.path));
+  for (const draft of drafts) {
+    if (draft.delete && !saved.has(draft.path)) throw problem("missing", draft.path + " is not in the saved revision.");
+  }
+  const units = frozen(tree).filter(({base}) => drafts.some(d => d.path.startsWith(base)));
+  for (const unit of units) {
     checkAbort(options);
-    const base = lock.path.slice(0, -"hirsel.lock".length);
-    const label = base.slice(0, -1) || ".";
-    options?.progress?.({index: index + 1, total: locks.length, workspace: label});
-    let scope;
     try {
-      scope = await client.inspectLock(await input(client, lock, options), options);
-      const report = await workspace(client, compiler, tree, base, scope, options);
-      result.members.push(...report.members.map(row => ({...row, workspace: label})));
-      result.diagnostics.push(...report.diagnostics);
-      result.truncated ||= report.truncated;
+      unit.scope = await client.inspectLock(await input(client, unit.lock, options), options);
     } catch (error) {
       checkAbort(options);
       if (error.code === "cancelled") throw error;
-      const names = scope ? scope.names.values() : [base || "."];
-      for (const name of names) {
-        result.members.push({workspace: label, package: name || (base || ".") + " (workspace)",
-                             coverage: "unavailable", reason: error.message});
-      }
+      unit.error = error;
     }
+  }
+  // A workspace whose lock cannot be read may own an edit; it reports unavailable.
+  const owns = (unit, draft) => draft.path.startsWith(unit.base)
+    && (unit.error || place(draft.path.slice(unit.base.length), unit.scope.dirs));
+  for (const draft of drafts) {
+    if (!units.some(unit => owns(unit, draft))) {
+      throw problem("invalid", draft.path + " is not in a declared member of a frozen workspace.");
+    }
+  }
+  const affected = units.filter(unit => drafts.some(draft => owns(unit, draft)));
+  const result = {rev, members: [], diagnostics: [], truncated: false};
+  for (const [index, unit] of affected.entries()) {
+    await gather(result, unit, index + 1, affected.length, options, () =>
+      workspace(client, compiler, tree, unit.base, unit.scope, options, null,
+                drafts.filter(draft => owns(unit, draft))));
   }
   return result;
 }

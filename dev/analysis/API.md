@@ -32,7 +32,7 @@ a refused workspace or query. Invalid stdin exits 65. In JSON, byte strings use 
 | Dependents | `{"Dependents":["administrator",true]}` |
 | Authority | `{"Authority":"administrator"}` |
 
-The answer includes the compiler identity, revision, resolved target, test selection, coverage per member, diagnostics and omitted rows, resolution, source sites and authority evidence. An absent authority card for a private definition makes no claim about its permissions. A partial or unavailable member, a missing coverage row, or dropped diagnostics prevent a clean result. Diagnostics use one-based line and Unicode scalar column positions. The browser resolves these into UTF-8 byte ranges on the saved tree and offers only safe fixes whose complete ranges can be located.
+The answer includes the compiler identity, revision, resolved target, test selection, coverage per member, diagnostics and omitted rows, resolution, source sites and authority evidence. An absent authority card for a private definition makes no claim about its permissions. A partial or unavailable member, a missing coverage row, or dropped diagnostics prevent a clean result. Diagnostics use one-based line and Unicode scalar column positions. The browser resolves these into UTF-8 byte ranges on the checked snapshot and offers only safe fixes whose complete ranges can be located.
 
 ## Using the workbench
 
@@ -42,8 +42,14 @@ the selection for references, transitive dependents and authority. The authority
 capability operations and the supporting paths returned by the compiler. If a short name is
 ambiguous, enter its full name. External library references cannot open an unrelated local file.
 
+**Check Draft** uses the verified Codebase revision and the saved lock inventory.
+Dev sends the affected workspaces to `main/analyze` with unsaved source edits
+in `changes`. The engine derives an immutable snapshot in memory. Diagnostic
+ranges and safe fixes refer to the edited bytes. Editing again clears the
+result. Save any manifest or lock changes before checking a draft.
+
 **Check saved tip** reads every frozen workspace on the revision. An unsaved buffer is excluded.
-Save the buffer before navigating to a byte range in it. The compiler panel keeps partial results
+Save the buffer before following saved ranges in it. The compiler panel keeps partial results
 visible and groups entries by workspace. If a check fails after reading the lock,
 the report keeps the full inventory for that workspace and shows why it was unavailable.
 If the lock itself is unreadable, a single warning identifies the workspace. A truncated
@@ -55,7 +61,7 @@ The Hub pins the [analysis Place](place/main.hirsel) in its own process. It acce
 
 - The `installer` role can only deposit canonical library contents. `main/deposit` takes the lowercase root without a prefix, a byte offset, the total length and a 64 KiB part. Only the final part may be shorter. The returned boolean confirms whether the whole package has been verified and atomically stored. The package limit is 8 MiB.
 - The browser role `dev` and a session with a 60-second `agent:` ticket naming its Store can inspect frozen locks and query workspaces. `main/inspect_lock` takes the lock bytes as `content` and returns the member directory and library root paired with each package identity. It neither compiles nor fetches dependencies. For `main/analyze`, each caller submits the library request with `roots` replacing `pins`. The service loads at most 16 MiB of verified dependencies. A single worker owns the compiler and serializes access. Sessions have no authority to name files on the machine. A missing root refuses the request.
-- The browser checks each frozen workspace found at a saved Codebase revision. The check covers the members in each lock, including test sources. The App composition and undeclared files require their own gates. The browser reports unavailable workspaces when a request or result exceeds a wire limit. Use the local program for a larger report.
+- Coverage follows each frozen lock and includes test sources. App composition and undeclared files require their own gates. The browser reports unavailable workspaces when a request or result exceeds a wire limit. The workspace API supplies diagnostics. Executing tests and producing build artifacts from the same bytes require an upstream runner contract.
 
 ## Frozen input check
 

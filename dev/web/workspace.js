@@ -217,10 +217,12 @@ export class Workspace {
     if (o.fromReview && (!sameRef(o.change.tip, rec.tip) || o.change.proposal !== rec.proposal)) o.reviewMoved = true;
     o.change = rec;
     this.reconcileAction();
+    if (rec.state === "landed") this.clearDraftCheck();
     if (sameRef(rec.tip, o.pinned) || rec.tip.generation < o.pinned.generation) {
       if (o.moved && sameRef(o.moved, o.pinned)) o.moved = null;
       return;
     }
+    this.clearDraftCheck();
     const busy = this.dirtyPaths().length > 0 || (o.write && o.write.status !== "failed") || o.recovery || o.onto;
     if (busy) {
       o.moved = rec.tip;
@@ -451,6 +453,10 @@ export class Workspace {
     if (!this.canEdit() || !buf || buf.status !== "ready" || !buf.doc?.editable) return;
     const before = this.isDirty(buf);
     buf.text = text;
+    if (this.clearDraftCheck()) {
+      this.emit("nav", "mast", "status", "center-head", "check");
+      return;
+    }
     if (before !== this.isDirty(buf)) this.emit("nav", "mast", "status", "center-head");
     else this.emit("status");
   }
@@ -460,6 +466,7 @@ export class Workspace {
     const o = this.state.open;
     const problem = pathProblem(path, this.paths());
     if (problem) return problem;
+    this.clearDraftCheck();
     o.buffers.set(path, { path, entry: null, kind: "file", status: "ready", original: null, doc: blankDoc(), text: "", bytes: null, deleted: false });
     this.openFile(path);
     this.emit("nav", "mast", "status");
@@ -468,6 +475,7 @@ export class Workspace {
 
   deleteFile(path) {
     if (!this.canChangeFiles()) return;
+    this.clearDraftCheck();
     const o = this.state.open;
     const buf = o.buffers.get(path);
     if (buf && !buf.entry) {
@@ -485,6 +493,7 @@ export class Workspace {
 
   restoreFile(path) {
     if (!this.canChangeFiles()) return;
+    this.clearDraftCheck();
     const o = this.state.open;
     const buf = o.buffers.get(path);
     if (!buf) return;
@@ -495,6 +504,7 @@ export class Workspace {
 
   revertFile(path) {
     if (!this.canChangeFiles()) return;
+    this.clearDraftCheck();
     const o = this.state.open;
     const buf = o.buffers.get(path);
     if (!buf) return;
@@ -507,6 +517,7 @@ export class Workspace {
   normalize(path) {
     const buf = this.state.open.buffers.get(path);
     if (!this.canChangeFiles() || !buf || buf.kind === "symlink" || buf.doc?.kind !== "mixed") return;
+    this.clearDraftCheck();
     buf.bytes = null;
     buf.doc = { kind: "text", text: buf.doc.text, bom: buf.doc.bom, eol: "lf", editable: true };
     buf.text = buf.doc.text;
@@ -517,6 +528,7 @@ export class Workspace {
   async discardEdits() {
     const o = this.state.open;
     if (!o || (o.write && o.write.status === "pending")) return;
+    this.clearDraftCheck();
     o.buffers = new Map();
     o.onto = null;
     o.write = null;
@@ -560,6 +572,7 @@ export class Workspace {
 
   async save() {
     if (!this.canSave()) return;
+    this.clearDraftCheck();
     const o = this.state.open;
     const writes = this.collectWrites();
     const request = { change: o.name, expected: o.pinned, onto: o.onto, writes, requestId: uuid() };
@@ -708,6 +721,7 @@ export class Workspace {
     const o = this.state.open;
     const target = this.state.targets.get(o.change.target);
     if (o.write?.status === "pending" || o.write?.status === "unknown" || o.recovery?.status === "applying") return;
+    this.clearDraftCheck();
     o.recovery = { kind, theirs, conflict, status: "loading", files: [], activeIndex: 0, target: target ? target.name : o.change.target };
     o.view = "recovery";
     this.emit("all");
@@ -910,7 +924,9 @@ export class Workspace {
   }
 
   checkSummary() {
-    const {check, pinned} = this.state.open;
+    const {check: active, pinned} = this.state.open;
+    // Review and landing describe only evidence about a saved revision.
+    const check = active.draft?.saved ?? active;
     if (!this.can("compiler.check")) return "No compiler attached. This tip is unchecked.";
     if (check.status === "idle") return "This saved tip has not been checked here.";
     if (check.rev !== pinned.rev) return "The tip has changed. Check this revision again.";
@@ -1046,24 +1062,44 @@ export class Workspace {
   }
 
   // ── compiler ───────────────────────────────────────────────────────────
+  canCheckDraft(paths = this.dirtyPaths()) {
+    const o = this.state.open;
+    return Boolean(o && this.can("compiler.draft") && this.can("compiler.check")
+      && this.canChangeFiles() && !o.onto && !o.moved && !o.write && sameRef(o.treeRef, o.pinned)
+      && this.state.changes.get(o.name) === o.change && sameRef(o.change.tip, o.pinned)
+      && paths.some(path => path.endsWith(".hirsel"))
+      && !paths.some(path => /(^|\/)hirsel\.(hcfg|lock)$/.test(path)));
+  }
+
+  clearDraftCheck() {
+    const o = this.state.open;
+    if (!o?.check.draft) return false;
+    o.check.controller?.abort();
+    o.check = o.check.draft.saved;
+    return true;
+  }
+
   stopCheck() {
     const o = this.state.open;
     if (o?.check.status !== "pending") return;
     o.check.controller.abort();
-    o.check = { status: "stopped", rev: o.check.rev };
+    o.check = { status: "stopped", rev: o.check.rev, draft: o.check.draft };
     this.emit("check", "status", "editor", "mast");
     this.say("Check stopped.");
   }
 
-  async check() {
+  async check({ draft = false } = {}) {
     const o = this.state.open;
     if (!o || o.check.status === "pending" || !this.can("compiler.check")) return;
+    if (draft && (!this.canCheckDraft() || this.state.connection.state !== "open")) return;
     const rev = o.pinned.rev;
+    const edits = draft ? this.collectWrites().filter(w => w.path.endsWith(".hirsel")) : null;
+    const scope = draft ? { saved: o.check.draft?.saved ?? o.check, count: edits.length } : null;
     const controller = new AbortController();
-    const mine = (o.check = { status: "pending", rev, controller, excluded: this.dirtyPaths().length, startedAt: Date.now() });
+    const mine = (o.check = { status: "pending", rev, controller, draft: scope, startedAt: Date.now() });
     this.emit("check", "status", "mast");
     try {
-      const report = await this.request("check", [rev], {
+      const report = await this.request(draft ? "checkDraft" : "check", draft ? [rev, edits] : [rev], {
         signal: controller.signal,
         progress: value => {
           if (controller.signal.aborted || this.state.open !== o || o.check !== mine) return;
@@ -1073,11 +1109,11 @@ export class Workspace {
       });
       if (controller.signal.aborted || this.state.open !== o || o.check !== mine) return;
       if (report.rev !== rev) throw { code: "stale", message: "The check returned another revision." };
-      o.check = { status: "ready", rev, report, excluded: mine.excluded, at: new Date() };
-      this.say(this.checkSummary());
+      o.check = { status: "ready", rev, report, draft: scope, at: new Date() };
+      this.say(draft ? "Draft check finished. See compiler coverage and diagnostics." : this.checkSummary());
     } catch (e) {
       if (controller.signal.aborted || this.state.open !== o || o.check !== mine) return;
-      o.check = { status: "error", rev, error: e };
+      o.check = { status: "error", rev, draft: scope, error: e };
     }
     this.emit("check", "status", "editor", "mast");
   }
@@ -1117,17 +1153,25 @@ export class Workspace {
     return Boolean(buf && buf.status === "ready" && !buf.deleted && !this.isDirty(buf) && isTextDoc(buf.doc));
   }
 
-  /** True when diagnostics at report.rev may be drawn on this buffer. */
+  /** Draft results are discarded on every edit, including edits to another file. */
   diagnosticsApply(path) {
     const o = this.state.open;
-    return Boolean(o && o.check.status === "ready" && this.canLocate(path, o.check.rev));
+    if (!o || o.check.status !== "ready") return false;
+    if (!o.check.draft) return this.canLocate(path, o.check.rev);
+    const buf = o.buffers.get(path);
+    return Boolean(buf?.status === "ready" && !buf.deleted && isTextDoc(buf.doc));
   }
 
-  async applyFix(fix) {
+  async applyFix(fix, check = this.state.open?.check) {
     const o = this.state.open;
+    if (!o || o.check !== check || !this.canChangeFiles()) return false;
     const paths = [...new Set(fix.edits.map((e) => e.path))];
-    for (const p of paths) if (!o.buffers.has(p)) await this.openFile(p);
-    if (!paths.every((p) => this.diagnosticsApply(p))) return false;
+    for (const p of paths) {
+      if (!o.buffers.has(p)) await this.openFile(p);
+      if (this.state.open !== o || o.check !== check || !this.canChangeFiles()) return false;
+    }
+    if (!paths.every(p => this.diagnosticsApply(p) && o.buffers.get(p).doc.editable)) return false;
+    this.clearDraftCheck();
     for (const p of paths) {
       const buf = o.buffers.get(p);
       const map = new ByteMap(buf.doc, buf.text);

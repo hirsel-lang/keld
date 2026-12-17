@@ -566,6 +566,120 @@ test("an unchanged landing retry keeps the original operation and request", asyn
 
 // ── compiler ─────────────────────────────────────────────────────────────
 
+const draftOps = ["codebase.read", "codebase.write", "compiler.check", "compiler.draft"];
+const covered = (rev, diagnostics = []) => ({
+  rev, diagnostics, truncated: false, members: [{package: "parser", coverage: "complete"}],
+});
+
+test("Check Draft sends only unsaved source, navigates its byte ranges and leaves fixes unsaved", async () => {
+  const {el, cb, client} = await boot({files: FILES, operations: draftOps});
+  await openChange(el, "fix-parser");
+  await openFile(el, "README");
+  type(el, "unrelated draft");
+  assert.ok(!hasButton(el, "CHECK DRAFT"));
+  const path = "src/parse.hirsel";
+  await openFile(el, path);
+  type(el, "// π\nabc\n");
+  const requests = [];
+  client.checkDraft = async (rev, writes) => {
+    requests.push({rev, writes});
+    const at = {path, start: 8, end: 9};
+    return covered(rev, [{...at, severity: "error", code: "E", message: "replace b",
+      fixes: [{title: "replace b", edits: [{...at, replacement: "B"}]}]}]);
+  };
+  button(el, "CHECK DRAFT").click();
+  await settle();
+  assert.deepEqual(requests, [{rev: cb.changes.get("fix-parser").tip.rev,
+    writes: [{path, kind: "file", bytes: new TextEncoder().encode("// π\r\nabc\r\n")}]}]);
+  assert.match(el.querySelector(".draft-scope").textContent, /1 unsaved Hirsel file/);
+  assert.equal(el.querySelector(".ed-marks mark")?.textContent, "b");
+  el.querySelector(".diag-jump").click();
+  await settle();
+  const input = el.querySelector(".ed-input");
+  assert.equal(input.value.slice(input.selectionStart, input.selectionEnd), "b");
+  button(el, "FIX: replace b").click();
+  await settle();
+  assert.equal(el.querySelector(".ed-input").value, "// π\naBc\n");
+  assert.ok(!el.querySelector(".draft-scope, .ed-marks mark"));
+  assert.ok(hasButton(el, "SAVE 2"));
+  assert.deepEqual(writesOf(cb), []);
+});
+
+test("a later edit cancels the draft, a late answer is ignored and saving never promotes draft evidence", async () => {
+  const {el, cb, client} = await boot({files: FILES, operations: draftOps});
+  await openChange(el, "fix-parser");
+  await openFile(el, "src/lex.hirsel");
+  type(el, "first");
+  let release, signal;
+  client.checkDraft = (rev, _, options) => new Promise(resolve => {
+    signal = options.signal;
+    release = () => resolve(covered(rev, [{severity: "error", path: "src/lex.hirsel", message: "late", start: 0, end: 1}]));
+  });
+  button(el, "CHECK DRAFT").click();
+  await settle();
+  type(el, "second");
+  assert.ok(signal.aborted);
+  client.checkDraft = async rev => covered(rev);
+  button(el, "CHECK DRAFT").click();
+  await settle();
+  release();
+  await settle();
+  assert.ok(el.querySelector(".verdict-ok"));
+  el.querySelector("#hd-tab-review").click();
+  await settle();
+  assert.match(el.querySelector(".review-check").textContent, /saved tip has not been checked/i);
+  assert.deepEqual(writesOf(cb), []);
+  button(el, "SAVE 1").click();
+  await settle();
+  assert.equal(writesOf(cb).length, 1);
+  assert.ok(!el.querySelector(".draft-scope, .verdict-ok"));
+  assert.match(el.querySelector(".review-check").textContent, /saved tip has not been checked/i);
+});
+
+test("a competing save of the same bytes invalidates the draft without discarding the editor", async () => {
+  const {el, cb, client} = await boot({files: FILES, operations: draftOps});
+  await openChange(el, "fix-parser");
+  await openFile(el, "src/lex.hirsel");
+  type(el, "mine");
+  client.checkDraft = async rev => covered(rev);
+  button(el, "CHECK DRAFT").click();
+  await settle();
+  assert.ok(el.querySelector(".verdict-ok"));
+  cb.foreignWrite("fix-parser", []);
+  await settle();
+  assert.ok(!el.querySelector(".draft-scope, .verdict-ok"));
+  assert.ok(!hasButton(el, "CHECK DRAFT"));
+  assert.equal(el.querySelector(".ed-input").value, "mine");
+  assert.deepEqual(writesOf(cb), []);
+});
+
+test("a draft refusal retries the draft only, and changing a lock restores the saved report", async () => {
+  const {el, client} = await boot({files: {...FILES, "hirsel.lock": "pins"}, operations: draftOps});
+  await openChange(el, "fix-parser");
+  let saved = 0, drafts = 0;
+  client.check = async rev => { saved++; return {...covered(rev), truncated: true}; };
+  client.checkDraft = async rev => {
+    if (++drafts === 1) throw {code: "invalid", message: "Draft refused"};
+    return covered(rev);
+  };
+  button(el, "CHECK SAVED TIP").click();
+  await settle();
+  await openFile(el, "src/lex.hirsel");
+  type(el, "second");
+  button(el, "CHECK DRAFT").click();
+  await settle();
+  assert.match(el.querySelector(".view-compiler").textContent, /Draft refused/);
+  button(el, "RETRY").click();
+  await settle();
+  assert.ok(el.querySelector(".verdict-ok"));
+  await openFile(el, "hirsel.lock");
+  type(el, "changed");
+  assert.ok(!hasButton(el, "CHECK DRAFT"));
+  assert.match(el.querySelector(".view-compiler").textContent, /Save manifest or lock/);
+  assert.match(el.querySelector(".verdict").textContent, /incomplete/);
+  assert.deepEqual([saved, drafts], [1, 2]);
+});
+
 test("compiler progress can be stopped and a late verdict cannot replace a fresh check", async () => {
   const { el, client } = await boot({files: FILES});
   await openChange(el, "fix-parser");

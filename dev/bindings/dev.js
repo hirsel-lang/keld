@@ -1,6 +1,6 @@
 import {Codebase} from "./codebase.js";
 import {inspectLock} from "./locks.js";
-import {checkRevision, queryRevision} from "./analysis.js";
+import {checkDraft, checkRevision, queryRevision} from "./analysis.js";
 
 // The Dev client is the Codebase plus an optional owner compiler. Agents run
 // in their own application, so nothing here holds an agent credential.
@@ -12,7 +12,7 @@ export class Dev extends Codebase {
 
   async session() {
     const session = await super.session();
-    if (this.compiler) session.operations.push("compiler.check", "compiler.query");
+    if (this.compiler) session.operations.push("compiler.check", "compiler.draft", "compiler.query");
     return session;
   }
 
@@ -22,6 +22,10 @@ export class Dev extends Codebase {
 
   check(rev, options) {
     return checkRevision(this, this.compiler, rev, options);
+  }
+
+  checkDraft(rev, writes, options) {
+    return checkDraft(this, this.compiler, rev, writes, options);
   }
 
   query(rev, question, options) {

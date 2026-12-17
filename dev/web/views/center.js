@@ -83,7 +83,7 @@ function diagnosticMarks(ws, buf) {
   if (!ws.diagnosticsApply(buf.path)) return [];
   const map = new ByteMap(buf.doc, buf.text);
   return o.check.report.diagnostics
-    .filter((d) => d.path === buf.path)
+    .filter((d) => !d.external && d.path === buf.path)
     .map((d) => {
       const start = map.index(d.start);
       return { start, end: map.index(d.end), cls: d.severity, line: map.position(start).line };
@@ -217,7 +217,7 @@ function renderFileHead(ws, ui, head, note, empty) {
     if (buf.doc.kind === "binary") badges.push("BINARY");
     if (buf.kind === "executable") badges.push("EXEC");
     if (buf.kind === "symlink") badges.push("SYMLINK");
-    if (buf.entry) badges.push(formatBytes(buf.entry.size));
+    if (!dirty && buf.entry) badges.push(formatBytes(buf.entry.size));
   }
   const sel = ui.selection && ui.selection.path === buf.path ? ui.selection : null;
   const actions = [];
@@ -253,7 +253,7 @@ function renderFileHead(ws, ui, head, note, empty) {
   else if (!ws.can("codebase.write") && o.change.state !== "landed") notes.push(h("p", { class: "quiet-note" }, "Read only. You can review this change."));
 
   if (o.check.status === "ready" && buf.status === "ready" && isTextDoc(buf.doc)) {
-    const count = o.check.report.diagnostics.filter((d) => d.path === buf.path).length;
+    const count = o.check.report.diagnostics.filter((d) => !d.external && d.path === buf.path).length;
     if (count && !ws.diagnosticsApply(buf.path)) notes.push(h("p", { class: "quiet-note" }, `${count} diagnostic${count === 1 ? "" : "s"} from the check of ${o.check.rev.slice(0, 8)} are not drawn: this buffer differs from that revision.`));
   }
   swap(note, ...notes);

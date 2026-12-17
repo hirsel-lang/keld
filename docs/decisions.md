@@ -8,7 +8,7 @@
 
 **One installation path.** A local project and a package selection both supply a pinned source tree and any required package frames or assets. The host checks, tests and admits the tree under an approved class. The Hub selects the template for a specific instance. A protected upgrade refers to the instance and its current activation. A stale selection needs a new review. A failed or uncertain operation must remain visible.
 
-**One owner for each change.** A session refers to a project and a named change. Codebase retains the exact base and draft. A checkout can disappear after capture. Empty files, binary data and broken source remain recoverable. The compiler supplies evidence about a specific revision. A partial set of search results never proves that a caller is absent.
+**One owner for each change.** A session refers to a project and a named change. Codebase retains the base and saved tip, including empty files, binary data and broken source. Dev edits verified bytes in memory without a filesystem checkout. Draft diagnostics apply only to the selected edits. Review uses the saved revision. A partial set of search results never proves that a caller is absent.
 
 **Permissions follow the caller.** A public address identifies an instance. A credential authorizes a particular caller. App content receives a separate browser origin. Open application classes have no access to the agent provider key or the root administrator account.
 

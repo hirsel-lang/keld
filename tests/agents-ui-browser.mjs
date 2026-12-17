@@ -6,13 +6,20 @@ import {homedir} from "node:os";
 import {resolve} from "node:path";
 import {chromium} from "playwright-core";
 import {sha, treeRev} from "../dev/web/test/fixture.js";
+import {checkDraftInEditor} from "./dev-draft.mjs";
 
 const output = resolve(process.argv[2] ?? "/tmp/agents-ui-shots");
 const web = resolve(import.meta.dirname, "../agents/web");
 const assets = new Set(["index.html", "entry.js", "app.js", "client.js", "model.js", "agents.css"]);
 const REV = "c0ffee".padEnd(64, "0");
 const source = "export const searchable = true;\n";
-const tip = treeRev([{path: "menu.js", kind: "file", file: sha(source)}]);
+function revision(files) {
+  const rows = Object.entries(files).map(([path, text]) => ({path, text, file: sha(text), kind: "file"}));
+  return {rev: treeRev(rows), rows};
+}
+const project = revision({"menu.js": source});
+const tip = project.rev;
+const draftProject = revision({"hirsel.hcfg": "menu manifest", "hirsel.lock": "menu pins", "menu.hirsel": "fn menu() {}\n"});
 const context = {change: "home-menu", tip: {rev: REV, generation: 7}, selections: [{path: "home/home.js", start: 10, end: 42}]};
 
 // The page's start.js stands in for the lead's shared bindings/start.js.
@@ -90,10 +97,11 @@ export function start(mount) {
 // subscriptions, tree/file verification, review and owner dialog unchanged.
 const devSDK = `
 import {digest, encoder, hex, option} from "/bindings/wire.js";
-const text = encoder.encode(${JSON.stringify(source)});
+const project = location.search === "?draft" ? ${JSON.stringify(draftProject)} : ${JSON.stringify(project)};
+const blobs = new Map(project.rows.map(r => [r.file, encoder.encode(r.text)]));
 const author = encoder.encode("agent:" + "1".repeat(40));
 const base = {rev: digest("${treeRev([])}"), generation: 4n};
-const tip = {rev: digest("${tip}"), generation: 5n};
+const tip = {rev: digest(project.rev), generation: 5n};
 const ready = value => ({tag:"Ready", value});
 const row = (key, value) => ({key, value:option(value)});
 const table = rows => () => ({value:() => ready({tag:"Allowed"}), rows:() => ready(rows), unsubscribe() {}});
@@ -104,9 +112,9 @@ const entries = {
   proposals:table([row(12n, {change:"menu-search", target:"main", base, tip, proposer:author, state:{tag:"Pending"}})]),
   conflicts:table([]),
   read_tree:read(({rev}) => ({next:option(null), entries:hex(rev) === hex(base.rev) ? [] :
-    [{path:"menu.js", kind:{tag:"Regular"}, file:digest("${sha(source)}"), size:BigInt(text.length)}]})),
-  read_file:read(() => ({size:BigInt(text.length)})),
-  read_part:read(() => text),
+    project.rows.map(({path,file}) => ({path, kind:{tag:"Regular"}, file:digest(file), size:BigInt(blobs.get(file).length)}))})),
+  read_file:read(file => ({size:BigInt(blobs.get(hex(file)).length)})),
+  read_part:read(({file}) => blobs.get(hex(file))),
 };
 window.writes = [];
 export function bind() {
@@ -114,9 +122,32 @@ export function bind() {
   return {call:{modules:{codebase:{entries:writes}}}, subscribeDecoded:{modules:{codebase:{entries}}}};
 }`;
 
+const compilerSDK = `
+const returned = value => ({tag:"Returned",value:{tag:"Ok", value}});
+window.checks = [];
+const entries = {
+  inspect_lock:({content}) => {
+    if (new TextDecoder().decode(content) !== "menu pins") throw Error("wrong lock");
+    return returned({members:[[".","local/menu@1"]],pins:[]});
+  },
+  analyze:({members,changes,include_tests,queries}) => {
+    const text = f => new TextDecoder().decode(f.content);
+    window.checks.push({base:members[0].files.map(text), include_tests, query:queries[0].tag,
+      edits:changes.map(c => [c.tag,c.values[0],c.values[1].path,text(c.values[1])])});
+    const diagnostics = window.checks.at(-1).edits[0][3].startsWith("fn damaged(")
+      ? [{at:{file:"ws/menu.hirsel",line:1n,column:13n,end_line:1n,end_column:14n},
+          rule:"syntax",message:"Expected a parameter",related:[],fixes:[]}] : [];
+    return returned([{revision:"snapshot",compiler_id:"fixture",include_tests,
+      members:[{directory:"ws",identity:"local/menu@1",coverage:{tag:"Complete"},diagnostics,dropped:0n}]}]);
+  },
+};
+export function bind() {return {call:{modules:{main:{entries}}},subscribeDecoded:{modules:{}}};}
+`;
+
 function devRoute(route, path) {
   const js = body => route.fulfill({contentType:"text/javascript", body});
   if (path === "/sdk/codebase/entries.js") return js(devSDK);
+  if (path === "/sdk/compiler/entries.js") return js(compilerSDK);
   if (path === "/sdk/client/memory.js") return js("export class MemoryStorage {}");
   if (path === "/sdk/client/live.js") return js(`export class Client {
     static open() { return new Client(); }
@@ -726,6 +757,30 @@ try {
     await p.waitForFunction(n => window.doubles.manager.calls.filter(c => c[0] === "sessions").length > n, listed);
     assert.deepEqual(await calls(p, "submit"), []);
     await p.context().close();
+  }
+  // 10. Dev sends a separate in-memory edit against verified Codebase bytes.
+  {
+    const dev = await page({width: 1280, height: 800});
+    await dev.goto("https://dev.example.test/?draft");
+    const place = (aud, sub) => {
+      const claims = {iss:"hirsel-os", aud, sub, exp:Math.floor(Date.now()/1000) + 60};
+      return {url:"wss://" + aud + ".example.test/hirsel",
+        token:"test." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".fixture"};
+    };
+    const profile = {browser:"https://dev.example.test", project:"Home", version:1,
+      codebase:place("codebase", "owner"), compiler:place("compiler", "dev")};
+    await dev.locator("#profile").setInputFiles({name:"dev.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(profile))});
+    await dev.locator("#login button").click();
+    await dev.locator(".change-row").filter({hasText:"menu-search"}).click();
+    await dev.locator('[role=treeitem][data-path="menu.hirsel"]').click();
+    await checkDraftInEditor(dev, 1, () => shot(dev, "desktop-dev-draft"));
+    const expected = ["fn damaged( {\n", "fn menu() {}\n\n// in-memory edit\n"];
+    assert.deepEqual(await dev.evaluate(() => window.checks), expected.map(text => ({
+      base:["menu manifest","fn menu() {}\n"], include_tests:true, query:"Diagnostics",
+      edits:[["Put","ws","menu.hirsel",text]],
+    })));
+    assert.deepEqual(await dev.evaluate(() => window.writes), []);
+    await dev.context().close();
   }
   assert.deepEqual(faults, []);
   console.log("agents-ui browser: ok, screenshots in " + output);

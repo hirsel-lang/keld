@@ -4,6 +4,7 @@ import {mkdir, readFile} from "node:fs/promises";
 import {homedir} from "node:os";
 import {dirname, resolve} from "node:path";
 import {chromium} from "playwright-core";
+import {checkDraftInEditor} from "./dev-draft.mjs";
 
 const [file, output, action] = process.argv.slice(2);
 const config = JSON.parse(await readFile(file, "utf8"));
@@ -169,7 +170,7 @@ async function contested(receipt) {
 }
 
 try {
-  assert.ok(["navigate", "edit", "resume", "verify", "reopen", "review", "contested"].includes(action));
+  assert.ok(["draft", "navigate", "edit", "resume", "verify", "reopen", "review", "contested"].includes(action));
   await page.goto(config.browser + "/");
   await page.locator("#profile").setInputFiles(file);
   await btn("CONNECT").click();
@@ -181,6 +182,10 @@ try {
     await contested(race);
   } else if (action === "review") {
     await reviewAgent();
+  } else if (action === "draft") {
+    assert.ok(config.compiler);
+    await select("dev/desktop/place/main.hirsel", "fn site_asset(");
+    await checkDraftInEditor(page, 3, () => screen("draft"));
   } else if (action === "navigate") {
     assert.ok(config.compiler);
     await navigateInventory();
@@ -235,7 +240,7 @@ try {
     await screen("landed");
     console.log("Reviewed and landed both source edits through Dev");
   }
-  if (config.compiler && action !== "navigate") {
+  if (config.compiler && action !== "navigate" && action !== "draft") {
     if (action !== "verify") await navigateInventory();
     // Count each checked member and pin in its own workspace, including shared libraries.
     await coverage(34, ["dev/desktop", ".", "mosaic"]);

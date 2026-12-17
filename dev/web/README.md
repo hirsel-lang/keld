@@ -17,6 +17,19 @@ const app = mount(element, client, { agentsView, review });   // element needs a
 | `dev.css` | All styles, scoped under `.hd`, with light and dark themes |
 | `test/` | Tests and the test-only fixture client. Nothing outside `test/` imports from it. |
 
+## Check work in progress
+
+Open a change and edit a Hirsel file. **Check Draft** sends the unsaved
+Hirsel edits and the affected saved workspaces to the attached compiler.
+It uses the saved manifests and locks. Save changes to those files first.
+No checkout, Codebase write or agent message is involved. Reloading the
+page loses unsaved edits.
+
+Select a diagnostic to jump to the edited text. Applying a suggested fix
+leaves the edit in memory and clears the draft result. **Save** records
+the change against the expected Codebase tip. Choose **Check saved tip**
+for a fresh report on the saved revision before proposing it.
+
 ## Review a proposal
 
 Open **Pending review** on the workbench, or choose **Reviews** from an

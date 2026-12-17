@@ -379,7 +379,7 @@ export function mount(element, client, { agentsView = null, review = null } = {}
     ws.say(`Opened Agents in a new tab with ${context.change} at ${context.tip.rev.slice(0, 8)}${n ? " and the selected range" : ""}. Nothing was sent.`);
   }
 
-  async function jumpTo(d, rev = ws.state.open?.check.rev) {
+  async function jumpTo(d, rev, check = null) {
     const opened = ws.state.open;
     await ws.openFile(d.path);
     if (!opened || ws.state.open !== opened || opened.active !== d.path) return;
@@ -387,7 +387,7 @@ export function mount(element, client, { agentsView = null, review = null } = {}
     paint(new Set(["center", "editor"]));
     const o = ws.state.open;
     const buf = o.buffers.get(d.path);
-    if (buf && ws.canLocate(d.path, rev)) {
+    if (buf && (check ? o.check === check && ws.diagnosticsApply(d.path) : ws.canLocate(d.path, rev))) {
       const map = new ByteMap(buf.doc, buf.text);
       center.editor.reveal(map.index(d.start), map.index(d.end));
     } else {

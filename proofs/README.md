@@ -7,6 +7,7 @@ store populated. Keep installed tests separate from tests using local doubles.
 | Area | Failure to catch | Executable checks | Model |
 | --- | --- | --- | --- |
 | Codebase | Two owners approve against one head, an identical save supersedes a proposal, a replay changes the predecessor | [Store restart](../dev/codebase/lib/laws.hirsel), [all six transaction orders](../dev/codebase/lib/race.hirsel), [review UI](../dev/web/test/dom.test.js) | [Lean](lean/Codebase.lean), [TLA+](tla/Codebase.tla) |
+| Dev | A late draft check marks newer edits clean or counts toward saved review | [Draft requests](../tests/analysis.test.mjs), [editor races](../dev/web/test/dom.test.js), [Chromium](../tests/agents-ui-browser.mjs) | [Native compiler test](../dev/analysis/cli/tests.hirsel) compares an edited snapshot with a fresh one |
 | Hub | Publication reply disappears or an upgrade leaves a stale observation | [Receipt readback, saved upgrade and reopen](../os/hub/laws.hirsel) | [Lean](lean/Hub.lean) |
 | Accounts | A delayed edit clears new usage, or a duplicate claim spends twice | [Ledger](../accounts/place/tests.hirsel), [lost replies and reconnect](../tests/accounts-ui.test.mjs) | [TLA+](tla/Allowance.tla) |
 | Agents | Old grants survive a birth change or a link silently selects a different proposal | [Manager](../agents/manager/tests.hirsel), [author](../agents/session/author.hirsel), [Agents to Dev](../tests/agents-ui-browser.mjs) | Compare exact issuer, birth, revision, generation and proposal in the relevant test |
@@ -73,7 +74,10 @@ node tests/canvas.browser.mjs "$shots/canvas"
 ```
 
 The browser tests use synthetic services. They open a separate Dev tab from
-Agents, check the exact proposal and cancel the dialog. The mounted Dev tests
+Agents, check the exact proposal and cancel the dialog. The [draft journey](../tests/dev-draft.mjs)
+checks broken source, repairs it, then restores the original editor contents.
+The synthetic wire records both compiler requests and verifies zero writes.
+The mounted Dev tests
 also exercise approval, lost replies, stale checks and competing writers.
 The Accounts scenes exercise saved usage, reconnect and uncertain edits.
 Home and Canvas keep installed rows inspection-only. These checks cover
@@ -93,6 +97,12 @@ hirsel test agents/session --frozen --rerun --exact local/agent_session@1/agent/
 hirsel test agents/session --frozen --rerun --exact local/agent_session@1/agent/app_permissions_round
 hirsel test mosaic/place --frozen --rerun
 ```
+
+On a disposable project with the editable `improve-discovery` change, the
+Desktop workspace and an owner compiler connection, run
+`node tests/selfhost.mjs "$OWNER_PROFILE" "$OUTPUT" draft`.
+The same browser journey expects a real diagnostic, complete coverage of the
+three Desktop entries after repair and unchanged base, tip and head.
 
 For the [installed authoring fixture](../agents/API.md#tests), use a disposable
 project with the specified sealed fixture seed and read-only links. The

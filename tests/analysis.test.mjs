@@ -4,7 +4,8 @@ import test from "node:test";
 
 import {inspectLock} from "./locks.mjs";
 import {inspectLock as inspectRemote} from "../dev/bindings/locks.js";
-import {checkRevision, offset, queryRevision} from "../dev/bindings/analysis.js";
+import {checkDraft, checkRevision, offset, queryRevision} from "../dev/bindings/analysis.js";
+import {Dev} from "../dev/bindings/dev.js";
 import {profile} from "../dev/bindings/profile.js";
 import {encoder, option} from "../dev/bindings/wire.js";
 
@@ -325,4 +326,110 @@ test("a failed OS workspace leaves both sibling inventories complete", async () 
   assert.equal(members.filter(m => m.workspace === "." && m.coverage === "unavailable").length, 29);
   assert.equal(members.filter(m => m.workspace === "mosaic" && m.coverage === "complete").length, 2);
   assert.equal(members.filter(m => m.workspace === "dev/desktop" && m.coverage === "complete").length, 3);
+});
+
+test("a draft check applies unsaved puts and deletions over the saved snapshot and maps ranges onto the edited bytes", async () => {
+  const {client, data} = await fixture();
+  data.set("mosaic/place/old.hirsel", bytes("fn old()"));
+  data.set("other/hirsel.lock", await locked("mosaic"));
+  const edited = bytes("// 😀\nfn x()");
+  const added = bytes("fn new()");
+  const requests = [];
+  const compiler = {async call(name, request) {
+    assert.equal(name, "analyze");
+    requests.push(request);
+    const at = {file: "ws/place/main.hirsel", line: 2n, column: 4n, end_line: 2n, end_column: 5n};
+    const d = {at, rule: "name", message: "Invalid name", declared: option(null), required: option(null),
+               related: [], fixes: [{applicability: {tag: "Safe"}, edits: [{at, text: "y"}]}]};
+    return answer([member("ws"), {...member("ws/place", "local/mosaic@1"), diagnostics: [d]}]);
+  }};
+  const result = await checkDraft(client, compiler, "saved", [
+    {path: "mosaic/place/main.hirsel", kind: "file", bytes: edited},
+    {path: "mosaic/place/new.hirsel", kind: "executable", bytes: added},
+    {path: "mosaic/place/old.hirsel", delete: true},
+    {path: "mosaic/README.md", kind: "file", bytes: bytes("ignored")},
+  ]);
+  assert.equal(requests.length, 1, "the untouched workspace is not checked");
+  const [request] = requests;
+  assert.deepEqual(request.members[1].files.map(f => [f.path, new TextDecoder().decode(f.content)]),
+                   [["hirsel.hcfg", "package"], ["main.hirsel", "fn π😀()"], ["old.hirsel", "fn old()"]]);
+  assert.deepEqual(request.changes, [
+    {tag: "Put", values: ["ws/place", {path: "main.hirsel", content: edited}]},
+    {tag: "Put", values: ["ws/place", {path: "new.hirsel", content: added}]},
+    {tag: "Delete", values: ["ws/place", "old.hirsel"]},
+  ]);
+  assert.deepEqual(request.queries, [{tag: "Diagnostics"}]);
+  assert.equal(result.rev, "saved");
+  assert.deepEqual(result.members.map(m => [m.workspace, m.coverage]), [["mosaic", "complete"], ["mosaic", "complete"]]);
+  const [d] = result.diagnostics;
+  // Line 2, columns 4..5 of the edited text, not of the saved one.
+  assert.deepEqual([d.path, d.start, d.end], ["mosaic/place/main.hirsel", 11, 12]);
+  assert.deepEqual([d.fixes[0].edits[0].start, d.fixes[0].edits[0].end], [11, 12]);
+});
+
+test("draft bytes are pinned before reads and a broken sibling stays visible without a saved fallback", async () => {
+  const {client, data} = await fixture();
+  data.set("broken/hirsel.lock", bytes("invalid"));
+  const edits = bytes("fn selected()");
+  const calls = [];
+  const checking = checkDraft(client, {async call(name, request) {
+    calls.push(request.changes);
+    return answer([member("ws"), member("ws/place", "local/mosaic@1")]);
+  }}, "saved", [
+    {path: "mosaic/place/main.hirsel", kind: "file", bytes: edits},
+    {path: "broken/main.hirsel", kind: "file", bytes: bytes("fn broken()")},
+  ]);
+  edits.fill(0);
+  const report = await checking;
+  assert.deepEqual(calls, [[{tag: "Put", values: ["ws/place", {path: "main.hirsel", content: bytes("fn selected()")}]}]]);
+  assert.deepEqual(report.members.map(m => m.coverage), ["complete", "complete", "unavailable"]);
+});
+
+test("a draft the saved inventory cannot answer is refused before the compiler sees it", async () => {
+  const {client, data} = await fixture();
+  data.set("mosaic/stray.hirsel", bytes("fn stray()"));
+  let calls = 0;
+  const compiler = {async call() { calls++; return answer([member("ws"), member("ws/place", "local/mosaic@1")]); }};
+  const put = (path, extra) => ({path, kind: "file", bytes: bytes("fn x()"), ...extra});
+  const refusals = [
+    [[put("mosaic/hirsel.lock")], /lock/],
+    [[put("mosaic/place/hirsel.hcfg")], /manifests/],
+    [[{path: "mosaic/hirsel.hcfg", delete: true}], /manifests/],
+    [[put("fresh/hirsel.lock")], /lock/],
+    [[put("mosaic/stray.hirsel")], /declared member/],
+    [[put("elsewhere/a.hirsel")], /declared member/],
+    [[{path: "mosaic/place/gone.hirsel", delete: true}], /saved revision/],
+    [[put("mosaic/place/main.hirsel", {kind: "symlink"})], /symbolic/],
+    [[put("mosaic/place/main.hirsel", {bytes: "fn x()"})], /bytes/],
+    [[put("mosaic/place/../x.hirsel")], /Invalid draft path/],
+    [[put("mosaic/place/a\\b.hirsel")], /Invalid draft path/],
+    [[put("mosaic/place/x.hirsel", {bytes: new Uint8Array(786433)})], /call limit/],
+    [[put("mosaic/place/main.hirsel"), put("mosaic/place/main.hirsel")], /twice/],
+    [[put("mosaic/notes.md"), put("mosaic/private.key")], /no Hirsel source/],
+    [[], /no Hirsel source/],
+  ];
+  for (const [writes, reason] of refusals) {
+    await assert.rejects(checkDraft(client, compiler, "saved", writes), reason, JSON.stringify(writes.map(w => w.path)));
+  }
+  assert.equal(calls, 0);
+  await assert.rejects(checkDraft(client, null, "saved", [put("mosaic/place/main.hirsel")]), {code: "forbidden"});
+});
+
+test("Dev advertises draft checks only with a compiler and never writes to the Codebase", async () => {
+  const {client} = await fixture();
+  const wire = {state: () => "open", async call(name) { throw new Error("unexpected Codebase call " + name); },
+                async close() {}};
+  const compiler = {async call(name, request) {
+    if (name === "inspect_lock") return {members: [["place", "local/mosaic@1"]], pins: []};
+    assert.equal(request.changes.length, 1);
+    return answer([member("ws"), member("ws/place", "local/mosaic@1")]);
+  }};
+  const dev = Object.assign(new Dev(wire, "owner", "Dev", compiler), {revision: client.revision, file: client.file});
+  assert.ok((await dev.session()).operations.includes("compiler.draft"));
+  assert.ok(!(await new Dev(wire, "owner", "Dev").session()).operations.includes("compiler.draft"));
+  const report = await dev.checkDraft("saved", [{path: "mosaic/place/main.hirsel", kind: "file", bytes: bytes("fn y()")}]);
+  assert.deepEqual(report, {rev: "saved", truncated: false, diagnostics: [], members: [
+    {workspace: "mosaic", package: "mosaic/ (workspace)", coverage: "complete", reason: undefined},
+    {workspace: "mosaic", package: "local/mosaic@1", coverage: "complete", reason: undefined},
+  ]});
 });
