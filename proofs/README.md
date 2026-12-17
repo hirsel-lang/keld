@@ -1,0 +1,107 @@
+# Verifying HirselOS
+
+Start with the [native checks](../README.md#native-checks) and the rows
+affected by the change. Run from the repository root with the frozen package
+store populated. Keep installed tests separate from tests using local doubles.
+
+| Area | Failure to catch | Executable checks | Model |
+| --- | --- | --- | --- |
+| Codebase | Two owners approve against one head, an identical save supersedes a proposal, a replay changes the predecessor | [Store restart](../dev/codebase/lib/laws.hirsel), [all six transaction orders](../dev/codebase/lib/race.hirsel), [review UI](../dev/web/test/dom.test.js) | [Lean](lean/Codebase.lean), [TLA+](tla/Codebase.tla) |
+| Hub | Publication reply disappears or an upgrade leaves a stale observation | [Receipt readback, saved upgrade and reopen](../os/hub/laws.hirsel) | [Lean](lean/Hub.lean) |
+| Accounts | A delayed edit clears new usage, or a duplicate claim spends twice | [Ledger](../accounts/place/tests.hirsel), [lost replies and reconnect](../tests/accounts-ui.test.mjs) | [TLA+](tla/Allowance.tla) |
+| Agents | Old grants survive a birth change or a link silently selects a different proposal | [Manager](../agents/manager/tests.hirsel), [author](../agents/session/author.hirsel), [Agents to Dev](../tests/agents-ui-browser.mjs) | Compare exact issuer, birth, revision, generation and proposal in the relevant test |
+| Mosaic | A changed paint or undo receives another receipt, or a retry repaints after history eviction | [Store and power cuts](../mosaic/place/laws.hirsel), [browser session](../tests/mosaic.test.mjs) | Two stale artists compared with an independent array model |
+
+## Seeded native checks
+
+These selectors currently execute 48, 24, 16, 24 and 40 tests respectively.
+The source checks used Hirsel libraries at `2961e6b0` with the `b53e4c84`
+driver. Record both revisions when using a source build.
+
+```sh
+set -e
+hirsel check --workspace --frozen
+hirsel test dev/codebase/lib --frozen --rerun --sim --seeds 16 -j 2
+hirsel test os/hub --frozen --rerun --sim --seeds 8 -j 2 \
+  --filter publication_survives_reopen --filter lost_publication_reply \
+  --filter attempted_move_invalidates
+hirsel test accounts/place --frozen --rerun --sim --seeds 8 -j 2 \
+  --filter delayed_allowance_edits --filter allowance_survives_reopen
+hirsel test agents/manager --frozen --rerun --sim --seeds 8 -j 2 \
+  --filter external_sign_in_cannot --filter only_current_exact_permissions \
+  --filter only_pinned_apps
+hirsel test mosaic/place --frozen --rerun --sim --seeds 8 -j 2 \
+  --filter strokes_are_guarded --filter two_stale_artists --filter only_the_artist \
+  --filter agent_keys_are_separate --filter artist_receipts
+```
+
+The Codebase and Accounts races enumerate orderings inside each test.
+Codebase and Mosaic cut the simulated disk after durable commits. Accounts
+cuts after ledger operations. Distinct seeds can exercise the same application
+history. These checks cover selected failure points, including reopen and
+lost replies. They do not exhaust physical storage failures.
+
+For a failure, keep the exact selector, seed, source revision and first error.
+Replay the printed command against the same inputs. Add the smallest failing
+history to the native suite before changing the implementation. Check the
+execution totals for cached, skipped, timed out or missing tests.
+
+## Protocol changes
+
+Run the [Lean checks](lean/README.md) and [TLC searches](tla/README.md)
+when changing a modeled transition. Keep the corresponding implementation
+test and model in sync. Lean checks the transition proofs with warnings as
+errors. TLC must exhaust its queue with the stated bounds and invariants.
+For a new invariant, exercise a successful history and verify that a broken
+transition in a scratch copy yields a counterexample. Both techniques reason
+about hand-written models. The native tests exercise the implementation.
+
+## Browser journeys
+
+Use the Hirsel CLI on PATH for lock inspection and a sandbox-capable Chromium
+installation. Set `CHROME` to its executable if outside the default location.
+
+```sh
+set -e
+npm ci
+npm test
+shots=$(mktemp -d)
+node tests/agents-ui-browser.mjs "$shots/agents"
+node tests/accounts-ui-browser.mjs "$shots/accounts"
+```
+
+The browser tests use synthetic services. They open a separate Dev tab from
+Agents, check the exact proposal and cancel the dialog. The mounted Dev tests
+also exercise approval, lost replies, stale checks and competing writers.
+The Accounts scenes exercise saved usage, reconnect and uncertain edits.
+
+## Installed acceptance
+
+Use one matching Hirsel installation with the Places harness, compiler worker
+and checked images. Run loopback tests with isolated stores. A missing harness
+is a blocked test even if the package compiled.
+
+```sh
+set -e
+hirsel test dev/codebase/served --frozen --rerun
+hirsel test agents/session --frozen --rerun --exact local/agent_session@1/agent/test_codebase_tool_round
+hirsel test agents/session --frozen --rerun --exact local/agent_session@1/agent/app_permissions_round
+hirsel test mosaic/place --frozen --rerun
+```
+
+For the [installed authoring fixture](../agents/API.md#tests), use a disposable
+project with the specified sealed fixture seed and read-only links. The
+`installed_author_round` selector writes a real proposal. Independently verify
+the author, proposal number, original head, tip and changed files before
+providing the fixture's `review.json` beside its owner profile.
+
+1. Run `node tests/selfhost.mjs "$OWNER_PROFILE" "$OUTPUT" review` only for
+   that approved fixture. This checks compiler coverage and lands the change.
+2. Rebuild from the accepted head and reopen the same stores. Run
+   `node tests/selfhost.mjs "$READER_PROFILE" "$OUTPUT" reopen` to check both
+   edits and read-only access. Use the separate `contested` fixture to test a
+   competing save during confirmation.
+3. Keep the installation digest and exact project revision with the result.
+   Preserve unresolved operations and inspect their receipts before any retry.
+   Compiler diagnostics include test sources. Executing those tests requires
+   a separate run against that revision.

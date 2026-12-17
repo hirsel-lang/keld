@@ -105,6 +105,9 @@ Do not reset existing state to recover an uncertain operation. Use the
 
 ## Native checks
 
+Use the [verification guide](proofs/README.md) to select the matching
+simulations, proof checks and end-to-end exercises for a change.
+
 ```sh
 hirsel test owner --frozen --rerun
 hirsel test bundle --frozen --rerun
