@@ -101,9 +101,9 @@ class View {
       h("div", {class: "brand"}, h("i", {class: "logo", "aria-hidden": "true"}), h("span", {}, "HIRSEL")),
       nav, this.connection, this.account);
     this.list = h("div", {class: "list"});
+    this.newAgent = button("New agent", {class: "primary", disabled: true, onclick: () => this.select("new")}, "plus");
     this.rail = h("aside", {class: "rail", "aria-label": "Agents"},
-      h("div", {class: "rail-head"}, h("h2", {}, "Agents"),
-        button("New agent", {class: "primary", onclick: () => this.select("new")}, "plus")),
+      h("div", {class: "rail-head"}, h("h2", {}, "Agents"), this.newAgent),
       this.list);
     this.pane = h("section", {class: "pane", "aria-live": "polite"});
     this.toasts = h("div", {class: "toasts", role: "alert", "aria-live": "assertive"});
@@ -177,6 +177,7 @@ class View {
 
   bind(agents) {
     this.agents = agents;
+    this.newAgent.disabled = false;
     this.off = agents.on(() => this.render());
   }
 
@@ -932,13 +933,15 @@ export async function mount(root, profile, sdk, deps = {}) {
   }
   accounts = a.status === "fulfilled" ? a.value : null;
   if (m.status !== "fulfilled") {
-    await accounts?.close?.();
-    accounts = null;
+    root.dataset.view = "detail";
     view.pane.replaceChildren(h("div", {class: "empty"},
       h("p", {class: "kicker"}, "Agents"),
       h("h1", {}, "Can't reach the agent service"),
       h("p", {class: "sub"}, explain(m.reason)),
-      view.links.home && h("a", {class: "primary", href: view.links.home}, "Back to Home")));
+      button("Reconnect", {class: "primary", onclick: () => location.reload()}, "refresh"),
+      view.links.home && h("a", {class: "ghost", href: view.links.home}, "Back to Home")));
+    await accounts?.close?.();
+    accounts = null;
     return {unmount};
   }
   manager = m.value;

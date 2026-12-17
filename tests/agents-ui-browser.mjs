@@ -51,7 +51,13 @@ export function start(mount) {
     home: "https://home.example.test/", devView: "https://dev.example.test/", accountsView: "https://accounts.example.test/",
     project: q.get("project") || undefined, forkReady: q.get("fork") !== "off",
   };
-  const connect = async bindings => bindings.kind === "agent" ? manager : accounts;
+  const connect = async bindings => {
+    if (bindings.kind === "agent" && q.has("unavailable")) {
+      await new Promise(resolve => { window.rejectConnection = resolve; });
+      throw Object.assign(new Error("Service unavailable"), {code: "unavailable"});
+    }
+    return bindings.kind === "agent" ? manager : accounts;
+  };
   const refreshMs = Number(q.get("refresh")) || undefined;
   return mount(document.getElementById("app"), profile, {agent: {kind: "agent"}, accounts: {kind: "accounts"}}, {connect, refreshMs});
 }`;
@@ -94,6 +100,23 @@ const calls = (p, op) => p.evaluate(op => JSON.stringify(window.doubles.manager.
   (_, v) => typeof v === "bigint" ? v.toString() + "n" : v), op).then(JSON.parse);
 
 try {
+  {
+    const p = await page({width: 1280, height: 800});
+    await p.goto("http://agents.localhost/?unavailable");
+    await p.getByText("Connecting…", {exact: true}).waitFor();
+    const create = p.getByRole("button", {name: "New agent", exact: true});
+    assert.ok(await create.isDisabled());
+    await p.evaluate(() => window.rejectConnection());
+    await p.getByText("Can't reach the agent service").waitFor();
+    assert.ok(await create.isDisabled());
+    await p.setViewportSize({width: 390, height: 844});
+    await p.getByRole("button", {name: "Reconnect"}).waitFor();
+    await p.evaluate(() => history.replaceState(null, "", "/"));
+    await p.getByRole("button", {name: "Reconnect"}).click();
+    await p.getByText("No agents yet.").waitFor();
+    assert.ok(await create.isEnabled());
+    await p.context().close();
+  }
   // 1. Phone, nothing yet, no connected account: creating is free and sends nothing.
   {
     const p = await page({width: 390, height: 844});
