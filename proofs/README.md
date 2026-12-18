@@ -116,7 +116,7 @@ Reuse remains upstream work. Dev has not adopted this interface yet.
 
 ## Fleet networking inputs
 
-Hirsel `c039d77f` stages a single QUIC 1.7.0 dependency set. For planning,
+Hirsel `c039d77f` stages a single QUIC 1.7.0 dependency set. At that version,
 iroh `ae9189350ba56ec7f4c2e221b210587c0c16c1d0` selects QUIC
 `57db6e36f0b21180820cafdf93fae3b9a49a9048`
 (`sha256:652945be6863f7330ba1cded0339c8dbfe52215dcd2c4f8096a4a117bb4d4667`).
@@ -132,10 +132,31 @@ attributes committed packets with `poll_with_origins` and reports accepted
 QUIC bytes per contact with `traffic`. Each direction of a witness hop needs
 its own `begin_watch` and `end_watch`. Verify application delivery separately.
 
-Upstream reported 38 uncached passes in same-host simulation, including a
+On QUIC 1.7.0 upstream reported 38 uncached passes in same-host simulation, including a
 lost reply on the same connection and three 4,096-byte blocks crossing one
-stream from direct to relay and back to a changed direct address. Keep OS
-networking paused. On an authorized integrated run, check that the
+stream from direct to relay and back to a changed direct address.
+
+### Path measurements on QUIC 1.8.0
+
+The newer iroh source `a12b39cdf98b32071b03faa833c7fcacb37a6212` selects
+QUIC `980eedff3cb8249a4537caaa956d2addb6e3e468`
+(`sha256:704ffaff8dd23ccc26aa91646cdf73b2713a45f07a28cc4aa73c6d14350bf4f9`).
+This pairing is for planning only. Hirsel and OS pins remain unchanged.
+
+After confirming multipath, validating paths and resolving staged batches,
+Fleet calls `path_driver.observe_path(mut d, mut ep, id, boot)` once each
+for the incumbent and candidate. Immediately after each receive, including
+`Tick`, it calls `take_observations(mut d, mut ep, boot, mono)` with the same
+clock values. Only fresh outbound data enables
+`request_measurement(mut d, mut ep, id, boot)`. Late or ambiguous observations
+cannot justify a move. Probe acknowledgments confer no delivery credit or authority.
+
+Upstream reported 19 QUIC and 46 iroh focused passes. In same-host simulation,
+one sustained improvement led to one move, with 4,096 unique stream bytes
+delivered before it and another 4,096 afterward. Authenticated Fleet operation,
+placement and installed wake remain unqualified.
+
+Keep OS networking paused. On an authorized integrated run, check that the
 original operation has one effect and its own receipt, or remains explicitly
 unconfirmed pending reconciliation. Keep installed wake, G7 and interrupted
 operations on hold.
