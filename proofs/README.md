@@ -85,6 +85,22 @@ Home and Canvas keep installed rows inspection-only. These checks cover
 display behavior. [Authenticated site opening](../os/API.md#installed-sites)
 requires its own installed proof.
 
+## Next operator client
+
+Hirsel `b25bb45e` joins launcher pairing to a durable, single-use Catalog
+claim. Use the existing `hirsel host pair` flow (`HOPAIR03`). A lost final
+reply can leave the key enrolled. Recover with a fresh invitation for the
+same key. Never replay the old invitation. Check operator enrollment,
+pinned web access and app consent separately.
+
+Upstream reported seven Catalog laws, 23 launcher checks and operator ingress
+with simulated peers. Installed qualification still requires a compatible
+kit and clearance. Issuance, wake and withdrawal remain on hold.
+
+From Hirsel `1245d3cd`, `hirsel test <package> --store .rel-store` resolves
+the store from the invocation directory. Upstream exercised two tests.
+The adjacent `hirsel-worker` and `places_harness` remain separate requirements.
+
 ## Installed acceptance
 
 Use one matching Hirsel installation with the Places harness, compiler worker
