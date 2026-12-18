@@ -57,7 +57,7 @@ async function input(client, entry, options) {
 }
 
 const directory = d => d === "." ? "ws" : "ws/" + d;
-const manifest = /(^|\/)hirsel\.(hcfg|lock)$/;
+const manifest = /(^|\/)hirsel\.(hcfg|lock|test\.lock)$/;
 const sourceLimit = 786432;
 
 // The member that owns a workspace-relative name, or null when no declared

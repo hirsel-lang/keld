@@ -9,6 +9,10 @@ const EFFECTFUL = new Set(["openChange", "write", "propose", "land"]);
 const KNOWN = new Set(["forbidden", "invalid", "missing", "exists", "moved", "stale", "too_large", "unavailable", "unknown_outcome", "cancelled"]);
 const CACHE_LIMIT = 96 * 1024 * 1024;
 
+export function changesInventory(paths) {
+  return paths.some(path => /(^|\/)hirsel\.(hcfg|lock|test\.lock)$/.test(path));
+}
+
 export function normError(e, method) {
   if (e && e.name === "AbortError") return { code: "cancelled", message: "Cancelled." };
   if (e && typeof e === "object" && KNOWN.has(e.code)) {
@@ -1085,7 +1089,7 @@ export class Workspace {
       && this.canChangeFiles() && !o.onto && !o.moved && !o.write && sameRef(o.treeRef, o.pinned)
       && this.state.changes.get(o.name) === o.change && sameRef(o.change.tip, o.pinned)
       && paths.some(path => path.endsWith(".hirsel"))
-      && !paths.some(path => /(^|\/)hirsel\.(hcfg|lock)$/.test(path)));
+      && !changesInventory(paths));
   }
 
   clearDraftCheck() {

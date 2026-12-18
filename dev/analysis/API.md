@@ -65,6 +65,14 @@ The Hub pins the [analysis Place](place/main.hirsel) in its own process. It acce
 
 ## Frozen input check
 
+Dev requires saving edits to `hirsel.hcfg`, `hirsel.lock` and
+`hirsel.test.lock` before checking a draft. The current clients read the
+member and library inventory from `hirsel.lock`. The [OS inventory test](../../tests/analysis.test.mjs)
+checks that the owner test dependency leaves those members and roots
+unchanged. Workspaces with extra test-only library roots still need
+upstream lock selection. A leftover test lock can survive removal of the
+last test dependency, so its presence alone cannot select the inventory.
+
 Check the source inventory and pinned bytes for the root, Desktop and Mosaic
 without opening a compiler workspace. Use the same populated store as the build.
 

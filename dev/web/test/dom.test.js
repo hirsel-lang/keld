@@ -653,8 +653,8 @@ test("a competing save of the same bytes invalidates the draft without discardin
   assert.deepEqual(writesOf(cb), []);
 });
 
-test("a draft refusal retries the draft only, and changing a lock restores the saved report", async () => {
-  const {el, client} = await boot({files: {...FILES, "hirsel.lock": "pins"}, operations: draftOps});
+for (const lock of ["hirsel.lock", "hirsel.test.lock"]) test(`a draft refusal retries the draft only, and changing ${lock} restores the saved report`, async () => {
+  const {el, client} = await boot({files: {...FILES, [lock]: "pins"}, operations: draftOps});
   await openChange(el, "fix-parser");
   let saved = 0, drafts = 0;
   client.check = async rev => { saved++; return {...covered(rev), truncated: true}; };
@@ -672,7 +672,7 @@ test("a draft refusal retries the draft only, and changing a lock restores the s
   button(el, "RETRY").click();
   await settle();
   assert.ok(el.querySelector(".verdict-ok"));
-  await openFile(el, "hirsel.lock");
+  await openFile(el, lock);
   type(el, "changed");
   assert.ok(!hasButton(el, "CHECK DRAFT"));
   assert.match(el.querySelector(".view-compiler").textContent, /Save manifest or lock/);

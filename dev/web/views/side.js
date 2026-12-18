@@ -3,7 +3,7 @@
 import { h, cmd, swap, rule, clock, modKey } from "../lib/dom.js";
 import { ByteMap } from "../lib/text.js";
 import { revChip } from "./masthead.js";
-import { completeCoverage } from "../workspace.js";
+import { changesInventory, completeCoverage } from "../workspace.js";
 
 export function createSide(ws, ui) {
   const el = h("div", { class: "view view-compiler", id: "hd-view-compiler", tabindex: "0" });
@@ -48,7 +48,7 @@ function renderCompiler(ws, ui, el) {
     parts.push(h("p", {class: "quiet-note draft-scope"}, `Draft · ${n} unsaved Hirsel file${n === 1 ? "" : "s"} · Nothing saved. Tests were not run.`));
   } else if (dirty) {
     const hint = draft ? "Check Draft sends unsaved Hirsel source to the attached compiler."
-      : paths.some(p => /(^|\/)hirsel\.(hcfg|lock)$/.test(p)) ? "Save manifest or lock changes before checking a draft." : "";
+      : changesInventory(paths) ? "Save manifest or lock changes before checking a draft." : "";
     parts.push(h("p", {class: "quiet-note"}, `Saved checks exclude ${dirty} unsaved file${dirty === 1 ? "" : "s"}. ${hint}`));
   }
   if (c.status === "idle") parts.push(h("p", { class: "empty" }, "No saved tip check has run for this change in this session."));

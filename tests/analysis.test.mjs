@@ -53,6 +53,8 @@ test("cancelled and oversized locks cannot start a call or deliver late answers"
 
 test("the OS lock links its own libraries directly and imports the Lash closure", async () => {
   const os = layout(await locked("."));
+  // The owner test adds a toolchain edge. Dev still needs the same files and pinned frames.
+  assert.deepEqual(layout(await readFile(new URL("../hirsel.test.lock", import.meta.url))), os);
   assert.deepEqual(os.dirs, [
     "accounts/lib", "accounts/place", "agents/manager", "agents/offers", "agents/session", "bundle",
     "dev/analysis/cli", "dev/analysis/engine", "dev/analysis/lib", "dev/analysis/place", "dev/analysis/reader",
@@ -394,6 +396,8 @@ test("a draft the saved inventory cannot answer is refused before the compiler s
   const put = (path, extra) => ({path, kind: "file", bytes: bytes("fn x()"), ...extra});
   const refusals = [
     [[put("mosaic/hirsel.lock")], /lock/],
+    [[put("mosaic/place/main.hirsel"), put("mosaic/hirsel.test.lock")], /lock/],
+    [[{path: "hirsel.test.lock", delete: true}, put("mosaic/place/main.hirsel")], /lock/],
     [[put("mosaic/place/hirsel.hcfg")], /manifests/],
     [[{path: "mosaic/hirsel.hcfg", delete: true}], /manifests/],
     [[put("fresh/hirsel.lock")], /lock/],
