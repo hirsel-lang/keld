@@ -114,7 +114,7 @@ hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/
 
 The [semantic tests](cli/tests.hirsel) exercise edits, byte ranges, diagnostics,
 refusals and row limits. The [workspace test](cli/inputs_test.hirsel) checks
-29 rows in the root workspace, three in Desktop and two in Mosaic.
+31 rows in the root workspace, including Desktop, and two in Mosaic.
 
 ```sh
 hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/semantic_edits

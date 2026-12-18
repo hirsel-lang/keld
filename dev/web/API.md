@@ -5,7 +5,7 @@ helper modules beside it. It exports one function:
 
 ```js
 import { mount } from "./dev.js";
-const app = mount(element, client, { agentsView, review });  // both options are optional
+const app = mount(element, client, { conversationView, review });  // both options are optional
 app.unmount();                         // removes listeners and aborts in-flight calls
 ```
 
@@ -226,10 +226,10 @@ The UI applies the following rules to a report.
 ## Asking an agent
 
 Dev has no agent client and holds no agent credential. When the operator's connection file
-names an Agents page, the binding passes it as `mount(element, client, { agentsView })`. Dev
+names a Conversation page, the binding passes it as `mount(element, client, { conversationView })`. Dev
 then offers ASK AN AGENT (the saved tip) and ASK ABOUT SELECTION (one byte range in a clean
-saved file). Each opens `agentsView` in a new tab with `noopener,noreferrer` and this fragment,
-the contract of `agents/web/model.js` `parseContext`:
+saved file). Each opens `conversationView` in a new tab with `noopener,noreferrer` and this fragment,
+the contract of `conversation/web/model.js` `parseContext`:
 
 ```
 #context=encodeURIComponent(JSON.stringify({
@@ -239,18 +239,18 @@ the contract of `agents/web/model.js` `parseContext`:
 }))
 ```
 
-The link carries no source text, unsaved edits, credential or request. Agents signs in on
+The link carries no source text, unsaved edits, credential or request. Conversation signs in on
 its own and sends nothing until the person writes there. The actions are disabled while a
 save is unconfirmed, during a rebase or recovery, and before the saved tip has loaded. A
 selection in a file with unsaved edits cannot be sent. Unsaved edits in other files bring up
-a warning first, because the agent reads only the saved tip. Without `agentsView` neither
+a warning first, because the agent reads only the saved tip. Without `conversationView` neither
 action appears.
 
-## Returning from Agents
+## Opening an explicit review link
 
-The binding takes the optional `#review=` fragment before login, removes it
+Conversation opens Surface by default. When opening Dev directly, the binding takes the optional `#review=` fragment before login, removes it
 from the address bar and passes it to the workbench as `review`. The
-[Agents contract](../../agents/API.md#reviewing-an-agents-change) names the
+[Conversation contract](../../agents/API.md#reviewing-an-agents-change) names the
 change, tip digest, generation and optional proposal number. Dev requires
 exact browser integers. It rechecks the proposal against the change, base,
 target and saved tip. A stale or invalid link leaves the workbench at the

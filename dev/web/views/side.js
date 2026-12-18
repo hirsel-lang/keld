@@ -1,7 +1,7 @@
 // Side pane: compiler checks and symbol lookups.
 
-import { h, cmd, swap, rule, clock, modKey } from "../lib/dom.js";
-import { ByteMap } from "../lib/text.js";
+import { h, cmd, swap, rule, clock, modKey } from "../../../web/lib/dom.js";
+import { ByteMap } from "../../../web/lib/text.js";
 import { revChip } from "./masthead.js";
 import { changesInventory, completeCoverage } from "../workspace.js";
 

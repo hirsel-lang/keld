@@ -1,5 +1,13 @@
 # Design decisions
 
+## 18 December 2026
+
+**Essentials.** Conversation, Inbox and Surface are independently hosted Places
+with distinct site origins and asset roots. Each uses the existing Desktop program.
+The preset packages the three roots together. Membership gives no authority
+over services. Inbox reads live proposal rows, Surface verifies saved revisions
+and Conversation can receive a saved selection. The Dev editor is optional.
+
 ## 16 December 2026
 
 **A headless root.** Boot one owner-controlled Hub. The Hirsel CLI exposes its typed entries over MCP. The owner chooses which operations to make available to a client. A desktop, development environment and package browser can be removed independently of the Hub.
@@ -12,7 +20,7 @@
 
 **Permissions follow the caller.** A public address identifies an instance. A credential authorizes a particular caller. App content receives a separate browser origin. Open application classes have no access to the agent provider key or the root administrator account.
 
-**The development environment is an application.** It uses the same operations available to other authorized clients. A separate Agents app owns conversations backed by Lash. Codebase owns project history. The browser holds the current layout. A disconnected view cannot claim an edit was saved.
+**The development environment is an application.** It uses the same operations available to other authorized clients. The Agents service owns conversations backed by Lash. Codebase owns project history. The browser holds the current layout. A disconnected view cannot claim an edit was saved.
 
 **Boot and trust.** The owner keeps a separate signing key for each service. Only public verifiers and explicitly trusted browser origins belong in a release. Local startup uses a private deployment directory so credentials never need to enter the source checkout. A browser keeps user credentials in memory.
 
@@ -46,6 +54,6 @@
 
 **Sessions in Agents.** Fork an idle conversation at its displayed Store version. A retry after a lost reply preserves that version, the original birth and both names. Check the birth again before showing transcript pages. Removing a session does not remove its proposals or other sessions.
 
-**Personal network sign-in.** Each view asks its own origin for its own short-lived credentials. A reconnect keeps the same project, identity and service origins. Dev opens Agents with an optional saved revision and selection. No token, unsaved buffer or automatic send crosses that boundary. Model consent remains separate. An unavailable ChatGPT integration cannot fall back to another provider.
+**Personal network sign-in.** Each view asks its own origin for its own short-lived credentials. A reconnect keeps the same project, identity and service origins. Dev opens Conversation with an optional saved revision and selection. No token, unsaved buffer or automatic send crosses that boundary. Model consent remains separate. An unavailable ChatGPT integration cannot fall back to another provider.
 
 **Confirm exactly the displayed work.** A proposal can change while its confirmation dialog is open. Capture the proposal, saved tip and head generation when opening it. Reject a replacement, even if a newer head has the same digest. Require explicit review again. A retry of an unchanged operation retains its identity. The editor stays read only while landing.

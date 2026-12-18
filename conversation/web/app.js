@@ -1,4 +1,4 @@
-// Hirsel Agents. mount(root, profile, sdk) opens the agent manager and
+// Hirsel Conversation. mount(root, profile, sdk) opens the agent manager and
 // Accounts, then renders the agent list, transcript, plan and composer.
 // Credentials stay in memory; nothing is written to browser storage.
 import {Agents} from "./client.js";
@@ -8,8 +8,6 @@ import {
 } from "./model.js";
 
 const emptyDraft = () => ({text: "", context: null, scope: "Chat"});
-
-const NARROW = "(max-width: 759px)";
 
 // These are editable starting points. Only the text the user reviews is saved.
 const STARTERS = [
@@ -64,16 +62,18 @@ class View {
     this.root = root;
     this.profile = profile;
     this.links = {
-      home: viewLink(profile.home), dev: viewLink(profile.devView), accounts: viewLink(profile.accountsView),
+      home: viewLink(profile.home), surface: viewLink(profile.surfaceView), accounts: viewLink(profile.accountsView),
     };
     this.project = typeof profile.project === "string" && profile.project.trim() ? profile.project.trim() : null;
-    this.selected = null;     // session name, "new" for a draft, or null
-    // Each open agent keeps its own unsent text, Dev context and access, in
+    this.selected = null;
+    this.listVisible = true;
+    this.showWork = false;
+    // Each open agent keeps its own unsent text, project context and access, in
     // memory only. A fork or a reused name is a new row with an empty draft.
     this.drafts = new WeakMap();
     this.fresh = {...emptyDraft(), name: "", model: "", instructions: ""};
     this.labels = new Map();
-    this.loose = null;        // Dev context not yet claimed by an agent
+    this.loose = null;        // project context not yet claimed by an agent
     this.notices = [];
     this.busy = new Set();
     this.drawnLog = "";
@@ -85,23 +85,20 @@ class View {
     this.mcpOpen = false;     // the access dialog's MCP section is expanded
     this.mcpCopied = null;    // the command the copy note refers to
     this.mcpNote = h("p", {class: "copy-note", role: "status", "aria-live": "polite"});
-    this.narrow = window.matchMedia?.(NARROW);
     this.build();
   }
 
   build() {
     const nav = h("nav", {class: "links", "aria-label": "Hirsel"},
+      h("strong", {"aria-current": "page"}, "Conversation"),
       this.links.home && h("a", {href: this.links.home, rel: "noopener noreferrer"}, "Home"),
-      this.links.dev && h("a", {href: this.links.dev, target: "_blank", rel: "noopener noreferrer"}, "Dev"),
-      h("span", {class: "current", "aria-current": "page"}, "Agents"),
+      this.links.surface && h("a", {href: this.links.surface, target: "_blank", rel: "noopener noreferrer"}, "Surface"),
       this.links.accounts && h("a", {href: this.links.accounts, target: "_blank", rel: "noopener noreferrer"}, "Accounts"));
     this.account = h("div", {class: "account", role: "status"});
     this.connection = h("span", {class: "conn", hidden: true});
-    this.header = h("header", {class: "top"},
-      h("div", {class: "brand"}, h("i", {class: "logo", "aria-hidden": "true"}), h("span", {}, "HIRSEL")),
-      nav, this.connection, this.account);
+    this.header = h("header", {class: "top"}, nav, this.connection, this.account);
     this.list = h("div", {class: "list"});
-    this.newAgent = button("New agent", {class: "primary", disabled: true, onclick: () => this.select("new")}, "plus");
+    this.newAgent = button("New agent", {class: "primary", disabled: true, onclick: () => this.select(null)}, "plus");
     this.rail = h("aside", {class: "rail", "aria-label": "Agents"},
       h("div", {class: "rail-head"}, h("h2", {}, "Agents"), this.newAgent),
       this.list);
@@ -113,7 +110,7 @@ class View {
       this.dialog.classList.remove("access");
     }});
     this.root.replaceChildren(this.header, this.toasts, h("div", {class: "shell"}, this.rail, this.pane), this.dialog);
-    this.root.classList.add("agents");
+    this.root.classList.add("conversation-app");
     this.buildComposer();
     this.pane.append(h("div", {class: "empty"}, h("p", {class: "sub"}, "Connecting…")));
   }
@@ -138,8 +135,7 @@ class View {
       oninput: () => { this.fresh.name = this.nameInput.value; this.refreshComposer(); },
       onkeydown: e => { if (e.key === "Enter") e.preventDefault(); }});
     this.draftHead = h("div", {class: "head"}, this.back(), h("div", {class: "head-text"},
-      h("p", {class: "kicker"}, "New agent"),
-      h("h1", {}, "Set up an agent"),
+      h("h1", {}, "New conversation"),
       this.draftSub = h("p", {class: "sub"}),
       h("label", {class: "name-row"}, h("span", {}, "Name"), this.nameInput,
         h("span", {class: "muted"}, "optional"))));
@@ -156,14 +152,14 @@ class View {
         this.instructions.focus();
       }})));
     this.draftHint = h("p", {class: "sub hint"});
-    this.draftLog = h("div", {class: "log draft"},
-      h("div", {class: "setup"},
-        h("div", {class: "instruction-title"}, h("strong", {}, "Instructions"), h("span", {class: "muted"}, "optional")),
+    this.setup = h("details", {class: "setup"},
+      h("summary", {}, "Agent instructions"),
+      h("div", {class: "instruction-fields"},
         this.starters, this.instructions,
         h("p", {id: "instruction-note", class: "sub"},
           this.project ? "Saved with the agent. Choose project access separately for each message."
-            : "Saved with the agent. You can change the text here before you create it.")),
-      this.draftHint);
+            : "Saved with the agent. You can change the text here before you create it.")));
+    this.draftLog = h("div", {class: "log draft"}, this.setup, this.draftHint);
     this.chip = h("div", {class: "chips"});
     this.reason = h("p", {class: "reason"});
     this.send = h("button", {type: "submit", class: "primary send"});
@@ -182,7 +178,7 @@ class View {
   }
 
   get row() {
-    return this.selected && this.selected !== "new" ? this.agents?.rows.get(this.selected) ?? null : null;
+    return this.agents?.rows.get(this.selected) ?? null;
   }
 
   // Errors stay until dismissed; plain information fades.
@@ -216,7 +212,7 @@ class View {
   }
 
   get draft() {
-    if (this.selected === "new") return this.fresh;
+    if (this.selected === null) return this.fresh;
     const row = this.row;
     return row ? this.draftOf(row) : null;
   }
@@ -224,6 +220,7 @@ class View {
   // Draft → composer. Called on selection and when code changes a draft.
   loadComposer() {
     const draft = this.draft;
+    this.displayedDraft = draft;
     this.input.value = draft?.text ?? "";
     this.model.value = this.fresh.model;
     this.nameInput.value = this.fresh.name;
@@ -258,10 +255,11 @@ class View {
       if (!context) return;
       // With no agent open, the context waits in the new-agent draft until the
       // user opens an agent, then belongs to that agent's draft only.
-      if (!this.draft) { this.selected = "new"; this.loose = context; }
+      if (!this.row) this.loose = context;
+      this.listVisible = false;
       this.draft.context = context;
       this.loadComposer();
-      this.notify("Added context from Dev. Nothing was sent.");
+      this.notify("Added saved context. Nothing was sent.");
     } catch (error) {
       this.notify(error);
     } finally {
@@ -270,8 +268,10 @@ class View {
     this.render();
   }
 
-  select(name) {
+  select(name, listVisible = false) {
     this.selected = name;
+    this.listVisible = listVisible;
+    this.showWork = false;
     this.drawnLog = "";
     const row = this.row;
     if (row && this.loose) {
@@ -284,10 +284,10 @@ class View {
     this.drawnHead = "";
     if (row && !row.loaded) this.act("load:" + row.name, () => this.agents.load(row));
     if (row && !row.access) this.agents.permissions(row);
-    if (name === "new" && !this.fresh.model) this.fresh.model = this.agents?.allowance().model ?? DEFAULT_MODEL;
+    if (!name && !this.fresh.model) this.fresh.model = this.agents?.allowance().model ?? DEFAULT_MODEL;
     this.loadComposer();
     this.render();
-    if (name) queueMicrotask(() => this.input.focus({preventScroll: true}));
+    if (!listVisible) queueMicrotask(() => this.input.focus({preventScroll: true}));
   }
 
   // Read-only catch-up with the server. Drafts, focus and pending sends stay.
@@ -300,7 +300,7 @@ class View {
   }
 
   submit() {
-    if (this.selected === "new") return this.start();
+    if (this.selected === null) return this.start();
     const row = this.row;
     if (!row) return;
     const draft = this.draftOf(row);
@@ -331,6 +331,7 @@ class View {
     const moved = {text: this.fresh.text, context: this.fresh.context, scope: this.fresh.scope};
     this.drafts.set(row, moved);
     Object.assign(this.fresh, emptyDraft(), {name: "", instructions: ""});
+    this.setup.open = false;
     this.loose = null;
     this.select(row.name);
     return moved;
@@ -388,12 +389,11 @@ class View {
     this.renderPane();
     this.refreshComposer();
     if (this.accessFor) this.renderAccess();
-    this.root.dataset.view = this.selected ? "detail" : "list";
+    this.root.dataset.view = this.listVisible ? "list" : "detail";
   }
 
   renderAccount() {
     const a = this.agents.allowance();
-    const manage = this.links.accounts && h("a", {href: this.links.accounts, target: "_blank", rel: "noopener noreferrer", class: "manage"}, "View access");
     const refresh = h("button", {type: "button", class: "icon", title: "Check allowance", "aria-label": "Check allowance",
       onclick: () => this.act("account", () => this.agents.refreshAccount())}, glyph("refresh"));
     const short = a.ready ? a.text : {offline: "Accounts unavailable", loading: "Checking…", disconnected: "Model off",
@@ -402,7 +402,7 @@ class View {
       h("i", {class: "dot " + a.kind, "aria-hidden": "true"}),
       h("span", {class: "allow", title: a.text}, short),
       ...(a.ready && a.model ? [h("code", {class: "offer", title: "Model covered by your allowance"}, a.model)] : []),
-      refresh, ...(manage ? [manage] : []));
+      refresh);
   }
 
   renderList() {
@@ -436,11 +436,10 @@ class View {
     }
     if (!agents.listed && !agents.listError) items.push(h("p", {class: "sub pad"}, "Loading agents…"));
     if (agents.listed && !rows.length && !agents.listError) {
-      items.push(h("div", {class: "rail-empty"}, h("p", {}, "No agents yet."),
-        h("p", {class: "sub"}, "An agent keeps its conversation on your server, so it's here on every device you sign in on.")));
+      items.push(h("p", {class: "rail-empty sub"}, "No agents yet."));
     }
     const groups = [["Working", r => phase(r.status).kind === "working" || r.pendingSend],
-      ["Agents", () => true]];
+      ["Conversations", () => true]];
     const placed = new Set();
     for (const [title, test] of groups) {
       const group = rows.filter(r => !placed.has(r) && test(r)).sort((a, b) => this.labelOf(a).localeCompare(this.labelOf(b)));
@@ -465,35 +464,23 @@ class View {
 
   renderPane() {
     const row = this.row;
-    if (this.selected && this.selected !== "new" && !row) this.selected = null;
-    if (this.selected === "new") return this.renderDraft();
-    if (!row) return this.renderWelcome();
+    if (this.selected && !row) { this.selected = null; this.listVisible = true; }
+    if (this.draft !== this.displayedDraft) {
+      this.showWork = false;
+      this.loadComposer();
+    }
+    if (!row) return this.renderDraft();
     this.renderSession(row);
   }
 
   back() {
-    return h("button", {type: "button", class: "icon back", "aria-label": "All agents", onclick: () => this.select(null)}, glyph("back"));
-  }
-
-  renderWelcome() {
-    const listed = this.agents.listed;
-    this.pane.replaceChildren(h("div", {class: "empty"},
-      h("p", {class: "kicker"}, "Agents"),
-      h("h1", {}, listed && !this.agents.rows.size ? "Start your first agent" : "Choose an agent"),
-      h("p", {class: "sub"}, "Give an agent a name and instructions. Each agent keeps its own conversation, plan and app access, "
-        + "and keeps working while this page is closed."),
-      h("div", {class: "row-actions"},
-        button("New agent", {class: "primary", onclick: () => this.select("new")}, "plus"),
-        this.links.accounts && h("a", {class: "secondary", href: this.links.accounts, target: "_blank", rel: "noopener noreferrer"}, "Open Accounts")),
-      h("p", {class: "sub hint"}, this.agents.allowance().ready
-        ? "Creating an agent is free. Sending a message uses your allowance."
-        : "You can create agents and write drafts now. Sending needs a model allowance.")));
+    return h("button", {type: "button", class: "icon back", "aria-label": "All agents", onclick: () => this.select(null, true)}, glyph("back"));
   }
 
   // The draft's nodes are kept, so a re-render never drops focus from the name.
   renderDraft() {
     this.draftSub.textContent = (this.project
-      ? "No project access by default. You can let it read " + this.project + " or propose changes for each message. "
+      ? "Choose access to " + this.project + " per message. "
       : "") + "It starts with no app access. Allow apps after you create it.";
     this.nameInput.placeholder = displayName(suggest("agent", this.agents.rows.keys()));
     const request = this.pendingCreate;
@@ -517,29 +504,36 @@ class View {
     const pending = this.agents.unconfirmed.find(request => request.kind === "fork"
       && request.argument.from === row.name && request.argument.expected_source.text === row.birth);
     const review = this.latestWork(row);
-    const reviewHref = review && reviewLink(this.links.dev, review);
+    const reviewHref = review && reviewLink(this.links.surface, review);
     const actions = h("div", {class: "actions"},
       reviewHref && h("a", {class: review.proposal != null && !working ? "primary" : "secondary", href: reviewHref,
         target: "_blank", rel: "noopener noreferrer", "data-review": review.change,
-        "aria-label": (review.proposal != null ? "Review " : "Open ") + review.change + " in Dev",
-        title: "Open " + review.change + " at " + review.tip.rev.slice(0, 8) + " in Dev"},
-        glyph("out"), h("span", {}, review.proposal != null ? "Review in Dev" : "Open change in Dev")),
+        "aria-label": (review.proposal != null ? "Review " : "Open ") + review.change + " in Surface",
+        title: "Open " + review.change + " at " + review.tip.rev.slice(0, 8) + " in Surface"},
+        glyph("out"), h("span", {}, review.proposal != null ? "Review in Surface" : "Open change in Surface")),
       working && button("Stop", {class: "secondary", disabled: this.busy.has("stop"),
         onclick: () => this.act("stop", () => this.agents.stop(row))}, "stop"),
       !this.profile.forkReady ? null : pending
         ? button("Retry fork", {class: "secondary", disabled: this.busy.has("retry"), onclick: () => this.retry(pending)}, "fork")
         : button("Fork", {class: "ghost", disabled: !row.status || this.busy.has("fork") || this.busy.has("retry"),
           onclick: () => this.forkDialog(row)}, "fork"),
-      button("Apps", {class: "ghost", disabled: !row.birth, onclick: () => this.accessDialog(row)}, "apps"),
-      button("Remove", {class: "ghost danger", disabled: !row.birth, onclick: () => this.removeDialog(row)}, "trash"),
+      h("button", {type: "button", class: "icon", title: "Remove", "aria-label": "Remove",
+        disabled: !row.birth, onclick: () => this.removeDialog(row)}, glyph("trash")),
       h("button", {type: "button", class: "icon", title: "Refresh", "aria-label": "Refresh",
         onclick: () => this.act("load:" + row.name, () => this.agents.load(row))}, glyph("refresh")));
+    const hasWork = Boolean(row.status?.plan?.length || row.work.length || (working && scope === "Propose"));
     const facts = h("p", {class: "facts"},
       h("span", {class: "state " + p.kind}, h("i", {class: "dot " + p.kind, "aria-hidden": "true"}), p.label),
       row.model && h("code", {}, row.model),
-      h("button", {type: "button", class: "access-fact", onclick: () => this.accessDialog(row)}, this.accessSummary(row)),
+      h("button", {type: "button", class: "permissions access-fact", disabled: !row.birth, onclick: () => this.accessDialog(row)},
+        glyph("apps"), this.accessSummary(row)),
       scope && h("span", {}, "Last message: " + SCOPE_LABEL[scope]),
-      row.status && h("span", {class: "muted", title: "A fork copies this exact version"}, "version " + row.status.version));
+      hasWork && h("button", {type: "button", class: "access-fact", "aria-expanded": String(this.showWork),
+        onclick: event => {
+          this.showWork = !this.showWork;
+          event.currentTarget.setAttribute("aria-expanded", String(this.showWork));
+          this.pane.querySelector(".plan").hidden = !this.showWork;
+        }}, "Plan and changes"));
     const head = h("div", {class: "head"}, this.back(),
       h("div", {class: "head-text"}, h("h1", {}, this.labelOf(row)),
         row.title && h("p", {class: "first", title: "First message"}, row.title), facts), actions);
@@ -563,7 +557,8 @@ class View {
       return;
     }
     this.drawnHead = key;
-    const plan = h("aside", {class: "plan", "aria-label": "Plan and project work"}, this.renderWork(row, p), this.renderPlan(row));
+    const plan = hasWork && h("aside", {class: "plan", hidden: !this.showWork, "aria-label": "Plan and project work"},
+      this.renderWork(row, p), this.renderPlan(row));
     const body = h("div", {class: "body"}, h("div", {class: "conversation"}, ...notes, log), plan);
     if (this.pane.lastChild === this.composer) {
       this.pane.firstChild.replaceWith(head);
@@ -624,7 +619,7 @@ class View {
 
   renderPlan(row) {
     const steps = row.status?.plan ?? [];
-    if (!steps.length) return h("section", {class: "steps"}, h("p", {class: "kicker"}, "Plan"), h("p", {class: "sub"}, "No plan yet."));
+    if (!steps.length) return null;
     const done = steps.filter(s => s.status?.tag === "Done").length;
     return h("section", {class: "steps"}, h("p", {class: "kicker"}, "Plan · " + done + "/" + steps.length),
       h("ol", {}, steps.map(s => h("li", {class: (s.status?.tag ?? "Pending").toLowerCase()}, h("i", {"aria-hidden": "true"}), h("span", {}, s.text)))));
@@ -643,21 +638,19 @@ class View {
   }
 
   // Changes this agent opened, saved or proposed in this conversation, read
-  // from its own tool results. Dev re-reads each one; this is only a pointer.
+  // from its own tool results. Surface re-reads each one; this is only a pointer.
   renderWork(row, p) {
     const scope = some(row.status?.scope)?.tag;
     if (!row.work.length) {
-      if (!this.project) return null;
-      const note = p.kind === "working" && scope === "Propose" ? "Working. Changes appear here once the agent saves them."
-        : "Choose Propose changes on a message to let this agent edit " + this.project + ". You review and land it in Dev.";
-      return h("section", {class: "work", "aria-label": "Project work"}, h("p", {class: "kicker"}, "Project work"), h("p", {class: "sub"}, note));
+      if (p.kind !== "working" || scope !== "Propose") return null;
+      return h("p", {class: "sub"}, "Changes appear here once the agent saves them.");
     }
     const items = row.work.map(c => {
-      const href = reviewLink(this.links.dev, c);
+      const href = reviewLink(this.links.surface, c);
       const fact = c.tip ? (c.target ? "into " + c.target + " · " : "") + c.tip.rev.slice(0, 8) + " · generation " + c.tip.generation : "No saved tip yet";
       const hint = {
         conflict: "Someone else saved this change first. The agent's edit wasn't kept.",
-        doubt: "The agent couldn't confirm its last step. Check the change in Dev before asking it to continue.",
+        doubt: "The agent couldn't confirm its last step. Check the change in Surface before asking it to continue.",
         failed: c.detail ? "Last step: " + c.detail : "The last step failed.",
       }[c.state];
       return h("li", {class: "change " + c.state, "data-change": c.change},
@@ -666,8 +659,8 @@ class View {
         h("p", {class: "muted"}, fact),
         hint && h("p", {class: "change-note"}, hint),
         href ? h("a", {class: "review", href, target: "_blank", rel: "noopener noreferrer"},
-          glyph("out"), c.proposal != null ? "Review and land in Dev" : "Open in Dev")
-          : c.tip && h("p", {class: "muted"}, "Dev isn't linked here. Open " + c.change + " in Dev to review it."));
+          glyph("out"), c.proposal != null ? "Review and land in Surface" : "Open in Surface")
+          : c.tip && h("p", {class: "muted"}, "Surface isn't linked here. Open " + c.change + " in Surface to review it."));
     });
     const working = p.kind === "working";
     return h("section", {class: "work", "aria-label": "Project work"},
@@ -678,7 +671,7 @@ class View {
 
   refreshComposer() {
     if (!this.agents) return;
-    const draft = this.selected === "new";
+    const draft = this.selected === null;
     const row = this.row;
     const {text, context, scope} = this.draft ?? emptyDraft();
     this.modelRow.hidden = !draft;
@@ -699,7 +692,7 @@ class View {
     this.appsNote.title = "Allowed apps work with any project setting. Select to review or revoke.";
     const owner = this.draft;
     this.chip.replaceChildren(...(context ? [h("span", {class: "chip attach"},
-      "From Dev · " + contextLabel(context),
+      "Saved context · " + contextLabel(context),
       h("button", {type: "button", class: "icon", "aria-label": "Remove context",
         onclick: () => { owner.context = null; this.changed(owner); }}, glyph("close")))] : []));
     let reason, label;
@@ -974,7 +967,7 @@ export async function mount(root, profile, sdk, deps = {}) {
     for (const stop of stops) stop?.();
     await Promise.allSettled([manager?.close?.(), accounts?.close?.()]);
     root.replaceChildren();
-    root.classList.remove("agents");
+    root.classList.remove("conversation-app");
     delete root.dataset.view;
   };
 
@@ -991,7 +984,7 @@ export async function mount(root, profile, sdk, deps = {}) {
   if (m.status !== "fulfilled") {
     root.dataset.view = "detail";
     view.pane.replaceChildren(h("div", {class: "empty"},
-      h("p", {class: "kicker"}, "Agents"),
+      h("p", {class: "kicker"}, "Conversation"),
       h("h1", {}, "Can't reach the agent service"),
       h("p", {class: "sub"}, explain(m.reason)),
       button("Reconnect", {class: "primary", onclick: () => location.reload()}, "refresh"),

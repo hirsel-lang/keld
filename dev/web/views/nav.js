@@ -1,6 +1,6 @@
 // Navigator: changes, files of the open change, and retained trees.
 
-import { h, cmd, swap, rule, relTime } from "../lib/dom.js";
+import { h, cmd, swap, rule, relTime } from "../../../web/lib/dom.js";
 import { revChip } from "./masthead.js";
 
 const STATE_GLYPH = { open: "○", proposed: "◐", landed: "●" };

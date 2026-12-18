@@ -8,13 +8,15 @@ const MAX_SAVED = 512;
 
 // The only artwork the page may load. Every key is a tile kind.
 export const ART = Object.freeze({
-  dev: "art/dev.svg", agents: "art/agents.svg", accounts: "art/accounts.svg", loops: "art/loops.svg",
+  dev: "art/dev.svg", conversation: "art/conversation.svg", inbox: "art/inbox.svg", surface: "art/surface.svg", accounts: "art/accounts.svg", loops: "art/loops.svg",
   mosaic: "art/mosaic.svg", app: "art/app.svg", service: "art/service.svg", link: "art/link.svg",
 });
 
 const NAMED = [
   ["dev", /^(?:dev|devs|develop|developer|development|workbench)$/],
-  ["agents", /^(?:agent|agents|lash)$/],
+  ["inbox", /^inbox$/],
+  ["surface", /^surface$/],
+  ["conversation", /^(?:agent|agents|lash|conversation)$/],
   ["accounts", /^(?:account|accounts|identity|identities)$/],
   ["loops", /^(?:loop|loops)$/],
   ["mosaic", /^mosaic$/],

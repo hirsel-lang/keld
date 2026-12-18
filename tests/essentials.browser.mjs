@@ -1,0 +1,141 @@
+// Use only the files emitted by bundle. Intercept the SDK in memory.
+import assert from "node:assert/strict";
+import {readdir, readFile, stat} from "node:fs/promises";
+import {homedir} from "node:os";
+import {resolve} from "node:path";
+import {chromium} from "playwright-core";
+import {catalog} from "../home/catalog.js";
+import {projectSDK, source, tip} from "./project-sdk.mjs";
+
+const root = resolve(process.argv[2] || "out/essentials");
+const rows = catalog(JSON.parse(await readFile(resolve(root, "catalog.json"))), new URL("https://home.os.test"));
+assert.deepEqual(rows.map(row => row.name), ["Conversation", "Inbox", "Surface"]);
+const sites = new Map();
+for (const row of rows) {
+  const name = row.name.toLowerCase();
+  assert.equal(row.view, "https://" + name + ".os.test/");
+  const path = resolve(root, name, "web");
+  const routes = new Set((await readFile(resolve(path, "routes"), "utf8")).split("|"));
+  assert.ok(![...routes].some(file => /editor|workspace|analysis|compiler/.test(file)));
+  sites.set(new URL(row.view).origin, {path, routes});
+}
+// Check stock inspection against every generated file before exercising the pages.
+if (process.argv[3]) {
+  const inspected = JSON.parse(await readFile(process.argv[3], "utf8"));
+  assert.equal(inspected.exit, 0);
+  assert.deepEqual(inspected.result.selected, ["conversation", "hub", "inbox", "surface"]);
+  const expected = [];
+  for (const row of rows) {
+    const owner = row.name.toLowerCase();
+    const dir = sites.get(new URL(row.view).origin).path;
+    assert.ok(inspected.result.requested_grants[owner].includes('ReadOnlyDir("web")'));
+    for (const name of await readdir(dir, {recursive:true})) {
+      const file = await stat(resolve(dir, name));
+      if (file.isFile()) expected.push([owner, "out/essentials/"+owner+"/web/"+name, "assets/web/"+name, file.size]);
+    }
+  }
+  const assets = inspected.result.ship.files.filter(file => file.reason === "PlaceAssets");
+  assert.deepEqual(assets.map(f => [f.owner, f.source, f.destination, f.len]).sort(), expected.sort());
+}
+
+const browser = await chromium.launch({
+  headless: true, chromiumSandbox: true,
+  args: ["--disable-gpu", "--disable-software-rasterizer", "--num-raster-threads=1", "--renderer-process-limit=1", "--disable-extensions"],
+  executablePath: resolve(homedir(), ".local/share/hirsel-browser/current/chrome"),
+});
+const faults = [];
+const sdk = {
+  "/sdk/codebase/entries.js": projectSDK,
+  "/sdk/client/memory.js": "export class MemoryStorage {}",
+  "/sdk/client/live.js": `export class Client {
+    static open() { return new Client(); }
+    state = "Ready"; observe() { return () => {}; } observeState() { return () => {}; }
+    whenReady() {} close() {}
+  }`,
+  "/sdk/agent/entries.js": `window.calls = [];
+    export function bind() {
+      const entries = {sessions() {window.calls.push("sessions"); return {tag:"Returned",value:{tag:"Ok",value:[]}};}};
+      return {call:{modules:{main:{entries}}},subscribeDecoded:{modules:{}}};
+    }`,
+  "/sdk/accounts/entries.js": `export function bind() {
+    const entries = {status:()=>({tag:"Returned",value:{tag:"Ok",value:{state:{tag:"Disconnected"},offer:{model:"",generation:0n},used:0n,limit:0n}}})};
+    return {call:{modules:{main:{entries}}},subscribeDecoded:{modules:{}}};
+  }`,
+};
+function service(aud, sub) {
+  const payload = {iss:"hirsel-os", aud, sub, exp:Math.floor(Date.now()/1000) + 60};
+  return {url:"wss://" + aud + ".example.test/hirsel",
+    token:"test." + Buffer.from(JSON.stringify(payload)).toString("base64url") + ".fixture"};
+}
+async function signIn(page, app, fields) {
+  const browser = "https://" + app + ".os.test";
+  const input = page.locator("input[type=file]");
+  await input.waitFor();
+  assert.equal(await page.evaluate(() => window.opener), null);
+  const profile = {app, browser, project:"Home", version:1, ...fields};
+  await input.setInputFiles({name:app+".json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(profile))});
+}
+async function follow(page, selector) {
+  const link = page.locator(selector);
+  assert.equal(await link.getAttribute("target"), "_blank");
+  assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+  const url = await link.getAttribute("href");
+  assert.ok(decodeURIComponent(url).includes(tip));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const [next] = await Promise.all([page.waitForEvent("popup"), link.click()]);
+  await next.waitForLoadState("domcontentloaded");
+  await page.close();
+  return next;
+}
+try {
+  for (const width of [1280, 390]) {
+    const context = await browser.newContext({viewport:{width,height:820}, colorScheme:width === 390 ? "dark" : "light"});
+    context.setDefaultTimeout(8000);
+    context.on("page", page => page.on("pageerror", e => faults.push(e.message)));
+    await context.route("**/*", async route => {
+      const url = new URL(route.request().url());
+      const site = sites.get(url.origin);
+      const file = url.pathname.slice(1) || "index.html";
+      const stub = sdk[url.pathname];
+      if (!site || (file !== "index.html" && !site.routes.has(file) && !stub)) {
+        faults.push(url.href);
+        return route.abort();
+      }
+      const path = resolve(site.path, file);
+      if (stub) {
+        await readFile(path);
+        return route.fulfill({contentType:"text/javascript", body:stub});
+      }
+      return route.fulfill({path, headers:{"Content-Security-Policy":
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"}});
+    });
+    const inbox = await context.newPage();
+    await inbox.goto(rows[1].view);
+    await signIn(inbox, "inbox", {codebase:service("codebase", "reader:dev"), surfaceView:rows[2].view});
+    await inbox.getByText("menu-search", {exact:true}).waitFor();
+    assert.deepEqual(await inbox.evaluate(() => window.writes), []);
+    const surface = await follow(inbox, "li a");
+    await signIn(surface, "surface", {codebase:service("codebase", "owner"), conversationView:rows[0].view});
+    await surface.getByRole("heading", {name:"menu-search"}).waitFor();
+    assert.equal(surface.url(), rows[2].view);
+    await surface.locator("details.file > summary").click();
+    await surface.getByText(source.trim(), {exact:true}).waitFor();
+    await surface.getByRole("button", {name:"Land proposal…"}).click();
+    await surface.getByRole("button", {name:"Cancel"}).click();
+    assert.deepEqual(await surface.evaluate(() => window.writes), []);
+    const chat = await follow(surface, ".actions a");
+    await signIn(chat, "conversation", {agent:service("agent","personal"), accounts:service("accounts","viewer"), surfaceView:rows[2].view});
+    await chat.locator(".chip.attach").filter({hasText:"menu-search"}).waitFor().catch(async error => {
+      console.error({width, faults, text:await chat.locator("body").innerText()});
+      throw error;
+    });
+    assert.equal(chat.url(), rows[0].view);
+    assert.deepEqual(await chat.evaluate(() => window.calls), ["sessions"]);
+    assert.ok(await chat.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await context.close();
+  }
+  assert.deepEqual(faults, []);
+  console.log("Essentials passed on desktop and phone. No writes or automatic sends.");
+} finally {
+  await browser.close();
+}

@@ -1,7 +1,7 @@
 import {
   checkAbort, count, decoder, digest, guard, hex, option, optional, problem, ref, word,
 } from "./wire.js";
-import {sha256, treeDigest} from "../web/lib/digest.js";
+import {sha256, treeDigest} from "../../web/lib/digest.js";
 
 const PART = 16384;
 const BATCH = 8;
@@ -61,6 +61,20 @@ export class Codebase {
   }
 
   async open() {
+    let timer;
+    try {
+      return await Promise.race([
+        this.watchProject(),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(problem("unavailable", "The project did not finish loading.")), 10000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async watchProject() {
     this.stop.push(this.wire.listen(state => {
       this.connected = state;
       this.emit({type: "connection", state});

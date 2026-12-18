@@ -162,7 +162,7 @@ test("Home lists each app once, opens explicit links, keeps details and focus ac
   assert.equal(entries().length, 2);
   assert.equal(byId("accounts").href, accounts.view);
   assert.equal(named("Agents").querySelector(".status").textContent, "Personal");
-  assert.deepEqual(entries().map(li => li.querySelector(".mark").dataset.kind), ["agents", "accounts"]);
+  assert.deepEqual(entries().map(li => li.querySelector(".mark").dataset.kind), ["conversation", "accounts"]);
   await refresh({hub:null,links:[{...agents,name:"Notes",icon:"../untrusted"}]});
   assert.equal(doc.querySelector("#results .mark").dataset.kind, "link");
   await refresh({hub:null,links:[]});

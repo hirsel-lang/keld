@@ -21,11 +21,19 @@ fn plan(view_name: String) -> Result[Plan, String] {
             clients: ["accounts"],
             registration: b"export const view = Object.freeze({\n  app: \"accounts\",\n  load: async () => ({\n    \"accounts\": await import(\"../sdk/accounts/entries.js\"),\n  }),\n});\n",
         )),
-        "agents" => Ok(Plan(
-            app: "agents",
-            assets: ["agents.css", "app.js", "client.js", "entry.js", "model.js"],
+        "conversation" => Ok(Plan(
+            app: "conversation",
+            assets: ["conversation.css", "app.js", "client.js", "entry.js", "model.js"],
             clients: ["agent", "accounts"],
-            registration: b"export const view = Object.freeze({\n  app: \"agents\",\n  load: async () => ({\n    \"agent\": await import(\"../sdk/agent/entries.js\"),\n    \"accounts\": await import(\"../sdk/accounts/entries.js\"),\n  }),\n});\n",
+            registration: b"export const view = Object.freeze({\n  app: \"conversation\",\n  load: async () => ({\n    \"agent\": await import(\"../sdk/agent/entries.js\"),\n    \"accounts\": await import(\"../sdk/accounts/entries.js\"),\n  }),\n});\n",
+        )),
+        "inbox" | "surface" => Ok(Plan(
+            app: string.from(view_name),
+            assets: ["app.css", "app.js", "entry.js"],
+            clients: ["codebase"],
+            registration: string.into_bytes(
+                "export const view = Object.freeze({app: \"\(view_name)\", load: async () => ({codebase: await import(\"../sdk/codebase/entries.js\")})});\n",
+            ),
         )),
         "mosaic" => Ok(Plan(
             app: "mosaic",
@@ -48,10 +56,7 @@ fn plan(view_name: String) -> Result[Plan, String] {
                 "web/dev.css",
                 "web/dev.js",
                 "web/lib/diff.js",
-                "web/lib/digest.js",
-                "web/lib/dom.js",
                 "web/lib/hirsel.js",
-                "web/lib/text.js",
                 "web/views/center.js",
                 "web/views/editor.js",
                 "web/views/masthead.js",
@@ -66,7 +71,19 @@ fn plan(view_name: String) -> Result[Plan, String] {
             },
             registration: b"",
         )),
-        _ => Error("expected loops, accounts, agents, mosaic, dev or dev-compiler"),
+        _ => Error("expected essentials, conversation, inbox, surface, loops, accounts, mosaic, dev or dev-compiler"),
+    }
+}
+
+fn shared(app: String) -> List[String] {
+    match app {
+        "conversation" => ["web/lib/digest.js", "web/lib/review.js"],
+        "inbox" => ["web/lib/digest.js", "web/lib/review.js", "web/lib/dom.js"],
+        "surface" | "dev" => [
+            "web/lib/digest.js", "web/lib/review.js", "web/lib/dom.js",
+            "web/lib/comparison.js", "web/lib/text.js",
+        ],
+        _ => list.new(),
     }
 }
 
@@ -86,6 +103,15 @@ fn view_files(input: Dir, p: Plan, mut bundle: Bundle) -> Result[(), String] wai
     for name in p.assets {
         capture(input, "\(root)/\(name)", name, mut bundle)?
     }
+    for name in shared(p.app) {
+        capture(input, name, name, mut bundle)?
+    }
+    if p.app == "inbox" || p.app == "surface" {
+        capture(input, "web/lib/project.css", "web/lib/project.css", mut bundle)?
+        for name in ["bindings/codebase.js", "bindings/project.js"] {
+            capture(input, "dev/\(name)", name, mut bundle)?
+        }
+    }
     if list.len(p.registration) != 0 {
         for name in ["bindings/start.js", "bindings/wire.js"] {
             capture(input, "dev/\(name)", name, mut bundle)?
@@ -93,4 +119,30 @@ fn view_files(input: Dir, p: Plan, mut bundle: Bundle) -> Result[(), String] wai
         add(mut bundle, "bindings/view.js", clone(p.registration))?
     }
     Ok(())
+}
+
+fn essentials(input: Dir) -> Result[Bundle, String] waits {
+    let mut preset = empty_bundle()
+    let mut catalog = string.from("{\"hub\":null,\"links\":[")
+    for (name, title) in [("conversation", "Conversation"), ("inbox", "Inbox"), ("surface", "Surface")] {
+        let view_bundle = public_files(input, name)?
+        for file in view_bundle.files {
+            add(mut preset, "\(name)/web/\(file.path)", clone(file.body))?
+        }
+        if name != "conversation" {
+            string.push(mut catalog, ",")
+        }
+        string.push(
+            mut catalog, "{\"name\":\"\(title)\",\"icon\":\"\(name)\",\"view\":\"https://\(name).os.test/\"}",
+        )
+    }
+    string.push(mut catalog, "]}")
+    add(mut preset, "catalog.json", string.into_bytes(take catalog))?
+    list.sort(
+        mut preset.files,
+        fn(a: Asset, b: Asset) -> Order {
+            order.cmp(string.as_bytes(a.path), string.as_bytes(b.path))
+        },
+    )
+    Ok(take preset)
 }

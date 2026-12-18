@@ -1,7 +1,7 @@
 // The masthead: identity line and the change deck with its revision rail and commands.
 
-import { h, cmd, swap, modKey } from "../lib/dom.js";
-import { sigil, short, sameRef } from "../lib/digest.js";
+import { h, cmd, swap, modKey } from "../../../web/lib/dom.js";
+import { sigil, short, sameRef } from "../../../web/lib/digest.js";
 
 export function revChip(ref, opts = {}) {
   if (!ref) return h("span", { class: "rev rev-none" }, "none");
@@ -140,13 +140,13 @@ export function renderMast(ws, el, ui) {
       if (moved) cmds.append(cmd(`REBASE ONTO ${c.target.toUpperCase()}`, () => ws.rebaseOntoTarget(), { disabled: dirty.length > 0 || Boolean(o.recovery), key: "rebase" }));
       else cmds.append(cmd(busy && o.action.kind === "land" ? "LANDING" : `LAND → ${c.target.toUpperCase()}`, () => ui.confirmLand(), { tone: "primary", disabled: !ws.canLand(), title: dirty.length ? "Save or discard your edits before landing" : undefined, key: "land" }));
     }
-    if (ui.agentsView) {
+    if (ui.conversationView) {
       const ask = ws.agentContext();
       const unsaved = ask.unsaved ? `. ${ask.unsaved} unsaved file${ask.unsaved === 1 ? " is" : "s are"} not included` : "";
       cmds.append(cmd("ASK AN AGENT", () => ui.askAgent(false), {
         disabled: Boolean(ask.problem),
         hint: "↗",
-        title: ask.problem || `Open Agents in a new tab with the saved tip ${o.pinned.rev.slice(0, 8)}${unsaved}. Nothing is sent until you write there.`,
+        title: ask.problem || `Open Conversation in a new tab with the saved tip ${o.pinned.rev.slice(0, 8)}${unsaved}. Nothing is sent until you write there.`,
         key: "ask-agent",
       }));
     }

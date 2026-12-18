@@ -7,7 +7,7 @@ const APP_ID = /^[a-z][a-z0-9_-]{0,63}$/;
 const IDENT = /^[A-Za-z0-9_-]{1,64}$/;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const RESERVED_APPS = new Set([
-  "accounts", "agent", "agents", "client", "codebase", "compiler",
+  "accounts", "agent", "conversation", "client", "codebase", "compiler", "agents", "inbox", "surface",
   "desktop", "dev", "distribution", "docs", "home", "hub", "loops",
   "os", "session", "tests", "tools",
 ]);
@@ -16,14 +16,26 @@ const CORE_VIEWS = new Map([
   ["accounts", {
     app: "accounts",
     services: new Map([["accounts", new Set(["owner", "viewer"])]]),
-    fields: ["providerReady", "agentsView"],
-    links: ["home", "agentsView"],
+    fields: ["providerReady", "conversationView"],
+    links: ["home", "conversationView"],
   }],
-  ["agents", {
-    app: "agents",
+  ["inbox", {
+    app: "inbox",
+    services: new Map([["codebase", new Set(["reader:dev"])]]),
+    fields: ["project", "surfaceView"],
+    links: ["home", "surfaceView"],
+  }],
+  ["surface", {
+    app: "surface",
+    services: new Map([["codebase", new Set(["reader:dev", "owner"])]]),
+    fields: ["project", "conversationView"],
+    links: ["home", "conversationView"],
+  }],
+  ["conversation", {
+    app: "conversation",
     services: new Map([["agent", new Set(["personal"])], ["accounts", new Set(["viewer"])]]),
-    fields: ["project", "accountsView", "devView", "forkReady"],
-    links: ["home", "accountsView", "devView"],
+    fields: ["project", "accountsView", "surfaceView", "forkReady"],
+    links: ["home", "accountsView", "surfaceView"],
   }],
 ]);
 
@@ -132,12 +144,15 @@ export function connections(input, view, origin) {
     uses.add(host);
     links[key] = link;
   }
-  if (typeof input.project === "string" && input.project.trim() && spec.app === "agents") {
+  if (spec.services.has("codebase") || Object.hasOwn(input, "project")) {
+    if (typeof input.project !== "string" || !input.project.trim()) {
+      throw problem("forbidden", "Choose a connection file for a named project.");
+    }
     links.project = input.project;
   }
-  if (spec.app === "agents") {
+  if (spec.app === "conversation") {
     if (Object.hasOwn(input, "forkReady") && typeof input.forkReady !== "boolean") {
-      throw problem("forbidden", "Expected a confirmed fork setting for Agents.");
+      throw problem("forbidden", "Expected a confirmed fork setting for Conversation.");
     }
     links.forkReady = input.forkReady === true;
   }
@@ -181,7 +196,7 @@ export function renewable(profile, view, load) {
         }
       }
       if (profile.project !== next.project) throw problem("forbidden", "The project has changed.");
-      if (profile.forkReady !== next.forkReady) throw problem("forbidden", "Fork availability changed. Reopen Agents.");
+      if (profile.forkReady !== next.forkReady) throw problem("forbidden", "Fork availability changed. Reopen Conversation.");
       if (profile.providerReady !== next.providerReady) throw problem("forbidden", "Provider availability changed. Reopen Accounts.");
       return next[name].token;
     }}];

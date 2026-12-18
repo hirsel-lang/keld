@@ -1,5 +1,8 @@
-// Pure rules shared by the Agents view. Nothing here touches the network,
+// Pure rules shared by the Conversation view. Nothing here touches the network,
 // the DOM or browser storage.
+
+import { handoffName } from "../../web/lib/review.js";
+export { reviewLink } from "../../web/lib/review.js";
 
 export const DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1214";
 export const CONTEXT_PREFIX = "Hirsel Dev saved context ";
@@ -117,23 +120,22 @@ function relativePath(path) {
 }
 
 const REV = /^[0-9a-f]{64}$/;
-const changeName = change => typeof change === "string" && change.length > 0 && bytes(change) <= 128
-  && !/[\s\u0000-\u001f\u007f\\]/.test(change);
+const changeName = change => typeof change === "string" && handoffName(change);
 // A u64 generation in decimal, as the Codebase prints it.
 const generationWord = g => typeof g === "string" && /^(0|[1-9][0-9]{0,19})$/.test(g) && BigInt(g) <= 0xffffffffffffffffn;
 
-// Dev passes a saved revision and UTF-8 ranges in the URL fragment as
+// A project view passes a saved revision and UTF-8 ranges in the URL fragment as
 // #context=<encodeURIComponent(JSON)>. Only those public fields are accepted.
 // Anything else (including a credential-shaped extra field) rejects the hint.
 export function parseContext(hash) {
   if (typeof hash !== "string" || !hash || hash === "#") return null;
   const raw = hash.startsWith("#") ? hash.slice(1) : hash;
   if (!raw.startsWith("context=")) return null;
-  if (raw.length > FRAGMENT_MAX) throw fault("invalid", "The project context from Dev is too large.");
+  if (raw.length > FRAGMENT_MAX) throw fault("invalid", "The saved project context is too large.");
   let value;
   try { value = JSON.parse(decodeURIComponent(raw.slice(8))); }
-  catch { throw fault("invalid", "The project context from Dev could not be read."); }
-  const bad = () => fault("invalid", "The project context from Dev is not a saved revision.");
+  catch { throw fault("invalid", "The saved project context could not be read."); }
+  const bad = () => fault("invalid", "Choose a saved revision for this conversation.");
   if (!plainObject(value, ["change", "selections", "tip"])) throw bad();
   const {change, tip, selections} = value;
   if (!changeName(change)) throw bad();
@@ -359,28 +361,12 @@ export function stepLabel(step) {
   }
 }
 
-// Dev opens #review=<encodeURIComponent(JSON)> as a hint and reads everything
-// again. Null without Dev, without a confirmed tip, or for any field the
-// contract can't carry.
-export function reviewLink(view, item) {
-  const base = viewLink(view);
-  if (!base || !item?.tip) return null;
-  const {change, tip, proposal} = item;
-  if (!changeName(change) || typeof tip.rev !== "string" || !REV.test(tip.rev)
-      || !generationWord(tip.generation) || !exact(Number(tip.generation))) return null;
-  if (proposal !== null && !(Number.isSafeInteger(proposal) && proposal >= 0)) return null;
-  const url = new URL(base);
-  if (url.search || url.hash || url.pathname !== "/") return null;
-  url.hash = "review=" + encodeURIComponent(JSON.stringify({change, tip: {rev: tip.rev, generation: tip.generation}, proposal}));
-  return url.href;
-}
-
 const COPY = {
-  forbidden: "This sign-in isn't allowed to do that. Open Agents again from Home.",
+  forbidden: "This sign-in isn't allowed to do that. Open Conversation again from Home.",
   missing: "That agent no longer exists.",
   stale: "The agent changed meanwhile. Refresh and try again.",
   too_large: "That's larger than the agent accepts.",
-  unavailable: "Agents is unavailable. Try again in a moment.",
+  unavailable: "The agent service is unavailable. Try again in a moment.",
   unknown_outcome: "The reply was lost. The request may have gone through.",
   access_changed: "App access changed meanwhile. Check the current access and choose again.",
   access_doubt: "We couldn't confirm that change. Check app access before choosing again.",
@@ -390,10 +376,10 @@ export function explain(error) {
   if (error?.code === "invalid" && error.message) return error.message;
   if (error?.code === "unavailable") {
     switch (error.message) {
-      case "session limit reached": return "Your inbox is full. Remove an agent before creating another.";
+      case "session limit reached": return "You reached the agent limit. Remove an agent before creating another.";
       case "session unreachable": case "session not ready": case "session connection timed out":
         return "The agent couldn't start. Try again in a moment.";
-      case "session binding refused": return "The session refused access. Reopen Agents from Home.";
+      case "session binding refused": return "The session refused access. Reopen Conversation from Home.";
     }
   }
   return COPY[error?.code] ?? (error?.message || "Something went wrong.");

@@ -113,7 +113,9 @@ nav { display: flex; flex-wrap: wrap; gap: 6px }
 .head { position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 16px; align-items: center; min-height: 74px; padding: 12px 6px }
 .mark { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; color: rgb(var(--hue)); background: rgb(var(--hue) / .12); font: 600 17px/1 var(--sans); --hue: var(--remote-rgb) }
 .mark[data-kind=dev] { --hue: var(--red-rgb); font: 700 14px/1 var(--mono); letter-spacing: -.08em }
-.mark[data-kind=agents] { --hue: var(--move-rgb) }
+.mark[data-kind=conversation] { --hue: var(--move-rgb) }
+.mark[data-kind=inbox] { --hue: var(--ok-rgb) }
+.mark[data-kind=surface] { --hue: var(--replay-rgb) }
 .mark[data-kind=accounts] { --hue: var(--ok-rgb) }
 .mark[data-kind=loops] { --hue: var(--replay-rgb) }
 .mark[data-kind=mosaic] { --hue: var(--umber-rgb) }

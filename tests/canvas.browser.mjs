@@ -13,7 +13,7 @@ const root = resolve(import.meta.dirname, "../home");
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
   "frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const assets = new Set(["canvas/index.html", "canvas/canvas.css", "canvas/canvas.js", "canvas/model.js", "catalog.js",
-  "mark.svg", ...["dev", "agents", "accounts", "loops", "mosaic", "app", "service", "link"].map(k => `canvas/art/${k}.svg`)]);
+  "mark.svg", ...["dev", "conversation", "inbox", "surface", "accounts", "loops", "mosaic", "app", "service", "link"].map(k => `canvas/art/${k}.svg`)]);
 const hex = text => Buffer.from(text).toString("hex");
 const links = [
   {name: "Hirsel Dev", view: "https://dev.example.test/", icon: "dev", description: "Edit and review projects", access: "Owner"},
@@ -82,8 +82,8 @@ try {
   const {context, page} = await open({viewport: {width: 1440, height: 900}, colorScheme: "light"});
   assert.equal(await page.locator(".tile").count(), 9);
   const kinds = await page.$$eval(".tile", ts => Object.fromEntries(ts.map(t => [t.querySelector("h3").textContent, t.dataset.kind])));
-  assert.deepEqual(kinds, {"Hirsel Dev": "dev", agents: "agents", "ACCOUNTS — sign-in & keys": "accounts", Loops: "loops",
-    "mosaic-board": "mosaic", "<img src=x onerror=alert(1)>": "link", "Café": "app", agent: "agents", compiler: "service"});
+  assert.deepEqual(kinds, {"Hirsel Dev": "dev", agents: "conversation", "ACCOUNTS — sign-in & keys": "accounts", Loops: "loops",
+    "mosaic-board": "mosaic", "<img src=x onerror=alert(1)>": "link", "Café": "app", agent: "conversation", compiler: "service"});
   assert.equal(await page.locator("#world img:not(.tile img)").count(), 0, "A catalog name became markup");
   const srcs = await page.$$eval("img", xs => xs.map(x => new URL(x.src).pathname));
   assert.ok(srcs.every(s => /^\/(canvas\/art\/[a-z]+\.svg|mark\.svg)$/.test(s)), srcs.join());
@@ -226,7 +226,7 @@ try {
   for (let i = 1; i <= 8; i++) await touch("touchMove", [[160 - i * 10, 420], [230 + i * 10, 420]]);
   await touch("touchEnd", []);
   assert.ok(await zoom(phone.page) > z1 * 1.5, "Pinch did not zoom");
-  await phone.page.locator(".tile[data-kind=agents]").first().tap();
+  await phone.page.locator(".tile[data-kind=conversation]").first().tap();
   await phone.page.locator("#inspector h2").waitFor();
   await settle(phone.page);
   await noOverflow(phone.page, "phone inspector");

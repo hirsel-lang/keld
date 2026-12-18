@@ -1,6 +1,51 @@
-# Browser bundle
+# Essentials
 
-Build one browser view from an explicit public staging directory. The program
+The default [Hirsel App](../app.hirsel) hosts Conversation, Inbox and Surface.
+The native bundle command prepares their public assets in one atomic operation.
+Each Place receives only its own `web` directory. The [headless App](../headless.hirsel)
+has no desktop members.
+
+## Assemble the default preset
+
+From a clean deployment checkout, populate the frozen package store as in the
+[installation guide](../README.md#frozen-inputs). Keep `input` and `out` private.
+Use a fresh staging directory, with no existing `out/essentials`. For example,
+with the populated default package store and STAGE outside the checkout:
+
+```sh
+mkdir -p "$STAGE/input/dev" "$STAGE/input/clients" "$STAGE/out"
+cp -R conversation inbox surface web "$STAGE/input/"
+cp -R dev/bindings "$STAGE/input/dev/"
+hirsel sdk ts agents/manager --frozen --browser-only --output "$STAGE/input/clients/agent/sdk/agent"
+hirsel sdk ts accounts/place --frozen --browser-only --output "$STAGE/input/clients/accounts/sdk/accounts"
+hirsel sdk ts dev/codebase/place --frozen --browser-only --output "$STAGE/input/clients/codebase/sdk/codebase"
+hirsel build bundle --frozen --output "$STAGE/bundle"
+(cd "$STAGE" && ./bundle)
+```
+
+Review the returned SHA-256. A fresh assembly with `./bundle essentials SHA256`
+checks all three roots and the catalog before publication. Place that reviewed
+`out/essentials` directory under the same relative path at the workspace root
+before App inspection. Keep it immutable. The catalog contains only display
+links to the three sites declared in the App. Supply its links to [Home](../home)
+alongside the live Hub inventory. Its initial `hub: null` indicates that
+no inventory has been read. The sites use separate HTTPS hosts under
+`os.test`. Use the actual issued browser origins for connection profiles.
+
+`hirsel inspect app.hirsel --frozen --json` checks the composition. Hosting and
+activation still require operator approval. To exercise the assembled views
+without a service, pass the inspection output to the [browser test](../tests/essentials.browser.mjs).
+It checks the selected members and the owner, path and length of each asset.
+It then follows the links on desktop and phone using synthetic services.
+
+```sh
+hirsel inspect app.hirsel --frozen --json > "$STAGE/app.json"
+node tests/essentials.browser.mjs out/essentials "$STAGE/app.json"
+```
+
+## Individual apps
+
+Select one named view to assemble only its assets. The program
 has a read-only grant for `input`, a writable grant for `out`, and standard
 output and error. It has no project, home, environment, process or network grant.
 
@@ -44,14 +89,16 @@ together without replacing an existing `out/web`.
 | --- | --- | --- |
 | loops | loops/web | none |
 | accounts | accounts/web and dev/bindings | accounts |
-| agents | agents/web and dev/bindings | agent, accounts |
+| conversation | conversation/web, web/lib and dev/bindings | agent, accounts |
+| inbox | inbox/web, web/lib and dev/bindings | codebase |
+| surface | surface/web, web/lib and dev/bindings | codebase |
 | mosaic | mosaic/web and dev/bindings | mosaic |
-| dev | dev/web and dev/bindings | codebase |
-| dev-compiler | dev/web and dev/bindings | codebase, compiler |
+| dev | dev/web, web/lib and dev/bindings | codebase |
+| dev-compiler | dev/web, web/lib and dev/bindings | codebase, compiler |
 
 [views.hirsel](views.hirsel) lists every selected file. Preserve these relative
 paths. Only Dev takes its index from `dev/bindings/index.html`. Accounts,
-Agents and Mosaic use the shared start and wire modules with a fixed
+Conversation, Inbox, Surface and Mosaic use the shared start and wire modules with a fixed
 per-view registration. New apps and files require an explicit inventory change.
 There is no discovery or recursive copy.
 

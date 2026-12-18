@@ -4,8 +4,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decode, encode, ByteMap, pathProblem } from "../lib/text.js";
-import { treeDigest, emptyTreeDigest, sha256, applyWrites } from "../lib/digest.js";
+import { decode, encode, ByteMap, pathProblem } from "../../../web/lib/text.js";
+import { treeDigest, emptyTreeDigest, sha256, applyWrites } from "../../../web/lib/digest.js";
 import { diffLines, hunks, merge3 } from "../lib/diff.js";
 import { tokenize } from "../lib/hirsel.js";
 
@@ -46,7 +46,7 @@ test("invalid UTF-8 and NUL bytes open as binary, never as lossy text", () => {
   assert.equal(decode(bytes(0x61, 0x00, 0x62)).kind, "binary");
 });
 
-// ── byte offsets: compiler ranges and Agents selections are byte offsets ─────
+// ── byte offsets: compiler ranges and Conversation selections are byte offsets ─────
 
 test("mixed line endings stay aligned to the saved bytes in read-only selections", () => {
   const doc = decode(u8("é\r\na\nb\rc\r\nd"));

@@ -74,17 +74,17 @@ fn profile(words: List[String]) -> Option[Profile] {
     if n < 4 || words[0] != "profile" {
         return None
     }
-    let app = if words[1] == "dev-owner" {
-        "dev"
-    } else {
-        clone(words[1])
+    let app = match words[1] {
+        "dev-owner" => "dev",
+        "surface-owner" => "surface",
+        _ => clone(words[1]),
     }
     let mut spec: List[(String, String)] = match words[1] {
-        "agents" => [("agent", "personal"), ("accounts", "viewer")],
+        "conversation" => [("agent", "personal"), ("accounts", "viewer")],
         "accounts" => [("accounts", "viewer")],
         "mosaic" => [("mosaic", "artist")],
-        "dev" => [("codebase", "reader:dev")],
-        "dev-owner" => [("codebase", "owner")],
+        "inbox" | "surface" | "dev" => [("codebase", "reader:dev")],
+        "surface-owner" | "dev-owner" => [("codebase", "owner")],
         _ => return None,
     }
     if words[1] == "dev-owner" && n >= 5 && !string.starts_with(words[4], "--") {
@@ -121,13 +121,16 @@ fn profile(words: List[String]) -> Option[Profile] {
     }
     // A linked view gets a browser origin, never another service's credential.
     let mut fields: List[(String, String)] = list.new()
+    let project_view = app == "dev" || app == "surface" || app == "inbox"
     let mut project = false
     while at < n {
         let key = match words[at] {
-            "--agents" if app == "dev" || app == "accounts" => "agentsView",
-            "--accounts" if app == "agents" => "accountsView",
-            "--dev" if app == "agents" => "devView",
-            "--project" if app == "dev" || app == "agents" => "project",
+            "--conversation" if app == "dev"
+                || app == "surface"
+                || app == "accounts" => "conversationView",
+            "--accounts" if app == "conversation" => "accountsView",
+            "--surface" if app == "conversation" || app == "inbox" => "surfaceView",
+            "--project" if project_view || app == "conversation" => "project",
             _ => return None,
         }
         for (prior, _) in fields {
@@ -159,7 +162,7 @@ fn profile(words: List[String]) -> Option[Profile] {
         list.push(mut fields, (take key, string.from(value)))
         at += 2
     }
-    if app == "dev" && !project {
+    if project_view && !project {
         list.push(mut fields, ("project", "HirselOS"))
     }
     Some(Profile(

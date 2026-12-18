@@ -160,14 +160,14 @@ test("a connection file grants Dev no agent authority and opens Agents only at a
     codebase: {url: "wss://source.test/hirsel", token: credential("codebase", "reader:user")},
   };
   const read = file => profile(JSON.stringify(file), browser);
-  const agentsView = "https://agents.test/";
-  assert.equal(read({...base, agentsView}).agentsView, agentsView);
-  assert.equal(read({...base, agentsView: "http://agents.localhost:4000/"}).agentsView, "http://agents.localhost:4000/");
-  assert.equal(read(base).agentsView, undefined);
+  const conversationView = "https://agents.test/";
+  assert.equal(read({...base, conversationView}).conversationView, conversationView);
+  assert.equal(read({...base, conversationView: "http://agents.localhost:4000/"}).conversationView, "http://agents.localhost:4000/");
+  assert.equal(read(base).conversationView, undefined);
   for (const view of ["http://agents.test/", "https://u:p@agents.test/", "https://agents.test/#context=x",
     "javascript:alert(1)", "https://agents.test/ x", "https://agents.test/?project=OS", "https://agents.test/path",
     "https://agents.test:0/", "https://source.test/", browser, 7]) {
-    assert.throws(() => read({...base, agentsView: view}), {code: "invalid"}, String(view));
+    assert.throws(() => read({...base, conversationView: view}), {code: "invalid"}, String(view));
   }
   const owner = {...base, codebase: {...base.codebase, token: credential("codebase", "owner")}};
   const compiler = {url: "wss://compiler.test/hirsel", token: credential("compiler", "dev")};
@@ -175,7 +175,7 @@ test("a connection file grants Dev no agent authority and opens Agents only at a
   for (const file of [
     {...owner, agent: {url: "wss://agents.test/hirsel", token: credential("agent", "dev")}},
     {...owner, agent: null},
-    {...owner, compiler, agentsView: "https://compiler.test/"},
+    {...owner, compiler, conversationView: "https://compiler.test/"},
     {...owner, compiler: {...compiler, access: credential("compiler", "agent:dev")}},
     {...owner, codebase: {...owner.codebase, access: credential("codebase", "agent:dev")}},
     {...owner, version: 2},

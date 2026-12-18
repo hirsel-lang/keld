@@ -1,13 +1,13 @@
-// Agents view logic against local doubles of the manager and Accounts wires.
+// Conversation view logic against local doubles of the manager and Accounts wires.
 import {after, test} from "node:test";
 import assert from "node:assert/strict";
-import {Agents} from "../agents/web/client.js";
+import {Agents} from "../conversation/web/client.js";
 import {
   accessGroups, activeApps, allowance, baseOf, blocked, compose, decompose, explain, labels, mcpCommand, parseContext, phase, reviewLink, slug,
   suggest, validModel,
   validName,
-} from "../agents/web/model.js";
-import {Accounts, Manager} from "./agents-ui-double.mjs";
+} from "../conversation/web/model.js";
+import {Accounts, Manager} from "./conversation-ui-double.mjs";
 
 const REV = "ab".repeat(32);
 const fragment = value => "#context=" + encodeURIComponent(JSON.stringify(value));
@@ -29,7 +29,7 @@ async function setup({account = {}, sessions = {}} = {}) {
 
 const ops = (manager, op) => manager.calls.filter(([name]) => name === op).map(([, arg]) => arg);
 
-test("Dev context accepts only a saved revision with relative UTF-8 ranges", () => {
+test("Saved project context accepts only a saved revision with relative UTF-8 ranges", () => {
   const good = {change: "feature/menu", tip: {rev: REV, generation: 12}, selections: [{path: "src/é.hirsel", start: 3, end: 9}]};
   assert.deepEqual(parseContext(fragment(good)),
     {change: "feature/menu", tip: {rev: REV, generation: "12"}, selections: [{path: "src/é.hirsel", start: 3, end: 9}]});
@@ -201,7 +201,7 @@ test("A registered agent whose first connection failed retries without a second 
   assert.deepEqual(ops(manager, "submit"), []);
 });
 
-test("An uncertain fork keeps its cut, but a full inbox rejects a new agent definitively", async () => {
+test("An uncertain fork keeps its cut, but a full session list rejects a new agent definitively", async () => {
   const {manager, agents} = await setup({sessions: {menu: {}}});
   const parent = agents.rows.get("menu");
   const fork = manager.fork.bind(manager);
@@ -215,7 +215,7 @@ test("An uncertain fork keeps its cut, but a full inbox rejects a new agent defi
   assert.deepEqual(ops(manager, "fork"), [first, first]);
   assert.equal(manager.places.size, 2);
   manager.create = () => { throw Object.assign(new Error("session limit reached"), {code: "unavailable"}); };
-  await assert.rejects(agents.create({model: "acme/large-1"}), error => /inbox is full/.test(explain(error)));
+  await assert.rejects(agents.create({model: "acme/large-1"}), error => /agent limit/.test(explain(error)));
   assert.deepEqual(agents.unconfirmed, []);
 });
 
@@ -522,28 +522,28 @@ test("Project work follows each change only through a call and its own result, a
   assert.deepEqual([menu.state, menu.tip, menu.proposal], ["saved", {rev: C, generation: "6"}, null]);
 });
 
-test("The Dev review link carries exactly the agreed fields, or nothing", () => {
+test("The Surface review link carries exactly the agreed fields, or nothing", () => {
   const tip = {rev: "d4".repeat(32), generation: String(Number.MAX_SAFE_INTEGER)};
-  const href = reviewLink("https://dev.example.test/", {change: "menu-search", tip, proposal: 0});
+  const href = reviewLink("https://surface.example.test/", {change: "menu-search", tip, proposal: 0});
   const url = new URL(href);
-  assert.equal(url.origin + url.pathname + url.search, "https://dev.example.test/");
+  assert.equal(url.origin + url.pathname + url.search, "https://surface.example.test/");
   assert.ok(url.hash.startsWith("#review="));
   assert.deepEqual(JSON.parse(decodeURIComponent(url.hash.slice(8))), {change: "menu-search", tip, proposal: 0});
-  assert.deepEqual(JSON.parse(decodeURIComponent(new URL(reviewLink("https://dev.example.test/", {change: "c", tip, proposal: null})).hash.slice(8))),
+  assert.deepEqual(JSON.parse(decodeURIComponent(new URL(reviewLink("https://surface.example.test/", {change: "c", tip, proposal: null})).hash.slice(8))),
     {change: "c", tip, proposal: null});
   const no = [
     [null, {change: "c", tip, proposal: 1}],
-    ["https://user:pw@dev.example.test/", {change: "c", tip, proposal: 1}],
+    ["https://user:pw@surface.example.test/", {change: "c", tip, proposal: 1}],
     ["javascript:alert(1)", {change: "c", tip, proposal: 1}],
-    ["https://dev.example.test/", {change: "c", tip: null, proposal: null}],
-    ["https://dev.example.test/", {change: "c", tip, proposal: 2 ** 53}],
-    ["https://dev.example.test/", {change: "c", tip, proposal: -1}],
-    ["https://dev.example.test/", {change: "c", tip, proposal: "1"}],
-    ["https://dev.example.test/", {change: "c", tip: {...tip, generation: "18446744073709551616"}, proposal: null}],
-    ["https://dev.example.test/", {change: "c", tip: {...tip, generation: "9007199254740992"}, proposal: null}],
-    ["https://dev.example.test/?project=another", {change: "c", tip, proposal: 1}],
-    ["https://dev.example.test/", {change: "c", tip: {...tip, generation: 5}, proposal: null}],
-    ["https://dev.example.test/", {change: "two words", tip, proposal: null}],
+    ["https://surface.example.test/", {change: "c", tip: null, proposal: null}],
+    ["https://surface.example.test/", {change: "c", tip, proposal: 2 ** 53}],
+    ["https://surface.example.test/", {change: "c", tip, proposal: -1}],
+    ["https://surface.example.test/", {change: "c", tip, proposal: "1"}],
+    ["https://surface.example.test/", {change: "c", tip: {...tip, generation: "18446744073709551616"}, proposal: null}],
+    ["https://surface.example.test/", {change: "c", tip: {...tip, generation: "9007199254740992"}, proposal: null}],
+    ["https://surface.example.test/?project=another", {change: "c", tip, proposal: 1}],
+    ["https://surface.example.test/", {change: "c", tip: {...tip, generation: 5}, proposal: null}],
+    ["https://surface.example.test/", {change: "two words", tip, proposal: null}],
   ];
   for (const [view, item] of no) assert.equal(reviewLink(view, item), null, JSON.stringify([view, item]));
 });

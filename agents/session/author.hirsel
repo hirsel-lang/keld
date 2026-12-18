@@ -193,8 +193,7 @@ fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         directory,
         identity,
     ) in [
-        ("check-os", ".", 29u64, "ws/os/hub", "local/hub@1"),
-        ("check-dev", "dev/desktop", 3u64, "ws/place", "local/desktop@1"),
+        ("check-os", ".", 31u64, "ws/os/hub", "local/hub@1"),
         ("check-mosaic", "mosaic", 2u64, "ws/place", "local/mosaic@1"),
     ] {
         let Some(report) = returned(r, id) else {
@@ -203,6 +202,9 @@ fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
             return Ok((take calls, ""))
         }
         checked_reply(report, count, directory, identity)?
+        if root == "." {
+            checked_reply(report, count, "ws/dev/desktop/place", "local/desktop@1")?
+        }
     }
     let Some(proposal) = returned(r, "offer") else {
         list.push(
@@ -211,7 +213,7 @@ fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         )
         return Ok((take calls, ""))
     }
-    Ok((take calls, "checked diagnostics in three workspaces and submitted \(proposal)"))
+    Ok((take calls, "checked diagnostics in two workspaces and submitted \(proposal)"))
 }
 
 @test

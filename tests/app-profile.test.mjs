@@ -8,13 +8,13 @@ const issue = (aud, sub, nonce = "one") => "e30." + Buffer.from(JSON.stringify({
 })).toString("base64url") + "." + nonce;
 function input(nonce) {
   return {
-    version: 1, app: "agents", browser,
+    version: 1, app: "conversation", browser,
     home: "https://home.test/", accountsView: "https://billing.test/",
     accounts: {url: "wss://account-service.test/hirsel", token: issue("accounts", "viewer", nonce)},
     agent: {url: "wss://manager.test/hirsel", token: issue("agent", "personal", nonce)},
   };
 }
-const parse = x => connections(x, "agents", browser);
+const parse = x => connections(x, "conversation", browser);
 const forbidden = {code: "forbidden"};
 const invalid = {code: "invalid"};
 
@@ -58,8 +58,8 @@ test("two simultaneous reconnects share a refresh and retain their own audiences
   let loads = 0;
   const original = parse(input());
   const refreshed = parse(input("next"));
-  const app = renewable(original, "agents", async name => {
-    assert.equal(name, "agents");
+  const app = renewable(original, "conversation", async name => {
+    assert.equal(name, "conversation");
     loads++;
     return refreshed;
   });
@@ -79,7 +79,7 @@ test("renewal refuses changes to either service, role or project without sending
   ]) {
     const next = parse(input("changed"));
     edit(next);
-    const app = renewable(parse(input()), "agents", async () => next);
+    const app = renewable(parse(input()), "conversation", async () => next);
     await app.agent.token();
     await assert.rejects(app.agent.token(), forbidden);
   }
@@ -119,7 +119,7 @@ test("a distinct opted-in app connects with exact validated metadata and no impl
     {app: "notes"},
     {app: "notes", subject: "writer", services: ["agent"]},
     {app: "accounts", subject: "owner"},
-    {app: "agents", subject: "personal"},
+    {app: "conversation", subject: "personal"},
     {app: "hub", subject: "admin"},
     {app: "codebase", subject: "owner"},
     {app: "notes-place", subject: "writer"},
@@ -151,8 +151,8 @@ test("a distinct opted-in app connects with exact validated metadata and no impl
     p => {p.agent = input().agent;},
     p => {p.accounts = input().accounts;},
     p => {p.accountsView = "https://billing.test/";},
-    p => {p.agentsView = "https://agents.test/";},
-    p => {p.devView = "https://dev.test/";},
+    p => {p.conversationView = "https://agents.test/";},
+    p => {p.surfaceView = "https://dev.test/";},
     p => {p.project = "Hirsel";},
     p => {p.forkReady = true;},
     p => {p.providerReady = true;},
@@ -271,4 +271,26 @@ test("start validates registered view metadata, matching data-app and exact SDK 
     assert.equal(called, false);
     assert.match(env.root.children[0].textContent, /registered services/);
   } finally { env.restore(); }
+});
+
+test("Essentials profiles have independent origins and explicit Codebase authority", () => {
+  const appProfile = (app, role = "reader:dev") => ({
+    app, browser: "https://" + app + ".os.test", project: "HirselOS", version: 1,
+    codebase: {url: "wss://source.os.test/hirsel", token: issue("codebase", role)},
+  });
+  const forApp = (p, view = p.app) => connections(p, view, p.browser);
+  const inbox = {...appProfile("inbox"), surfaceView: "https://surface.os.test"};
+  assert.equal(forApp(inbox).surfaceView, "https://surface.os.test/");
+  assert.equal(forApp(inbox).codebase.sub, "reader:dev");
+  assert.equal(forApp(appProfile("surface", "owner")).codebase.sub, "owner");
+  assert.equal(forApp({...appProfile("surface"), conversationView: "https://conversation.os.test"}).conversationView,
+    "https://conversation.os.test/");
+  for (const bad of [appProfile("inbox", "owner"), appProfile("surface", "agent:project"),
+    {...inbox, project: ""}, {...inbox, agent: input().agent}, {...inbox, browser: inbox.surfaceView},
+    {...inbox, surfaceView: "https://source.os.test"}, {...inbox, surfaceView: "https://surface.os.test/#private"},
+    {...appProfile("surface"), accounts: input().accounts}, {...input(), app: "agents"}]) {
+    assert.throws(() => forApp(bad), forbidden);
+  }
+  assert.throws(() => forApp(inbox, "surface"), forbidden);
+  assert.throws(() => forApp({...input(), devView: "https://dev.os.test"}), forbidden);
 });

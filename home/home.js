@@ -21,7 +21,7 @@ function button(label, style, onClick) {
   node.addEventListener("click", onClick);
   return node;
 }
-const glyphs = {dev: ">_", agents: "✳", accounts: "◎", loops: "♫", mosaic: "▦", service: "::"};
+const glyphs = {dev: ">_", conversation: "✳", inbox: "↳", surface: "◫", accounts: "◎", loops: "♫", mosaic: "▦", service: "::"};
 function mark(item, kind) {
   const node = el("span", "mark", glyphs[kind] ?? [...item.name.replace(/^0x/, "")][0]?.toUpperCase() ?? "·");
   node.dataset.kind = kind;

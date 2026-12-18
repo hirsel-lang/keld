@@ -24,18 +24,7 @@ async function open(data) {
   try {
     engine = compiler && await connect(await import("../sdk/compiler/entries.js"), "main", compiler.url, compiler.token);
     dev = new Dev(wire, codebase.sub, project, engine);
-    let timer;
-    try {
-      await Promise.race([
-        dev.open(),
-        new Promise((_, reject) => {
-          timer = setTimeout(() => reject(problem("unavailable", "The project did not finish loading.")), 10000);
-        }),
-      ]);
-      return dev;
-    } finally {
-      clearTimeout(timer);
-    }
+    return await dev.open();
   } catch (error) {
     if (dev) await dev.close();
     else await Promise.allSettled([engine?.close(), wire.close()]);
@@ -55,7 +44,7 @@ form.addEventListener("submit", async event => {
     const data = profile(await file.text(), location.origin);
     active = await open(data);
     workbench.hidden = false;
-    app = mount(workbench, active, {agentsView: data.agentsView, review});
+    app = mount(workbench, active, {conversationView: data.conversationView, review});
     review = null;
     login.hidden = true;
     document.title = data.project + " · Hirsel Dev";

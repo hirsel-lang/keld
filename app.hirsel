@@ -1,5 +1,8 @@
 pub fn compose() -> app.App {
     let hub = app.place("hub", "os/hub")
+    let conversation = app.place("conversation", "dev/desktop/place")
+    let inbox = app.place("inbox", "dev/desktop/place")
+    let surface = app.place("surface", "dev/desktop/place")
     let ceiling = app.template("application", "os/ceiling")
     let manager = app.template("agent", "agents/manager")
     let session = app.template("session", "agents/session")
@@ -8,6 +11,15 @@ pub fn compose() -> app.App {
     app.new(
         "dev",
         [
+            app.host(conversation),
+            http.publish(http.site("conversation.os.test", conversation)),
+            app.place_assets(conversation, "web", "out/essentials/conversation/web"),
+            app.host(inbox),
+            http.publish(http.site("inbox.os.test", inbox)),
+            app.place_assets(inbox, "web", "out/essentials/inbox/web"),
+            app.host(surface),
+            http.publish(http.site("surface.os.test", surface)),
+            app.place_assets(surface, "web", "out/essentials/surface/web"),
             app.host(hub),
             http.publish(http.site("hub.os.test", hub)),
             http.publish(http.site("*.apps.os.test", hub)),

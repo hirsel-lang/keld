@@ -1,13 +1,13 @@
 import {endpoint, principal, problem} from "./wire.js";
 
-const FIELDS = ["agentsView", "browser", "codebase", "compiler", "project", "version"];
+const FIELDS = ["conversationView", "browser", "codebase", "compiler", "project", "version"];
 const PLACE = ["token", "url"];
 const LOOPBACK = ["127.0.0.1", "localhost", "[::1]"];
 
 const own = (value, keys) => value && typeof value === "object" && !Array.isArray(value)
   && Object.keys(value).every(key => keys.includes(key));
 
-// The Agents page Dev may open in a separate tab. Like a Place address it is
+// The Conversation page Dev may open in a separate tab. Like a Place address it is
 // secure unless it is loopback, and it carries no credential or fragment.
 function view(input) {
   let url;
@@ -15,7 +15,7 @@ function view(input) {
   const local = url && (LOOPBACK.includes(url.hostname) || url.hostname.endsWith(".localhost"));
   if (typeof input !== "string" || !url || !(url.protocol === "https:" || (url.protocol === "http:" && local))
       || url.username || url.password || url.port === "0" || url.pathname !== "/" || /[?#\s\\]/.test(input)) {
-    throw problem("invalid", "The Agents address must be a secure web address without credentials.");
+    throw problem("invalid", "The Conversation address must be a secure web address without credentials.");
   }
   return url.href;
 }
@@ -53,10 +53,10 @@ export function profile(text, origin) {
     }
     compiler = {url, token: data.compiler.token};
   }
-  const agentsView = data.agentsView === undefined ? undefined : view(data.agentsView);
-  if (agentsView && [page, new URL(codebase.url).host, compiler && new URL(compiler.url).host]
-    .includes(new URL(agentsView).host)) {
-    throw problem("invalid", "Agents needs its own address.");
+  const conversationView = data.conversationView === undefined ? undefined : view(data.conversationView);
+  if (conversationView && [page, new URL(codebase.url).host, compiler && new URL(compiler.url).host]
+    .includes(new URL(conversationView).host)) {
+    throw problem("invalid", "Conversation needs its own address.");
   }
-  return {project: data.project, codebase, compiler, agentsView};
+  return {project: data.project, codebase, compiler, conversationView};
 }

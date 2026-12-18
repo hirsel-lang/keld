@@ -1,10 +1,11 @@
 // Center pane: source editor, review (diffs and landing), and conflict recovery.
 
-import { h, cmd, swap, rule, modKey } from "../lib/dom.js";
-import { decode, ByteMap, formatBytes } from "../lib/text.js";
+import { h, cmd, swap, rule, modKey } from "../../../web/lib/dom.js";
+import { changedBetween, changeSummary } from "../../../web/lib/comparison.js";
+import { decode, ByteMap, formatBytes } from "../../../web/lib/text.js";
 import { hunks, countChanges } from "../lib/diff.js";
 import { languageOf } from "../lib/hirsel.js";
-import { sameRef } from "../lib/digest.js";
+import { sameRef } from "../../../web/lib/digest.js";
 import { createEditor, highlightHTML } from "./editor.js";
 import { revChip } from "./masthead.js";
 import { isTextDoc, resolvedLines } from "../workspace.js";
@@ -221,13 +222,13 @@ function renderFileHead(ws, ui, head, note, empty) {
   }
   const sel = ui.selection && ui.selection.path === buf.path ? ui.selection : null;
   const actions = [];
-  if (ui.agentsView && buf.status === "ready" && isTextDoc(buf.doc) && !buf.deleted) {
+  if (ui.conversationView && buf.status === "ready" && isTextDoc(buf.doc) && !buf.deleted) {
     const saved = ws.canLocate(buf.path, o.pinned.rev);
     actions.push(cmd("ASK ABOUT SELECTION", () => ui.askAgent(true), {
       disabled: !sel || sel.start === sel.end || !saved,
       hint: "↗",
       title: !saved ? "Save first: agents read saved revisions"
-        : "Open Agents in a new tab with this saved range. Nothing is sent until you write there.",
+        : "Open Conversation in a new tab with this saved range. Nothing is sent until you write there.",
       key: "ask-selection",
     }));
   }
@@ -304,13 +305,8 @@ function renderSourceEmpty(ws, ui, el) {
     );
     return;
   }
-  const marks = { add: 0, mod: 0, del: 0 };
-  if (o.tree.status === "ready" && o.baseTree.status === "ready" && !o.onto) {
-    const base = new Map(o.baseTree.entries.map((e) => [e.path, e]));
-    const tip = new Map(o.tree.entries.map((e) => [e.path, e]));
-    for (const [p, e] of tip) { const b = base.get(p); if (!b) marks.add++; else if (b.file !== e.file || b.kind !== e.kind) marks.mod++; }
-    for (const p of base.keys()) if (!tip.has(p)) marks.del++;
-  }
+  const summary = o.onto ? "rebase pending" : o.tree.status === "ready" && o.baseTree.status === "ready"
+    ? changeSummary(changedBetween(o.baseTree.entries, o.tree.entries)) : "waiting for revisions";
   const dirty = ws.dirtyPaths();
   const p = ws.proposal();
   swap(
@@ -328,7 +324,7 @@ function renderSourceEmpty(ws, ui, el) {
           row("state", o.change.state),
           row("base", revChip(o.change.base)),
           row("tip", revChip(o.pinned)),
-          row("vs base", o.onto ? "rebase pending" : `${marks.add} added · ${marks.mod} modified · ${marks.del} removed`),
+          row("vs base", summary),
           row("unsaved", dirty.length ? `${dirty.length} file${dirty.length === 1 ? "" : "s"}` : "none"),
           row("proposal", p ? `#${p.id} ${p.state}${sameRef(p.tip, o.pinned) ? "" : " (older tip)"}` : "none"),
         ),
@@ -343,19 +339,6 @@ function row(k, v) {
 }
 
 // ── review ───────────────────────────────────────────────────────────────
-function changedBetween(fromEntries, toEntries) {
-  const from = new Map(fromEntries.map((e) => [e.path, e]));
-  const to = new Map(toEntries.map((e) => [e.path, e]));
-  const out = [];
-  for (const [p, e] of to) {
-    const f = from.get(p);
-    if (!f) out.push({ path: p, status: "+", a: null, b: e });
-    else if (f.file !== e.file || f.kind !== e.kind) out.push({ path: p, status: "M", a: f, b: e });
-  }
-  for (const [p, f] of from) if (!to.has(p)) out.push({ path: p, status: "−", a: f, b: null });
-  return out.sort((x, y) => (x.path < y.path ? -1 : 1));
-}
-
 function renderReview(ws, ui, el) {
   const o = ws.state.open;
   const dirty = ws.dirtyPaths();

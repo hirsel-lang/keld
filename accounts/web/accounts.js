@@ -65,7 +65,7 @@ export function readProfile(profile) {
     owner: sub === "owner",
     providerReady: profile.providerReady === true,
     home: link(profile.home),
-    agents: link(profile.agentsView),
+    agents: link(profile.conversationView),
   };
 }
 
@@ -157,7 +157,7 @@ export class Accounts {
           ? "You can create agents and write drafts without a model. Sending a message needs an active allowance."
           : "Agent sending is off. You can create agents and write drafts."),
         who.agents && h("a", {class: "ghost", href: who.agents, target: "_blank", rel: "noopener noreferrer"},
-          "Open Agents", h("span", {class: "arrow", "aria-hidden": "true"}, "↗"))));
+          "Open Conversation", h("span", {class: "arrow", "aria-hidden": "true"}, "↗"))));
 
     this.checked = h("span");
     this.page = h("div", {class: "acct"},

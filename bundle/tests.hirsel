@@ -18,7 +18,22 @@ fn stage_view(dir: Dir, name: String) waits {
     for path in p.assets {
         fixture(dir, "\(root)/\(path)", path)
     }
-    if list.len(p.registration) != 0 {
+    for path in shared(p.app) {
+        if result.is_err(std.dir.stat(dir, path)) {
+            fixture(dir, path, path)
+        }
+    }
+    if p.app == "inbox" || p.app == "surface" {
+        if result.is_err(std.dir.stat(dir, "web/lib/project.css")) {
+            fixture(dir, "web/lib/project.css", "style")
+        }
+        for path in ["dev/bindings/codebase.js", "dev/bindings/project.js"] {
+            if result.is_err(std.dir.stat(dir, path)) {
+                fixture(dir, path, path)
+            }
+        }
+    }
+    if list.len(p.registration) != 0 && result.is_err(std.dir.stat(dir, "dev/bindings/start.js")) {
         fixture(dir, "dev/bindings/start.js", "start")
         fixture(dir, "dev/bindings/wire.js", "wire")
         fixture(dir, "dev/bindings/view.js", "untrusted registration")
@@ -63,7 +78,7 @@ fn stage_sdk(dir: Dir, component: String, identity: String) waits {
 
 @test
 fn closed_plans_and_paths() {
-    for name in ["", "home", "client", "agent", "mosaic/../dev", "accounts/extra", "unknown"] {
+    for name in ["", "agents", "home", "client", "agent", "mosaic/../dev", "accounts/extra", "unknown"] {
         assert(result.is_err(plan(name)))
     }
     for path in [
@@ -132,7 +147,7 @@ fn loops_isolated_and_reviewed(dir: Dir) waits {
     fixture(dir, "loops/web/private.js", "extra")
     fixture(dir, "loops/web/profile.json", "extra")
     fixture(dir, "loops/web/sub/test.js", "extra")
-    fixture(dir, "agents/web/entry.js", "other view")
+    fixture(dir, "conversation/web/entry.js", "other view")
     let public = result.unwrap(public_files(dir, "loops"))
     let sha = receipt(public)
     assert(list.len(public.files) == 8)
@@ -198,17 +213,19 @@ fn accounts_only_uses_its_client(dir: Dir) waits {
 }
 
 @test
-fn agents_clients_must_agree(dir: Dir) waits {
-    stage_view(dir, "agents")
+fn conversation_clients_must_agree(dir: Dir) waits {
+    stage_view(dir, "conversation")
     stage_sdk(dir, "agent", "\x03local%2Fagent_manager@1/main/create()->()")
-    assert(result.is_err(public_files(dir, "agents")))
+    assert(result.is_err(public_files(dir, "conversation")))
     stage_sdk(dir, "accounts", "\x03hirsel%2Eai%2Finference@1/main/status()->()")
-    let bundle = result.unwrap(public_files(dir, "agents"))
-    assert(list.len(bundle.files) == 10 + 10 + list.len(browser_modules()))
+    let bundle = result.unwrap(public_files(dir, "conversation"))
+    assert(list.len(bundle.files) == 12 + 10 + list.len(browser_modules()))
     let client = result.unwrap(std.dir.narrow(dir, "clients/accounts/sdk/client"))
     result.unwrap(std.file.replace(client, "live.js", b"different"))
-    assert(result.is_err(assemble(dir, dir, "agents", None)))
-    assert(result.is_err(std.dir.stat(dir, "web")))
+    let _ = result.unwrap(std.dir.create_dir_all(dir, "out"))
+    let out = result.unwrap(std.dir.narrow(dir, "out"))
+    assert(result.is_err(assemble(dir, out, "conversation", None)))
+    assert(result.is_err(std.dir.stat(out, "web")))
 }
 
 @test
@@ -223,7 +240,9 @@ fn dev_selects_compiler_explicitly(dir: Dir) waits {
     let dev = result.unwrap(public_files(dir, "dev"))
     let full = result.unwrap(public_files(dir, "dev-compiler"))
     assert(list.len(full.files) == list.len(dev.files) + 5)
-    result.unwrap(publish(dir, dev))
+    let _ = result.unwrap(std.dir.create_dir_all(dir, "out"))
+    let out = result.unwrap(std.dir.narrow(dir, "out"))
+    result.unwrap(publish(out, dev, "web"))
     for path in [
         "web/web/test",
         "web/web/private.js",
@@ -231,9 +250,9 @@ fn dev_selects_compiler_explicitly(dir: Dir) waits {
         "web/bindings/view.js",
         "web/sdk/compiler",
     ] {
-        assert(result.is_err(std.dir.stat(dir, path)))
+        assert(result.is_err(std.dir.stat(out, path)))
     }
-    assert(result.unwrap(read(dir, "web/web/dev.js", 128u64)) == b"web/dev.js")
+    assert(result.unwrap(read(out, "web/web/dev.js", 128u64)) == b"web/dev.js")
 }
 
 @test
@@ -261,4 +280,42 @@ fn mosaic_requires_the_reviewed_identity_in_both_files(dir: Dir) waits {
     result.unwrap(std.file.replace(sdk, "manifest.json", string.as_bytes(wrong_manifest)))
     assert(result.is_err(public_files(dir, "mosaic")))
     assert(!valid_manifest("{\"version\":2,\"entries\":[{\"identity\":[3,256]}]}", "mosaic", ""))
+}
+
+@test
+fn essentials_are_separate_and_installed_together(dir: Dir) waits {
+    for name in ["conversation", "inbox", "surface"] {
+        stage_view(dir, name)
+    }
+    stage_sdk(dir, "agent", "\x03local%2Fagent_manager@1/main/create()->()")
+    stage_sdk(dir, "accounts", "\x03hirsel%2Eai%2Finference@1/main/status()->()")
+    assert(result.is_err(assemble(dir, dir, "essentials", None)))
+    assert(result.is_err(std.dir.stat(dir, "essentials")))
+    stage_sdk(dir, "codebase", "\x03hirsel%2Eai%2Fcodebase@1/codebase/create_target()->()")
+    let pin = inventory_digest(result.unwrap(essentials(dir)), "essentials")
+    assert(result.is_err(assemble(dir, dir, "essentials", Some("wrong"))))
+    assert(result.is_err(std.dir.stat(dir, "essentials")))
+    let line = result.unwrap(assemble(dir, dir, "essentials", Some(clone(pin))))
+    assert(string.contains(line, pin))
+    let installed = result.unwrap(std.dir.narrow(dir, "essentials"))
+    let links = result.unwrap(string.from_utf8(result.unwrap(read(installed, "catalog.json", 4096))))
+    for name in ["conversation", "inbox", "surface"] {
+        assert(string.contains(links, "https://\(name).os.test/"))
+        let root = result.unwrap(std.dir.narrow(installed, "\(name)/web"))
+        assert(result.unwrap(read(root, "index.html", 128)) == b"selected html")
+        let registration = result.unwrap(read(root, "bindings/view.js", 2048))
+        assert(registration == result.unwrap(plan(name)).registration)
+        let routes = result.unwrap(string.from_utf8(result.unwrap(read(root, "routes", 4096))))
+        assert(string.contains(routes, "|web/lib/review.js|"))
+        assert(!string.contains(routes, "editor.js"))
+        for component in ["codebase", "agent", "accounts", "compiler"] {
+            let present = result.is_ok(std.dir.stat(root, "sdk/\(component)/entries.js"))
+            assert(present == if name == "conversation" {
+                component == "agent" || component == "accounts"
+            } else {
+                component == "codebase"
+            })
+        }
+    }
+    assert(result.is_err(assemble(dir, dir, "essentials", None)))
 }

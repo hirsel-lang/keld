@@ -18,7 +18,7 @@ const assets = new Set(["index.html", "home.css", "home.js", "catalog.js", "canv
 const hex = text => Buffer.from(text).toString("hex");
 const session = {name: "Personal", label: "Signed in", method: "Your own device."};
 const five = [
-  {name: "Agents", icon: "agents", view: "https://agents.example.test/", access: "Personal",
+  {name: "Agents", icon: "conversation", view: "https://agents.example.test/", access: "Personal",
     description: "Name an agent, give it instructions and write a draft."},
   {name: "Accounts", icon: "accounts", view: "https://accounts.example.test/", access: "View only"},
   {name: "Hirsel Dev", icon: "dev", view: "https://dev.example.test/", access: "Read only"},

@@ -1,8 +1,10 @@
 // The workspace model. Owns all state and every call to the client.
 // Views read `ws.state` and call methods; the model emits region names to repaint.
 
-import { decode, encode, bytesEqual, blankDoc, pathProblem, ByteMap } from "./lib/text.js";
-import { sha256, treeDigest, applyWrites, sortEntries, sameRef, hasDigest } from "./lib/digest.js";
+import { handoffName, matchesProposal, parseReview } from "../../web/lib/review.js";
+import { confirmsLanding, landingReview, matchesReview } from "../../web/lib/comparison.js";
+import { decode, encode, bytesEqual, blankDoc, pathProblem, ByteMap } from "../../web/lib/text.js";
+import { sha256, treeDigest, applyWrites, sortEntries, sameRef, hasDigest } from "../../web/lib/digest.js";
 import { merge3, splitLines } from "./lib/diff.js";
 
 const EFFECTFUL = new Set(["openChange", "write", "propose", "land"]);
@@ -919,10 +921,7 @@ export class Workspace {
 
   // ── propose and land ───────────────────────────────────────────────────
   matchesProposal(change) {
-    const p = this.state.proposals.get(change.proposal);
-    return Boolean(p && p.id === change.proposal && p.change === change.name && p.target === change.target &&
-      sameRef(p.tip, change.tip) && sameRef(p.base, change.base) &&
-      ((p.state === "pending" && change.state === "proposed") || (p.state === "landed" && change.state === "landed")));
+    return matchesProposal(change, this.state.proposals.get(change.proposal));
   }
 
   pendingReviews() {
@@ -1029,10 +1028,7 @@ export class Workspace {
   }
 
   matchesReview(review) {
-    const p = this.proposal();
-    const { request } = review;
-    return Boolean(p && p.change === review.change && p.id === request.proposal && p.target === request.target
-      && p.proposer === review.proposer && sameRef(p.tip, review.tip) && sameRef(p.base, request.expected));
+    return matchesReview(this.proposal(), review);
   }
 
   // Snapshot the operation when the dialog opens. Subscription updates can
@@ -1040,9 +1036,7 @@ export class Workspace {
   reviewLanding(retry = null) {
     if (!this.canLand(retry)) return null;
     if (retry) return Object.freeze({ ...retry, check: this.state.open.check });
-    const p = this.proposal();
-    const request = Object.freeze({ target: p.target, expected: Object.freeze({ ...p.base }), proposal: p.id, requestId: uuid() });
-    return Object.freeze({ change: p.change, tip: Object.freeze({ ...p.tip }), proposer: p.proposer, check: this.state.open.check, request });
+    return landingReview(this.proposal(), uuid(), this.state.open.check);
   }
 
   async land(review) {
@@ -1058,7 +1052,7 @@ export class Workspace {
     this.emit("nav", "mast", "center", "status");
     try {
       const head = await this.call("land", request);
-      if (head.rev !== review.tip.rev || head.generation !== request.expected.generation + 1) {
+      if (!confirmsLanding(head, review)) {
         throw { code: "unknown_outcome", message: "The reply did not confirm the reviewed revision." };
       }
       const current = this.state.targets.get(target.name);
@@ -1208,9 +1202,9 @@ export class Workspace {
     return true;
   }
 
-  // ── Agents handoff ─────────────────────────────────────────────────────
+  // ── Conversation handoff ─────────────────────────────────────────────────────
   /**
-   * The public context an independent Agents page may read: the open change, its saved tip and
+   * The public context the Conversation page may read: the open change, its saved tip and
    * optional UTF-8 byte ranges at that tip. Nothing else leaves Dev: no text, draft or credential.
    * Returns { context, unsaved } or { problem } when the saved context is not settled.
    */
@@ -1235,28 +1229,5 @@ export class Workspace {
 }
 
 const utf8 = new TextEncoder();
-const handoffName = (name) => Boolean(name) && utf8.encode(name).length <= 128 && !/[\s\u0000-\u001f\u007f\\]/.test(name);
-
-// A fragment selects an existing review. Never use it to create a change,
-// choose a server, authorize a write, or select a different generation.
-export function parseReview(hash) {
-  if (typeof hash !== "string" || hash.length > 2048 || !hash.startsWith("#review=")) return null;
-  let value;
-  try { value = JSON.parse(decodeURIComponent(hash.slice(8))); } catch { return null; }
-  const {change, tip, proposal} = value ?? {};
-  if (typeof change !== "string" || !handoffName(change) || Object.keys(value).length !== 3 ||
-      typeof tip?.rev !== "string" || !/^[0-9a-f]{64}$/.test(tip.rev) || Object.keys(tip).length !== 2 ||
-      typeof tip.generation !== "string" || !/^(0|[1-9][0-9]*)$/.test(tip.generation) ||
-      !Number.isSafeInteger(Number(tip.generation)) ||
-      !(proposal === null || (Number.isSafeInteger(proposal) && proposal >= 0))) return null;
-  return {change, tip: {rev: tip.rev, generation: Number(tip.generation)}, proposal};
-}
 const handoffPath = (path) => utf8.encode(path).length <= 512 && !/[\u0000-\u001f\u007f\\]/.test(path)
   && path.split("/").every((part) => part && part !== "." && part !== "..");
-
-/** The Agents page with the saved context in its fragment, which never reaches a server. */
-export function agentsLink(view, context) {
-  const url = new URL(view);
-  url.hash = "context=" + encodeURIComponent(JSON.stringify({ change: context.change, tip: context.tip, selections: context.selections }));
-  return url.href;
-}

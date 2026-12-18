@@ -3,7 +3,7 @@
   --accent: #c64014; --active: #ffede2; --tone: #e8e7de; --green: #15714b; --amber: #9a6a00;
   --glass: rgb(255 254 250 / .86); --shadow: 0 1px 0 rgb(28 29 27 / .06), 0 10px 30px -12px rgb(28 29 27 / .28);
   --lift: 0 2px 0 rgb(28 29 27 / .08), 0 28px 60px -18px rgb(28 29 27 / .45);
-  --dev: #f7d8c4; --agents: #e2dbf6; --accounts: #d4ecdc; --loops: #d3e5f4; --mosaic: #f5e6b8;
+  --dev: #f7d8c4; --conversation: #e2dbf6; --accounts: #d4ecdc; --loops: #d3e5f4; --mosaic: #f5e6b8;
   --app: #e6e4da; --service: #dde2e6; --link: #d3ebe7;
   --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   color-scheme: light dark;
@@ -16,7 +16,7 @@
     --accent: #ff7547; --active: #2e201c; --tone: #232326; --green: #68cd9a; --amber: #e8b84a;
     --glass: rgb(25 25 28 / .84); --shadow: 0 1px 0 rgb(0 0 0 / .4), 0 12px 32px -12px rgb(0 0 0 / .8);
     --lift: 0 2px 0 rgb(0 0 0 / .5), 0 30px 64px -16px rgb(0 0 0 / .9);
-    --dev: #3b2318; --agents: #29243f; --accounts: #1b3124; --loops: #19293a; --mosaic: #37301a;
+    --dev: #3b2318; --conversation: #29243f; --accounts: #1b3124; --loops: #19293a; --mosaic: #37301a;
     --app: #262629; --service: #20262b; --link: #182e2b;
   }
 }
@@ -126,7 +126,9 @@ input::-webkit-search-cancel-button { display: none }
 .plate img { position: relative; width: 168px; height: 112px; image-rendering: pixelated; transition: scale .25s cubic-bezier(.2, .8, .2, 1); pointer-events: none }
 .tile:hover .plate img { scale: 1.03 }
 [data-kind=dev] .plate, .head[data-kind=dev] { background: var(--dev) }
-[data-kind=agents] .plate, .head[data-kind=agents] { background: var(--agents) }
+[data-kind=conversation] .plate, .head[data-kind=conversation] { background: var(--conversation) }
+[data-kind=inbox] .plate, .head[data-kind=inbox] { background: var(--accounts) }
+[data-kind=surface] .plate, .head[data-kind=surface] { background: var(--loops) }
 [data-kind=accounts] .plate, .head[data-kind=accounts] { background: var(--accounts) }
 [data-kind=loops] .plate, .head[data-kind=loops] { background: var(--loops) }
 [data-kind=mosaic] .plate, .head[data-kind=mosaic] { background: var(--mosaic) }

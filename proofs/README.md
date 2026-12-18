@@ -7,11 +7,11 @@ store populated. Keep installed tests separate from tests using local doubles.
 | Area | Failure to catch | Executable checks | Model |
 | --- | --- | --- | --- |
 | Codebase | Two owners approve against one head, an identical save supersedes a proposal, a replay changes the predecessor | [Store restart](../dev/codebase/lib/laws.hirsel), [all six transaction orders](../dev/codebase/lib/race.hirsel), [review UI](../dev/web/test/dom.test.js) | [Lean](lean/Codebase.lean), [TLA+](tla/Codebase.tla) |
-| Dev | A late check follows a new proposal or counts a missing member as complete | [Frozen inputs and eviction](../tests/analysis.test.mjs), [editor races](../dev/web/test/dom.test.js), [Chromium](../tests/agents-ui-browser.mjs) | [Native compiler tests](../dev/analysis/cli/tests.hirsel) require a matching worker |
+| Dev | A late check follows a new proposal or counts a missing member as complete | [Frozen inputs and eviction](../tests/analysis.test.mjs), [editor races](../dev/web/test/dom.test.js), [Chromium](../tests/conversation-ui-browser.mjs) | [Native compiler tests](../dev/analysis/cli/tests.hirsel) require a matching worker |
 | Installed sites | A catalog issues a handoff, or an approval survives a changed selection | [Home](../tests/home.browser.mjs), [Canvas](../tests/canvas.browser.mjs), [owner lifecycle](../owner/open_laws.hirsel) | Typed browser client with a synthetic operator and owner page |
 | Hub | Publication reply disappears or an upgrade leaves a stale observation | [Receipt readback, saved upgrade and reopen](../os/hub/laws.hirsel) | [Lean](lean/Hub.lean) |
 | Accounts | A delayed edit clears usage, a duplicate claim spends twice, or renewal bypasses a disconnect | [Ledger](../accounts/place/tests.hirsel), [generation](../accounts/place/generation_tests.hirsel), [synthetic renewal](../accounts/place/renewal_tests.hirsel), [reconnect](../tests/accounts-ui.test.mjs) | [TLA+ allowance model](tla/Allowance.tla) |
-| Agents | Old grants survive a birth change or a link silently selects a different proposal | [Manager](../agents/manager/tests.hirsel), [author](../agents/session/author.hirsel), [Agents to Dev](../tests/agents-ui-browser.mjs) | Compare exact issuer, birth, revision, generation and proposal in the relevant test |
+| Agents | Old grants survive a birth change or a link silently selects a different proposal | [Manager](../agents/manager/tests.hirsel), [author](../agents/session/author.hirsel), [Conversation and optional Dev](../tests/conversation-ui-browser.mjs) | Compare exact issuer, birth, revision, generation and proposal in the relevant test |
 | Mosaic | A changed paint or undo receives another receipt, or a retry repaints after history eviction | [Store and power cuts](../mosaic/place/laws.hirsel), [browser session](../tests/mosaic.test.mjs) | Two stale artists compared with an independent array model |
 
 ## Seeded native checks
@@ -68,14 +68,18 @@ set -e
 npm ci
 npm test
 shots=$(mktemp -d)
-node tests/agents-ui-browser.mjs "$shots/agents"
+node tests/conversation-ui-browser.mjs "$shots/conversation"
+hirsel inspect app.hirsel --frozen --json > "$shots/app.json"
+node tests/essentials.browser.mjs out/essentials "$shots/app.json"
 node tests/accounts-ui-browser.mjs "$shots/accounts"
 node tests/home.browser.mjs "$shots/home"
 node tests/canvas.browser.mjs "$shots/canvas"
 ```
 
-The browser tests use synthetic services. They open a separate Dev tab from
-Agents, check the exact proposal and cancel the dialog. The [draft journey](../tests/dev-draft.mjs)
+The browser tests use synthetic services. Essentials follows the actual
+Inbox link into Surface, cancels a landing and opens the saved revision in
+Conversation. The optional Dev editor also checks the same proposal and
+cancels the dialog. The [draft journey](../tests/dev-draft.mjs)
 checks broken source, repairs it, then restores the original editor contents.
 The synthetic wire records both compiler requests and verifies zero writes.
 The mounted Dev tests
@@ -139,6 +143,7 @@ landing. All three native selectors passed uncached.
 - `independent_reviews` kept the first review intact through a second edit,
   missing manifest and fresh compiler open.
 
+Compiler also reported that both dependency and preview tests passed unchanged at `3e2880fe`.
 The isolated workspace used the unchanged Analysis `cli`, `engine`, `lib`
 and `reader` packages with its own frozen lock. The full OS lock rejects
 the toolchain's HTTP/3 1.0.9 and QUIC 1.7.0. It still selects 1.0.8 and

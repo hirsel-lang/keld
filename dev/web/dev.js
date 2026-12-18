@@ -1,13 +1,14 @@
 // Hirsel Dev web workbench. See API.md for the client interface.
 //
 //   import { mount } from "./dev.js";
-//   const app = mount(element, client, { agentsView });
+//   const app = mount(element, client, { conversationView });
 //   app.unmount();
 
-import { h, cmd, swap, modKey } from "./lib/dom.js";
-import { ByteMap } from "./lib/text.js";
-import { sigil, emptyTreeDigest, hasDigest } from "./lib/digest.js";
-import { Workspace, isTextDoc, agentsLink } from "./workspace.js";
+import { h, cmd, swap, modKey } from "../../web/lib/dom.js";
+import { ByteMap } from "../../web/lib/text.js";
+import { sigil, emptyTreeDigest, hasDigest } from "../../web/lib/digest.js";
+import { Workspace, isTextDoc } from "./workspace.js";
+import { conversationLink } from "../../web/lib/comparison.js";
 import { renderMast, revChip } from "./views/masthead.js";
 import { renderNav } from "./views/nav.js";
 import { createCenter } from "./views/center.js";
@@ -30,7 +31,7 @@ function safeStorage() {
   try { return globalThis.localStorage || null; } catch { return null; }
 }
 
-export function mount(element, client, { agentsView = null, review = null } = {}) {
+export function mount(element, client, { conversationView = null, review = null } = {}) {
   if (!element || !client) throw new TypeError("mount(element, client) needs both arguments");
   ensureStyle(element.ownerDocument);
   const storage = safeStorage();
@@ -83,7 +84,7 @@ export function mount(element, client, { agentsView = null, review = null } = {}
     },
     focusLater(key) { queueMicrotask(() => { const t = root.querySelector(`[data-focus-key="${CSS.escape(key)}"]`); if (t) t.focus(); }); },
     focusEditorLater() { setTimeout(() => center.editor.focus(), 0); },
-    agentsView,
+    conversationView,
     askAgent,
     jumpTo,
   };
@@ -344,9 +345,9 @@ export function mount(element, client, { agentsView = null, review = null } = {}
   }
 
   // ── cross-pane actions ──
-  /** Open Agents in a separate browsing context with the saved context only. Never sends a message. */
+  /** Open Conversation in a separate browsing context with the saved context only. Never sends a message. */
   function askAgent(withSelection) {
-    if (!ui.agentsView) return;
+    if (!ui.conversationView) return;
     const o = ws.state.open;
     let selection = null;
     if (withSelection) {
@@ -359,7 +360,7 @@ export function mount(element, client, { agentsView = null, review = null } = {}
     const found = ws.agentContext(selection);
     if (found.problem) { ws.notify("warn", found.problem); return; }
     const { context, unsaved } = found;
-    if (!unsaved) { openAgents(context); return; }
+    if (!unsaved) { openConversation(context); return; }
     openDialog(
       "Ask about the saved tip?",
       [
@@ -367,16 +368,16 @@ export function mount(element, client, { agentsView = null, review = null } = {}
         h("p", { class: "quiet-note" }, "Save first if the agent should see your edits."),
       ],
       (close) => [
-        cmd("OPEN AGENTS", () => { close(); openAgents(context); }, { tone: "primary", hint: "↗", key: "dlg-agents" }),
+        cmd("OPEN CONVERSATION", () => { close(); openConversation(context); }, { tone: "primary", hint: "↗", key: "dlg-conversation" }),
         cmd("KEEP EDITING", close, { key: "dlg-keep" }),
       ],
     );
   }
 
-  function openAgents(context) {
+  function openConversation(context) {
     const n = context.selections.length;
-    element.ownerDocument.defaultView.open(agentsLink(ui.agentsView, context), "_blank", "noopener,noreferrer");
-    ws.say(`Opened Agents in a new tab with ${context.change} at ${context.tip.rev.slice(0, 8)}${n ? " and the selected range" : ""}. Nothing was sent.`);
+    element.ownerDocument.defaultView.open(conversationLink(ui.conversationView, context), "_blank", "noopener,noreferrer");
+    ws.say(`Opened Conversation in a new tab with ${context.change} at ${context.tip.rev.slice(0, 8)}${n ? " and the selected range" : ""}. Nothing was sent.`);
   }
 
   async function jumpTo(d, rev, check = null) {

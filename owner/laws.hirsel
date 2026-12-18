@@ -152,16 +152,16 @@ fn no_defaults_or_arbitrary_claims() {
 
 @test
 fn browser_profiles_separate_origins_and_roles() {
-    let agents = option
+    let conversation = option
         .unwrap(profile([
         "profile",
-        "agents",
+        "conversation",
         "https://ui.test",
         "wss://agent.test/hirsel",
         "wss://accounts.test/hirsel",
     ]))
-    assert(agents.connections[0].credential.subject == "personal")
-    assert(agents.connections[1].credential.subject == "viewer")
+    assert(conversation.connections[0].credential.subject == "personal")
+    assert(conversation.connections[1].credential.subject == "viewer")
     let dev = option
         .unwrap(profile([
         "profile",
@@ -184,12 +184,13 @@ fn browser_profiles_separate_origins_and_roles() {
     assert(option
         .is_none(profile([
         "profile",
-        "agents",
+        "conversation",
         "https://ui.test",
         "wss://x.test/hirsel",
         "wss://x.test/hirsel",
     ])))
-    assert(option.is_none(profile(["profile", "agents", "https://ui.test", "wss://x.test/hirsel"])))
+    assert(option
+        .is_none(profile(["profile", "conversation", "https://ui.test", "wss://x.test/hirsel"])))
     assert(option
         .is_none(profile(["profile", "dev", "http://external.test", "wss://x.test/hirsel"])))
 }
@@ -202,15 +203,15 @@ fn linked_views_do_not_add_authority() {
         "dev",
         "https://dev.test",
         "wss://source.test/hirsel",
-        "--agents",
-        "https://agents.test",
+        "--conversation",
+        "https://conversation.test",
         "--project",
         "Example",
     ]))
     assert(list.len(dev.connections) == 1 && dev.connections[0].credential.subject == "reader:dev")
     assert(
         profile_header(dev)
-            == "{\"version\":1,\"browser\":\"https://dev.test\",\"agentsView\":\"https://agents.test\",\"project\":\"Example\"",
+            == "{\"version\":1,\"browser\":\"https://dev.test\",\"conversationView\":\"https://conversation.test\",\"project\":\"Example\"",
     )
     let owner = option
         .unwrap(profile([
@@ -219,38 +220,42 @@ fn linked_views_do_not_add_authority() {
         "https://dev.test",
         "wss://source.test/hirsel",
         "wss://compiler.test/hirsel",
-        "--agents",
-        "https://agents.test",
+        "--conversation",
+        "https://conversation.test",
     ]))
     assert(owner.app == "dev" && owner.connections[0].credential.subject == "owner")
     assert(owner.connections[1].credential.audience == "compiler")
-    let agents = option
+    let conversation = option
         .unwrap(profile([
         "profile",
-        "agents",
-        "https://agents.test",
+        "conversation",
+        "https://conversation.test",
         "wss://agent.test/hirsel",
         "wss://payer.test/hirsel",
         "--project",
         "HirselOS",
-        "--dev",
-        "https://dev.test",
+        "--surface",
+        "https://surface.test",
         "--accounts",
         "https://accounts.test",
     ]))
     assert(
-        list.len(agents.connections) == 2 && agents.connections[1].credential.subject == "viewer",
+        list.len(conversation.connections) == 2
+            && conversation.connections[1].credential.subject == "viewer",
     )
-    assert(string.contains(profile_header(agents), "\"devView\":\"https://dev.test\""))
+    assert(string.contains(
+        profile_header(conversation),
+        "\"surfaceView\":\"https://surface.test\"",
+    ))
     let rejected: List[
         List[String],
     ] = [
         ["wss://compiler.test/hirsel"],
-        ["--dev", "https://agents.test"],
-        ["--agents", "https://dev.test"],
-        ["--agents", "https://source.test"],
-        ["--agents", "https://other.test/?token=bad"],
-        ["--agents", "https://other.test", "--agents", "https://second.test"],
+        ["--surface", "https://conversation.test"],
+        ["--conversation", "https://dev.test"],
+        ["--conversation", "https://source.test"],
+        ["--conversation", "https://other.test/?token=bad"],
+        ["--conversation", "https://other.test", "--conversation", "https://second.test"],
         ["--project", "bad\nname"],
         ["--project"],
     ]
@@ -263,4 +268,68 @@ fn linked_views_do_not_add_authority() {
         }
         assert(option.is_none(profile(words)))
     }
+}
+
+fn codebase_profile(view_name: String, extra: List[String]) -> Option[Profile] {
+    let mut args: List[
+        String,
+    ] = ["profile", clone(view_name), "https://ui.test", "wss://source.test/hirsel"]
+    for word in extra {
+        list.push(mut args, clone(word))
+    }
+    profile(args)
+}
+
+@test
+fn essentials_profiles_bind_one_view_and_explicit_review_authority() {
+    for (
+        view_name,
+        app,
+        role,
+        flag,
+        field,
+    ) in [
+        ("inbox", "inbox", "reader:dev", "--surface", "surfaceView"),
+        ("surface", "surface", "reader:dev", "--conversation", "conversationView"),
+        ("surface-owner", "surface", "owner", "--conversation", "conversationView"),
+    ] {
+        let p = option.unwrap(codebase_profile(view_name, []))
+        assert(list.len(p.connections) == 1)
+        let req = view p.connections[0].credential
+        assert(req.audience == "codebase" && req.subject == role && req.output == Compact)
+        assert(
+            profile_header(p)
+                == "{\"version\":1,\"browser\":\"https://ui.test\",\"app\":\"\(app)\",\"project\":\"HirselOS\"",
+        )
+        let browser = option
+            .unwrap(codebase_profile(
+            view_name,
+            [clone(flag), "https://other.test", "--project", "Example"],
+        ))
+        assert(
+            list.len(browser.connections) == 1 && browser.connections[0].credential.subject == role,
+        )
+        assert(
+            profile_header(browser)
+                == "{\"version\":1,\"browser\":\"https://ui.test\",\"app\":\"\(app)\",\"\(field)\":\"https://other.test\",\"project\":\"Example\"",
+        )
+        assert(option.is_none(codebase_profile(view_name, [clone(flag), "https://source.test"])))
+        assert(option.is_none(codebase_profile(view_name, ["wss://compiler.test/hirsel"])))
+    }
+    assert(option.is_none(codebase_profile("inbox-owner", [])))
+    assert(option
+        .is_none(codebase_profile("inbox", ["--conversation", "https://conversation.test"])))
+    let accounts = option
+        .unwrap(profile([
+        "profile",
+        "accounts",
+        "https://ui.test",
+        "wss://payer.test/hirsel",
+        "--conversation",
+        "https://conversation.test",
+    ]))
+    assert(string.contains(
+        profile_header(accounts),
+        "\"conversationView\":\"https://conversation.test\"",
+    ))
 }

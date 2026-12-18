@@ -12,7 +12,7 @@ fn selects_public_modules_and_styles() {
     for path in [
         b"/secret.js",
         b"/accounts.js",
-        b"/agents.css",
+        b"/conversation.css",
         b"/mark.svg",
         b"/notes.js",
         b"/web/icon.svg",
@@ -58,7 +58,7 @@ fn staged_view_allowlist_serves_only_approved_assets() {
     for path in [
         b"/secret.js",
         b"/accounts.js",
-        b"/agents.css",
+        b"/conversation.css",
         b"/web/dev.js",
         b"/bindings/codebase.js",
         b"/otes.js",

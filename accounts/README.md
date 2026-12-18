@@ -65,11 +65,12 @@ Network confirmed that the synthetic grant `Cred:c=synthetic-v1` at
 issuer acceptance. Neither credential role may be sent to TLS. Generation
 requires a bounded request and response contract approved by Runtime.
 
-Keep typed Accounts checks on hold for Runtime `e837d3ef`. Its Compiler
-change `e2a66f5e` is under a provider policy stop. Preserve the existing
-synthetic evidence. Resume only after Compiler review clears and Runtime
-supplies a new joint revision with Store and matching synthetic receipts.
-Acknowledging these notices grants no clearance.
+Keep Runtime `e837d3ef` and Compiler `e2a66f5e` on hold. Runtime supplied
+`dad3929f9746788d11d00edcc7f0b43942eb5bc3` for local synthetic histories
+only. Accounts must check generation advances exactly once, freshness after
+reopen and refusal before issue during recording. Runtime still owes generated
+test evidence before the consumer can qualify the typed path. This does
+not authorize generation or live sign-in.
 
 ## Reviewing a model allowance
 

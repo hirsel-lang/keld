@@ -18,8 +18,9 @@ credential. The Accounts service owns the model transport.
 
 ## Calling the manager
 
-The browser opens the manager and a read-only Accounts connection. The generated
-SDK exposes the following entries in module `main`.
+The [Conversation app](../conversation/web) opens the manager and a read-only
+Accounts connection. The generated SDK exposes the following entries in module
+`main`.
 
 | Entry | Argument | Success |
 | --- | --- | --- |
@@ -48,8 +49,11 @@ routing. Other addresses go through Runner's checked Place route.
 
 ### Instructions and drafts
 
-**New agent** accepts an optional name and instructions. The Reviewer, Planner
-and Editor buttons fill editable text. Creating saves the reviewed instructions
+On desktop, Conversation opens on a blank draft. On a phone, choose
+**New agent** in the agent list. Opening a draft creates no session and spends no
+allowance. Name the agent or leave the name blank. To customize how it works,
+expand **Agent instructions**. The Reviewer, Planner and Editor buttons fill
+editable text. Creating saves the reviewed instructions
 as `Some(text)` with a 65,536-byte UTF-8 limit. Blank input selects the default
 assistant. Instructions grant no tool permissions. The message field is a
 separate draft that stays in the current tab. Switching agents keeps each draft
@@ -97,7 +101,7 @@ dispatch under that grant. An in-flight action may already have reached the app.
 The manager joins the [reviewed Hirsel offers](offers/offers.hirsel) to
 the installation pins in its 1,024-byte Hub seed. The seed contains
 `{origin, accounts, project, apps}`. Set `project` to `null` without
-Dev or to `{url, compiler}` with an optional compiler. Each element of `apps`
+Codebase or to `{url, compiler}` with an optional compiler. Each element of `apps`
 is a trusted `{app, birth, url}` pin from installation. Use `[]` when no apps are
 installed. The manager joins these pins to the reviewed rows and checks each local
 WebSocket URL for the exact birth as its first host label and `/hirsel` as its path.
@@ -131,7 +135,7 @@ could duplicate the effect.
 
 ### Project access
 
-Only the operator's `personal` subject can submit. Choose Dev access for every message.
+Only the operator's `personal` subject can submit. Choose project access for every message.
 Approved app tools remain available in all three scopes.
 
 | Scope | Authority |
@@ -146,25 +150,25 @@ project, Accounts and installed app routes. The session binds all fields to the
 submit key in its own Store and binds the resulting access to that run.
 Repeating an exact request returns its original turn. Reusing the key with a different message,
 access choice or allowance returns `Conflict`. A second turn must wait for the
-first to finish. Only the owner can land a reviewed proposal in Dev.
+first to finish. Only the owner can land a reviewed proposal in Surface.
 
-[Ask an agent](../dev/web/API.md) opens a draft with a saved change, revision and
-optional byte range. The user can discard this hint. The URL fragment is cleared
-once read. The handoff sends neither a credential nor an unsaved edit.
+Surface and the [optional Dev tools](../dev/web/API.md) can open a draft with
+a saved change, revision and optional byte range. The user can discard this hint.
+Conversation clears the URL fragment once read. The handoff sends neither
+a credential nor an unsaved edit.
 
 ### Reviewing an agent's change
 
 The browser reads project work from the transcript it already loads. A step
 counts only when an `open_change`, `write_files` or `propose` call has inline
 JSON arguments and its own result has the fixed text from the
-[session repo tools](session/repo.hirsel). Model prose never counts. **Project
-work** beside the plan lists each change, most recent first, with its target,
-the last tip a result confirmed and its state: opened, saved, proposed, not
-saved because another writer moved it, outcome unknown or failed. A later
-save clears an earlier proposal. While a Propose run is working, the panel says
-so until the first save.
+[session repo tools](session/repo.hirsel). Model prose never counts. Open
+**Plan and changes** to see project work, most recent first. Each change shows
+the target, last confirmed revision and current status. A later save clears
+an earlier proposal. While a Propose run is working, the panel says so until
+the first save.
 
-With a `devView` link, the change's latest confirmed tip opens Dev in a new tab
+With a `surfaceView` link, the change's latest confirmed tip opens Surface in a new tab
 with `noopener,noreferrer` and this fragment.
 
 ```
@@ -175,10 +179,10 @@ with `noopener,noreferrer` and this fragment.
 }))
 ```
 
-The header offers **Review in Dev** for a proposal, or **Open change in Dev**
+The header offers **Review in Surface** for a proposal, or **Open change in Surface**
 otherwise. The agent list marks a loaded agent whose latest change is proposed.
-The link is a hint. Dev reads the change, proposal and target again before
-anything lands. Without a confirmed tip or a valid Dev link, no link is shown.
+The link is a hint. Surface reads the change, proposal and target again before
+anything lands. Without a confirmed tip or a valid Surface link, no link is shown.
 
 When the agent service's connection is closed, sending stays off and the
 header offers a reload. Reloading discards unsent drafts. After a reconnect
@@ -251,7 +255,7 @@ isolated fixture with a disposable project, an installed compiler and
 Codebase, the fixture's sealed `author_fixture_seed` and a read-only
 `links` directory with `links.json` containing the two Wire URLs as
 `codebase` and `compiler`. The scripted session asks for diagnostics on the
-saved tip in the root, Desktop and Mosaic workspaces before proposing. It
+saved tip in the root (including Desktop) and Mosaic workspaces before proposing. It
 checks the three expected packages, distinct coverage rows and absence of
 dropped or reported diagnostics. This includes test sources without executing
 the tests. It submits a real proposal. Check the original

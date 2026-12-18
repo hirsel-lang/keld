@@ -1,7 +1,7 @@
 // Code editor: a native textarea over highlight and mark layers.
 // The textarea keeps native selection, IME, undo and accessibility.
 
-import { h } from "../lib/dom.js";
+import { h } from "../../../web/lib/dom.js";
 import { tokenize } from "../lib/hirsel.js";
 
 const HIGHLIGHT_LIMIT = 400_000; // characters

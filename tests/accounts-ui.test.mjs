@@ -61,7 +61,7 @@ async function setup(t, sub, providerReady, initial, personal = false) {
   for (const s of [win.localStorage, win.sessionStorage]) s.setItem = () => { stored++; };
   let connects = 0;
   const app = new Accounts(root, {accounts: {url: "wss://a.example.test", token: TOKEN, sub}, providerReady,
-    home: "javascript:alert(1)", agentsView: "https://agents.example.test/"}, async () => { connects++; p.wire.link = "open"; return p.wire; }, {poll: 0});
+    home: "javascript:alert(1)", conversationView: "https://agents.example.test/"}, async () => { connects++; p.wire.link = "open"; return p.wire; }, {poll: 0});
   await app.open();
   const $ = sel => root.querySelector(sel);
   const button = name => [...root.querySelectorAll("button")].find(b => b.textContent === name && !b.closest("[hidden]"));
@@ -96,7 +96,7 @@ test("an owner confirms the exact cap and model, guarded by the generation they 
   assert.match($(".facts").textContent, /0 of 250/);
   assert.ok(!root.innerHTML.includes(TOKEN) && !root.innerHTML.includes("javascript:"));
   assert.equal(stored(), 0);
-  assert.equal($('a[href="https://agents.example.test/"]').textContent.trim(), "Open Agents↗");
+  assert.equal($('a[href="https://agents.example.test/"]').textContent.trim(), "Open Conversation↗");
 });
 
 test("a status change during review cancels the confirmation instead of applying it", async t => {

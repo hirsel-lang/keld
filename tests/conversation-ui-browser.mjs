@@ -1,25 +1,18 @@
-// Agents in a sandboxed Chromium against local doubles of both wires.
-// Usage: node tests/agents-ui-browser.mjs OUTPUT_DIR
+// Conversation in a sandboxed Chromium against local doubles of both wires.
+// Usage: node tests/conversation-ui-browser.mjs OUTPUT_DIR
 import assert from "node:assert/strict";
 import {mkdir} from "node:fs/promises";
 import {homedir} from "node:os";
 import {resolve} from "node:path";
 import {chromium} from "playwright-core";
-import {sha, treeRev} from "../dev/web/test/fixture.js";
+import {source, tip, projectSDK} from "./project-sdk.mjs";
+import {treeRev} from "../dev/web/test/fixture.js";
 import {checkDraftInEditor} from "./dev-draft.mjs";
 
-const output = resolve(process.argv[2] ?? "/tmp/agents-ui-shots");
-const web = resolve(import.meta.dirname, "../agents/web");
-const assets = new Set(["index.html", "entry.js", "app.js", "client.js", "model.js", "agents.css"]);
+const output = resolve(process.argv[2] ?? "/tmp/conversation-ui-shots");
+const web = resolve(import.meta.dirname, "../conversation/web");
+const assets = new Set(["index.html", "entry.js", "app.js", "client.js", "model.js", "conversation.css"]);
 const REV = "c0ffee".padEnd(64, "0");
-const source = "export const searchable = true;\n";
-function revision(files) {
-  const rows = Object.entries(files).map(([path, text]) => ({path, text, file: sha(text), kind: "file"}));
-  return {rev: treeRev(rows), rows};
-}
-const project = revision({"menu.js": source});
-const tip = project.rev;
-const draftProject = revision({"hirsel.hcfg": "menu manifest", "hirsel.lock": "menu pins", "menu.hirsel": "fn menu() {}\n"});
 const context = {change: "home-menu", tip: {rev: REV, generation: 7}, selections: [{path: "home/home.js", start: 10, end: 42}]};
 
 // The page's start.js stands in for the lead's shared bindings/start.js.
@@ -79,7 +72,7 @@ export function start(mount) {
   window.doubles = {manager, accounts};
   const profile = {
     agent: {url: "wss://agent.example.test/hirsel", token: "test"}, accounts: {url: "wss://accounts.example.test/hirsel", token: "test"},
-    home: "https://home.example.test/", devView: "https://dev.example.test/", accountsView: "https://accounts.example.test/",
+    home: "https://home.example.test/", surfaceView: "https://surface.example.test/", accountsView: "https://accounts.example.test/",
     project: q.get("project") || undefined, forkReady: q.get("fork") !== "off",
   };
   const connect = async bindings => {
@@ -91,35 +84,6 @@ export function start(mount) {
   };
   const refreshMs = Number(q.get("refresh")) || undefined;
   return mount(document.getElementById("app"), profile, {agent: {kind: "agent"}, accounts: {kind: "accounts"}}, {connect, refreshMs});
-}`;
-
-// Intercept only the SDK for Dev. Exercise its connection file, login,
-// subscriptions, tree/file verification, review and owner dialog unchanged.
-const devSDK = `
-import {digest, encoder, hex, option} from "/bindings/wire.js";
-const project = location.search === "?draft" ? ${JSON.stringify(draftProject)} : ${JSON.stringify(project)};
-const blobs = new Map(project.rows.map(r => [r.file, encoder.encode(r.text)]));
-const author = encoder.encode("agent:" + "1".repeat(40));
-const base = {rev: digest("${treeRev([])}"), generation: 4n};
-const tip = {rev: digest(project.rev), generation: 5n};
-const ready = value => ({tag:"Ready", value});
-const row = (key, value) => ({key, value:option(value)});
-const table = rows => () => ({value:() => ready({tag:"Allowed"}), rows:() => ready(rows), unsubscribe() {}});
-const read = f => arg => ({value:() => ready({tag:"Found", value:f(arg)}), unsubscribe() {}});
-const entries = {
-  heads:table([row("main", base)]),
-  changes:table([row("menu-search", {author, target:"main", base, tip, state:{tag:"Proposed", value:12n}})]),
-  proposals:table([row(12n, {change:"menu-search", target:"main", base, tip, proposer:author, state:{tag:"Pending"}})]),
-  conflicts:table([]),
-  read_tree:read(({rev}) => ({next:option(null), entries:hex(rev) === hex(base.rev) ? [] :
-    project.rows.map(({path,file}) => ({path, kind:{tag:"Regular"}, file:digest(file), size:BigInt(blobs.get(file).length)}))})),
-  read_file:read(file => ({size:BigInt(blobs.get(hex(file)).length)})),
-  read_part:read(({file}) => blobs.get(hex(file))),
-};
-window.writes = [];
-export function bind() {
-  const writes = new Proxy({}, {get:(_, key) => () => window.writes.push(key)});
-  return {call:{modules:{codebase:{entries:writes}}}, subscribeDecoded:{modules:{codebase:{entries}}}};
 }`;
 
 const compilerSDK = `
@@ -146,7 +110,7 @@ export function bind() {return {call:{modules:{main:{entries}}},subscribeDecoded
 
 function devRoute(route, path) {
   const js = body => route.fulfill({contentType:"text/javascript", body});
-  if (path === "/sdk/codebase/entries.js") return js(devSDK);
+  if (path === "/sdk/codebase/entries.js") return js(projectSDK);
   if (path === "/sdk/compiler/entries.js") return js(compilerSDK);
   if (path === "/sdk/client/memory.js") return js("export class MemoryStorage {}");
   if (path === "/sdk/client/live.js") return js(`export class Client {
@@ -155,6 +119,9 @@ function devRoute(route, path) {
     whenReady() {} close() {}
   }`);
   if (path === "/") path = "/bindings/index.html";
+  if (/^\/web\/lib\/(review|digest|dom|text|comparison)\.js$/.test(path)) {
+    return route.fulfill({path:resolve(import.meta.dirname, "..", path.slice(1))});
+  }
   if (!/^\/(web|bindings)\/(lib\/|views\/)?[a-z-]+\.(js|css|html)$/.test(path)) return route.abort();
   return route.fulfill({path:resolve(import.meta.dirname, "../dev", path.slice(1))});
 }
@@ -170,7 +137,7 @@ const faults = [];
 
 async function page(viewport, colorScheme = "light") {
   const ctx = await browser.newContext({viewport, colorScheme});
-  await ctx.grantPermissions(["clipboard-read", "clipboard-write"], {origin: "http://agents.localhost"});
+  await ctx.grantPermissions(["clipboard-read", "clipboard-write"], {origin: "http://conversation.localhost"});
   const p = await ctx.newPage();
   p.setDefaultTimeout(8000);
   p.on("pageerror", e => faults.push(e.message));
@@ -178,10 +145,13 @@ async function page(viewport, colorScheme = "light") {
   await ctx.route("**/*", route => {
     const url = new URL(route.request().url());
     if (url.origin === "https://dev.example.test") return devRoute(route, url.pathname);
-    if (url.origin !== "http://agents.localhost") { faults.push("external " + url.href); return route.abort(); }
+    if (url.origin !== "http://conversation.localhost") { faults.push("external " + url.href); return route.abort(); }
     const file = url.pathname.slice(1) || "index.html";
+    if (["web/lib/review.js", "web/lib/digest.js"].includes(file)) {
+      return route.fulfill({path: resolve(import.meta.dirname, "..", file)});
+    }
     if (file === "bindings/start.js") return route.fulfill({contentType: "text/javascript", body: start});
-    if (file === "test/double.js") return route.fulfill({path: resolve(import.meta.dirname, "agents-ui-double.mjs"), contentType: "text/javascript"});
+    if (file === "test/double.js") return route.fulfill({path: resolve(import.meta.dirname, "conversation-ui-double.mjs"), contentType: "text/javascript"});
     if (!assets.has(file)) { faults.push("unexpected " + file); return route.fulfill({status: 404}); }
     return route.fulfill({path: resolve(web, file)});
   });
@@ -197,10 +167,28 @@ async function shot(p, label) {
 const calls = (p, op) => p.evaluate(op => JSON.stringify(window.doubles.manager.calls.filter(c => c[0] === op).map(c => c[1]),
   (_, v) => typeof v === "bigint" ? v.toString() + "n" : v), op).then(JSON.parse);
 
-try {
+async function conversations() {
   {
     const p = await page({width: 1280, height: 800});
-    await p.goto("http://agents.localhost/?unavailable");
+    await p.goto("http://conversation.localhost/");
+    assert.equal(await p.title(), "Conversation · HirselOS");
+    await p.locator(".account .dot.enabled").waitFor();
+    const message = p.getByRole("textbox", {name: "Message"});
+    await message.fill("Help me plan the launch");
+    assert.ok(await p.locator(".scopes").isHidden());
+    assert.ok(await p.locator(".instructions").isHidden());
+    assert.deepEqual(await calls(p, "create"), []);
+    assert.deepEqual(await calls(p, "submit"), []);
+    await shot(p, "desktop-first-draft");
+    await p.getByRole("button", {name: "Start", exact: true}).click();
+    await p.locator(".head").getByText("Working").waitFor();
+    assert.deepEqual((await calls(p, "create")).map(c => c.system), [{tag: "None"}]);
+    assert.deepEqual((await calls(p, "submit")).map(c => [c.text, c.scope.tag]), [["Help me plan the launch", "Chat"]]);
+    await p.context().close();
+  }
+  {
+    const p = await page({width: 1280, height: 800});
+    await p.goto("http://conversation.localhost/?unavailable");
     await p.getByText("Connecting…", {exact: true}).waitFor();
     const create = p.getByRole("button", {name: "New agent", exact: true});
     assert.ok(await create.isDisabled());
@@ -218,7 +206,7 @@ try {
   // 1. Phone, nothing yet, no connected account: creating is free and sends nothing.
   {
     const p = await page({width: 390, height: 844});
-    await p.goto("http://agents.localhost/?account=Disconnected&fork=off");
+    await p.goto("http://conversation.localhost/?account=Disconnected&fork=off");
     await p.locator(".rail").getByText("No agents yet.").waitFor();
     assert.ok(await p.locator(".pane").isHidden());
     await p.locator(".account").getByText("Model off").waitFor();
@@ -226,6 +214,8 @@ try {
     await shot(p, "phone-empty");
     await p.locator(".rail").getByRole("button", {name: "New agent"}).click();
     assert.equal(await p.locator(".offer").count(), 0);
+    assert.ok(await p.getByRole("textbox", {name: "Instructions"}).isHidden());
+    await p.getByText("Agent instructions", {exact: true}).click();
     await p.getByRole("button", {name: "Planner", exact: true}).click();
     const instructions = p.getByRole("textbox", {name: "Instructions"});
     assert.match(await instructions.inputValue(), /^Turn my goal/);
@@ -255,13 +245,19 @@ try {
   {
     const p = await page({width: 1280, height: 800});
     const hash = "#context=" + encodeURIComponent(JSON.stringify(context));
-    await p.goto("http://agents.localhost/?seed=1&project=Home" + hash);
-    await p.getByText("From Dev · home-menu @ c0ffee00 · 1 selection").waitFor();
+    await p.goto("http://conversation.localhost/?seed=1&project=Home" + hash);
+    await p.getByText("Saved context · home-menu @ c0ffee00 · 1 selection").waitFor();
     assert.equal(await p.evaluate(() => location.hash), "");
     assert.equal((await calls(p, "submit")).length, 0);
     await p.locator(".ticket", {hasText: "Make the app menu searchable"}).click();
     await p.locator(".log").getByText("I added a search field").waitFor();
+    const projectWork = p.getByRole("button", {name: "Plan and changes"});
+    assert.equal(await projectWork.getAttribute("aria-expanded"), "false");
+    assert.ok(await p.locator(".plan").isHidden());
+    await projectWork.click();
     await p.locator(".plan").getByText("Plan · 1/3").waitFor();
+    await projectWork.click();
+    assert.ok(await p.locator(".plan").isHidden());
     await shot(p, "desktop-session");
 
     await p.locator(".scope", {hasText: "Propose changes"}).click();
@@ -309,7 +305,7 @@ try {
   // 3. Phone, dark, a seeded session.
   {
     const p = await page({width: 390, height: 844}, "dark");
-    await p.goto("http://agents.localhost/?seed=1&project=Home");
+    await p.goto("http://conversation.localhost/?seed=1&project=Home");
     await p.locator(".ticket", {hasText: "Make the app menu"}).click();
     await p.locator(".log").getByText("I added a search field").waitFor();
     await shot(p, "phone-dark-session");
@@ -320,10 +316,15 @@ try {
   // access; a create never sends because Accounts revived or changed meanwhile.
   {
     const p = await page({width: 1280, height: 800});
-    await p.goto("http://agents.localhost/?project=Home");
+    await p.goto("http://conversation.localhost/?project=Home");
     await p.locator(".rail").getByText("No agents yet.").waitFor();
     const message = p.getByRole("textbox", {name: "Message"});
     const head = p.locator(".head h1");
+    await head.getByText("New conversation", {exact: true}).waitFor();
+    assert.ok(await message.isVisible());
+    assert.ok(await p.getByRole("textbox", {name: "Instructions"}).isHidden());
+    assert.deepEqual(await calls(p, "create"), []);
+    assert.deepEqual(await calls(p, "submit"), []);
     const scope = value => p.locator(`.scope[data-scope=${value}] input`).isChecked();
     const newAgent = async name => {
       await p.locator(".rail").getByRole("button", {name: "New agent"}).click();
@@ -432,7 +433,7 @@ try {
   // 5. Reload: names come back from the manager alone, the first message stays visible.
   {
     const p = await page({width: 390, height: 844});
-    await p.goto("http://agents.localhost/?seed=1");
+    await p.goto("http://conversation.localhost/?seed=1");
     await p.locator(".ticket[data-name=menu]").getByText("Make the app menu searchable").waitFor();
     assert.equal(await p.locator(".ticket[data-name=menu] .title").textContent(), "Menu");
     await p.locator(".ticket[data-name=old-model]").click();
@@ -443,11 +444,12 @@ try {
   }
   for (const width of [390, 1280]) {
     const p = await page({width, height: 844});
-    await p.goto("http://agents.localhost/");
+    await p.goto("http://conversation.localhost/");
     await p.locator(".rail").getByRole("button", {name: "New agent"}).click();
     const message = p.getByRole("textbox", {name: "Message"});
     const name = p.getByRole("textbox", {name: "Name"});
     await name.fill("Atlas");
+    await p.getByText("Agent instructions", {exact: true}).click();
     const instructions = p.getByRole("textbox", {name: "Instructions"});
     await instructions.fill("é".repeat(32769));
     assert.ok(await p.locator(".send").isDisabled());
@@ -481,6 +483,7 @@ try {
     assert.equal(await message.inputValue(), "");
     if (width === 390) await p.getByRole("button", {name: "All agents"}).click();
     await p.locator(".rail").getByRole("button", {name: "New agent"}).click();
+    await p.getByText("Agent instructions", {exact: true}).click();
     assert.equal(await instructions.inputValue(), "");
     assert.equal(await name.inputValue(), "");
     await name.fill("Proof");
@@ -496,7 +499,7 @@ try {
   // with no horizontal overflow and no automatic resend.
   for (const [label, viewport] of [["desktop", {width: 1280, height: 800}], ["phone", {width: 390, height: 844}]]) {
     const p = await page(viewport);
-    await p.goto("http://agents.localhost/?seed=doubt");
+    await p.goto("http://conversation.localhost/?seed=doubt");
     const doubtTicket = p.locator(".ticket[data-name=in-doubt]");
     const failTicket = p.locator(".ticket[data-name=known-fail]");
     await doubtTicket.getByText("Outcome unknown").waitFor();
@@ -556,10 +559,11 @@ try {
   // action are separate, revocation is immediate and the summary follows.
   for (const [label, viewport] of [["desktop", {width: 1280, height: 800}], ["phone", {width: 390, height: 844}]]) {
     const p = await page(viewport);
-    await p.goto("http://agents.localhost/?seed=1&apps=1");
+    await p.goto("http://conversation.localhost/?seed=1&apps=1");
     await p.locator(".ticket[data-name=menu]").click();
     await p.locator(".facts").getByRole("button", {name: "No app access"}).waitFor();
-    await p.locator(".head").getByRole("button", {name: "Apps"}).click();
+    await p.getByRole("textbox", {name: "Message"}).fill("Only for this agent");
+    await p.locator(".facts .permissions").click();
     const dialog = p.locator("dialog.access");
     await dialog.getByRole("heading", {name: "Mosaic"}).waitFor();
     await dialog.getByRole("heading", {name: "Notes"}).waitFor();
@@ -624,7 +628,8 @@ try {
     const reborn = await p.evaluate(() => window.doubles.manager.places.get("menu").birth);
     assert.notEqual(reborn, birth);
     await p.locator(".head .first").getByText("A new menu agent").waitFor();
-    await p.locator(".head").getByRole("button", {name: "Apps"}).click();
+    assert.equal(await p.getByRole("textbox", {name: "Message"}).inputValue(), "");
+    await p.locator(".facts .permissions").click();
     await dialog.locator("details.mcp summary").click();
     assert.equal(await dialog.locator(".command").textContent(), 'AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp menu ' + reborn + ')" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call');
     assert.equal(await dialog.locator(".copy-note").textContent(), "");
@@ -639,7 +644,7 @@ try {
       m.apps.push({...paint, birth, tool: "app_other_paint"},
         {...paint, birth, key: "paint-small", tool: "app_other_dashed"});
     }, twinBirth);
-    await p.locator(".head").getByRole("button", {name: "Apps"}).click();
+    await p.locator(".facts .permissions").click();
     const twinLabel = "Mosaic · mosaic / " + twinBirth;
     const twin = dialog.getByRole("region", {name: twinLabel, exact: true});
     await twin.getByRole("button", {name: "Allow " + twinLabel + " Paint small · paint-small", exact: true}).click();
@@ -663,7 +668,7 @@ try {
       window.dispatchEvent(new Event("focus"));
     });
     await p.locator(".head .first").getByText("Odd birth").waitFor();
-    await p.locator(".head").getByRole("button", {name: "Apps"}).click();
+    await p.locator(".facts .permissions").click();
     await dialog.locator("details.mcp summary").click();
     await dialog.getByText(/no command is offered/).waitFor();
     assert.equal(await dialog.locator(".command").count(), 0);
@@ -675,7 +680,7 @@ try {
   // a reload, and the draft, focus and selection being typed are untouched.
   {
     const p = await page({width: 1280, height: 800});
-    await p.goto("http://agents.localhost/?seed=1&refresh=400");
+    await p.goto("http://conversation.localhost/?seed=1&refresh=400");
     await p.locator(".ticket[data-name=menu]").click();
     await p.locator(".log").getByText("I added a search field").waitFor();
     const message = p.getByRole("textbox", {name: "Message"});
@@ -685,38 +690,69 @@ try {
       const s = window.doubles.manager.places.get("menu");
       s.entries.push({tag: "Inform", value: "Reply written on the phone."});
       s.version++;
-      window.doubles.manager.seed("from-phone", {entries: [{tag: "User", value: "Started on the phone"}]});
+      window.doubles.manager.seed("new", {entries: [{tag: "User", value: "Started on the phone"}]});
     });
     await p.locator(".log").getByText("Reply written on the phone.").waitFor();
-    await p.locator(".ticket[data-name=from-phone]").waitFor();
+    const other = p.locator(".ticket[data-name=new]");
+    await other.waitFor();
     assert.deepEqual(await message.evaluate(node => [node.value, node === document.activeElement, node.selectionStart, node.selectionEnd]),
       ["Typing while it updates", true, 3, 9]);
+    await other.click();
+    await p.locator(".log").getByText("Started on the phone").waitFor();
+    assert.equal(await message.inputValue(), "");
     assert.deepEqual(await calls(p, "submit"), []);
     await p.context().close();
   }
-  // 9. From a session's project work to review in Dev, on both sizes, and a
+}
+
+try {
+  if (!process.argv.includes("--handoff-only")) await conversations();
+  // 9. From a session's project work to review in Surface, on both sizes, and a
   // closed agent service that turns sending off until it is back.
   for (const [label, viewport] of [["desktop", {width: 1280, height: 800}], ["phone", {width: 390, height: 844}]]) {
     const p = await page(viewport);
-    await p.goto("http://agents.localhost/?seed=work&project=Home&wire=1");
+    await p.goto("http://conversation.localhost/?seed=work&project=Home&wire=1");
     await p.locator(".ticket[data-name=search]").click();
     await p.locator(".log").getByText("Proposed menu-search as #12").waitFor();
+    assert.ok(await p.locator(".plan").isHidden());
+    await p.getByRole("link", {name: "Review menu-search in Surface"}).waitFor();
+    await p.getByRole("button", {name: "Plan and changes"}).click();
     const work = p.getByRole("region", {name: "Project work"});
     await work.locator(".change.proposed[data-change=menu-search]").getByText("Proposed #12").waitFor();
     await work.locator(".change.failed[data-change=menu-docs]").getByText("Last step: change not found").waitFor();
     assert.equal(await work.locator(".change[data-change=menu-docs] a").count(), 0);
     assert.equal(await p.locator(".ticket[data-name=search] .ready").textContent(), "Proposal #12 ready to review");
-    const expected = "https://dev.example.test/#review=" + encodeURIComponent(JSON.stringify(
+    const expected = "https://surface.example.test/#review=" + encodeURIComponent(JSON.stringify(
       {change: "menu-search", tip: {rev: tip, generation: "5"}, proposal: 12}));
-    const head = p.locator(".head").getByRole("link", {name: "Review menu-search in Dev"});
+    const head = p.locator(".head").getByRole("link", {name: "Review menu-search in Surface"});
     assert.equal(await head.getAttribute("href"), expected);
     assert.equal(await head.getAttribute("target"), "_blank");
     assert.equal(await head.getAttribute("rel"), "noopener noreferrer");
-    assert.equal(await work.getByRole("link", {name: /Review and land in Dev/}).getAttribute("href"), expected);
+    assert.equal(await work.getByRole("link", {name: /Review and land in Surface/}).getAttribute("href"), expected);
     await shot(p, label + "-project-work");
-    const [dev] = await Promise.all([p.context().waitForEvent("page"), head.click()]);
-    dev.on("pageerror", e => faults.push(e.message));
-    dev.setDefaultTimeout(8000);
+
+    const message = p.getByRole("textbox", {name: "Message"});
+    await message.fill("Now fix the docs change");
+    const send = p.getByRole("button", {name: /^Send/});
+    assert.ok(await send.isEnabled());
+    const listed = (await calls(p, "sessions")).length;
+    await p.evaluate(() => window.wireState("closed"));
+    await p.locator(".conn").getByText("The agent service is disconnected").waitFor();
+    await p.locator(".conn").getByRole("button", {name: "Reload"}).waitFor();
+    await p.locator(".reason").getByText(/disconnected. Copy your draft/).waitFor();
+    assert.ok(await send.isDisabled());
+    await shot(p, label + "-offline");
+    await p.evaluate(() => { window.wireState("reconnecting"); window.wireState("open"); });
+    await p.locator(".conn").waitFor({state: "hidden"});
+    assert.ok(await send.isEnabled());
+    assert.equal(await message.inputValue(), "Now fix the docs change");
+    await p.waitForFunction(n => window.doubles.manager.calls.filter(c => c[0] === "sessions").length > n, listed);
+    assert.deepEqual(await calls(p, "submit"), []);
+
+    // The optional Dev editor also accepts the same public review selection.
+    await p.context().close();
+    const dev = await page(viewport);
+    await dev.goto("https://dev.example.test/" + new URL(expected).hash);
     await dev.waitForFunction(() => !location.hash && document.querySelector("#profile"));
     assert.equal(await dev.evaluate(() => window.opener), null);
     const claims = {iss:"hirsel-os", aud:"codebase", sub:"owner", exp:Math.floor(Date.now()/1000) + 60};
@@ -737,26 +773,7 @@ try {
     await dev.locator(".pending-review").waitFor();
     await shot(dev, label + "-dev-queue");
     assert.deepEqual(await dev.evaluate(() => window.writes), []);
-    await dev.close();
-
-    const message = p.getByRole("textbox", {name: "Message"});
-    await message.fill("Now fix the docs change");
-    const send = p.getByRole("button", {name: /^Send/});
-    assert.ok(await send.isEnabled());
-    const listed = (await calls(p, "sessions")).length;
-    await p.evaluate(() => window.wireState("closed"));
-    await p.locator(".conn").getByText("The agent service is disconnected").waitFor();
-    await p.locator(".conn").getByRole("button", {name: "Reload"}).waitFor();
-    await p.locator(".reason").getByText(/disconnected. Copy your draft/).waitFor();
-    assert.ok(await send.isDisabled());
-    await shot(p, label + "-offline");
-    await p.evaluate(() => { window.wireState("reconnecting"); window.wireState("open"); });
-    await p.locator(".conn").waitFor({state: "hidden"});
-    assert.ok(await send.isEnabled());
-    assert.equal(await message.inputValue(), "Now fix the docs change");
-    await p.waitForFunction(n => window.doubles.manager.calls.filter(c => c[0] === "sessions").length > n, listed);
-    assert.deepEqual(await calls(p, "submit"), []);
-    await p.context().close();
+    await dev.context().close();
   }
   // 10. Dev sends a separate in-memory edit against verified Codebase bytes.
   {
@@ -783,7 +800,7 @@ try {
     await dev.context().close();
   }
   assert.deepEqual(faults, []);
-  console.log("agents-ui browser: ok, screenshots in " + output);
+  console.log("conversation-ui browser: ok, screenshots in " + output);
 } catch (error) {
   console.error("page faults:", faults);
   throw error;

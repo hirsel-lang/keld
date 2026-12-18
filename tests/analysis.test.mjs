@@ -19,7 +19,7 @@ const bytes = s => encoder.encode(s);
 const locked = async path => readFile(new URL("../" + path + "/hirsel.lock", import.meta.url));
 
 test("the compiler receives only the frozen bytes and maps workspace and library identities", async () => {
-  const lock = await locked("dev/desktop");
+  const lock = await locked(".");
   const opts = {signal: new AbortController().signal};
   const pin = "a".repeat(64);
   const remote = {async call(operation, argument, options) {
@@ -58,11 +58,11 @@ test("the OS lock links its own libraries directly and imports the Lash closure"
   assert.deepEqual(os.dirs, [
     "accounts/lib", "accounts/place", "agents/manager", "agents/offers", "agents/session", "bundle",
     "dev/analysis/cli", "dev/analysis/engine", "dev/analysis/lib", "dev/analysis/place", "dev/analysis/reader",
-    "dev/codebase/cli", "dev/codebase/lib", "dev/codebase/place", "dev/codebase/served", "os/hub", "owner", "tests/site"
+    "dev/codebase/cli", "dev/codebase/lib", "dev/codebase/place", "dev/codebase/served", "dev/desktop/place", "os/hub", "owner", "tests/site"
   ]);
-  assert.equal(os.roots.length, 10);
+  assert.equal(os.roots.length, 11);
   assert.ok(os.roots.includes("44fdcd2f0e5b6a13af1174503a5252f356f14d428ab9cec89a3a08c9a84c58b4"));
-  assert.deepEqual(layout(await locked("dev/desktop")).dirs, ["place"]);
+  assert.ok(os.roots.includes("824d5d896962e61293cae8f05f16106e01997a035622d4f466f833f6cee25465"));
   assert.throws(() => layout(bytes("// unfinished")), {code: "invalid"});
 });
 
@@ -77,13 +77,17 @@ test("a lock's layout survives formatting and rejects malformed graph edges", as
 });
 
 test("a missing dependency row keeps a project from reporting complete coverage", async () => {
-  const lock = await locked("dev/desktop");
+  const lock = await locked(".");
   const source = {inspectLock, revision: async () => [{path: "hirsel.lock", file: "lock"}, {path: "hirsel.hcfg", file: "manifest"}],
                   file: async key => key === "lock" ? lock : bytes("manifest")};
-  const report = await checkRevision(source, {call: async () => answer([member("ws"), member("ws/place", "local/desktop@1")])}, "saved");
-  assert.equal(report.members.length, 3);
+  const {names, roots} = inspectLock(lock);
+  const omit = "@" + roots[0];
+  const rows = [...names].filter(([dir]) => dir !== omit).map(([dir, id]) => member(dir, id));
+  const report = await checkRevision(source, {call: async () => answer(rows)}, "saved");
+  assert.equal(report.members.length, 31);
+  assert.equal(report.members.filter(m => m.coverage === "complete").length, 30);
   assert.equal(report.members.at(-1).coverage, "unavailable");
-  assert.equal(report.members.at(-1).package, "@" + layout(lock).roots[0]);
+  assert.equal(report.members.at(-1).package, omit);
 });
 
 test("one-based Unicode scalar locations map to the original bytes", () => {
@@ -199,12 +203,12 @@ test("a worker refusal retains every declared agent entry and the successful sib
   }};
   const report = await checkRevision(client, compiler, "saved");
   const unavailable = report.members.filter(row => row.coverage === "unavailable");
-  assert.equal(report.members.length, 31);
+  assert.equal(report.members.length, 33);
   assert.equal(report.members.filter(row => row.coverage === "complete").length, 2);
-  assert.equal(unavailable.length, 29);
+  assert.equal(unavailable.length, 31);
   assert.ok(unavailable.every(row => row.reason === "Compiler limit reached (wall)."));
   const names = new Set(unavailable.map(row => row.package));
-  assert.equal(names.size, 29);
+  assert.equal(names.size, 31);
   for (const id of ["agents/ (workspace)", "local/agent_manager@1", "local/agent_session@1",
                     "hirsel.ai/lash@2", "hirsel.ai/inference@1", "hirsel.ai/codebase@1", "hirsel.ai/analysis@1"]) assert.ok(names.has(id), id);
   assert.ok(!names.has("std@1") && !names.has("hirsel.ai/analytics@1"));
@@ -317,18 +321,17 @@ test("the browser cannot use an installer token, read-only account or shared ori
 test("a failed OS workspace leaves both sibling inventories complete", async () => {
   const {data, client} = await fixture();
   data.set("hirsel.lock", await locked("."));
-  data.set("dev/desktop/hirsel.lock", await locked("dev/desktop"));
+  data.set("other/hirsel.lock", await locked("mosaic"));
   const compiler = {async call(method, request) {
-    if (request.roots.length === 10) throw new Error("Compiler limit reached (wall).");
-    if (request.roots.length === 0) return answer([member("ws"), member("ws/place", "local/mosaic@1")]);
-    return answer([member("ws"), member("ws/place", "local/desktop@1"),
-      member("@824d5d896962e61293cae8f05f16106e01997a035622d4f466f833f6cee25465", "hirsel.ai/assets@1")]);
+    if (request.roots.length === 11) throw new Error("Compiler limit reached (wall).");
+    assert.equal(request.roots.length, 0);
+    return answer([member("ws"), member("ws/place", "local/mosaic@1")]);
   }};
   const {members} = await checkRevision(client, compiler, "saved");
-  assert.equal(members.length, 34);
-  assert.equal(members.filter(m => m.workspace === "." && m.coverage === "unavailable").length, 29);
+  assert.equal(members.length, 35);
+  assert.equal(members.filter(m => m.workspace === "." && m.coverage === "unavailable").length, 31);
   assert.equal(members.filter(m => m.workspace === "mosaic" && m.coverage === "complete").length, 2);
-  assert.equal(members.filter(m => m.workspace === "dev/desktop" && m.coverage === "complete").length, 3);
+  assert.equal(members.filter(m => m.workspace === "other" && m.coverage === "complete").length, 2);
 });
 
 test("a draft check applies unsaved puts and deletions over the saved snapshot and maps ranges onto the edited bytes", async () => {

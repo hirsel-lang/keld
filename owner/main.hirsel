@@ -157,7 +157,7 @@ fn run(
     }
     let Some(request) = parse(words) else {
         return Error(
-            "Usage: jwks SERVICE | hex AUDIENCE SUBJECT | compact AUDIENCE SUBJECT | hex agent-mcp NAME BIRTH | profile VIEW ORIGIN WIRE [WIRE] [--project NAME] [--dev ORIGIN] [--agents ORIGIN] [--accounts ORIGIN]",
+            "Usage: jwks SERVICE | hex AUDIENCE SUBJECT | compact AUDIENCE SUBJECT | hex agent-mcp NAME BIRTH | profile VIEW ORIGIN WIRE [WIRE] [--project NAME] [--surface ORIGIN] [--conversation ORIGIN] [--accounts ORIGIN]",
         )
     }
     if request.output != Jwks && stdout.is_terminal(out) {

@@ -113,15 +113,15 @@ async function reviewAgent() {
   // Capture diagnostics for the actual proposal before opening the owner
   // confirmation. The post-landing check below is a separate observation.
   assert.ok(config.compiler, "the installed authoring fixture needs the compiler");
-  await coverage(34, ["dev/desktop", ".", "mosaic"]);
-  assert.equal(await review.locator(".review-check").innerText(), "Checked 34 entries · no diagnostics.");
+  await coverage(33, [".", "mosaic"]);
+  assert.equal(await review.locator(".review-check").innerText(), "Checked 33 entries · no diagnostics.");
   assert.deepEqual(await rail.evaluateAll(elements => elements.map(el => el.title)),
     [label(receipt.head), label(receipt.tip), label(receipt.head)]);
   await screen("agent-proposal");
   await page.locator(".mast-deck").getByRole("button", {name: "LAND → MAIN", exact: true}).click();
   const dialog = page.locator("dialog.dlg");
   await dialog.getByText("Proposal #" + receipt.proposal + " by " + receipt.author + ".", {exact: true}).waitFor();
-  assert.equal(await dialog.locator(".review-check").innerText(), "Checked 34 entries · no diagnostics.");
+  assert.equal(await dialog.locator(".review-check").innerText(), "Checked 33 entries · no diagnostics.");
   await dialog.getByText(/no verified test run/).waitFor();
   await dialog.getByRole("button", {name: "LAND → MAIN", exact: true}).click();
   await page.locator(".deck-title .state-landed").waitFor();
@@ -197,8 +197,8 @@ try {
     await btn("STOP CHECK").click();
     await page.getByText("Check stopped.", {exact: false}).first().waitFor();
     assert.equal(await page.locator(".verdict").count(), 0);
-    await coverage(32, ["dev/desktop", "."]);
-    console.log("The focused Hub and desktop project returned all 32 coverage rows");
+    await coverage(31, ["."]);
+    console.log("The focused Hub and desktop project returned all 31 coverage rows");
   } else if (action === "verify" || action === "reopen") {
     await page.locator(".deck-title .state-landed").waitFor();
     await search.fill("LIFECYCLE   os\\hub");
@@ -243,8 +243,8 @@ try {
   if (config.compiler && action !== "navigate" && action !== "draft") {
     if (action !== "verify") await navigateInventory();
     // Count each checked member and pin in its own workspace, including shared libraries.
-    await coverage(34, ["dev/desktop", ".", "mosaic"]);
-    console.log("The installed Compiler returned complete coverage for all three source roots");
+    await coverage(33, [".", "mosaic"]);
+    console.log("The installed Compiler returned complete coverage for both source roots");
   }
   assert.deepEqual(errors, []);
 } catch (error) {

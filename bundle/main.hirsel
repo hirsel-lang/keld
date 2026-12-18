@@ -136,7 +136,7 @@ fn digest(raw: Bytes) -> String {
     result.unwrap(string.from_utf8(take out))
 }
 
-fn receipt(bundle: Bundle) -> String {
+fn inventory_digest(bundle: Bundle, root: String) -> String {
     let mut text = string.from("{\"files\":[")
     for i in 0u64 .. list.len(bundle.files) {
         let file = view bundle.files[i]
@@ -144,11 +144,15 @@ fn receipt(bundle: Bundle) -> String {
             string.push(mut text, ",")
         }
         string.push(
-            mut text, "{\"digest\":\"\(digest(file.body))\",\"len\":\(list.len(file.body)),\"path\":\"web/\(file.path)\"}",
+            mut text, "{\"digest\":\"\(digest(file.body))\",\"len\":\(list.len(file.body)),\"path\":\"\(root)/\(file.path)\"}",
         )
     }
-    string.push(mut text, "],\"roots\":[\"web\"]}")
+    string.push(mut text, "],\"roots\":[\"\(root)\"]}")
     digest(string.as_bytes(text))
+}
+
+fn receipt(bundle: Bundle) -> String {
+    inventory_digest(bundle, "web")
 }
 
 fn write_asset(root: Dir, path: String, body: Bytes) -> Result[(), String] waits {
@@ -164,7 +168,7 @@ fn write_asset(root: Dir, path: String, body: Bytes) -> Result[(), String] waits
     Ok(())
 }
 
-fn publish(out: Dir, bundle: Bundle) -> Result[(), String] waits {
+fn publish(out: Dir, bundle: Bundle, destination: String) -> Result[(), String] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let temp = std.dir.create_temp(out, mut name) ?=> |_| "cannot create staging directory"
     for file in bundle.files {
@@ -173,9 +177,9 @@ fn publish(out: Dir, bundle: Bundle) -> Result[(), String] waits {
             return Error(take message)
         }
     }
-    if let Error(_) = host.rename_dir(out, name, "web") {
+    if let Error(_) = host.rename_dir(out, name, destination) {
         let _ = std.dir.remove_all(out, name)
-        return Error("cannot install bundle into a fresh out/web")
+        return Error("cannot install bundle into a fresh out/\(destination)")
     }
     Ok(())
 }
@@ -186,14 +190,16 @@ fn assemble(
     view_name: String,
     expected: Option[String],
 ) -> Result[String, String] waits {
-    let bundle = public_files(input, view_name)?
-    let sha = receipt(bundle)
+    let preset = view_name == "essentials"
+    let destination = if preset { "essentials" } else { "web" }
+    let bundle = if preset { essentials(input)? } else { public_files(input, view_name)? }
+    let sha = inventory_digest(bundle, destination)
     if let Some(pin) = expected {
         if pin != sha {
             return Error("bundle differs from reviewed SHA-256")
         }
     }
-    publish(out, bundle)?
+    publish(out, bundle, destination)?
     Ok("{\"view\":\"\(view_name)\",\"sha256\":\"\(sha)\"}")
 }
 
@@ -204,16 +210,17 @@ pub fn main(
     output: Stdout,
     errors: Stderr,
 ) -> Result[(), Exit] waits {
-    if args.len(argv) < 1 || args.len(argv) > 2 {
-        let _ = stderr.write_line(errors, "usage: bundle VIEW [REVIEWED_SHA256]")
+    if args.len(argv) > 2 {
+        let _ = stderr.write_line(errors, "usage: bundle [VIEW [REVIEWED_SHA256]]")
         return Error(Exit(status: 2u8))
     }
     let pin = match args.get(argv, 1) {
         Some(s) => Some(string.from(s)),
         None => None,
     }
-    let Some(view_name) = args.get(argv, 0) else {
-        return Error(Exit(status: 2u8))
+    let view_name = match args.get(argv, 0) {
+        Some(name) => string.from(name),
+        None => "essentials",
     }
     match assemble(input, out, view_name, pin) {
         Ok(line) => Ok(stdout.write_line(output, line) ?=> |_| Exit(status: 74u8)),

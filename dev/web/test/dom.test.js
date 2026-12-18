@@ -2,8 +2,8 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { Window } from "happy-dom";
 import { makeClient, treeRev, sha } from "./fixture.js";
-import { project, projectWork, reviewLink } from "../../../agents/web/model.js";
-import { parseReview } from "../workspace.js";
+import { project, projectWork, reviewLink } from "../../../conversation/web/model.js";
+import { parseReview } from "../../../web/lib/review.js";
 
 let win, mount;
 
@@ -20,14 +20,14 @@ async function settle(n = 25) {
   for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
 }
 
-async function boot(opts, { change = "fix-parser", setup, agentsView, review } = {}) {
+async function boot(opts, { change = "fix-parser", setup, conversationView, review } = {}) {
   win.localStorage.clear(); // A previous test must not reopen its change before setup.
   const { client, cb } = makeClient(opts);
   if (change) cb.openChange(change);
   if (setup) setup(cb);
   const el = document.createElement("div");
   document.body.replaceChildren(el);
-  const app = mount(el, client, { agentsView, review: review?.(cb) });
+  const app = mount(el, client, { conversationView, review: review?.(cb) });
   await settle();
   return { el, app, client, cb };
 }
@@ -282,7 +282,7 @@ function transcriptLink(cb) {
   return new URL(reviewLink("https://dev.example.test/", work)).hash;
 }
 
-test("Agents opens the precise Codebase proposal and the owner reviews checks before landing", async () => {
+test("Conversation opens the precise Codebase proposal and the owner reviews checks before landing", async () => {
   const {el, cb} = await boot({files: FILES}, {setup: agentProposal, review: transcriptLink});
   const panel = el.querySelector(".view-review");
   assert.equal(panel.hidden, false);
@@ -823,21 +823,21 @@ test("incomplete coverage cannot prove absence and authority reports its witness
   assert.match(el.querySelector(".symbols [role=alert]").textContent, /another revision/);
 });
 
-// ── Agents handoff ───────────────────────────────────────────────────────
+// ── Conversation handoff ───────────────────────────────────────────────────────
 
-const AGENTS = "https://agents.example.test/view?project=hirsel";
+const CONVERSATION = "https://conversation.example.test/view?project=hirsel";
 
 test("asking an agent opens a separate tab with only the saved tip and exact UTF-8 ranges", async () => {
-  const { el, cb } = await boot({ files: { ...FILES, "src/lex.hirsel": "// é✓\nfn lex() {}\n" } }, { agentsView: AGENTS });
+  const { el, cb } = await boot({ files: { ...FILES, "src/lex.hirsel": "// é✓\nfn lex() {}\n" } }, { conversationView: CONVERSATION });
   const opened = [];
   win.open = (...args) => { opened.push(args); return null; };
-  const { parseContext } = await import("../../../agents/web/model.js");
+  const { parseContext } = await import("../../../conversation/web/model.js");
   const handed = () => {
     const [href, target, features] = opened.at(-1);
     assert.equal(target, "_blank");
     assert.equal(features, "noopener,noreferrer");
     const url = new URL(href);
-    assert.equal(url.origin + url.pathname + url.search, AGENTS);
+    assert.equal(url.origin + url.pathname + url.search, CONVERSATION);
     return parseContext(url.hash);
   };
   const saved = () => ({ rev: cb.changes.get("fix-parser").tip.rev, generation: String(cb.changes.get("fix-parser").tip.generation) });
@@ -870,14 +870,14 @@ test("asking an agent opens a separate tab with only the saved tip and exact UTF
   button(dialog, "KEEP EDITING").click();
   assert.equal(opened.length, count);
   button(el, "ASK AN AGENT").click();
-  button(dialog, "OPEN AGENTS").click();
+  button(dialog, "OPEN CONVERSATION").click();
   assert.deepEqual(handed(), { change: "fix-parser", tip: saved(), selections: [] });
   assert.doesNotMatch(opened.map(([href]) => decodeURIComponent(href)).join(" "), /draft|changed/);
   assert.deepEqual(cb.calls.filter(([m]) => ["openChange", "write", "propose", "land"].includes(m)), []);
 });
 
 test("an agent cannot be handed a tip whose save is still unconfirmed", async () => {
-  const { el, cb } = await boot({ files: FILES }, { agentsView: AGENTS });
+  const { el, cb } = await boot({ files: FILES }, { conversationView: CONVERSATION });
   const opened = [];
   win.open = (...args) => { opened.push(args); return null; };
   await openChange(el, "fix-parser");

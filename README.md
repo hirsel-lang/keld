@@ -1,13 +1,21 @@
 # HirselOS
 
-HirselOS runs an owner-controlled Hub. The Hub supervises isolated applications.
-Agents can propose changes to projects stored in Codebase. The owner reviews
-and lands proposals. Accounts controls permission to spend on model requests.
+**Essentials** is the default HirselOS desktop. Its three applications use
+ordinary hosted Places. Each serves a web view on its own origin using
+the same [Desktop program](dev/desktop/place/main.hirsel) with a different
+read-only asset directory. Each can be selected independently by member key.
 
-Use the Hirsel CLI from the repository root. The [workspace](hirsel.hcfg)
-owns the Hub, Agents, Accounts, compiler, Codebase and operator programs.
-Desktop and Mosaic each have an independent workspace and lock. Each program
-declares its own grants. Only the browser views and their tests use JavaScript.
+| App | Member | What you can do |
+| --- | --- | --- |
+| [Conversation](conversation/web) | `conversation` | Direct an agent, fork a conversation and send a saved change to Surface. |
+| [Inbox](inbox/web) | `inbox` | See pending proposals for the connected project, including targets that moved. |
+| [Surface](surface/web) | `surface` | Compare saved versions, inspect verified content, discuss it or confirm an exact landing as owner. |
+
+The editor and compiler panels are an optional [Dev workbench](dev/web/README.md).
+Accounts, Mosaic and Loops also have separate bundles. The Hub, Agents,
+Accounts and Analysis services retain their own grants. Only views and
+browser tests use JavaScript. The [root workspace](hirsel.hcfg) owns Desktop
+and those services. Mosaic has an independent workspace.
 
 | Task | Native entry point |
 | --- | --- |
@@ -20,23 +28,28 @@ declares its own grants. Only the browser views and their tests use JavaScript.
 | Work on a project | [Codebase CLI](dev/codebase/API.md#native-codebase-cli), [Analysis](dev/analysis/API.md), [Dev UI](dev/web/README.md) |
 | Assemble a browser view | [Bundle](bundle/README.md), [Desktop](dev/desktop/place) |
 
-## From agent edits to owner review
+## From a request to a decision
 
-On a configured project, issue separate [owner profiles](owner/README.md)
-for Agents and Dev. Set the same project label, use `--dev` on Agents and
-`--agents` on Dev. Use `dev` to read or `dev-owner` to edit and approve.
-Each view authenticates separately.
+Use the [Essentials package](bundle/README.md) to prepare the three sites.
+Issue separate [connection profiles](owner/README.md#browser-connections) for
+their origins and the same configured project. Use `--surface` for Conversation
+and Inbox, and `--conversation` for Surface. Each app opens its own profile.
+These links carry a saved selection without source text, credentials or grants.
 
-1. In Dev, edit in memory. With a compiler attached, choose **Check Draft**
-   to check unsaved Hirsel source. Save your work and choose **Ask an agent**.
-   Choose **Propose changes** in Agents when you want it to write a draft.
-   Sending needs a working model.
-2. In **Project work**, choose **Review in Dev**. Existing proposals are also
-   available in Dev under **Pending review**, even with the model offline.
-3. Inspect the diff and select **Check this tip** with a compiler attached.
-   The dialog distinguishes diagnostics from execution of the tests.
-4. Confirm **Land** to advance the Codebase target. If the target or proposal
-   changed, review again. Deployment and Hub activation are separate operations.
+1. Choose **Propose changes** in Conversation. Sending needs a working model.
+2. Open **Inbox** to review pending proposals, even with the model offline.
+   Inbox subscribes to Codebase. It has no agent credentials and cannot land changes.
+3. Choose **Review** or open the change from Conversation. Surface reads the tip
+   and proposal from Codebase. Compare another change, expand a document or
+   choose **Discuss** to attach the saved selection to a draft.
+4. To land, compare against the original version with an explicit `surface-owner`
+   profile. Confirm the target and proposal. A moved selection requires a new
+   review. An unconfirmed write is never resent automatically.
+
+Surface presents verified saved bytes. Running untrusted previews, obtaining
+test receipts, deploying and activating a revision require separate support.
+Inbox currently handles proposal decisions for one project. Agent questions
+remain in Conversation.
 
 ## Frozen inputs
 
@@ -51,12 +64,13 @@ The fetch reads the vendored Lash archive. Subsequent frozen commands use
 the same store. No command below opens a provider connection.
 
 ```sh
-hirsel vendor import dev/desktop --archive dev/desktop/vendor/desktop.hpkg-set --package-store "$STORE"
+hirsel vendor import . --archive dev/desktop/vendor/desktop.hpkg-set --package-store "$STORE"
 hirsel fetch --locked --package-store "$STORE"
 hirsel check --workspace --frozen --package-store "$STORE"
-hirsel check dev/desktop/place --frozen --package-store "$STORE"
 hirsel check mosaic/place --frozen --package-store "$STORE"
 hirsel inspect headless.hirsel --frozen --package-store "$STORE" --json
+
+# After assembling the Essentials assets under out/essentials
 hirsel inspect app.hirsel --frozen --package-store "$STORE" --json
 ```
 
@@ -64,7 +78,7 @@ Examples elsewhere assume the populated default store. Add
 `--package-store "$STORE"` before any program argument separator when using
 an explicit store.
 
-## Install Agents
+## Provision the supporting services
 
 The repository contains no active signing keys or usable public trust sets.
 Use a private deployment checkout. Pin the [owner's public JWKS](owner/README.md)

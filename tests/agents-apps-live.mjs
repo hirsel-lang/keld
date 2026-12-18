@@ -1,7 +1,7 @@
-// Owner app access in the real Agents view against installed services.
+// Owner app access in the real Conversation view against installed services.
 // Usage: node tests/agents-apps-live.mjs PROFILE OUTPUT_DIR
-// PROFILE comes from `run --state STATE connect --view agents` on an installation
-// with Accounts and an opted-in Mosaic, no Dev and no model allowance. The page
+// PROFILE comes from `hirsel run owner --frozen -- profile conversation …` on an installation
+// with Accounts and an opted-in Mosaic, no project and no model allowance. The page
 // creates its own agent, never sends a message and removes the agent at the end.
 import assert from "node:assert/strict";
 import {randomBytes} from "node:crypto";
@@ -13,8 +13,8 @@ import {chromium} from "playwright-core";
 const [file, output] = process.argv.slice(2);
 assert.ok(file && output, "usage: agents-apps-live.mjs PROFILE OUTPUT_DIR");
 const config = JSON.parse(await readFile(file, "utf8"));
-assert.equal(config.app, "agents");
-for (const absent of ["project", "devView", "codebase", "compiler"]) assert.equal(config[absent], undefined, absent);
+assert.equal(config.app, "conversation");
+for (const absent of ["project", "surfaceView", "codebase", "compiler"]) assert.equal(config[absent], undefined, absent);
 const origin = new URL(config.browser).origin;
 const wires = new Set([config.agent.url, config.accounts.url]);
 const base = "apps-" + randomBytes(6).toString("hex");
@@ -70,7 +70,7 @@ async function openAgent(page, name) {
 }
 
 async function openAccess(page) {
-  await page.locator(".head").getByRole("button", {name: "Apps", exact: true}).click();
+  await page.locator(".facts .permissions").click();
   await mosaic(page).getByRole("heading", {name: MOSAIC}).waitFor();
 }
 

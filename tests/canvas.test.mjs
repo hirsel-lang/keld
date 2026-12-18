@@ -12,7 +12,7 @@ const apart = (a, b) => Math.abs(a.x - b.x) >= TILE.w || Math.abs(a.y - b.y) >= 
 test("Operator icons pick art only from the fixed set and inconsistent names still find their family", () => {
   const cases = [
     ["Hirsel Dev", "dev"], ["DEV", "dev"], ["dev-workbench", "dev"], ["Development", "dev"],
-    ["agents", "agents"], ["Agent Pool 3", "agents"], ["Lash", "agents"], ["ACCOUNTS — sign-in & keys", "accounts"],
+    ["Conversation", "conversation"], ["Agent Pool 3", "conversation"], ["Lash", "conversation"], ["ACCOUNTS — sign-in & keys", "accounts"],
     ["loop_7", "loops"], ["Loops2", "loops"], ["🙂 mosaic", "mosaic"], ["Mosaic", "mosaic"],
     ["Devonshire", "link"], ["loophole", "link"], ["agentless", "link"], ["<img src=x>", "link"],
   ];
@@ -23,7 +23,7 @@ test("Operator icons pick art only from the fixed set and inconsistent names sti
   }
   assert.equal(kindOf(row("Café", "Installed")), "app");
   assert.equal(kindOf(row("compiler", "Services")), "service");
-  assert.equal(kindOf(row("agent", "Services")), "agents");
+  assert.equal(kindOf(row("agent", "Services")), "conversation");
   for (const path of Object.values(ART)) assert.match(path, /^art\/[a-z]+\.svg$/);
 });
 

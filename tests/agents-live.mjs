@@ -9,7 +9,7 @@ import {chromium} from "playwright-core";
 const [file, output] = process.argv.slice(2);
 const config = JSON.parse(await readFile(file, "utf8"));
 const parent = JSON.parse(await readFile(resolve(dirname(file), "session.json"), "utf8"));
-assert.equal(config.app, "agents");
+assert.equal(config.app, "conversation");
 assert.equal(config.forkReady, true, "This installation has not confirmed that it can fork sessions.");
 assert.equal(config.codebase, undefined);
 assert.equal(config.compiler, undefined);
@@ -53,7 +53,7 @@ try {
   assert.deepEqual(await page.locator(".ticket").evaluateAll(nodes => nodes.map(node => node.dataset.name).sort()), before);
   assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie]), [0, 0, ""]);
   assert.deepEqual(errors, []);
-  console.log("The independent Agents view forked and removed only its test branch.");
+  console.log("The independent Conversation view forked and removed only its test branch.");
 } finally {
   await browser.close();
 }

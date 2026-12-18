@@ -16,7 +16,7 @@ const scene = JSON.parse(decodeURIComponent(location.hash.slice(1)));
 export async function start(mount) {
   const done = await mount(document.getElementById("app"),
     {accounts: {url: "wss://place.test", token: "t", sub: scene.sub}, providerReady: scene.ready,
-     home: "https://home.test/", agentsView: "https://agents.test/"}, {accounts: {}});
+     home: "https://home.test/", conversationView: "https://agents.test/"}, {accounts: {}});
   window.unmount = done.unmount;
 }`;
 const wire = `

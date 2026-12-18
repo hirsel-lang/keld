@@ -1,0 +1,39 @@
+:root { --app-name: "Surface" }
+#app { width: min(94%, 68rem); margin: 0 auto 4rem; overflow-wrap: anywhere }
+header, .controls, .actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center }
+header { min-height: 4.5rem; border-bottom: 1px solid var(--line); padding-block: 1rem }
+.controls { margin-top: 1.5rem; align-items: end }
+.controls label { flex: 1 1 12rem; min-width: 0; max-width: 27rem; font-size: .82rem; font-weight: 550; color: var(--muted) }
+select, button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: .5rem; min-height: 2.75rem; padding: .5rem .85rem }
+select { display: block; width: 100%; margin-top: .35rem; text-overflow: ellipsis; font-size: 1rem }
+button, summary, select { cursor: pointer }
+button.primary { background: var(--accent); color: var(--paper); border-color: var(--accent) }
+button:hover, select:hover { border-color: var(--accent) }
+button:disabled, select:disabled { opacity: .6; cursor: default }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: .25rem }
+h1 { margin: 2.5rem 0 .25rem; font-size: clamp(1.7rem, 5vw, 2.4rem); line-height: 1.1; letter-spacing: -.045em }
+h2 { font-size: 1rem; margin: 2.25rem 0 .75rem }
+h3 { font-size: .95rem; margin: 0 0 .35rem }
+.heading p { margin: .4rem 0 }
+p:empty, .actions:empty { display: none }
+small, .versions, .kind, [role=status] { color: var(--muted) }
+[role=alert] { color: var(--warning) }
+small { display: block }
+.actions { margin-top: 1.35rem; gap: 1.25rem }
+.confirm { width: 100%; padding: 1.15rem; background: var(--soft); border-radius: .5rem }
+.confirm button { margin: .35rem .5rem 0 0 }
+.file { border-top: 1px solid var(--line) }
+.file:last-child { border-bottom: 1px solid var(--line) }
+summary { padding: .95rem .25rem }
+summary:hover { color: var(--accent) }
+.kind { display: inline-block; font-size: .8rem; min-width: 5.5rem; margin-left: .35rem }
+.sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; border: 1px solid var(--line); background: var(--line); border-radius: .5rem; overflow: hidden; margin-bottom: 1rem }
+.sides section { padding: 1rem; background: var(--panel); min-width: 0 }
+.sides section + section { background: var(--soft) }
+pre { white-space: pre-wrap; tab-size: 2; overflow: auto; max-height: 54vh; margin-bottom: 0; font: .88rem/1.55 ui-monospace, monospace }
+@media (max-width: 42rem) {
+  #app { width: 90% }
+  .sides { grid-template-columns: minmax(0, 1fr) }
+  .controls label { flex-basis: 100%; max-width: none }
+  .controls button { width: 100% }
+}
