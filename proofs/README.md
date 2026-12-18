@@ -101,6 +101,27 @@ From Hirsel `1245d3cd`, `hirsel test <package> --store .rel-store` resolves
 the store from the invocation directory. Upstream exercised two tests.
 The adjacent `hirsel-worker` and `places_harness` remain separate requirements.
 
+## Fleet networking inputs
+
+For the next Fleet integration, use iroh `789df6decfc069626b97f374675d1944bd55654d`
+with QUIC `04920fceed397a760b9300f96c0cff878e0a1287` (1.6.0,
+`sha256:4a96189a5ba96097fdd7109d9cfee86c20b796a8ecee585ec795af986bb92ae4`).
+The OS workspace still resolves QUIC 1.4.0 through HTTP/3. Check the
+[Hub ceiling](../os/ceiling/hirsel.hcfg), Desktop vendor set and affected
+locks together when adopting a compatible closure.
+
+Leave path selection to Fleet. The iroh driver binds negotiated extensions,
+attributes committed packets with `poll_with_origins` and reports accepted
+QUIC bytes per contact with `traffic`. Each direction of a witness hop needs
+its own `begin_watch` and `end_watch`. Verify application delivery separately.
+
+Upstream reported 25 uncached passes in a same-host simulation. Three
+4,096-byte blocks crossed one stream from direct to relay and back to a
+changed direct address. On an authorized integrated run, check that the
+original operation has one effect and its own receipt, or remains explicitly
+unconfirmed pending reconciliation. Keep installed wake, G7 and interrupted
+operations on hold.
+
 ## Installed acceptance
 
 Use one matching Hirsel installation with the Places harness, compiler worker
