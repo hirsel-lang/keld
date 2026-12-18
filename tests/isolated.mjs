@@ -43,7 +43,8 @@ async function openFromHome(profile) {
     await more.click();
     assert.equal(await row.locator(".details").isHidden(), true);
     assert.equal(await row.locator("a, .copy").count(), 0);
-    assert.equal(await row.locator(".status").textContent(), "No browser view");
+    assert.equal(await row.locator(".status").textContent(), "Site access unavailable");
+    assert.equal(await row.locator("form, input").count(), 0);
   }
   // These ordinary test sites were read independently before this check. Only explicit
   // links can launch them. This does not exercise a private site handoff.

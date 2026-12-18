@@ -1,4 +1,4 @@
-import {catalog, matching} from "./catalog.js";
+import {catalog, matching, unavailableReason} from "./catalog.js";
 import {kindOf} from "./canvas/model.js";
 
 const byId = id => document.getElementById(id);
@@ -39,6 +39,7 @@ function details(item, id) {
   panel.id = id;
   panel.hidden = !expanded.has(item.id);
   if (item.description) panel.append(el("p", "", item.description));
+  if (!item.view) panel.append(el("p", "", unavailableReason(item)));
   const facts = el("dl");
   for (const [label, value] of [
     ["Address", item.view && new URL(item.view).host], ["Instance", item.birth],

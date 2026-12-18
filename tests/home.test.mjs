@@ -115,6 +115,8 @@ test("Home lists each app once, opens explicit links, keeps details and focus ac
   const more = li => li.querySelector("button.more");
   more(named(label)).click();
   assert.equal(more(named(label)).getAttribute("aria-expanded"), "true");
+  assert.match(named(label).querySelector(".details p").textContent, /requires owner approval/);
+  assert.equal(named(label).querySelector("form, input, a, .copy"), null);
   const facts = [...named(label).querySelectorAll(".details dd")].map(dd => dd.textContent);
   assert.ok(facts.includes("p1") && facts.includes(app.activation) && facts.includes(reach.base));
   const copied = [];

@@ -1,4 +1,4 @@
-import {catalog, matching} from "../catalog.js";
+import {catalog, matching, unavailableReason} from "../catalog.js";
 import {ART, TILE, arrange, centreOn, clampZoom, fit, kindOf, place, readLayout, writeLayout, zoomAt} from "./model.js";
 
 const STORE = "hirsel-os.canvas";
@@ -217,9 +217,7 @@ function select(id, reveal = true) {
     actions.append(openLink(item, "Open " + item.name, "open"), copy);
     body.append(actions);
   } else {
-    body.append(el("p", "explain", !item.birth ? "This service has not been provisioned." :
-      item.remoteLocal ? "This address is local to the Hub machine." :
-      item.type === "Installed" ? "Home cannot open this site. The Hub address only identifies the app." : "This service has no browser view."));
+    body.append(el("p", "explain", unavailableReason(item)));
   }
   inspector.append(head, body);
   if (reveal) reveal_(id);

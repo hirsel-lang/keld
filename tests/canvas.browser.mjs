@@ -25,10 +25,11 @@ const links = [
 ];
 const reach = (birth, port) => ({place: {text: birth}, base: `https://${birth}.apps.example.test:${port}/hirsel`});
 const hub = {
-  apps: [{key: hex("Café"), activation: "18446744073709551615", reach: reach("p1", 8443)}],
+  apps: [{key: hex("Café"), activation: "18446744073709551615", reach: reach("p1", 8443),
+    handoff: {target: "https://p1.apps.example.test/hirsel/handoff", code: "ignored-fixture"}}],
   services: [{name: "agent", reach: {tag: "Some", value: {place: {text: "p2"}, base: "http://p2.localhost:31250/hirsel"}}}, {name: "compiler", reach: {tag: "None"}}],
 };
-let feed = {hub, links};
+let feed = {hub, links, session: {label: "Signed in", name: "Owner"}};
 const faults = [];
 
 const browser = await chromium.launch({
@@ -38,6 +39,9 @@ const browser = await chromium.launch({
 });
 async function open(options) {
   const context = await browser.newContext(options);
+  context.on("request", r => {
+    if (r.method() !== "GET" || new URL(r.url()).pathname === "/hirsel/handoff") faults.push("unexpected owner request");
+  });
   await context.route(/^https:\/\/[a-z0-9.-]+\.example\.test\//, route =>
     route.fulfill({contentType: "text/html", body: "<title>child</title><main>child</main>"}));
   await context.route("http://home.localhost/**", route => {
@@ -91,6 +95,14 @@ try {
   assert.ok(anchors.every(([, t, r]) => t === "_blank" && r === "noopener noreferrer"));
   await settle(page);
   await page.screenshot({path: resolve(output, "desktop.png")});
+
+  await page.locator('.tile[data-type="Installed"]').press("Enter");
+  await page.locator("#inspector h2").filter({hasText: "Café"}).waitFor();
+  assert.match(await page.locator("#inspector .explain").textContent(), /requires owner approval/);
+  assert.equal(await page.locator("#inspector a, #inspector .copy, form, input[name=code]").count(), 0);
+  assert.ok(!(await page.content()).includes("ignored-fixture"));
+  await page.getByRole("button", {name: "Close details"}).click();
+  await settle(page);
 
   // Drag a tile by its picture; the new spot survives a reload and storage holds numbers only.
   const loops = page.locator(".tile[data-kind=loops]");

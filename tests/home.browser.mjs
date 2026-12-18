@@ -27,7 +27,8 @@ const five = [
 ];
 const reach = (birth, port) => ({place: {text: birth}, base: `https://${birth}.apps.example.test:${port}/hirsel`});
 const hub = {
-  apps: [{key: hex("Café"), activation: "18446744073709551615", reach: reach("p1", 8443)},
+  apps: [{key: hex("Café"), activation: "18446744073709551615", reach: reach("p1", 8443),
+    handoff: {target: "https://p1.apps.example.test/hirsel/handoff", code: "ignored-fixture"}},
     {key: hex("Inventory ledger with a deliberately long descriptive name"), activation: "7", reach: reach("p3", 8443)}],
   services: [{name: "agent", reach: {tag: "Some", value: {place: {text: "p2"}, base: "http://p2.localhost:31250/hirsel"}}}, {name: "compiler", reach: {tag: "None"}}],
 };
@@ -45,6 +46,9 @@ const browser = await chromium.launch({
 });
 async function open(options) {
   const context = await browser.newContext(options);
+  context.on("request", r => {
+    if (r.method() !== "GET" || new URL(r.url()).pathname === "/hirsel/handoff") faults.push("unexpected owner request");
+  });
   const servedFonts = new Map();
   await context.route(/^https:\/\/[a-z0-9.-]+\.example\.test\//, route =>
     route.fulfill({contentType: "text/html", body: "<title>child</title><main>child</main>"}));
@@ -202,6 +206,9 @@ try {
     assert.equal(await cafe.locator(".status").textContent(), "Site access unavailable");
     assert.equal(await page.locator('form, input[name="code"]').count(), 0);
     await cafe.getByRole("button", {name: "Details for Café"}).click();
+    assert.match(await cafe.locator(".details p").textContent(), /requires owner approval/);
+    assert.equal(await cafe.locator("form, input, a, .copy").count(), 0);
+    assert.ok(!(await page.content()).includes("ignored-fixture"));
     assert.ok((await cafe.locator(".details dd").allTextContents()).includes("18446744073709551615"));
     await fits(page, `mixed-details-${width}-${colorScheme}`);
     await page.getByRole("button", {name: /^Installed/}).click();

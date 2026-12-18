@@ -63,6 +63,13 @@ export function catalog(data, home) {
   return rows;
 }
 
+export function unavailableReason(item) {
+  if (!item.birth) return "This service has not been provisioned.";
+  if (item.remoteLocal) return "This address is local to the Hub machine.";
+  if (item.type === "Installed") return "Opening this app requires owner approval. This catalog can only show its details.";
+  return "This service has no browser view.";
+}
+
 export function matching(rows, category, query) {
   const terms = query.trim().toLowerCase().split(/\s+/);
   return rows.filter(r => (category === "All" || r.type === category) && terms.every(term =>
