@@ -27,7 +27,8 @@ fn plan(view_name: String) -> Result[Plan, String] {
             clients: ["agent", "accounts"],
             registration: b"export const view = Object.freeze({\n  app: \"conversation\",\n  load: async () => ({\n    \"agent\": await import(\"../sdk/agent/entries.js\"),\n    \"accounts\": await import(\"../sdk/accounts/entries.js\"),\n  }),\n});\n",
         )),
-        "inbox" | "surface" => Ok(Plan(
+        "inbox"
+            | "surface" => Ok(Plan(
             app: string.from(view_name),
             assets: ["app.css", "app.js", "entry.js"],
             clients: ["codebase"],
@@ -71,7 +72,9 @@ fn plan(view_name: String) -> Result[Plan, String] {
             },
             registration: b"",
         )),
-        _ => Error("expected essentials, conversation, inbox, surface, loops, accounts, mosaic, dev or dev-compiler"),
+        _ => Error(
+            "expected essentials, conversation, inbox, surface, loops, accounts, mosaic, dev or dev-compiler",
+        ),
     }
 }
 
@@ -79,9 +82,13 @@ fn shared(app: String) -> List[String] {
     match app {
         "conversation" => ["web/lib/digest.js", "web/lib/review.js"],
         "inbox" => ["web/lib/digest.js", "web/lib/review.js", "web/lib/dom.js"],
-        "surface" | "dev" => [
-            "web/lib/digest.js", "web/lib/review.js", "web/lib/dom.js",
-            "web/lib/comparison.js", "web/lib/text.js",
+        "surface"
+            | "dev" => [
+            "web/lib/digest.js",
+            "web/lib/review.js",
+            "web/lib/dom.js",
+            "web/lib/comparison.js",
+            "web/lib/text.js",
         ],
         _ => list.new(),
     }
@@ -124,7 +131,10 @@ fn view_files(input: Dir, p: Plan, mut bundle: Bundle) -> Result[(), String] wai
 fn essentials(input: Dir) -> Result[Bundle, String] waits {
     let mut preset = empty_bundle()
     let mut catalog = string.from("{\"hub\":null,\"links\":[")
-    for (name, title) in [("conversation", "Conversation"), ("inbox", "Inbox"), ("surface", "Surface")] {
+    for (
+        name,
+        title,
+    ) in [("conversation", "Conversation"), ("inbox", "Inbox"), ("surface", "Surface")] {
         let view_bundle = public_files(input, name)?
         for file in view_bundle.files {
             add(mut preset, "\(name)/web/\(file.path)", clone(file.body))?

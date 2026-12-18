@@ -14,11 +14,35 @@ store populated. Keep installed tests separate from tests using local doubles.
 | Agents | Old grants survive a birth change or a link silently selects a different proposal | [Manager](../agents/manager/tests.hirsel), [author](../agents/session/author.hirsel), [Conversation and optional Dev](../tests/conversation-ui-browser.mjs) | Compare exact issuer, birth, revision, generation and proposal in the relevant test |
 | Mosaic | A changed paint or undo receives another receipt, or a retry repaints after history eviction | [Store and power cuts](../mosaic/place/laws.hirsel), [browser session](../tests/mosaic.test.mjs) | Two stale artists compared with an independent array model |
 
+## Essentials source check
+
+The [pinned Hirsel build](../README.md#frozen-inputs) at `5e41ba77` imported
+the OS archive into a fresh store. Its Lash frame matched the canonical
+`f571f30f` export. The offline workspace check accepted 18 members before
+the 300-second limit. The remaining `tests/site` member and Mosaic each
+passed a separate frozen check. Both App inspections passed with recipes
+and effective grants still unresolved.
+
+The three generated SDKs produced a reproducible Essentials bundle. The
+[packaged browser test](../tests/essentials.browser.mjs) checked 197 assets
+against inspection, loaded the generated modules and exercised the links
+on desktop and phone using simulated replies. The JavaScript suite passed
+191 tests. Native checks passed 52 tests plus 48 seeded Codebase executions.
+
+The source collector passed `frozen_inputs`. The compiler passed `dependency_review`,
+`app_preview_after_test_edit` and `independent_reviews` in the OS workspace.
+The separate [full-workspace check](../dev/analysis/API.md#installed-checks)
+reported a wall limit while opening the root at 20 seconds. The failure
+precedes diagnostics, so it leaves the 31 root and two Mosaic coverage
+rows unverified. Keep the limits and require every row on the next compiler
+revision.
+
 ## Seeded native checks
 
 These selectors currently execute 48, 24, 80, 24 and 40 tests respectively.
-The source checks used Hirsel libraries at `2961e6b0` with the `b53e4c84`
-driver. Record both revisions when using a source build.
+The previous simulation run used libraries at `2961e6b0` and the `b53e4c84`
+driver. Use the [current source revision and archive](../README.md#frozen-inputs)
+for a new run. Record both revisions if the driver and libraries differ.
 
 ```sh
 set -e
@@ -143,23 +167,18 @@ landing. All three native selectors passed uncached.
 - `independent_reviews` kept the first review intact through a second edit,
   missing manifest and fresh compiler open.
 
-Compiler also reported that both dependency and preview tests passed unchanged at `3e2880fe`.
-The isolated workspace used the unchanged Analysis `cli`, `engine`, `lib`
-and `reader` packages with its own frozen lock. The full OS lock rejects
-the toolchain's HTTP/3 1.0.9 and QUIC 1.7.0. It still selects 1.0.8 and
-1.4.0 respectively. The OS `frozen_inputs` test passed on the pinned
-programs with the newer compiler source modules. Keep the installed
-switch separate until the workspace dependency set is qualified.
+The earlier isolated Analysis checks left a mismatch between the OS
+locks and the compiler's networking libraries. Use the complete OS
+workspace when checking dependency selection. Import the [vendor archive](../vendor/README.md)
+into an empty store before running the frozen tests.
 
 ## Fleet networking inputs
 
-Hirsel `c039d77f` stages a single QUIC 1.7.0 dependency set. At that version,
-iroh `ae9189350ba56ec7f4c2e221b210587c0c16c1d0` selects QUIC
-`57db6e36f0b21180820cafdf93fae3b9a49a9048`
-(`sha256:652945be6863f7330ba1cded0339c8dbfe52215dcd2c4f8096a4a117bb4d4667`).
-The OS workspace still resolves QUIC 1.4.0 through HTTP/3. Check the
-[Hub ceiling](../os/ceiling/hirsel.hcfg), Desktop vendor set and affected
-locks together when adopting a compatible closure.
+Hirsel `a5086f7c` aligned Runner with HTTP/3 1.0.10 and QUIC 1.8.0. The
+root lock, test lock, Mosaic lock and [Hub ceiling](../os/ceiling/hirsel.hcfg)
+must use those same roots. Check all four with the matching compiler
+and libraries. The [archive](../vendor/README.md) includes the exact
+published frames. Updating those inputs leaves OS networking paused.
 
 Leave path selection to Fleet. `path_driver.begin_round` reads authenticated
 endpoint state. The caller no longer supplies an advertisement. QUIC now
@@ -178,7 +197,7 @@ stream from direct to relay and back to a changed direct address.
 The newer iroh source `b9c02505135635f0f0687ebbbef75bf37c6ca2ad` selects
 QUIC `980eedff3cb8249a4537caaa956d2addb6e3e468`
 (`sha256:704ffaff8dd23ccc26aa91646cdf73b2713a45f07a28cc4aa73c6d14350bf4f9`).
-This pairing is for planning only. Hirsel and OS pins remain unchanged.
+The OS does not depend on iroh directly. This pairing is for upstream planning.
 
 After confirming multipath, validating paths and resolving staged batches,
 Fleet calls `path_driver.observe_path(mut d, mut ep, id, boot)` once each

@@ -1,4 +1,4 @@
-// Use only the files emitted by bundle. Intercept the SDK in memory.
+// Load the emitted app and SDK modules. Keep connections and replies in memory.
 import assert from "node:assert/strict";
 import {readdir, readFile, stat} from "node:fs/promises";
 import {homedir} from "node:os";
@@ -17,6 +17,13 @@ for (const row of rows) {
   const path = resolve(root, name, "web");
   const routes = new Set((await readFile(resolve(path, "routes"), "utf8")).split("|"));
   assert.ok(![...routes].some(file => /editor|workspace|analysis|compiler/.test(file)));
+  const components = name === "conversation" ? ["accounts", "agent", "client"] : ["client", "codebase"];
+  assert.deepEqual((await readdir(resolve(path, "sdk"))).sort(), components);
+  for (const component of components) {
+    const prefix = "sdk/" + component + "/";
+    const modules = JSON.parse(await readFile(resolve(path, prefix + "modules.json"), "utf8"));
+    for (const module of modules) if (module.endsWith(".js")) routes.add(prefix + module);
+  }
   sites.set(new URL(row.view).origin, {path, routes});
 }
 // Check stock inspection against every generated file before exercising the pages.
@@ -46,9 +53,13 @@ const browser = await chromium.launch({
 const faults = [];
 const sdk = {
   "/sdk/codebase/entries.js": projectSDK,
-  "/sdk/client/memory.js": "export class MemoryStorage {}",
   "/sdk/client/live.js": `export class Client {
-    static open() { return new Client(); }
+    static open({identity, kinds, wants, stubs}) {
+      if (!identity || !stubs.length || stubs.length !== wants.length || stubs.length !== kinds.length) {
+        throw new Error("Missing generated entry descriptors");
+      }
+      return new Client();
+    }
     state = "Ready"; observe() { return () => {}; } observeState() { return () => {}; }
     whenReady() {} close() {}
   }`,
@@ -96,15 +107,16 @@ try {
       const url = new URL(route.request().url());
       const site = sites.get(url.origin);
       const file = url.pathname.slice(1) || "index.html";
-      const stub = sdk[url.pathname];
-      if (!site || (file !== "index.html" && !site.routes.has(file) && !stub)) {
+      const stub = !url.search && sdk[url.pathname];
+      if (!site || (file !== "index.html" && !site.routes.has(file))) {
         faults.push(url.href);
         return route.abort();
       }
       const path = resolve(site.path, file);
       if (stub) {
-        await readFile(path);
-        return route.fulfill({contentType:"text/javascript", body:stub});
+        // Keep the generated imports and identity. Override only Client.open and the bound services.
+        const body = 'export * from "' + url.pathname + '?generated";\n' + stub;
+        return route.fulfill({contentType:"text/javascript", body});
       }
       return route.fulfill({path, headers:{"Content-Security-Policy":
         "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"}});

@@ -191,8 +191,16 @@ fn assemble(
     expected: Option[String],
 ) -> Result[String, String] waits {
     let preset = view_name == "essentials"
-    let destination = if preset { "essentials" } else { "web" }
-    let bundle = if preset { essentials(input)? } else { public_files(input, view_name)? }
+    let destination = if preset {
+        "essentials"
+    } else {
+        "web"
+    }
+    let bundle = if preset {
+        essentials(input)?
+    } else {
+        public_files(input, view_name)?
+    }
     let sha = inventory_digest(bundle, destination)
     if let Some(pin) = expected {
         if pin != sha {

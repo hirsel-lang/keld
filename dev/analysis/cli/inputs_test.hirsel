@@ -1,14 +1,28 @@
+fn workspace_error(stage: String, label: String, take reason: compiler.WorkspaceError) -> String {
+    let detail = match engine.failure(take reason) {
+        Limited(name) => "compiler limit (\(name))",
+        Invalid(text) | Unsupported(text) | Unavailable(text) | Internal(text) => clone(text),
+        Minimum(required, actual) => "requires \(required), got \(actual)",
+        Busy => "busy",
+        Cancelled => "cancelled",
+        Evicted => "evicted",
+    }
+    "\(stage) refused for \(label): \(detail)"
+}
+
 fn verify(root: Dir, packages: Dir, c: Compiler, out: Stdout, label: String) -> u64 waits {
     let lock = result.unwrap(read_file(root, "hirsel.lock", 1048576))
     let Ok(scope) = std.lock.inventory(lock, inventory.limits()) else {
         fail("invalid lock in \(label)")
     }
     let workspace = result.unwrap(collect(root, packages, scope))
-    let Ok(take snapshot) = compiler.open_workspace(c, workspace) else {
-        fail("open refused for \(label)")
+    let snapshot = match compiler.open_workspace(c, workspace) {
+        Ok(take opened) => take opened,
+        Error(take reason) => fail(workspace_error("open", label, take reason)),
     }
-    let Ok(report) = compiler.query_workspace(snapshot, WorkspaceDiagnostics, 2000) else {
-        fail("query refused for \(label)")
+    let report = match compiler.query_workspace(snapshot, WorkspaceDiagnostics, 2000) {
+        Ok(take answer) => take answer,
+        Error(take reason) => fail(workspace_error("query", label, take reason)),
     }
     let Ok(()) = std.lock.require_coverage(scope, "ws", [], Some(view report.members)) else {
         fail("incomplete or incorrect coverage for \(label)")

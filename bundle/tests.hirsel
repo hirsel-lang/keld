@@ -78,7 +78,16 @@ fn stage_sdk(dir: Dir, component: String, identity: String) waits {
 
 @test
 fn closed_plans_and_paths() {
-    for name in ["", "agents", "home", "client", "agent", "mosaic/../dev", "accounts/extra", "unknown"] {
+    for name in [
+        "",
+        "agents",
+        "home",
+        "client",
+        "agent",
+        "mosaic/../dev",
+        "accounts/extra",
+        "unknown",
+    ] {
         assert(result.is_err(plan(name)))
     }
     for path in [
@@ -298,7 +307,8 @@ fn essentials_are_separate_and_installed_together(dir: Dir) waits {
     let line = result.unwrap(assemble(dir, dir, "essentials", Some(clone(pin))))
     assert(string.contains(line, pin))
     let installed = result.unwrap(std.dir.narrow(dir, "essentials"))
-    let links = result.unwrap(string.from_utf8(result.unwrap(read(installed, "catalog.json", 4096))))
+    let links = result
+        .unwrap(string.from_utf8(result.unwrap(read(installed, "catalog.json", 4096))))
     for name in ["conversation", "inbox", "surface"] {
         assert(string.contains(links, "https://\(name).os.test/"))
         let root = result.unwrap(std.dir.narrow(installed, "\(name)/web"))
@@ -310,11 +320,14 @@ fn essentials_are_separate_and_installed_together(dir: Dir) waits {
         assert(!string.contains(routes, "editor.js"))
         for component in ["codebase", "agent", "accounts", "compiler"] {
             let present = result.is_ok(std.dir.stat(root, "sdk/\(component)/entries.js"))
-            assert(present == if name == "conversation" {
-                component == "agent" || component == "accounts"
-            } else {
-                component == "codebase"
-            })
+            assert(
+                present
+                    == if name == "conversation" {
+                        component == "agent" || component == "accounts"
+                    } else {
+                        component == "codebase"
+                    },
+            )
         }
     }
     assert(result.is_err(assemble(dir, dir, "essentials", None)))

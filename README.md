@@ -53,19 +53,17 @@ remain in Conversation.
 
 ## Frozen inputs
 
-Use a compatible toolchain with the Runner checked startup and four-argument
-Places publication APIs. The frozen source checks use Hirsel libraries at
-`2961e6b097e47bef8e12b578076b1481f9d1eab3` with the `b53e4c84` driver.
-Installed qualification requires a matching kit. [Lash](agents/vendor/ORIGIN.md)
-is pinned to a private revision. The other OS libraries are workspace members.
+Use [Hirsel](https://github.com/hirsel-lang/hirsel/commit/5e41ba77e204064f1e0b88986e0050adfdde51ad)
+at `5e41ba77e204064f1e0b88986e0050adfdde51ad` with its matching libraries,
+worker and runtime. Installed qualification requires a matching kit.
+The [vendor archive](vendor/README.md) contains the private Lash revision,
+Desktop assets and dependencies selected by the workspace lock.
 
-Set STORE to a fresh absolute package store. Import the Desktop closure first.
-The fetch reads the vendored Lash archive. Subsequent frozen commands use
-the same store. No command below opens a provider connection.
+Set STORE to a fresh absolute package store. Import the whole archive once.
+Use this store for every frozen command. No provider connection is required.
 
 ```sh
-hirsel vendor import . --archive dev/desktop/vendor/desktop.hpkg-set --package-store "$STORE"
-hirsel fetch --locked --package-store "$STORE"
+hirsel vendor import . --archive vendor/os.hpkg-set --package-store "$STORE"
 hirsel check --workspace --frozen --package-store "$STORE"
 hirsel check mosaic/place --frozen --package-store "$STORE"
 hirsel inspect headless.hirsel --frozen --package-store "$STORE" --json

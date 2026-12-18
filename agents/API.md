@@ -11,7 +11,7 @@ without using a model. A model request needs a reviewed allowance in
 [Hub composition](../app.hirsel). Each session runs the [session program](session/main.hirsel).
 Use a fresh deployment and Store for this session schema and manager seed.
 
-The [workspace](../hirsel.hcfg) pins [Lash 2 at revision `f571f30f934d`](vendor/ORIGIN.md),
+The [workspace](../hirsel.hcfg) pins [Lash 2 at revision `f571f30f934d`](../vendor/README.md#lash),
 [Codebase](../dev/codebase/lib), [Analysis](../dev/analysis/lib) and
 [Inference](../accounts/lib). Enrollment uses the `agents@1` profile and no plan
 credential. The Accounts service owns the model transport.
