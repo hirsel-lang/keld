@@ -137,7 +137,7 @@ const entries = {
     const diagnostics = window.checks.at(-1).edits[0][3].startsWith("fn damaged(")
       ? [{at:{file:"ws/menu.hirsel",line:1n,column:13n,end_line:1n,end_column:14n},
           rule:"syntax",message:"Expected a parameter",related:[],fixes:[]}] : [];
-    return returned([{revision:"snapshot",compiler_id:"fixture",include_tests,
+    return returned([{revision:"snapshot",compiler_id:"fixture",target:"test-host",include_tests,
       members:[{directory:"ws",identity:"local/menu@1",coverage:{tag:"Complete"},diagnostics,dropped:0n}]}]);
   },
 };

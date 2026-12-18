@@ -106,15 +106,24 @@ async function workspace(client, compiler, entries, base, scope, options, questi
   const members = [...parts.keys()].sort().map(d => ({directory: directory(d), files: parts.get(d)}));
   const query = question ? namedQuery(question, files, base) : {tag: "Diagnostics"};
   checkAbort(options);
-  const reply = await compiler.call("analyze", {
+  const request = {
     members, roots, include_tests: true, changes, queries: [query], max_rows: 2000n,
-  }, options);
+  };
+  let reply;
+  try {
+    reply = await compiler.call("analyze", request, options);
+  } catch (error) {
+    if (error.code !== "evicted") throw error;
+    checkAbort(options);
+    reply = await compiler.call("analyze", request, options);
+  }
   checkAbort(options);
   const [answer] = reply;
-  if (reply.length !== 1 || !answer?.revision || !answer.compiler_id || !answer.include_tests) {
+  if (reply.length !== 1 || !answer?.revision || !answer.compiler_id || !answer.target || answer.include_tests !== true) {
     throw problem("invalid", "Incomplete workspace reply.");
   }
-  const report = {members: [], diagnostics: [], truncated: false};
+  const report = {members: [], diagnostics: [], truncated: false,
+                  snapshot: answer.revision, compiler: answer.compiler_id, target: answer.target};
   const missing = new Set(names.keys());
   for (const member of answer.members) {
     if (!missing.delete(member.directory)) throw problem("invalid", "Unexpected or duplicate compiler coverage row.");
@@ -144,7 +153,7 @@ async function workspace(client, compiler, entries, base, scope, options, questi
       return {path: file?.path ?? row.path, external: !file, start, end, definition: row.definition};
     });
     const authority = optional(answer.authority, a => ({...a, unresolved: optional(a.unresolved)}));
-    return {...report, workspace: base.slice(0, -1) || ".", snapshot: answer.revision,
+    return {...report, workspace: base.slice(0, -1) || ".",
             definition: optional(answer.definition), resolution, sites, authority};
   }
   return report;
@@ -192,6 +201,8 @@ async function gather(result, unit, index, total, options, run) {
   try {
     if (unit.error) throw unit.error;
     const report = await run();
+    result.workspaces.push({workspace: label, lock: unit.lock.file, snapshot: report.snapshot,
+                            compiler: report.compiler, target: report.target});
     result.members.push(...report.members.map(row => ({...row, workspace: label})));
     result.diagnostics.push(...report.diagnostics);
     result.truncated ||= report.truncated;
@@ -211,7 +222,7 @@ export async function checkRevision(client, compiler, rev, options) {
   const tree = await client.revision(rev, options);
   const units = frozen(tree);
   if (!units.length) throw problem("missing", "This revision contains no frozen Hirsel workspace.");
-  const result = {rev, members: [], diagnostics: [], truncated: false};
+  const result = {rev, workspaces: [], members: [], diagnostics: [], truncated: false};
   for (const [index, unit] of units.entries()) {
     await gather(result, unit, index + 1, units.length, options, async () => {
       unit.scope = await client.inspectLock(await input(client, unit.lock, options), options);
@@ -285,7 +296,7 @@ export async function checkDraft(client, compiler, rev, writes, options) {
     }
   }
   const affected = units.filter(unit => drafts.some(draft => owns(unit, draft)));
-  const result = {rev, members: [], diagnostics: [], truncated: false};
+  const result = {rev, workspaces: [], members: [], diagnostics: [], truncated: false};
   for (const [index, unit] of affected.entries()) {
     await gather(result, unit, index + 1, affected.length, options, () =>
       workspace(client, compiler, tree, unit.base, unit.scope, options, null,

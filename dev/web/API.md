@@ -138,11 +138,21 @@ resubmission while disconnected or refreshing. If a new compiler report arrives
 before a retry, the owner sees it in a fresh confirmation for the original request.
 While a landing is in flight, the editor is read only.
 
+A saved check captures the base and tip generations, proposal number and proposer before
+reading the revision. Replacing a proposal invalidates the report even when the new tree
+has identical bytes. Another change can advance independently. A change to an asset also
+changes the Codebase tree, even when the compiler snapshot stays the same.
+
+The owner may still review an unchecked tip. Once a saved check starts in the open
+change, a new landing needs a current report with complete coverage and no dropped rows.
+Recovery of an uncertain landing stays tied to its original request.
+
 ## Compiler
 
 ```ts
 type CheckReport = {
   rev: Digest,
+  workspaces: { workspace: string, lock: Digest, snapshot: Digest, compiler: string, target: string }[],
   members: { workspace?: string, package: string, coverage: "complete" | "partial" | "unavailable", reason?: string }[],
   diagnostics: Diagnostic[],
   truncated: boolean,
@@ -159,8 +169,8 @@ type Question = {
   kind: "Definition" | "References" | "Dependents" | "Authority",
   path: string, offset: number, symbol: string, transitive: boolean,
 }
-type SymbolReport = CheckReport & {
-  workspace: string, snapshot: string,
+type SymbolReport = Omit<CheckReport, "workspaces"> & {
+  workspace: string, snapshot: Digest, compiler: string, target: string,
   resolution: "Resolved" | "Unresolved" | "Ambiguous", definition: string | null,
   sites: { path: string, definition: string, start: number, end: number, external: boolean }[],
   authority: {
@@ -173,6 +183,11 @@ client.check(rev: Digest) → CheckReport
 client.checkDraft(rev: Digest, writes: Write[]) → CheckReport
 client.query(rev: Digest, question: Question) → SymbolReport
 ```
+
+Each workspace answer retains the lock file digest, compiler snapshot, compiler identity and
+resolved target. Hover over the coverage group to inspect them. Checks include test sources.
+On eviction Dev resubmits the same bytes, edits and roots once. A second eviction leaves
+the affected workspace unavailable.
 
 The current file selects its nearest frozen workspace. Definition uses the byte offset at
 the start of the editor selection. The other queries use the typed symbol or the selected

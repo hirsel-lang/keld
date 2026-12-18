@@ -3,6 +3,7 @@
 import { h, cmd, swap, rule, clock, modKey } from "../lib/dom.js";
 import { ByteMap } from "../lib/text.js";
 import { revChip } from "./masthead.js";
+import { completeCoverage } from "../workspace.js";
 
 export function createSide(ws, ui) {
   const el = h("div", { class: "view view-compiler", id: "hd-view-compiler", tabindex: "0" });
@@ -99,7 +100,7 @@ function symbolLookup(ws, ui, o) {
   const r = q.report;
   const current = o.pinned.rev === q.rev && o.treeRef.rev === q.rev && !o.onto;
   const gaps = r.members.filter(m => m.coverage !== "complete");
-  const complete = r.members.length > 0 && !gaps.length && !r.truncated;
+  const complete = completeCoverage(r);
   const label = q.question.kind === "Definition" ? q.question.path + " · byte " + q.question.offset : q.question.symbol;
   const results = h("div", { class: "symbol-result" },
     rule(q.question.kind.toUpperCase(), q.rev.slice(0, 8)),
@@ -139,7 +140,7 @@ function symbolLookup(ws, ui, o) {
   return box;
 }
 
-function coverageTable(members) {
+function coverageTable({members, workspaces = []}) {
   const table = h("table", { class: "ledger coverage" },
     h("thead", null, h("tr", null, h("th", { scope: "col" }, "entry"), h("th", { scope: "col" }, "coverage"))));
   for (const [workspace, rows] of Map.groupBy(members, m => m.workspace)) {
@@ -147,7 +148,9 @@ function coverageTable(members) {
     const shared = workspace && rows.length > 1 && rows[0].reason &&
       rows.every(m => m.coverage === "unavailable" && m.reason === rows[0].reason);
     if (workspace) {
-      body.append(h("tr", null, h("th", {scope: "rowgroup", colspan: 2},
+      const proof = workspaces.find(w => w.workspace === workspace);
+      const title = proof && [proof.target, "Compiler " + proof.compiler, "Snapshot " + proof.snapshot, "Lock " + proof.lock].join("\n");
+      body.append(h("tr", null, h("th", {scope: "rowgroup", colspan: 2, title},
         workspace, shared ? h("span", { class: "cov-reason" }, " · " + rows[0].reason) : null)));
     }
     for (const m of rows) {
@@ -161,15 +164,16 @@ function coverageTable(members) {
 }
 
 function reportView(ws, ui, c) {
-  const o = ws.state.open;
   const r = c.report;
   const out = [];
-  if (r.rev !== o.pinned.rev) out.push(h("p", { class: "quiet-note warn" }, "This report is for ", revChip(r.rev, { gen: false }), "; the tip has moved since. Run the check again."));
-  const complete = r.members.length > 0 && r.members.every((m) => m.coverage === "complete") && !r.truncated;
+  const current = ws.checkCurrent(c);
+  if (!current) out.push(h("p", { class: "quiet-note warn" }, "This report is for ",
+    c.proposal === null ? null : "proposal #" + c.proposal + " at ", revChip(c.tip), ". Check the current selection again."));
+  const complete = completeCoverage(r);
   const counts = { error: 0, warning: 0, note: 0 };
   for (const d of r.diagnostics) counts[d.severity] = (counts[d.severity] || 0) + 1;
   let verdict;
-  if (!r.diagnostics.length && complete && r.rev !== o.pinned.rev) verdict = h("p", { class: "verdict verdict-warn" }, "Only the previous revision passed this check.");
+  if (!r.diagnostics.length && complete && !current) verdict = h("p", { class: "verdict verdict-warn" }, "Only the previous revision or proposal passed this check.");
   else if (!r.diagnostics.length && complete) verdict = h("p", { class: "verdict verdict-ok" },
     c.draft ? "✓ No diagnostics in the checked draft workspaces." : "✓ No diagnostics. Every member was fully covered.");
   else if (!r.diagnostics.length) verdict = h("p", { class: "verdict verdict-warn" }, r.truncated
@@ -182,7 +186,7 @@ function reportView(ws, ui, c) {
   const covered = r.members.filter(m => m.coverage === "complete").length;
   out.push(rule("COVERAGE", covered + " of " + r.members.length + " complete"));
   if (!r.members.length) out.push(h("p", { class: "quiet-note warn" }, "The report names no members."));
-  else out.push(coverageTable(r.members));
+  else out.push(coverageTable(r));
 
   if (r.diagnostics.length) {
     out.push(rule("DIAGNOSTICS", String(r.diagnostics.length)));

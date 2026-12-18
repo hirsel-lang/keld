@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import test from "node:test";
 
+import {makeClient} from "../dev/web/test/fixture.js";
 import {inspectLock} from "./locks.mjs";
 import {inspectLock as inspectRemote} from "../dev/bindings/locks.js";
 import {checkDraft, checkRevision, offset, queryRevision} from "../dev/bindings/analysis.js";
 import {Dev} from "../dev/bindings/dev.js";
 import {profile} from "../dev/bindings/profile.js";
-import {encoder, option} from "../dev/bindings/wire.js";
+import {digest, encoder, hex, option, result} from "../dev/bindings/wire.js";
 
 function layout(bytes) {
   const {dirs, roots} = inspectLock(bytes);
@@ -120,7 +121,7 @@ async function fixture() {
 const member = (directory, identity = "") => ({
   directory, identity, diagnostics: [], dropped: 0n, coverage: {tag: "Complete"},
 });
-const answer = members => [{members, compiler_id: "id", revision: "snapshot", include_tests: true}];
+const answer = members => [{members, compiler_id: "id", revision: "snapshot", target: "test-host", include_tests: true}];
 
 test("saved workspace check preserves inputs and maps diagnostics and safe fixes", async () => {
   const {client, data} = await fixture();
@@ -428,8 +429,85 @@ test("Dev advertises draft checks only with a compiler and never writes to the C
   assert.ok((await dev.session()).operations.includes("compiler.draft"));
   assert.ok(!(await new Dev(wire, "owner", "Dev").session()).operations.includes("compiler.draft"));
   const report = await dev.checkDraft("saved", [{path: "mosaic/place/main.hirsel", kind: "file", bytes: bytes("fn y()")}]);
-  assert.deepEqual(report, {rev: "saved", truncated: false, diagnostics: [], members: [
+  assert.deepEqual(report, {rev: "saved", truncated: false, diagnostics: [], workspaces: [
+    {workspace: "mosaic", lock: "mosaic/hirsel.lock", snapshot: "snapshot", compiler: "id", target: "test-host"},
+  ], members: [
     {workspace: "mosaic", package: "mosaic/ (workspace)", coverage: "complete", reason: undefined},
     {workspace: "mosaic", package: "local/mosaic@1", coverage: "complete", reason: undefined},
   ]});
+});
+
+test("Dev reopens the reviewed files and pins on eviction while another change advances", async () => {
+  const {cb} = makeClient({files: {
+    "hirsel.hcfg": "notes", "hirsel.lock": "formatter 1.2", "notes.hirsel": "fn notes() {}",
+    "tests.hirsel": "@test fn check() {}", "icon.png": Uint8Array.of(0, 1),
+  }});
+  cb.openChange("notes-42");
+  cb.openChange("notes-43");
+  const reviewed = cb.foreignWrite("notes-42", [{path: "hirsel.lock", bytes: "formatter 1.3 + helper"}]);
+  const wire = {
+    state: () => "open",
+    async read(name, request) {
+      if (name === "read_tree") {
+        const entries = cb.entries(hex(request.rev)).map(e => ({
+          path: e.path, file: digest(e.file), kind: {tag: "Regular"}, size: BigInt(e.size),
+        }));
+        return {entries: entries.reverse(), next: option(null)};
+      }
+      if (name === "read_file") return {size: BigInt(cb.blobs.get(hex(request)).length)};
+      assert.equal(name, "read_part");
+      return cb.blobs.get(hex(request.file));
+    },
+  };
+  const old = "1".repeat(64), upgrade = "2".repeat(64), helper = "3".repeat(64);
+  const inspected = [], sent = [];
+  let evictions = 1;
+  const compiler = {async call(name, request) {
+    if (name === "inspect_lock") {
+      const lock = new TextDecoder().decode(request.content);
+      inspected.push(lock);
+      const pins = lock === "formatter 1.2" ? [[old, "fmt@1"]] : [[helper, "helper@1"], [upgrade, "fmt@1"]];
+      return {members: [[".", "notes@1"]], pins};
+    }
+    assert.equal(name, "analyze");
+    sent.push(structuredClone(request));
+    if (evictions-- > 0) {
+      cb.foreignWrite("notes-43", [{path: "notes.hirsel", bytes: "fn later() {}"}]);
+      return result({tag: "Returned", value: {tag: "Error", value: {tag: "Evicted"}}});
+    }
+    const pins = request.roots.map(root => member("@" + root, root === helper ? "helper@1" : "fmt@1"));
+    return answer([member("ws", "notes@1"), ...pins]);
+  }};
+  const dev = new Dev(wire, "owner", "Notes", compiler);
+  const report = await dev.check(reviewed.rev);
+  assert.equal(report.rev, reviewed.rev);
+  assert.deepEqual(report.members.map(row => row.coverage), ["complete", "complete", "complete"]);
+  assert.deepEqual(report.workspaces, [{workspace: ".", lock: cb.entries(reviewed.rev).find(e => e.path === "hirsel.lock").file,
+    compiler: "id", target: "test-host", snapshot: "snapshot"}]);
+  assert.deepEqual(inspected, ["formatter 1.3 + helper"]);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[0], sent[1]);
+  assert.deepEqual(sent[0].roots, [upgrade, helper]);
+  assert.equal(sent[0].include_tests, true);
+  assert.deepEqual(sent[0].changes, []);
+  const files = request => Object.fromEntries(request.members[0].files.map(f => [f.path, f.content]));
+  assert.deepEqual(files(sent[0]), {"hirsel.hcfg": bytes("notes"), "notes.hirsel": bytes("fn notes() {}"),
+    "tests.hirsel": bytes("@test fn check() {}")});
+  const other = await dev.check(cb.changes.get("notes-43").tip.rev);
+  assert.notEqual(other.rev, reviewed.rev);
+  assert.deepEqual(sent[2].roots, [old]);
+  assert.deepEqual(files(sent[2])["notes.hirsel"], bytes("fn later() {}"));
+  evictions = 2;
+  const refused = await dev.check(reviewed.rev);
+  assert.equal(sent.length, 5);
+  assert.deepEqual(refused.workspaces, []);
+  assert.deepEqual(refused.members.map(m => m.coverage), ["unavailable", "unavailable", "unavailable"]);
+});
+
+test("incomplete or duplicate lock scope cannot become a successful workspace check", async () => {
+  const root = "a".repeat(64), pkg = [".", "notes@1"], pin = [root, "helper@1"];
+  for (const [members, pins] of [[[], []], [[pkg, pkg], []], [[pkg], [pin, pin]]]) {
+    const compiler = {async call() { return {members, pins}; }};
+    await assert.rejects(inspectRemote(compiler, bytes("lock")), {code: "invalid"});
+  }
 });

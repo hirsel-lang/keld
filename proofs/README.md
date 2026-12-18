@@ -7,7 +7,8 @@ store populated. Keep installed tests separate from tests using local doubles.
 | Area | Failure to catch | Executable checks | Model |
 | --- | --- | --- | --- |
 | Codebase | Two owners approve against one head, an identical save supersedes a proposal, a replay changes the predecessor | [Store restart](../dev/codebase/lib/laws.hirsel), [all six transaction orders](../dev/codebase/lib/race.hirsel), [review UI](../dev/web/test/dom.test.js) | [Lean](lean/Codebase.lean), [TLA+](tla/Codebase.tla) |
-| Dev | A late draft check marks newer edits clean or counts toward saved review | [Draft requests](../tests/analysis.test.mjs), [editor races](../dev/web/test/dom.test.js), [Chromium](../tests/agents-ui-browser.mjs) | [Native compiler test](../dev/analysis/cli/tests.hirsel) compares an edited snapshot with a fresh one |
+| Dev | A late check follows a new proposal or counts a missing member as complete | [Frozen inputs and eviction](../tests/analysis.test.mjs), [editor races](../dev/web/test/dom.test.js), [Chromium](../tests/agents-ui-browser.mjs) | [Native compiler tests](../dev/analysis/cli/tests.hirsel) require a matching worker |
+| Installed sites | A catalog issues a handoff, or an approval survives a changed selection | [Home](../tests/home.browser.mjs), [Canvas](../tests/canvas.browser.mjs), [owner lifecycle](../owner/open_laws.hirsel) | Synthetic inputs cover form rendering and close decisions only |
 | Hub | Publication reply disappears or an upgrade leaves a stale observation | [Receipt readback, saved upgrade and reopen](../os/hub/laws.hirsel) | [Lean](lean/Hub.lean) |
 | Accounts | A delayed edit clears usage, a duplicate claim spends twice, or renewal bypasses a disconnect | [Ledger](../accounts/place/tests.hirsel), [generation](../accounts/place/generation_tests.hirsel), [synthetic renewal](../accounts/place/renewal_tests.hirsel), [reconnect](../tests/accounts-ui.test.mjs) | [TLA+ allowance model](tla/Allowance.tla) |
 | Agents | Old grants survive a birth change or a link silently selects a different proposal | [Manager](../agents/manager/tests.hirsel), [author](../agents/session/author.hirsel), [Agents to Dev](../tests/agents-ui-browser.mjs) | Compare exact issuer, birth, revision, generation and proposal in the relevant test |
@@ -92,6 +93,7 @@ is a blocked test even if the package compiled.
 
 ```sh
 set -e
+hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/independent_reviews
 hirsel test dev/codebase/served --frozen --rerun
 hirsel test agents/session --frozen --rerun --exact local/agent_session@1/agent/test_codebase_tool_round
 hirsel test agents/session --frozen --rerun --exact local/agent_session@1/agent/app_permissions_round

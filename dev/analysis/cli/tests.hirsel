@@ -204,3 +204,42 @@ fn incomplete(answer: analysis.Answer, damage: Damage) {
     }
     assert(affected == 1)
 }
+
+@test
+fn independent_reviews(c: Compiler) waits {
+    let source = consumer(client_source())
+    let reviewed = fixture([library(), clone(source)], [])
+    let original = match engine.open(c, reviewed) {
+        Ok(take snapshot) => take snapshot,
+        Error(Unavailable(reason)) => fail("Compiler unavailable: \(reason)"),
+        Error(_) => fail("Compiler refused the reviewed workspace"),
+    }
+    let references: analysis.Question = References("entry_point")
+    let before = result.unwrap(engine.ask(original, references, 100))
+    assert(list.len(before.sites) == 1 && before.sites[0].path == "caller/main.hirsel")
+    let next = consumer(b"fn direct() -> u64 { 43u64 }\n")
+    let edited = result
+        .unwrap(engine.edit(original, [Put(directory: "caller", file: clone(next.files[1]))]))
+    let later = result.unwrap(engine.ask(edited, references, 100))
+    let Resolved = view later.resolution else {
+        fail("the library disappeared from the second review")
+    }
+    assert(before.revision != later.revision && list.is_empty(later.sites))
+    assert(list.len(later.members) == 2 && covered(later.members[0]) && covered(later.members[1]))
+    let missing = result
+        .unwrap(engine.edit(edited, [Delete(directory: "caller", path: "hirsel.hcfg")]))
+    let partial = result.unwrap(engine.ask(missing, references, 100))
+    assert(list.len(partial.members) == 2)
+    for member in partial.members {
+        if member.directory == "caller" {
+            assert(!covered(member))
+        } else {
+            assert(member.directory == "lib" && covered(member))
+        }
+    }
+    let retained = result.unwrap(engine.ask(original, references, 100))
+    let reopened = result.unwrap(engine.open(c, fixture([clone(source), library()], [])))
+    let fresh = result.unwrap(engine.ask(reopened, references, 100))
+    let expected = payload([take before])
+    assert(payload([take retained]) == expected && payload([take fresh]) == expected)
+}

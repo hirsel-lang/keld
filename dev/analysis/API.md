@@ -81,6 +81,7 @@ refusals and row limits. The [workspace test](cli/inputs_test.hirsel) checks
 
 ```sh
 hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/semantic_edits
+hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/independent_reviews
 hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/frozen_workspaces \
   --rebind-dir "source=$PWD" --rebind-dir "packages=$STORE" \
   --set host.registry.check.cpu_seconds=20 --set host.registry.check.wall_ms=20000 \

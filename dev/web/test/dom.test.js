@@ -1052,3 +1052,83 @@ test("dropped diagnostics keep a fully covered result inconclusive", async () =>
   assert.doesNotMatch(verdict.textContent, /unavailable/);
   assert.ok(!el.querySelector(".verdict-ok"));
 });
+
+test("an independent edit leaves review 42 pinned and an icon replacement needs new approval", async () => {
+  const {el, cb, client} = await boot({files: {"icon.png": Uint8Array.of(0, 1)}}, {
+    change: null, setup(cb) {
+      for (const id of [42, 43]) {
+        const name = "notes-" + id;
+        cb.openChange(name);
+        const change = cb.changes.get(name);
+        const tip = cb.foreignWrite(name, [{path: "main.hirsel", bytes: "fn notes() {}\n"}]);
+        Object.assign(change, {state: "proposed", proposal: id});
+        cb.proposals.set(id, {id, change: name, target: "main", base: change.base, tip, proposer: "agent:a", state: "pending"});
+      }
+    },
+  });
+  el.querySelector('[data-focus-key="proposal-42"]').click();
+  await settle();
+  const panel = el.querySelector(".view-review");
+  const original = cb.proposals.get(42);
+  const oldHead = cb.targets.get("main").head;
+  let release;
+  cb.faults.check = [() => new Promise(resolve => { release = resolve; })];
+  const row = {workspace: ".", package: "notes", coverage: "complete"};
+  cb.report = {members: [row], diagnostics: [], truncated: false,
+    workspaces: [{workspace: ".", target: "test-host", compiler: "dev", snapshot: "checked", lock: "notes-lock"}]};
+  button(panel, "CHECK THIS TIP").click();
+  await settle();
+  cb.foreignWrite("notes-43", [{path: "main.hirsel", bytes: "fn other() {}\n"}]);
+  release();
+  await settle();
+  assert.equal(cb.calls.find(([m]) => m === "check")[1], original.tip.rev);
+  assert.match(panel.textContent, /Proposal #42 pending/);
+  assert.ok(el.querySelector(".verdict-ok"));
+  assert.equal(el.querySelector(".coverage tbody th").title, "test-host\nCompiler dev\nSnapshot checked\nLock notes-lock");
+  button(panel, "LAND → MAIN").click();
+  const dialog = el.querySelector("dialog.dlg");
+  assert.match(dialog.textContent, /Proposal #42/);
+  const replaced = cb.foreignWrite("notes-42", [{path: "icon.png", bytes: Uint8Array.of(0, 2)}]);
+  assert.notEqual(replaced.rev, original.tip.rev);
+  await client.propose({change: "notes-42", expected: replaced, requestId: "replacement"});
+  await settle();
+  button(dialog, "LAND → MAIN").click();
+  await settle();
+  assert.match(el.textContent, /Review the current proposal/);
+  assert.equal(cb.calls.filter(([m]) => m === "land").length, 0);
+  assert.deepEqual(cb.targets.get("main").head, oldHead);
+  assert.match(el.querySelector(".view-compiler").textContent, /proposal #42/);
+  assert.ok(button(panel, "LAND → MAIN").disabled);
+  cb.report.members = [row, {package: "helper", coverage: "unavailable", reason: "Missing root"}];
+  button(panel, "CHECK THIS TIP").click();
+  await settle();
+  assert.match(panel.textContent, /Incomplete check/);
+  assert.ok(button(panel, "LAND → MAIN").disabled);
+  cb.report.members[1] = {package: "helper", coverage: "complete"};
+  button(panel, "CHECK THIS TIP").click();
+  await settle();
+  button(panel, "LAND → MAIN").click();
+  button(dialog, "LAND → MAIN").click();
+  await settle();
+  assert.equal(cb.targets.get("main").head.rev, replaced.rev);
+  assert.deepEqual(cb.calls.filter(([m]) => m === "land").map(([, r]) => r.proposal), [cb.changes.get("notes-42").proposal]);
+});
+
+test("a late report cannot follow an identical tree into a new proposal", async () => {
+  const {el, cb, client} = await boot({files: FILES}, {setup: agentProposal, review: transcriptLink});
+  let release;
+  cb.faults.check = [() => new Promise(resolve => { release = resolve; })];
+  cb.report = {members: [{package: "lexer", coverage: "complete"}], diagnostics: [], truncated: false};
+  button(el, "CHECK THIS TIP").click();
+  await settle();
+  const tip = cb.foreignWrite("fix-parser", []);
+  assert.equal(tip.rev, cb.proposals.get(0).tip.rev);
+  await client.propose({change: "fix-parser", expected: tip, requestId: "same-bytes"});
+  release();
+  await settle();
+  assert.ok(!el.querySelector(".verdict-ok"));
+  assert.match(el.querySelector(".view-compiler").textContent, /proposal #0/);
+  assert.match(el.querySelector(".review-check").textContent, /proposal changed/);
+  assert.ok(button(el, "LAND → MAIN").disabled);
+  assert.equal(cb.calls.filter(([m]) => m === "land").length, 0);
+});

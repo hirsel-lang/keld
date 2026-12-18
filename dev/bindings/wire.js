@@ -81,6 +81,7 @@ function refusal(reason) {
     case "Unavailable": case "Unsupported": return problem("unavailable", reason.value);
     case "Limited": return problem("too_large", "Compiler limit reached (" + reason.value + ").");
     case "Cancelled": return problem("cancelled", "The compiler cancelled the request.");
+    case "Evicted": return problem("evicted", "The compiler no longer has this workspace.");
     case "TooLarge": return problem("too_large", "This request exceeds the Place's size limit.");
     case "InDoubt": case "LocallyUnknown":
       return problem("unknown_outcome", "Confirmation was lost. Check the current state before retrying.");

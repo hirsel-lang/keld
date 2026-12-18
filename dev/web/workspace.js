@@ -40,6 +40,10 @@ export function isTextDoc(doc) {
   return doc && (doc.kind === "text" || doc.kind === "mixed");
 }
 
+export function completeCoverage(report) {
+  return report.members.length > 0 && !report.truncated && report.members.every(m => m.coverage === "complete");
+}
+
 function fileDocument(kind, bytes) {
   const doc = decode(bytes);
   if (kind === "symlink") return { ...doc, editable: false, reason: "Symlink target" };
@@ -923,23 +927,30 @@ export class Workspace {
       .sort((a, b) => b.proposal - a.proposal);
   }
 
+  checkCurrent(check) {
+    const o = this.state.open;
+    return sameRef(check.tip, o.pinned) && sameRef(check.base, o.change.base)
+      && check.proposal === o.change.proposal && (check.proposal === null ||
+        (this.matchesProposal(o.change) && check.proposer === this.proposal().proposer));
+  }
+
   checkSummary() {
-    const {check: active, pinned} = this.state.open;
+    const {check: active} = this.state.open;
     // Review and landing describe only evidence about a saved revision.
     const check = active.draft?.saved ?? active;
     if (!this.can("compiler.check")) return "No compiler attached. This tip is unchecked.";
     if (check.status === "idle") return "This saved tip has not been checked here.";
-    if (check.rev !== pinned.rev) return "The tip has changed. Check this revision again.";
+    if (!this.checkCurrent(check)) return "The tip or proposal changed. Check this revision again.";
     if (check.status === "pending") return "Checking this tip…";
     if (check.status === "error") return "Check failed. " + check.error.message;
     if (check.status !== "ready") return "Check stopped. No result for this tip.";
     const { members, diagnostics, truncated } = check.report;
-    const complete = members.filter(m => m.coverage === "complete").length;
-    if (!members.length || complete !== members.length || truncated) {
+    if (!completeCoverage(check.report)) {
+      const complete = members.filter(m => m.coverage === "complete").length;
       return "Incomplete check · " + complete + " of " + members.length + " entries covered" +
         (truncated ? " · diagnostics omitted" : "") + ".";
     }
-    return "Checked " + complete + " " + (complete === 1 ? "entry" : "entries") + " · " +
+    return "Checked " + members.length + " " + (members.length === 1 ? "entry" : "entries") + " · " +
       (diagnostics.length ? diagnostics.length + (diagnostics.length === 1 ? " diagnostic." : " diagnostics.") : "no diagnostics.");
   }
 
@@ -997,14 +1008,20 @@ export class Workspace {
   canLand(retry = null) {
     const o = this.state.open;
     const p = this.proposal();
-    const target = o && this.state.targets.get(o.change.target);
+    if (!o || o.check.status === "pending") return false;
+    if (o.action?.status === "unknown") {
+      if (!retry || o.action.review?.request !== retry.request || !this.matchesReview(retry)) return false;
+    } else {
+      const saved = o.check.draft?.saved ?? o.check;
+      if (saved.status !== "idle" &&
+        (saved.status !== "ready" || !this.checkCurrent(saved) || !completeCoverage(saved.report))) return false;
+    }
+    const target = this.state.targets.get(o.change.target);
     return Boolean(this.can("codebase.land") && p && target && this.matchesProposal(o.change)
       && this.state.changes.get(o.name) === o.change && this.state.connection.state === "open" && this.state.lists.status === "ready"
       && o.tree.status === "ready" && o.baseTree.status === "ready" && sameRef(o.treeRef, o.pinned)
       && p.state === "pending" && sameRef(p.tip, o.pinned) && sameRef(p.base, target.head)
-      && !this.dirtyPaths().length && !o.onto && !o.write && !o.recovery && o.action?.status !== "pending"
-      && o.check.status !== "pending" && (o.action?.status !== "unknown" ||
-        (retry && o.action.review?.request === retry.request && this.matchesReview(retry))));
+      && !this.dirtyPaths().length && !o.onto && !o.write && !o.recovery && o.action?.status !== "pending");
   }
 
   matchesReview(review) {
@@ -1018,10 +1035,10 @@ export class Workspace {
   // replace both the proposal and the target before the owner confirms.
   reviewLanding(retry = null) {
     if (!this.canLand(retry)) return null;
-    if (retry) return { ...retry, check: this.state.open.check };
+    if (retry) return Object.freeze({ ...retry, check: this.state.open.check });
     const p = this.proposal();
-    const request = { target: p.target, expected: { ...p.base }, proposal: p.id, requestId: uuid() };
-    return { change: p.change, tip: { ...p.tip }, proposer: p.proposer, check: this.state.open.check, request };
+    const request = Object.freeze({ target: p.target, expected: Object.freeze({ ...p.base }), proposal: p.id, requestId: uuid() });
+    return Object.freeze({ change: p.change, tip: Object.freeze({ ...p.tip }), proposer: p.proposer, check: this.state.open.check, request });
   }
 
   async land(review) {
@@ -1083,7 +1100,7 @@ export class Workspace {
     const o = this.state.open;
     if (o?.check.status !== "pending") return;
     o.check.controller.abort();
-    o.check = { status: "stopped", rev: o.check.rev, draft: o.check.draft };
+    o.check = { ...o.check, status: "stopped" };
     this.emit("check", "status", "editor", "mast");
     this.say("Check stopped.");
   }
@@ -1093,10 +1110,12 @@ export class Workspace {
     if (!o || o.check.status === "pending" || !this.can("compiler.check")) return;
     if (draft && (!this.canCheckDraft() || this.state.connection.state !== "open")) return;
     const rev = o.pinned.rev;
+    const selection = {rev, tip: {...o.pinned}, base: {...o.change.base}, proposal: o.change.proposal,
+                       proposer: this.proposal()?.proposer};
     const edits = draft ? this.collectWrites().filter(w => w.path.endsWith(".hirsel")) : null;
     const scope = draft ? { saved: o.check.draft?.saved ?? o.check, count: edits.length } : null;
     const controller = new AbortController();
-    const mine = (o.check = { status: "pending", rev, controller, draft: scope, startedAt: Date.now() });
+    const mine = (o.check = { ...selection, status: "pending", controller, draft: scope, startedAt: Date.now() });
     this.emit("check", "status", "mast");
     try {
       const report = await this.request(draft ? "checkDraft" : "check", draft ? [rev, edits] : [rev], {
@@ -1109,11 +1128,11 @@ export class Workspace {
       });
       if (controller.signal.aborted || this.state.open !== o || o.check !== mine) return;
       if (report.rev !== rev) throw { code: "stale", message: "The check returned another revision." };
-      o.check = { status: "ready", rev, report, draft: scope, at: new Date() };
+      o.check = { ...selection, status: "ready", report, draft: scope, at: new Date() };
       this.say(draft ? "Draft check finished. See compiler coverage and diagnostics." : this.checkSummary());
     } catch (e) {
       if (controller.signal.aborted || this.state.open !== o || o.check !== mine) return;
-      o.check = { status: "error", rev, draft: scope, error: e };
+      o.check = { ...selection, status: "error", draft: scope, error: e };
     }
     this.emit("check", "status", "editor", "mast");
   }
@@ -1157,7 +1176,7 @@ export class Workspace {
   diagnosticsApply(path) {
     const o = this.state.open;
     if (!o || o.check.status !== "ready") return false;
-    if (!o.check.draft) return this.canLocate(path, o.check.rev);
+    if (!o.check.draft) return this.checkCurrent(o.check) && this.canLocate(path, o.check.rev);
     const buf = o.buffers.get(path);
     return Boolean(buf?.status === "ready" && !buf.deleted && isTextDoc(buf.doc));
   }
