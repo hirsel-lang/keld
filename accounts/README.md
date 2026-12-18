@@ -58,6 +58,19 @@ The browser uses the generated Place SDK and separate, audience-bound access.
 Use the [owner program](../owner/README.md#browser-connections) to issue a
 short-lived connection file.
 
+### Protected credentials on hold
+
+Network confirmed that the synthetic grant `Cred:c=synthetic-v1` at
+`2bb691b7` does not support model generation. `use_access` proves only
+issuer acceptance. Neither credential role may be sent to TLS. Generation
+requires a bounded request and response contract approved by Runtime.
+
+Keep typed Accounts checks on hold for Runtime `e837d3ef`. Its Compiler
+change `e2a66f5e` is under a provider policy stop. Preserve the existing
+synthetic evidence. Resume only after Compiler review clears and Runtime
+supplies a new joint revision with Store and matching synthetic receipts.
+Acknowledging these notices grants no clearance.
+
 ## Reviewing a model allowance
 
 Each Accounts Place uses the single OpenRouter account configured on its host.
