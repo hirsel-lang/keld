@@ -101,23 +101,41 @@ From Hirsel `1245d3cd`, `hirsel test <package> --store .rel-store` resolves
 the store from the invocation directory. Upstream exercised two tests.
 The adjacent `hirsel-worker` and `places_harness` remain separate requirements.
 
+## Dev completion inputs
+
+Hirsel `d271af92f2bee16fad8388662a4af5af1bf76fe8` adds
+`compiler.query_workspace(snapshot, Completions(path, offset), max_rows)`.
+Use the UTF-8 byte offset in that snapshot. Each `WorkspaceAnswer.completions`
+row carries a label, kind, optional detail and documentation, and a half-open
+replacement range `[start, end)` in bytes. Pinned sources return no candidates.
+
+Upstream reported eight compiler, six LSP workspace and seven other editor
+checks passing, including five successive edits compared with fresh results.
+Each completion query still starts a fresh editor check for the owning member.
+Reuse remains upstream work. Dev has not adopted this interface yet.
+
 ## Fleet networking inputs
 
-For the next Fleet integration, use iroh `789df6decfc069626b97f374675d1944bd55654d`
-with QUIC `04920fceed397a760b9300f96c0cff878e0a1287` (1.6.0,
-`sha256:4a96189a5ba96097fdd7109d9cfee86c20b796a8ecee585ec795af986bb92ae4`).
+Hirsel `c039d77f` stages a single QUIC 1.7.0 dependency set. For planning,
+iroh `ae9189350ba56ec7f4c2e221b210587c0c16c1d0` selects QUIC
+`57db6e36f0b21180820cafdf93fae3b9a49a9048`
+(`sha256:652945be6863f7330ba1cded0339c8dbfe52215dcd2c4f8096a4a117bb4d4667`).
 The OS workspace still resolves QUIC 1.4.0 through HTTP/3. Check the
 [Hub ceiling](../os/ceiling/hirsel.hcfg), Desktop vendor set and affected
 locks together when adopting a compatible closure.
 
-Leave path selection to Fleet. The iroh driver binds negotiated extensions,
+Leave path selection to Fleet. `path_driver.begin_round` reads authenticated
+endpoint state. The caller no longer supplies an advertisement. QUIC now
+negotiates and carries `AddAddress`, `ReachOut` and `RemoveAddress`.
+The iroh driver binds negotiated extensions,
 attributes committed packets with `poll_with_origins` and reports accepted
 QUIC bytes per contact with `traffic`. Each direction of a witness hop needs
 its own `begin_watch` and `end_watch`. Verify application delivery separately.
 
-Upstream reported 25 uncached passes in a same-host simulation. Three
-4,096-byte blocks crossed one stream from direct to relay and back to a
-changed direct address. On an authorized integrated run, check that the
+Upstream reported 38 uncached passes in same-host simulation, including a
+lost reply on the same connection and three 4,096-byte blocks crossing one
+stream from direct to relay and back to a changed direct address. Keep OS
+networking paused. On an authorized integrated run, check that the
 original operation has one effect and its own receipt, or remains explicitly
 unconfirmed pending reconciliation. Keep installed wake, G7 and interrupted
 operations on hold.
