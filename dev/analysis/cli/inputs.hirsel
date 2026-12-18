@@ -24,11 +24,7 @@ fn select(scope: std.lock.Inventory, path: String) -> Option[(u64, String)] {
     Some((index, string.from(string.slice(path, cut, string.byte_len(path)))))
 }
 
-fn collect(
-    root: Dir,
-    packages: Dir,
-    scope: std.lock.Inventory,
-) -> Result[compiler.Workspace, String] waits {
+fn workspace_members(scope: std.lock.Inventory) -> List[compiler.WorkspaceMember] {
     let mut members: List[compiler.WorkspaceMember] = list.new()
     for local in scope.locals {
         let directory = if local.directory == "." {
@@ -38,6 +34,15 @@ fn collect(
         }
         list.push(mut members, compiler.WorkspaceMember(directory: take directory, files: []))
     }
+    take members
+}
+
+fn collect(
+    root: Dir,
+    packages: Dir,
+    scope: std.lock.Inventory,
+) -> Result[compiler.Workspace, String] waits {
+    let mut members = workspace_members(scope)
     let mut remaining = 33554432u64
     let mut walk = std.dir.walk(root, None)
     while let Some(entry) = (std.dir.next(mut walk) ?=> |_| "cannot walk workspace") {

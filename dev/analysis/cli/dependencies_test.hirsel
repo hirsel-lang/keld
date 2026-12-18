@@ -1,0 +1,178 @@
+fn lock_refusal(c: Compiler, request: compiler.DependencyRequest, reason: String) waits {
+    match frozen_dependencies(c, request) {
+        Error(DependencyRefusal(Rejected(text))) => assert(string.contains(text, reason)),
+        _ => fail("expected a refusal for \(reason)"),
+    }
+}
+
+// One already pinned test frame. All workspace bytes are in memory.
+fn assets_frame(packages: Dir) -> compiler.LibraryEntry waits {
+    let root = "824d5d896962e61293cae8f05f16106e01997a035622d4f466f833f6cee25465"
+    let path = "\(string.slice(root, 0, 2))/\(string.slice(root, 2, 64))"
+    let frame = result.unwrap(read_file(packages, path, 8388608))
+    compiler.LibraryEntry(root: take root, content: take frame)
+}
+
+@test
+fn dependency_review(c: Compiler, packages: Dir) waits {
+    let frame = assets_frame(packages)
+    let root = clone(frame.root)
+    let manifest =
+        b"pkg_v1.Package(name: \"local/notes\", version: \"1.0.0\", min_hirsel: \"0.6.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])"
+    let mut input = compiler.DependencyRequest(
+        member: ".",
+        files: [
+            compiler.WorkspaceFile(path: "hirsel.hcfg", content: clone(manifest)),
+            compiler.WorkspaceFile(path: "main.hirsel", content: b"pub fn count() -> u64 { 7u64 }"),
+        ],
+        pins: [take frame],
+        edits: [
+            BindDependency(
+                alias: "assets",
+                root: clone(root),
+                registry: None,
+                allow: [],
+                tests: true,
+            ),
+        ],
+        policy: None,
+    )
+    match review_dependencies(c, input) {
+        Error(DependencyDiagnostics(code, needs_allow: kinds, ..)) => {
+            assert(code == "needs_allow" && list.contains(kinds, "Dir"))
+        },
+        Error(DependencyRefusal(Rejected(text))) => fail(take text),
+        Error(DependencyRefusal(Unavailable(text))) => fail(take text),
+        _ => fail("the dependency needs explicit authority review"),
+    }
+    let allowed: compiler.DependencyEdit = BindDependency(
+        alias: "assets",
+        root: clone(root),
+        registry: None,
+        allow: ["Dir", "Stderr"],
+        tests: true,
+    )
+    input.edits[0] = take allowed
+    let review = match review_dependencies(c, input) {
+        Ok(take value) => take value,
+        Error(DependencyDiagnostics(message: reason, ..)) => fail(take reason),
+        Error(DependencyRefusal(Rejected(text))) => fail(take text),
+        _ => fail("review refused"),
+    }
+    assert(list.len(input.files) == 2 && input.files[0].content == manifest)
+    assert(review.selected.path == "hirsel.test.lock" && review.selected.roots == [clone(root)])
+    assert(list.len(review.plan.manifests) == 1 && list.len(review.plan.locks) == 2)
+    assert(review.plan.locks[1].expanded && review.plan.locks[1].content == review.selected.content)
+    assert(review.plan.locks[1].changes[0].id == "hirsel.ai/assets@1")
+
+    // Simulate the separately saved revision. Never let a preview repair a read.
+    list.clear(mut input.edits)
+    input.files[0] = clone(review.plan.manifests[0])
+    let production = view review.plan.locks[0]
+    assert(production.path == "hirsel.lock")
+    overlay(mut input.files, production.path, production.content)
+    lock_refusal(c, input, "hirsel.test.lock is missing")
+    overlay(mut input.files, "hirsel.test.lock", production.content)
+    lock_refusal(c, input, "hirsel.test.lock is stale")
+    overlay(mut input.files, review.selected.path, review.selected.content)
+    let (checked, workspace) = result.unwrap(frozen_dependencies(c, input))
+    assert(checked.path == review.selected.path && checked.content == review.selected.content)
+    assert(list.len(workspace.pins) == 1 && workspace.pins[0].root == root)
+    let snapshot = result.unwrap(compiler.open_workspace(c, workspace))
+    let diagnostics = result.unwrap(engine.query(snapshot, Diagnostics, 100))
+    let scope = result.unwrap(std.lock.inventory(checked.content, inventory.limits()))
+    assert(diagnostics.include_tests)
+    result.unwrap(std.lock.require_coverage(scope, "ws", [], Some(view diagnostics.members)))
+    for row in diagnostics.members {
+        assert(row.diagnostics.dropped == 0 && list.is_empty(row.diagnostics.rows))
+    }
+
+    list.clear(mut input.pins)
+    lock_refusal(c, input, root)
+    input.files[0].content = take manifest
+    let (fallback, clean) = result.unwrap(frozen_dependencies(c, input))
+    assert(fallback.path == "hirsel.lock" && fallback.content == production.content)
+    assert(list.is_empty(fallback.roots) && list.is_empty(clean.pins))
+    overlay(mut input.files, "hirsel.lock", review.selected.content)
+    lock_refusal(c, input, "hirsel.lock is stale")
+    list.swap(mut input.files, 2, 3)
+    let _ = list.pop(mut input.files)
+    lock_refusal(c, input, "hirsel.lock is missing")
+}
+
+@test
+fn app_preview_after_test_edit(c: Compiler, packages: Dir) waits {
+    let frame = assets_frame(packages)
+    let mut input = compiler.DependencyRequest(
+        member: "notes",
+        files: [
+            compiler.WorkspaceFile(
+                path: "hirsel.hcfg",
+                content: b"pkg_v1.Workspace(members: [\"notes\"])",
+            ),
+            compiler.WorkspaceFile(
+                path: "notes/hirsel.hcfg",
+                content: b"pkg_v1.Package(name: \"local/notes\", version: \"1.0.0\", min_hirsel: \"0.6.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [], program: Some(Program(grants: Some([ReadOnlyDir(\"web\")]))))",
+            ),
+            compiler.WorkspaceFile(
+                path: "notes/main.hirsel",
+                content: b"pub fn main(web: Dir) -> Result[(), ()] { Ok(()) }",
+            ),
+            compiler.WorkspaceFile(
+                path: "app.hirsel",
+                content: b"pub fn compose() -> app.App {\n    let notes = app.place(\"notes\", \"notes\")\n    app.new(\"review\", [app.host(notes), app.place_assets(notes, \"web\", \"site\")])\n}\n",
+            ),
+            compiler.WorkspaceFile(
+                path: "site/index.html",
+                content: b"<!doctype html><title>Notes</title>",
+            ),
+            compiler.WorkspaceFile(path: "site/icon.svg", content: b"<svg/>"),
+        ],
+        pins: [clone(frame)],
+        edits: [
+            BindDependency(
+                alias: "assets",
+                root: clone(frame.root),
+                registry: None,
+                allow: ["Dir", "Stderr"],
+                tests: true,
+            ),
+        ],
+        policy: None,
+    )
+    let review = match review_dependencies(c, input) {
+        Ok(take value) => take value,
+        Error(DependencyDiagnostics(message: reason, ..)) => fail(take reason),
+        Error(DependencyRefusal(Rejected(text))) => fail(take text),
+        _ => fail("member review refused"),
+    }
+    assert(review.selected.roots == [clone(frame.root)])
+    for file in review.plan.manifests {
+        overlay(mut input.files, file.path, file.content)
+    }
+    for lock in review.plan.locks {
+        overlay(mut input.files, lock.path, lock.content)
+    }
+    list.clear(mut input.edits)
+    list.clear(mut input.pins)
+    let production = result.unwrap(compiler.effective_lock(c, input, false))
+    assert(production.path == "hirsel.lock" && list.is_empty(production.roots))
+    let mut sources = compiler.AppSources(files: clone(input.files), libraries: [], review: None)
+    let first = match app_preview(c, sources) {
+        Ok(take value) => take value,
+        Error(Rejected(s)) => fail(take s),
+        Error(Internal(s)) => fail(take s),
+        _ => fail("could not reopen the preview"),
+    }
+    assert(list.is_empty(first.app.libraries))
+    sources.review = Some(clone(first.app.root))
+    assert(result.unwrap(app_preview(c, sources)).archive == first.archive)
+    for path in ["site/index.html", "site/icon.svg"] {
+        let mut changed = clone(sources)
+        overlay(mut changed.files, path, b"changed")
+        let Error(Rejected(reason)) = app_preview(c, changed) else {
+            fail("a changed asset survived review")
+        }
+        assert(reason == "App differs from its review")
+    }
+}

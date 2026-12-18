@@ -69,9 +69,8 @@ Dev requires saving edits to `hirsel.hcfg`, `hirsel.lock` and
 `hirsel.test.lock` before checking a draft. The current clients read the
 member and library inventory from `hirsel.lock`. The [OS inventory test](../../tests/analysis.test.mjs)
 checks that the owner test dependency leaves those members and roots
-unchanged. Workspaces with extra test-only library roots still need
-upstream lock selection. A leftover test lock can survive removal of the
-last test dependency, so its presence alone cannot select the inventory.
+unchanged. The installed clients still need the new Compiler operation
+before they can check workspaces with additional test-only roots.
 
 Check the source inventory and pinned bytes for the root, Desktop and Mosaic
 without opening a compiler workspace. Use the same populated store as the build.
@@ -79,6 +78,36 @@ without opening a compiler workspace. Use the same populated store as the build.
 ```sh
 hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/frozen_inputs \
   --package-store "$STORE" --rebind-dir "source=$PWD" --rebind-dir "packages=$STORE"
+```
+
+## In-memory dependency review
+
+The [source consumer](cli/dependencies.hirsel) is compiled with the native
+tests. It has no installed entry, write operation or approval authority.
+
+- A review passes an exact `compiler.DependencyRequest` to
+  `compiler.plan_dependencies`. Dev retains both lock proposals, manifest
+  edits and authority changes. It checks the proposed files in a private
+  copy. A request for additional permissions goes back to the reviewer.
+- A saved read calls `compiler.effective_lock` with no edits and tests enabled.
+  The compiler selects the required lock from the manifests. Missing or
+  stale required bytes stop the read. After the last test dependency goes
+  away, a leftover test lock is ignored. Dev builds the Analysis workspace
+  from the selected inventory and supplied library frames.
+- App preview passes the production inputs to `compiler.prepare_app` and
+  reopens the unsigned bytes with `compiler.check_app`. It compares the
+  root, declarations, requirements and library list. Review pins only
+  the App root. No signing, staging or publication takes place.
+
+The [native tests](cli/dependencies_test.hirsel) use the Desktop assets
+frame from the read-only package store. The workspaces under review are
+created in memory. Use a matching worker and frozen Analysis workspace.
+
+```sh
+hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/dependency_review \
+  --rebind-dir "packages=$STORE"
+hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/app_preview_after_test_edit \
+  --rebind-dir "packages=$STORE"
 ```
 
 ## Installed checks

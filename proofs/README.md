@@ -87,14 +87,12 @@ requires its own installed proof.
 
 ## Next operator client
 
-The [owner tests](../owner/README.md#open-site) exercised the unchanged
-`platform@1/browser` module from Hirsel `0392e81a` with the `2961e6b0`
-library sources and `b53e4c84` driver. Five Open App tests and seven
-existing owner tests passed uncached. The offline executable built against
-the original libraries. With all sources at `0392e81a`, the older driver
-stopped at `LANG-7` in `core/string.hirsel` before execution. Repeat the
-owner tests with a matching toolchain. Authentication, form delivery,
-redemption and installed access remain unverified.
+The [owner tests](../owner/README.md#open-site) use the typed
+`platform@1/browser` client from Hirsel `0392e81a`. All five Open App
+tests passed uncached in the standalone owner package with matching
+`1f5768cb` sources and driver. This resolves the older driver's
+`LANG-7` failure. Authentication, form delivery, redemption and
+installed access remain unverified.
 
 Hirsel `b25bb45e` joins launcher pairing to a durable, single-use Catalog
 claim. Use the existing `hirsel host pair` flow (`HOPAIR03`). A lost final
@@ -123,21 +121,30 @@ checks passing, including five successive edits compared with fresh results.
 Each completion query still starts a fresh editor check for the owning member.
 Reuse remains upstream work. Dev has not adopted this interface yet.
 
-## In-memory App preparation
+## In-memory dependencies and App preparation
 
-Hirsel `1ae58605` adds `compiler.prepare_app`. With a matching compiler
-worker and sources, pass the immutable revision's files and verified library
-frames to `compiler.AppSources(files, libraries, review)`. Compare the returned
-App root, declarations, requirements and libraries with the result of
-`compiler.check_app(c, prepared.archive)`. Review pins only the App root.
-The archive is unsigned. Trust, signing and staging remain separate decisions.
+The [Dev source tests](../dev/analysis/API.md#in-memory-dependency-review)
+exercise Hirsel's dependency planner (`8bedfbf0`) and unsigned App preparation
+(`1ae58605`). The component build at `8bedfbf0` timed out during compiler
+checking. The source checks below used Compiler's tested candidate
+`1f5768cb90bf6bc401a79fc94793128a99c8264a` with matching driver, worker,
+runtime and libraries. Its dependency API and implementation match the
+landing. All three native selectors passed uncached.
 
-Upstream tested `1e073078` against canonical pack output, including exclusion
-of a test dependency, a changed reviewed asset, missing library, wrong digest
-and input limits. Keep the 65,536-file and 512 MiB ceilings and any tighter
-worker limits on input and output. The OS driver lacks the adjacent
-`hirsel-worker` and its source libraries lack this call. Resume the OS
-check when both match, using in-memory inputs throughout.
+- `dependency_review` checked authority refusal, a test-only assets frame,
+  exact diagnostic coverage, stale and missing locks, a missing frame and
+  removal with a leftover test lock.
+- `app_preview_after_test_edit` excluded that frame from the production
+  archive, checked repeatable bytes and refused modified HTML and SVG.
+- `independent_reviews` kept the first review intact through a second edit,
+  missing manifest and fresh compiler open.
+
+The isolated workspace used the unchanged Analysis `cli`, `engine`, `lib`
+and `reader` packages with its own frozen lock. The full OS lock rejects
+the toolchain's HTTP/3 1.0.9 and QUIC 1.7.0. It still selects 1.0.8 and
+1.4.0 respectively. The OS `frozen_inputs` test passed on the pinned
+programs with the newer compiler source modules. Keep the installed
+switch separate until the workspace dependency set is qualified.
 
 ## Fleet networking inputs
 
