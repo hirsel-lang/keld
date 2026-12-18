@@ -163,7 +163,7 @@ stream from direct to relay and back to a changed direct address.
 
 ### Path measurements on QUIC 1.8.0
 
-The newer iroh source `a12b39cdf98b32071b03faa833c7fcacb37a6212` selects
+The newer iroh source `b9c02505135635f0f0687ebbbef75bf37c6ca2ad` selects
 QUIC `980eedff3cb8249a4537caaa956d2addb6e3e468`
 (`sha256:704ffaff8dd23ccc26aa91646cdf73b2713a45f07a28cc4aa73c6d14350bf4f9`).
 This pairing is for planning only. Hirsel and OS pins remain unchanged.
@@ -172,8 +172,14 @@ After confirming multipath, validating paths and resolving staged batches,
 Fleet calls `path_driver.observe_path(mut d, mut ep, id, boot)` once each
 for the incumbent and candidate. Immediately after each receive, including
 `Tick`, it calls `take_observations(mut d, mut ep, boot, mono)` with the same
-clock values. Only fresh outbound data enables
-`request_measurement(mut d, mut ep, id, boot)`. Late or ambiguous observations
+clock values. Share one `path_driver.measurement_allowance(packet_limit,
+profile_byte_limit)` per allocation across drivers, switches and rebinds.
+With fresh outbound data, call
+`path_driver.request_measurement(mut d, mut ep, mut allowance, id, boot)`
+and inspect `path_driver.measurement_remaining(allowance)`. In 12 upstream
+synthetic checks, two contexts shared five probes and 6,000 bytes. Only
+the last credit's winner moved. The next probe was refused with 1,199
+bytes left. Late or ambiguous observations
 cannot justify a move. Probe acknowledgments confer no delivery credit or authority.
 
 Upstream reported 19 QUIC and 46 iroh focused passes. In same-host simulation,
