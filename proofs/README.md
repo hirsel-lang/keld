@@ -9,13 +9,13 @@ store populated. Keep installed tests separate from tests using local doubles.
 | Codebase | Two owners approve against one head, an identical save supersedes a proposal, a replay changes the predecessor | [Store restart](../dev/codebase/lib/laws.hirsel), [all six transaction orders](../dev/codebase/lib/race.hirsel), [review UI](../dev/web/test/dom.test.js) | [Lean](lean/Codebase.lean), [TLA+](tla/Codebase.tla) |
 | Dev | A late draft check marks newer edits clean or counts toward saved review | [Draft requests](../tests/analysis.test.mjs), [editor races](../dev/web/test/dom.test.js), [Chromium](../tests/agents-ui-browser.mjs) | [Native compiler test](../dev/analysis/cli/tests.hirsel) compares an edited snapshot with a fresh one |
 | Hub | Publication reply disappears or an upgrade leaves a stale observation | [Receipt readback, saved upgrade and reopen](../os/hub/laws.hirsel) | [Lean](lean/Hub.lean) |
-| Accounts | A delayed edit clears new usage, or a duplicate claim spends twice | [Ledger](../accounts/place/tests.hirsel), [lost replies and reconnect](../tests/accounts-ui.test.mjs) | [TLA+](tla/Allowance.tla) |
+| Accounts | A delayed edit clears usage, a duplicate claim spends twice, or renewal bypasses a disconnect | [Ledger](../accounts/place/tests.hirsel), [generation](../accounts/place/generation_tests.hirsel), [synthetic renewal](../accounts/place/renewal_tests.hirsel), [reconnect](../tests/accounts-ui.test.mjs) | [TLA+ allowance model](tla/Allowance.tla) |
 | Agents | Old grants survive a birth change or a link silently selects a different proposal | [Manager](../agents/manager/tests.hirsel), [author](../agents/session/author.hirsel), [Agents to Dev](../tests/agents-ui-browser.mjs) | Compare exact issuer, birth, revision, generation and proposal in the relevant test |
 | Mosaic | A changed paint or undo receives another receipt, or a retry repaints after history eviction | [Store and power cuts](../mosaic/place/laws.hirsel), [browser session](../tests/mosaic.test.mjs) | Two stale artists compared with an independent array model |
 
 ## Seeded native checks
 
-These selectors currently execute 48, 24, 16, 24 and 40 tests respectively.
+These selectors currently execute 48, 24, 80, 24 and 40 tests respectively.
 The source checks used Hirsel libraries at `2961e6b0` with the `b53e4c84`
 driver. Record both revisions when using a source build.
 
@@ -27,7 +27,7 @@ hirsel test os/hub --frozen --rerun --sim --seeds 8 -j 2 \
   --filter publication_survives_reopen --filter lost_publication_reply \
   --filter attempted_move_invalidates
 hirsel test accounts/place --frozen --rerun --sim --seeds 8 -j 2 \
-  --filter delayed_allowance_edits --filter allowance_survives_reopen
+  --filter delayed_allowance_edits --filter allowance_survives_reopen --filter generation_
 hirsel test agents/manager --frozen --rerun --sim --seeds 8 -j 2 \
   --filter external_sign_in_cannot --filter only_current_exact_permissions \
   --filter only_pinned_apps

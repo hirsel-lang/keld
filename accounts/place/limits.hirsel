@@ -81,7 +81,7 @@ fn step(mut row: Ledger, action: inference.main.Command) -> Result[(), inference
             }
             row.status.offer.generation += 1
         },
-        Claim(offer, attempt) => {
+        Probe(offer, attempt) | Claim(offer, attempt) => {
             if row.status.offer.generation != offer.generation || row.status.offer.model != offer.model {
                 return Error(Conflict)
             }
@@ -99,8 +99,10 @@ fn step(mut row: Ledger, action: inference.main.Command) -> Result[(), inference
             if row.status.used >= row.status.limit {
                 return Error(Exhausted)
             }
-            list.push(mut row.attempts, clone(attempt))
-            row.status.used += 1
+            if let Claim(..) = action {
+                list.push(mut row.attempts, clone(attempt))
+                row.status.used += 1
+            }
         },
     }
     Ok(())
@@ -130,7 +132,7 @@ fn decide(
 ) -> Result[inference.main.Status, inference.main.Failure] waits {
     let mut row = load(d)?
     step(mut row, action)?
-    if let Read = action {
+    if let Read | Probe(..) = action {
         return Ok(clone(row.status))
     }
     let codec: std.codec.Codec[Ledger] = std.codec.of()

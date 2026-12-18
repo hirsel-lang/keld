@@ -60,26 +60,38 @@ pub type Generation: codec + send {
 pub type Failure: codec + send = Unauthorized | Invalid(String) | Conflict | Unavailable(String)
     | Disabled | Exhausted | Duplicate
 
-pub type Command: send = Read | Edit(Change) | Claim(Offer, Bytes)
+pub type Command: send = Read | Edit(Change) | Probe(Offer, Bytes) | Claim(Offer, Bytes)
 
 pub type Work: send {
     command: Command,
     reply: Sender[Result[Status, Failure]],
 }
 
+// Internal only. The handler never receives a provider credential.
+pub type Call: send {
+    input: Generation,
+    attempt: Bytes,
+    cancelled: Receiver[()],
+    reply: Sender[Result[lash.Answer, lash.ModelFault]],
+}
+
 pub type Grant: send =
     Verify(jwtbind.PublicGrant, jwtbind.PublicGrant)
     | Inspect(Sender[Work])
-    | Serve(Sender[Work], Net, Clock, Secret)
+    | Serve(Sender[Work], Sender[Call])
 
 fn ask(g: Grant, take action: Command) -> Result[Status, Failure] waits {
     let queue = match view g {
-        Serve(sender, _, _, _) => channel.sender(sender),
+        Serve(sender, _) => channel.sender(sender),
         Inspect(sender) => {
             if let Read = action { channel.sender(sender) } else { return Error(Disabled) }
         },
         Verify(_, _) => return Error(Unauthorized),
     }
+    command(queue, take action)
+}
+
+pub fn command(queue: Sender[Work], take action: Command) -> Result[Status, Failure] waits {
     let (take send, take from): (Sender[Result[Status, Failure]], Receiver[Result[Status, Failure]]) = channel.new(1u64)
     let Ok(()) = channel.send(queue, Work(command: take action, reply: take send)) else {
         return Error(Unavailable("Accounts is offline"))
@@ -104,20 +116,8 @@ pub fn configure(g: Grant, caller: runner.Caller, take change: Change) -> Result
     Ok(ask(g, Edit(take change)))
 }
 
-fn provider_address(net: Net, clock: Clock) -> Result[Addr, lash.ModelFault] waits {
-    let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64))
-    let mut ips: List[Ip] = list.new()
-    std.net.lookup(net, mut ips, PROVIDER, until) ?=> |_| Rejected("provider lookup failed")
-    for ip in ips {
-        if let V4(..) = ip {
-            return Ok(Addr(ip: ip, port: 443u16))
-        }
-    }
-    Error(Rejected("no IPv4 route to the provider"))
-}
-
 fn run(g: Grant, caller: runner.Caller, take input: Generation) -> Result[lash.Answer, lash.ModelFault] waits {
-    let Serve(_, net, clock, key) = view g else {
+    let Serve(_, calls) = view g else {
         return Error(Rejected("no provider grant"))
     }
     if caller.issuer != 3u8 || !session_subject(caller.subject, b"agent:") || input.request.warm || list.is_empty(input.request.key) {
@@ -132,32 +132,20 @@ fn run(g: Grant, caller: runner.Caller, take input: Generation) -> Result[lash.A
     for i in 0u64 .. 32u64 {
         list.push(mut turn, fingerprint[i])
     }
-    let approval = ask(g, Claim(clone(input.offer), take turn)) ?=> |reason| match reason {
-        Exhausted => Rejected("account allowance exhausted"),
-        Duplicate => Rejected("request already reserved"),
-        Conflict => Rejected("account changed"),
-        _ => Rejected("account access unavailable"),
+    let (take reply, take result_rx): (Sender[Result[lash.Answer, lash.ModelFault]], Receiver[Result[lash.Answer, lash.ModelFault]]) = channel.new(1u64)
+    let (take live, take cancelled): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let call = Call(input: take input, attempt: take turn, cancelled: take cancelled, reply: take reply)
+    let Ok(()) = channel.send(calls, take call) else {
+        return Error(Rejected("account source unavailable"))
     }
-    let provider = lash.provider.Provider(
-        model: lash.provider.Model(
-            dialect: OpenAi,
-            name: clone(approval.offer.model),
-            max_tokens: 8192u64,
-            cache_control: Off,
-            reasoning_enabled: None,
-        ),
-        endpoint: lash.provider.Endpoint(
-            address: provider_address(net, clock)?,
-            authority: PROVIDER,
-            prefix: "/api",
-            security: Https(PROVIDER, System),
-        ),
-        key: secret.share(key),
-        bounds: lash.provider.bounds(),
-        deadline_ms: 100000u64,
-    )
-    let Generation(request: take request, ..) = take input
-    lash.provider.ask(net, clock, provider, take request)
+    let result = channel.receive(result_rx)
+    drop(take live)
+    match take result {
+        Ok(Error(StreamDropped(_))) | Error(_) => Error(lash.provider.plan_fault(
+            0u16, "accounts", "reply_unconfirmed", "", "", OutcomeUnknown, Unresolved,
+        )),
+        Ok(take response) => take response,
+    }
 }
 
 pub fn generate(

@@ -1,0 +1,164 @@
+// One worker owns the source. The separate ledger stays responsive while
+// the source prepares a request. Only the durable Claim permits delivery.
+type Source[P: send]: send {
+    state: P,
+    prepare: fn(mut P, inference.main.Offer) -> Result[(), lash.ModelFault] waits,
+    deliver: fn(
+        P,
+        inference.main.Offer,
+        take lash.Request,
+    ) -> Result[lash.Answer, lash.ModelFault] waits,
+}
+
+fn refused(take reason: inference.main.Failure) -> lash.ModelFault {
+    match reason {
+        Exhausted => Rejected("account allowance exhausted"),
+        Duplicate => Rejected("request already reserved"),
+        Conflict => Rejected("account changed"),
+        _ => Rejected("account access unavailable"),
+    }
+}
+
+fn process[P: send](
+    mut source: Source[P],
+    queue: Sender[inference.main.Work],
+    take input: inference.main.Generation,
+    take attempt: Bytes,
+    cancelled: Receiver[()],
+) -> Result[lash.Answer, lash.ModelFault] waits {
+    let inference.main.Generation(offer: take offer, request: take request) = take input
+    inference.main.command(queue, Probe(clone(offer), clone(attempt))) ?=> refused
+    let Error(Empty) = channel.try_receive(cancelled) else {
+        return Error(Rejected("request cancelled"))
+    }
+    let prepare = source.prepare
+    prepare(mut source.state, offer)?
+    let Error(Empty) = channel.try_receive(cancelled) else {
+        return Error(Rejected("request cancelled"))
+    }
+    let approved = inference.main.command(queue, Claim(take offer, take attempt)) ?=> refused
+    let deliver = source.deliver
+    deliver(source.state, approved.offer, take request)
+}
+
+type Service[P: send]: send {
+    owner: Owner,
+    tasks: Tasks,
+    queue: Sender[inference.main.Work],
+    calls: Receiver[inference.main.Call],
+    source: Source[P],
+}
+
+fn service[P: send](take job: Service[P]) waits {
+    let Service(
+        owner: take owner,
+        tasks,
+        queue: take queue,
+        calls: take calls,
+        source: take state,
+    ) = take job
+    let worker = task.spawn(tasks, bytes 4194304u64, take owner, control)
+    let mut source = take state
+    while let Ok(take call) = channel.receive(calls) {
+        let inference.main.Call(
+            input: take input,
+            attempt: take attempt,
+            cancelled: take cancelled,
+            reply: take reply,
+        ) = take call
+        let response = process(mut source, queue, take input, take attempt, cancelled)
+        let _ = channel.send(reply, take response)
+    }
+    drop(take queue)
+    let _ = task.join(take worker)
+}
+
+fn start_owner[P: send](
+    d: Dir,
+    tasks: Tasks,
+    take provider: P,
+    prepare: fn(mut P, inference.main.Offer) -> Result[(), lash.ModelFault] waits,
+    deliver: fn(
+        P,
+        inference.main.Offer,
+        take lash.Request,
+    ) -> Result[lash.Answer, lash.ModelFault] waits,
+) -> (inference.main.Grant, Task[()]) waits {
+    let (
+        take queue,
+        take inbox,
+    ): (Sender[inference.main.Work], Receiver[inference.main.Work]) = channel.new(8u64)
+    let (
+        take send,
+        take calls,
+    ): (Sender[inference.main.Call], Receiver[inference.main.Call]) = channel.new(1u64)
+    let job = Service(
+        owner: Owner(dir: d, inbox: take inbox),
+        tasks,
+        queue: channel.sender(queue),
+        calls: take calls,
+        source: Source(state: take provider, prepare, deliver),
+    )
+    let worker = task.spawn(tasks, bytes 33554432u64, take job, service)
+    (Serve(take queue, take send), take worker)
+}
+
+// The configured source is held only by the owner. Its route is resolved
+// before the final allowance check. No alternative payer is selected.
+type Configured: send {
+    net: Net,
+    clock: Clock,
+    key: Secret,
+    address: Option[Addr],
+}
+
+fn provider_address(net: Net, clock: Clock) -> Result[Addr, lash.ModelFault] waits {
+    let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64))
+    let mut ips: List[Ip] = list.new()
+    std.net.lookup(net, mut ips, inference.main.PROVIDER, until)
+        ?=> |_| Rejected("provider lookup failed")
+    for ip in ips {
+        if let V4(..) = ip {
+            return Ok(Addr(ip: ip, port: 443u16))
+        }
+    }
+    Error(Rejected("no IPv4 route to the provider"))
+}
+
+fn resolve(
+    mut source: Configured,
+    _offer: inference.main.Offer,
+) -> Result[(), lash.ModelFault] waits {
+    source.address = None
+    source.address = Some(provider_address(source.net, source.clock)?)
+    Ok(())
+}
+
+fn issue(
+    source: Configured,
+    offer: inference.main.Offer,
+    take request: lash.Request,
+) -> Result[lash.Answer, lash.ModelFault] waits {
+    let Some(address) = source.address else {
+        return Error(Rejected("provider unavailable"))
+    }
+    let provider = lash.provider.Provider(
+        model: lash.provider.Model(
+            dialect: OpenAi,
+            name: clone(offer.model),
+            max_tokens: 8192u64,
+            cache_control: Off,
+            reasoning_enabled: None,
+        ),
+        endpoint: lash.provider.Endpoint(
+            address: address,
+            authority: inference.main.PROVIDER,
+            prefix: "/api",
+            security: Https(inference.main.PROVIDER, System),
+        ),
+        key: secret.share(source.key),
+        bounds: lash.provider.bounds(),
+        deadline_ms: 100000u64,
+    )
+    lash.provider.ask(source.net, source.clock, provider, take request)
+}

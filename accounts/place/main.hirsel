@@ -44,7 +44,7 @@ fn share(seed: inference.main.Grant, _h: (), _input: ()) -> Result[inference.mai
     match view seed {
         Verify(operator, agent) => Ok(Verify(jwtbind.share_public(operator), jwtbind.share_public(agent))),
         Inspect(queue) => Ok(Inspect(channel.sender(queue))),
-        Serve(queue, net, clock, key) => Ok(Serve(channel.sender(queue), net, clock, secret.share(key))),
+        Serve(queue, calls) => Ok(Serve(channel.sender(queue), channel.sender(calls))),
     }
 }
 
@@ -181,10 +181,11 @@ fn serve(
     net: Net, api_key: Secret, browser: places.Seed, entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
     let base = config(data, clock, random, tasks, args, trust.browser_origin(browser)?)?
-    let (take send, take worker) = ledger(data, tasks)
+    let source = Configured(net, clock, key: secret.share(api_key), address: None)
+    let (take access, take worker) = start_owner(data, tasks, take source, resolve, issue)
     let ended = runner.serve_checked(
         entry, args, take base, code.describe(startup), code.describe(provide),
-        (clock, Serve(take send, net, clock, secret.share(api_key))), None,
+        (clock, take access), None,
     )
     let _ = task.join(take worker)
     take ended

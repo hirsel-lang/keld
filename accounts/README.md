@@ -20,18 +20,39 @@ remaining request budget, generation and hashed attempt identities. It stores
 neither prompts nor replies. Only one serving process may own this directory.
 
 An allowance change compares the submitted generation with the saved one. Pause
-blocks new reservations. It cannot retract work already accepted by the provider.
+blocks new reservations. It cannot retract work that Accounts already reserved.
 Resume changes the generation again and keeps the usage count. Disconnect drops
 the allowance. The owner must explicitly allow a model again to enable spending.
 
 ## Running without a provider
 
-The checked-in [manifest](place/hirsel.hcfg) selects the pinned offline entry in [place/main.hirsel](place/main.hirsel) needs only its
-directory, clock, randomness, tasks and the Hub birth seed. Install the public
+The checked-in [manifest](place/hirsel.hcfg) selects the pinned [offline entry](place/main.hirsel).
+It needs only its directory, clock, randomness, tasks and the Hub birth seed. Install the public
 verifier keys and the exact view origins before launch.
 A viewer can inspect status without providing a key. The enabled entry requires a
 sealed OpenRouter key restricted to TLS at `openrouter.ai`. No browser page or
 agent session receives the key.
+
+## How generation spends a slot
+
+The [provider worker](place/provider.hirsel) owns the configured source and
+processes requests one at a time. The ledger can still accept changes during a
+slow request. Accounts checks the offer and request identity before preparing
+the source, then checks them again when it saves the reservation. A failed
+lookup, cancellation observed during preparation, or a disconnect committed
+before reservation costs no slot. The reservation is the cutoff. A later
+disconnect cannot guarantee that no provider bytes will be sent.
+
+If a reply disappears, the agent must treat the outcome as unknown. Accounts
+keeps the reservation through restart and refuses the same request under that
+allowance. Changing the provider credential doesn't reset the counter.
+
+The [rotation](place/generation_tests.hirsel) and [renewal](place/renewal_tests.hirsel)
+tests use synthetic issuer replies and the real generation and allowance
+operations. They exercise cancellation, rejected issuer replies and lost
+responses. The configured source still uses one static key. Verification of
+issuer identity, protected renewal and durable recovery of a replacement
+credential require the upstream protected operations.
 
 The browser uses the generated Place SDK and separate, audience-bound access.
 Use the [owner program](../owner/README.md#browser-connections) to issue a

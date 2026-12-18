@@ -1,0 +1,312 @@
+// Public test facts stand in for the issuer's verified result. No token is
+// constructed. Each exchange can consume its predecessor only once.
+type Renewal: send {
+    issuer: String,
+    account: String,
+    payer: String,
+    scope: String,
+    operation: u64,
+    previous: u64,
+    version: u64,
+    expires: u64,
+}
+
+fn successor() -> Renewal {
+    Renewal(
+        issuer: "test",
+        account: "A",
+        payer: "P",
+        scope: "generate",
+        operation: 17,
+        previous: 7,
+        version: 8,
+        expires: 200,
+    )
+}
+
+type Expiring: send {
+    started: Sender[()],
+    response: Receiver[Renewal],
+    issued: Sender[Bytes],
+    attempted: bool,
+    ready: Option[u64],
+}
+
+fn renew(mut source: Expiring, offer: inference.main.Offer) -> Result[(), lash.ModelFault] waits {
+    if source.ready == Some(offer.generation) {
+        return Ok(())
+    }
+    if source.attempted {
+        return Error(Rejected("sign in again"))
+    }
+    source.attempted = true
+    result.unwrap(channel.send(source.started, ()))
+    let Ok(reply) = channel.receive(source.response) else {
+        return Error(Rejected("renewal unknown"))
+    }
+    if reply.issuer != "test"
+        || reply.account != "A"
+        || reply.payer != "P"
+        || reply.scope != "generate"
+        || reply.operation != 17
+        || reply.previous != 7
+        || reply.version != 8
+        || reply.expires <= 100 {
+        return Error(Rejected("renewal mismatch"))
+    }
+    source.ready = Some(offer.generation)
+    Ok(())
+}
+
+fn renewed_delivery(
+    source: Expiring,
+    offer: inference.main.Offer,
+    take request: lash.Request,
+) -> Result[lash.Answer, lash.ModelFault] waits {
+    assert(source.ready == Some(offer.generation))
+    result.unwrap(channel.send(source.issued, clone(request.key)))
+    Ok(lash.Answer(
+        text: "renewed",
+        calls: [],
+        stop: "end",
+        usage: lash.unknown_usage(),
+        layout: [],
+        prefix: b"",
+    ))
+}
+
+fn expiring() -> (Expiring, Receiver[()], Sender[Renewal], Receiver[Bytes]) {
+    let (take started, take starts): (Sender[()], Receiver[()]) = channel.new(2u64)
+    let (take reply, take response): (Sender[Renewal], Receiver[Renewal]) = channel.new(1u64)
+    let (take issued, take calls): (Sender[Bytes], Receiver[Bytes]) = channel.new(2u64)
+    (
+        Expiring(
+            started: take started,
+            response: take response,
+            issued: take issued,
+            attempted: false,
+            ready: None,
+        ),
+        take starts,
+        take reply,
+        take calls,
+    )
+}
+
+fn spend(
+    take args: (inference.main.Grant, inference.main.Offer, Bytes),
+) -> Result[lash.Answer, lash.ModelFault] waits {
+    let (take g, take offer, take id) = take args
+    generation(g, generation_agent(), offer, id, false)
+}
+
+fn pending(
+    tasks: Tasks,
+    g: inference.main.Grant,
+    offer: inference.main.Offer,
+    take id: Bytes,
+) -> Task[Result[lash.Answer, lash.ModelFault]] {
+    task.spawn(
+        tasks,
+        bytes 2097152u64,
+        (result.unwrap(share(g, (), ())), clone(offer), take id),
+        spend,
+    )
+}
+
+@test
+fn generation_concurrent_renewal(dir: Dir, tasks: Tasks) waits {
+    let (take source, take starts, take reply, take calls) = expiring()
+    let (take g, take worker) = start_owner(dir, tasks, take source, renew, renewed_delivery)
+    let offer = allow_ten(g)
+    let first = pending(tasks, g, offer, b"first")
+    result.unwrap(channel.receive(starts))
+    let second = pending(tasks, g, offer, b"second")
+    assert(generation_status(g).used == 0)
+    result.unwrap(channel.send(reply, successor()))
+    drop(take reply)
+    assert(result.unwrap(result.unwrap(task.join(take first))).text == "renewed")
+    assert(result.unwrap(result.unwrap(task.join(take second))).text == "renewed")
+    assert(generation_status(g).used == 2)
+    drop(take g)
+    result.unwrap(task.join(take worker))
+    let Error(Closed) = channel.try_receive(starts) else {
+        fail("duplicate renewal")
+    }
+    assert(result.unwrap(channel.receive(calls)) == b"first")
+    assert(result.unwrap(channel.receive(calls)) == b"second")
+    let Error(Closed) = channel.try_receive(calls) else {
+        fail("duplicate issue")
+    }
+}
+
+@test
+fn generation_disconnect_during_renewal(dir: Dir, tasks: Tasks) waits {
+    let (take source, take starts, take reply, take calls) = expiring()
+    let (take g, take worker) = start_owner(dir, tasks, take source, renew, renewed_delivery)
+    let offer = allow_ten(g)
+    let waiting = pending(tasks, g, offer, b"first")
+    result.unwrap(channel.receive(starts))
+    let disconnect = inference.main.Change(expected: offer.generation, action: Disconnect)
+    let off = result
+        .unwrap(result.unwrap(inference.main.configure(g, generation_owner(), take disconnect)))
+    assert(off.state == Disconnected)
+    result.unwrap(channel.send(reply, successor()))
+    let Error(Rejected("account changed")) = result.unwrap(task.join(take waiting)) else {
+        fail("late renewal")
+    }
+    let Error(
+        Rejected("account changed"),
+    ) = generation(g, generation_agent(), offer, b"late", false) else {
+        fail("revived")
+    }
+    same_status(generation_status(g), off)
+    drop(take g)
+    result.unwrap(task.join(take worker))
+    same_status(result.unwrap(decide(dir, Read)), off)
+    let Error(Closed) = channel.try_receive(calls) else {
+        fail("delivered after disconnect")
+    }
+}
+
+@test
+fn generation_cancel_during_renewal(dir: Dir, tasks: Tasks) waits {
+    let (take source, take starts, take reply, take calls) = expiring()
+    let (take g, take worker) = start_owner(dir, tasks, take source, renew, renewed_delivery)
+    let offer = allow_ten(g)
+    let mut waiting = pending(tasks, g, offer, b"cancelled")
+    result.unwrap(channel.receive(starts))
+    task.cancel(mut waiting)
+    let Error(Cancelled(_)) = task.join(take waiting) else {
+        fail("caller still running")
+    }
+    result.unwrap(channel.send(reply, successor()))
+    drop(take reply)
+    let next = result.unwrap(generation(g, generation_agent(), offer, b"next", false))
+    assert(next.text == "renewed" && generation_status(g).used == 1)
+    drop(take g)
+    result.unwrap(task.join(take worker))
+    let Error(Closed) = channel.try_receive(starts) else {
+        fail("repeated renewal")
+    }
+    assert(result.unwrap(channel.receive(calls)) == b"next")
+    let Error(Closed) = channel.try_receive(calls) else {
+        fail("cancelled call delivered")
+    }
+}
+
+@test
+fn generation_lost_owner_requires_recovery(dir: Dir, tasks: Tasks) waits {
+    let (take source, take starts, take reply, take calls) = expiring()
+    let (take g, take owner) = start_owner(dir, tasks, take source, renew, renewed_delivery)
+    let mut worker = take owner
+    let offer = allow_ten(g)
+    let waiting = pending(tasks, g, offer, b"first")
+    result.unwrap(channel.receive(starts))
+    task.cancel(mut worker)
+    let Error(Cancelled(_)) = task.join(take worker) else {
+        fail("owner still running")
+    }
+    let Error(Plan(info, Unresolved)) = result.unwrap(task.join(take waiting)) else {
+        fail("lost owner settled")
+    }
+    assert(info.recovery == OutcomeUnknown)
+    assert(result.is_err(channel.send(reply, successor())))
+    let Error(Closed) = channel.try_receive(calls) else {
+        fail("unexpected delivery")
+    }
+    drop(take g)
+
+    // An allowance on disk alone gives a reopened owner no usable source.
+    let (take issuer, take inbox): (Sender[IssuerEvent], Receiver[IssuerEvent]) = channel.new(1u64)
+    let (
+        take reopened,
+        take next,
+    ) = start_owner(dir, tasks, take issuer, issuer_unavailable, synthetic_delivery)
+    let current = generation_status(reopened)
+    assert(current.offer == offer && current.used == 0 && current.state == Enabled)
+    let Error(
+        Rejected("source unavailable"),
+    ) = generation(reopened, generation_agent(), offer, b"other", false) else {
+        fail("stale source reused")
+    }
+    same_status(generation_status(reopened), current)
+    drop(take reopened)
+    result.unwrap(task.join(take next))
+    let Error(Closed) = channel.try_receive(inbox) else {
+        fail("provider contacted")
+    }
+}
+
+@test
+fn generation_refuses_substituted_and_missing_renewals(dir: Dir, tasks: Tasks) waits {
+    for n in 0u64 .. 9u64 {
+        let (take source, take starts, take reply, take calls) = expiring()
+        let (take g, take worker) = start_owner(dir, tasks, take source, renew, renewed_delivery)
+        let offer = if n == 0 {
+            allow_ten(g)
+        } else {
+            clone(generation_status(g).offer)
+        }
+        let mut wrong = successor()
+        match n {
+            0 => {
+                wrong.issuer = "another"
+            },
+            1 => {
+                wrong.account = "B"
+            },
+            2 => {
+                wrong.payer = "Q"
+            },
+            3 => {
+                wrong.scope = "generate admin"
+            },
+            4 => {
+                wrong.operation = 18
+            },
+            5 => {
+                wrong.previous = 6
+            },
+            6 => {
+                wrong.version = 7
+            },
+            7 => {
+                wrong.expires = 100
+            },
+            _ => (),
+        }
+        if n < 8 {
+            result.unwrap(channel.send(reply, take wrong))
+        }
+        drop(take reply)
+        let Error(
+            Rejected(reason),
+        ) = generation(g, generation_agent(), offer, b"first", false) else {
+            fail("bad source")
+        }
+        assert(
+            reason
+                == if n < 8 {
+                    "renewal mismatch"
+                } else {
+                    "renewal unknown"
+                },
+        )
+        let Error(
+            Rejected("sign in again"),
+        ) = generation(g, generation_agent(), offer, b"other", false) else {
+            fail("reused predecessor")
+        }
+        assert(generation_status(g).used == 0)
+        drop(take g)
+        result.unwrap(task.join(take worker))
+        result.unwrap(channel.receive(starts))
+        let Error(Closed) = channel.try_receive(starts) else {
+            fail("duplicate renewal")
+        }
+        let Error(Closed) = channel.try_receive(calls) else {
+            fail("wrong payer")
+        }
+    }
+}
