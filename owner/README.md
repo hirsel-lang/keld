@@ -102,6 +102,20 @@ choices in the UI. The manager still enforces the project and scope. Each
 view opens separately and requires its own connection file. A link carries
 no credential, unsaved text or approval.
 
+## Open site
+
+This offline tool cannot open an installed site. It has no authenticated HTTPS
+page or private browser response path. No command takes an approval or emits a
+handoff form.
+
+The private owner logic reviews one complete selection and presents a form
+once per approval. Its tests supply synthetic page context and handoff data.
+The eventual issuer must authenticate the action, protect it against cross-site
+requests, and keep the operator session on the server. It must use the checked
+target and code from the same operator session and honor the form's response
+headers. A close decision requires ending that session. A lost reply leaves
+termination uncertain.
+
 ## Verification
 
 Run `hirsel check owner --frozen` and `hirsel test owner --frozen --rerun`.

@@ -1,0 +1,176 @@
+fn example_page() -> OwnerPage {
+    OwnerPage(
+        session: 11,
+        origin: "https://owner.test",
+        choice: SiteChoice(
+            pin: "work",
+            tenant: "test",
+            installation: "notes",
+            member: "web",
+            selection: "complete-opaque-selection-a",
+        ),
+    )
+}
+
+fn example_review() -> Opening {
+    let page = example_page()
+    result.unwrap(review_site(Some(clone(page)), [clone(page.choice)]))
+}
+
+fn example_approved() -> Opening {
+    let mut opening = example_review()
+    assert(approve_site(mut opening, Some(example_page()), true))
+    take opening
+}
+
+fn example_handoff() -> (String, String) {
+    ("https://child.test:8443/hirsel/handoff", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+}
+
+@test
+fn open_app_requires_issuer_and_exact_review() {
+    let page = example_page()
+    let offers: List[SiteChoice] = [clone(page.choice)]
+    let Error("Open site unavailable.") = review_site(None, offers) else { fail("offline") }
+    for origin in ["", "null", "http://owner.test", "https://owner.test/", "https://owner.test:443"] {
+        let mut other = example_page()
+        other.origin = clone(origin)
+        let Error("Open site unavailable.") = review_site(Some(take other), offers) else {
+            fail("insecure page")
+        }
+    }
+    let Error("Ambiguous site selection.") = review_site(
+        Some(clone(page)), [clone(page.choice), clone(page.choice)],
+    ) else { fail("duplicate") }
+    let mut other = example_page()
+    other.choice.selection = "complete-opaque-selection-b"
+    let Error("Choose a current site.") = review_site(Some(clone(other)), offers) else {
+        fail("wrong selection")
+    }
+    let mut review = result.unwrap(review_site(
+        Some(clone(page)), [clone(other.choice), clone(page.choice)],
+    ))
+    assert(review_fields(review) == [
+        ("Owner origin", "https://owner.test"),
+        ("Operator pin", "work"),
+        ("Tenant", "test"),
+        ("Installation", "notes"),
+        ("Member", "web"),
+        ("Selection", "complete-opaque-selection-a"),
+    ])
+    assert(!approve_site(mut review, Some(clone(page)), false))
+    assert(list.len(review_fields(review)) == 0)
+    assert(!approve_site(mut review, Some(clone(page)), true))
+    assert(!end_required(mut review, Logout))
+    let mut absent = example_review()
+    assert(!approve_site(mut absent, None, true))
+    for field in 0u64 .. 7u64 {
+        let mut changed = example_page()
+        match field {
+            0 => { changed.session = 12 },
+            1 => { changed.origin = "https://other.test" },
+            2 => { changed.choice.pin = "other" },
+            3 => { changed.choice.tenant = "other" },
+            4 => { changed.choice.installation = "other" },
+            5 => { changed.choice.member = "other" },
+            _ => { changed.choice.selection = "complete-opaque-selection-b" },
+        }
+        let mut fresh = example_review()
+        assert(!approve_site(mut fresh, Some(clone(changed)), true))
+        let mut approved = example_approved()
+        assert(option.is_none(present_site(
+            mut approved, Some(take changed), 1, 90, 10, example_handoff(),
+        )))
+        assert(end_required(mut approved, Abandoned))
+    }
+}
+
+@test
+fn open_app_one_private_form_survives_response() {
+    let mut opening = example_approved()
+    assert(!approve_site(mut opening, Some(example_page()), true))
+    let form = option.unwrap(present_site(
+        mut opening, Some(example_page()), 1, 90, 10, example_handoff(),
+    ))
+    assert(form.html == "<!doctype html><title>Open site</title><form method=\"post\" target=\"_top\" action=\"https://child.test:8443/hirsel/handoff\" autocomplete=\"off\"><input type=\"hidden\" name=\"code\" value=\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"><button type=\"submit\">Open site</button></form>")
+    assert(form.headers == [
+        ("Content-Type", "text/html; charset=utf-8"),
+        ("Cache-Control", "private, no-store"),
+        ("Referrer-Policy", "origin"),
+        ("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action https://child.test:8443/hirsel/handoff"),
+    ])
+    assert(option.is_none(present_site(
+        mut opening, Some(example_page()), 2, 91, 11, example_handoff(),
+    )))
+    assert(!end_required(mut opening, TimeAdvanced(89)))
+    assert(opening.state == Presented(90))
+    assert(!end_required(mut opening, TimeAdvanced(90)))
+    assert(opening.state == Expired)
+    assert(!end_required(mut opening, TimeAdvanced(1)))
+    assert(!approve_site(mut opening, Some(example_page()), true))
+    assert(opening.state == Expired)
+}
+
+@test
+fn open_app_refuses_unsafe_or_abandoned_forms() {
+    let (target, code) = example_handoff()
+    for bad in [
+        "http://child.test/hirsel/handoff",
+        "https://child.test/other",
+        "https://child.test/hirsel/handoff?code=bad",
+        "https://owner.test@child.test/hirsel/handoff",
+        "https://child.test\" onclick=\"x/hirsel/handoff",
+    ] {
+        let mut opening = example_approved()
+        assert(option.is_none(present_site(
+            mut opening, Some(example_page()), 1, 90, 10, (clone(bad), clone(code)),
+        )))
+        assert(end_required(mut opening, Abandoned))
+    }
+    for bad in ["", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\""] {
+        let mut opening = example_approved()
+        assert(option.is_none(present_site(
+            mut opening, Some(example_page()), 1, 90, 10, (clone(target), clone(bad)),
+        )))
+        assert(end_required(mut opening, Abandoned))
+    }
+    let expired: List[(Option[OwnerPage], u64, u64)] = [
+        (None, 90, 10), (Some(example_page()), 10, 11), (Some(example_page()), 90, 10),
+    ]
+    for (page, session_end, code_end) in expired {
+        let mut opening = example_approved()
+        assert(option.is_none(present_site(
+            mut opening, page, 10, session_end, code_end, example_handoff(),
+        )))
+        assert(option.is_none(present_site(
+            mut opening, Some(example_page()), 1, 90, 10, example_handoff(),
+        )))
+        assert(end_required(mut opening, Abandoned))
+    }
+}
+
+@test
+fn open_app_close_logout_and_uncertainty() {
+    for reason in [CloseSite, Logout, Teardown, Abandoned, SubmissionUncertain, Invalidated] {
+        let mut opening = example_approved()
+        if reason != Abandoned {
+            assert(option.is_some(present_site(
+                mut opening, Some(example_page()), 1, 90, 10, example_handoff(),
+            )))
+        }
+        assert(end_required(mut opening, reason))
+        assert(!end_required(mut opening, Logout))
+        assert(opening.state == Ending)
+        end_reply(mut opening, false)
+        assert(!end_required(mut opening, TimeAdvanced(91)))
+        assert(!end_required(mut opening, CloseSite))
+        assert(opening.state == EndUncertain)
+        assert(option.is_none(present_site(
+            mut opening, Some(example_page()), 2, 90, 10, example_handoff(),
+        )))
+    }
+    let mut opening = example_approved()
+    assert(end_required(mut opening, Logout))
+    end_reply(mut opening, true)
+    assert(opening.state == Ended && !end_required(mut opening, Teardown))
+}

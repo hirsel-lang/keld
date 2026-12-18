@@ -3,13 +3,13 @@ pkg_v1.Package(
     version: "1.0.0",
     min_hirsel: "0.6.0",
     charge: ChargeV1,
-    sources: [("main.hirsel", "main"), ("profile.hirsel", "main")],
+    sources: [("main.hirsel", "main"), ("profile.hirsel", "main"), ("open.hirsel", "main")],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
     ],
     program: Some(Program(grants: Some([Stdin, Stdout, Stderr, Clock, Random]))),
     tests: Some(Tests(
-        sources: [("laws.hirsel", "main")],
+        sources: [("laws.hirsel", "main"), ("open_laws.hirsel", "main")],
         grants: [],
         runs: [],
     )),

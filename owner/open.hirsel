@@ -1,0 +1,161 @@
+type SiteChoice: key {
+    pin: String,
+    tenant: String,
+    installation: String,
+    member: String,
+    selection: String
+}
+
+// Only the authenticated issuer with a private response path can supply this context.
+type OwnerPage: key {
+    session: u64,
+    origin: String,
+    choice: SiteChoice
+}
+
+type OpeningState: key =
+    Reviewing | Approved | Cancelled | Presented(u64) | EndNeeded | Ending | EndUncertain | Ended | Expired
+
+type Opening {
+    page: OwnerPage,
+    state: OpeningState
+}
+
+fn https_origin(text: String) -> bool {
+    std.http_origin.origin_allowed(std.http_origin.granted_origin(), Some(string.as_bytes(text)))
+}
+
+fn review_site(
+    issuer: Option[OwnerPage],
+    offers: List[SiteChoice],
+) -> Result[Opening, String] {
+    let Some(page) = view issuer else {
+        return Error("Open site unavailable.")
+    }
+    if !https_origin(page.origin) {
+        return Error("Open site unavailable.")
+    }
+    let choice = view page.choice
+    let mut found = false
+    for offer in offers {
+        if offer == choice {
+            if found {
+                return Error("Ambiguous site selection.")
+            }
+            found = true
+        }
+    }
+    if !found || choice.pin == "" || choice.tenant == "" || choice.installation == ""
+        || choice.member == "" || choice.selection == "" {
+        return Error("Choose a current site.")
+    }
+    Ok(Opening(page: clone(page), state: Reviewing))
+}
+
+fn review_fields(opening: Opening) -> List[(String, String)] {
+    if opening.state != Reviewing {
+        return []
+    }
+    let choice = view opening.page.choice
+    [
+        ("Owner origin", clone(opening.page.origin)),
+        ("Operator pin", clone(choice.pin)),
+        ("Tenant", clone(choice.tenant)),
+        ("Installation", clone(choice.installation)),
+        ("Member", clone(choice.member)),
+        ("Selection", clone(choice.selection)),
+    ]
+}
+
+fn approve_site(mut opening: Opening, current: Option[OwnerPage], approve: bool) -> bool {
+    if opening.state != Reviewing {
+        return false
+    }
+    opening.state = Cancelled
+    let Some(page) = view current else {
+        return false
+    }
+    if !approve || page != opening.page {
+        return false
+    }
+    opening.state = Approved
+    true
+}
+
+type PrivateForm {
+    headers: List[(String, String)],
+    html: String
+}
+
+// Target and code come together from the verified handoff, never from the action.
+fn present_site(
+    mut opening: Opening,
+    current: Option[OwnerPage],
+    now: u64,
+    session_end: u64,
+    code_end: u64,
+    take handoff: (String, String),
+) -> Option[PrivateForm] {
+    if opening.state != Approved {
+        return None
+    }
+    opening.state = EndNeeded
+    let Some(page) = view current else {
+        return None
+    }
+    if page != opening.page || now >= session_end || now >= code_end {
+        return None
+    }
+    let (target, code) = view handoff
+    let destination = std.string.strip_suffix(target, "/hirsel/handoff")?
+    if !https_origin(destination) || string.byte_len(code) != 64 {
+        return None
+    }
+    for ch in string.as_bytes(code) {
+        if std.hex.digit(ch) == 255u8 || ch >= b'A' && ch <= b'F' {
+            return None
+        }
+    }
+    let html = "<!doctype html><title>Open site</title><form method=\"post\" target=\"_top\" action=\"\(target)\" autocomplete=\"off\"><input type=\"hidden\" name=\"code\" value=\"\(code)\"><button type=\"submit\">Open site</button></form>"
+    opening.state = Presented(session_end)
+    Some(PrivateForm(
+        headers: [
+            ("Content-Type", "text/html; charset=utf-8"),
+            ("Cache-Control", "private, no-store"),
+            ("Referrer-Policy", "origin"),
+            ("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action \(target)"),
+        ],
+        html: take html,
+    ))
+}
+
+type SiteEvent: key =
+    TimeAdvanced(u64) | CloseSite | Logout | Teardown | Abandoned | SubmissionUncertain | Invalidated
+
+fn end_required(mut opening: Opening, event: SiteEvent) -> bool {
+    if let TimeAdvanced(now) = event {
+        if let Presented(end) = opening.state {
+            if now >= end {
+                opening.state = Expired
+            }
+        }
+        return false
+    }
+    match opening.state {
+        Reviewing => {
+            opening.state = Cancelled
+            false
+        },
+        Approved | Presented(_) | EndNeeded => {
+            opening.state = Ending
+            true
+        },
+        _ => false,
+    }
+}
+
+fn end_reply(mut opening: Opening, confirmed: bool) {
+    if opening.state == Ending {
+        opening.state = if confirmed { Ended } else { EndUncertain }
+    }
+}
