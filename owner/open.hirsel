@@ -1,161 +1,276 @@
-type SiteChoice: key {
-    pin: String,
-    tenant: String,
-    installation: String,
-    member: String,
-    selection: String
-}
-
-// Only the authenticated issuer with a private response path can supply this context.
-type OwnerPage: key {
+// Supplied only by an authenticated owner page with a private response path.
+type OwnerPage {
     session: u64,
+    pin: String,
+    issuer: Bytes,
     origin: String,
-    choice: SiteChoice
+    selection: platform.operator.AppSelection,
 }
 
-type OpeningState: key =
-    Reviewing | Approved | Cancelled | Presented(u64) | EndNeeded | Ending | EndUncertain | Ended | Expired
+type OpeningState =
+    Reviewing
+    | Cancelled
+    | Presented(platform.browser.Session)
+    | EndUncertain
+    | Ended
+    | Expired
+    | StartUncertain
 
 type Opening {
     page: OwnerPage,
-    state: OpeningState
+    state: OpeningState,
 }
 
-fn https_origin(text: String) -> bool {
-    std.http_origin.origin_allowed(std.http_origin.granted_origin(), Some(string.as_bytes(text)))
+type PrivateForm {
+    headers: List[(String, String)],
+    html: String,
 }
+
+type OpenFailure = Unavailable | Private | Changed | Unconfirmed | Refused
 
 fn review_site(
     issuer: Option[OwnerPage],
-    offers: List[SiteChoice],
-) -> Result[Opening, String] {
+    offers: List[platform.operator.AppSelection],
+) -> Result[Opening, OpenFailure] {
     let Some(page) = view issuer else {
-        return Error("Open site unavailable.")
+        return Error(Unavailable)
     }
-    if !https_origin(page.origin) {
-        return Error("Open site unavailable.")
+    if page.pin == ""
+        || list.len(page.issuer) != 16
+        || !std.http_origin.origin_allowed(
+            std.http_origin.granted_origin(),
+            Some(string.as_bytes(page.origin)),
+        ) {
+        return Error(Unavailable)
     }
-    let choice = view page.choice
-    let mut found = false
+    let choice = view page.selection
+    if choice.scope.tenant == ""
+        || choice.scope.alias == ""
+        || choice.scope.member == ""
+        || choice.key == ""
+        || choice.interface == ""
+        || list.is_empty(choice.identity) {
+        return Error(Changed)
+    }
+    let mut matched = false
     for offer in offers {
-        if offer == choice {
-            if found {
-                return Error("Ambiguous site selection.")
+        if platform.browser.same_selection(offer, page.selection) {
+            if matched {
+                return Error(Changed)
             }
-            found = true
+            matched = true
         }
     }
-    if !found || choice.pin == "" || choice.tenant == "" || choice.installation == ""
-        || choice.member == "" || choice.selection == "" {
-        return Error("Choose a current site.")
+    if !matched {
+        return Error(Changed)
     }
     Ok(Opening(page: clone(page), state: Reviewing))
 }
 
 fn review_fields(opening: Opening) -> List[(String, String)] {
-    if opening.state != Reviewing {
+    let Reviewing = view opening.state else {
         return []
     }
-    let choice = view opening.page.choice
-    [
-        ("Owner origin", clone(opening.page.origin)),
-        ("Operator pin", clone(choice.pin)),
-        ("Tenant", clone(choice.tenant)),
-        ("Installation", clone(choice.installation)),
-        ("Member", clone(choice.member)),
-        ("Selection", clone(choice.selection)),
+    let page = view opening.page
+    let choice = view page.selection
+    let scope = view choice.scope
+    let mut fields: List[
+        (String, String),
+    ] = [
+        ("Owner origin", clone(page.origin)),
+        ("Operator pin", clone(page.pin)),
+        ("Operator issuer", "\(page.issuer:x)"),
+        ("Tenant", clone(scope.tenant)),
+        ("Installation", clone(scope.alias)),
+        ("Installation ID", "\(scope.install_id:x)"),
+        ("Member", clone(scope.member)),
+        ("Birth", "\(scope.birth)"),
+        ("Activation", "\(scope.activation)"),
+        ("Generation", "\(scope.generation)"),
+        ("Revision", "\(scope.revision:x)"),
+        ("Root", "\(scope.root:x)"),
+        ("Digest", "\(scope.digest:x)"),
+        ("Key", clone(choice.key)),
+        ("Interface", clone(choice.interface)),
+        ("Identity", "\(choice.identity:x)"),
     ]
+    if let Some(release) = view scope.release {
+        list.push(mut fields, ("Release", clone(release.scoped_name)))
+        list.push(mut fields, ("Version", clone(release.version)))
+        list.push(mut fields, ("Lineage", "\(release.lineage:x)"))
+        list.push(mut fields, ("Mapping", "\(release.mapping:x)"))
+    }
+    take fields
 }
 
-fn approve_site(mut opening: Opening, current: Option[OwnerPage], approve: bool) -> bool {
-    if opening.state != Reviewing {
+fn current_page(page: OwnerPage, current: Option[OwnerPage]) -> bool {
+    let Some(other) = view current else {
         return false
     }
-    opening.state = Cancelled
-    let Some(page) = view current else {
-        return false
-    }
-    if !approve || page != opening.page {
-        return false
-    }
-    opening.state = Approved
-    true
+    other.session == page.session
+        && other.pin == page.pin
+        && other.issuer == page.issuer
+        && other.origin == page.origin
+        && platform.browser.same_selection(page.selection, other.selection)
 }
 
-type PrivateForm {
-    headers: List[(String, String)],
-    html: String
+fn open_error(take why: platform.browser.Error) -> OpenFailure {
+    match why {
+        Uncertain => Unconfirmed,
+        _ => Refused,
+    }
 }
 
-// Target and code come together from the verified handoff, never from the action.
-fn present_site(
-    mut opening: Opening,
-    current: Option[OwnerPage],
-    now: u64,
-    session_end: u64,
-    code_end: u64,
-    take handoff: (String, String),
-) -> Option[PrivateForm] {
-    if opening.state != Approved {
-        return None
+fn prepare_site(
+    session: platform.browser.Session,
+    page: OwnerPage,
+    take edit_id: Bytes,
+    take set_id: Bytes,
+    clock: Clock,
+    current: scoped fn() -> Option[OwnerPage],
+    exchange: scoped fn(take platform.operator.Ask) -> Option[platform.operator.Answer] waits,
+) -> Result[PrivateForm, OpenFailure] waits {
+    if platform.browser.session_issuer(session) != page.issuer {
+        return Error(Changed)
     }
-    opening.state = EndNeeded
-    let Some(page) = view current else {
-        return None
+    let before = platform.browser.read_consent(session, host.wall_ms(clock), exchange)
+        ?=> open_error
+    if before.revision != 0 || !list.is_empty(before.sets) || !current_page(page, current()) {
+        return Error(Changed)
     }
-    if page != opening.page || now >= session_end || now >= code_end {
-        return None
+    let edit = platform.operator.AppConsentEdit(
+        edit: take edit_id,
+        expected: before.revision,
+        set: take set_id,
+        selections: [clone(page.selection)],
+    )
+    let _ = platform.browser.confirm_consent(session, edit, host.wall_ms(clock), exchange)
+        ?=> open_error
+    if !current_page(page, current()) {
+        return Error(Changed)
     }
-    let (target, code) = view handoff
-    let destination = std.string.strip_suffix(target, "/hirsel/handoff")?
-    if !https_origin(destination) || string.byte_len(code) != 64 {
-        return None
+    let site = platform.browser.lookup_site(session, page.selection, host.wall_ms(clock), exchange)
+        ?=> open_error
+    let bound = match take site {
+        SitePrivate => return Error(Private),
+        SiteUnavailable => return Error(Unavailable),
+        SiteBound(take value) => take value,
     }
-    for ch in string.as_bytes(code) {
-        if std.hex.digit(ch) == 255u8 || ch >= b'A' && ch <= b'F' {
-            return None
-        }
+    if !current_page(page, current()) {
+        return Error(Changed)
     }
+    let answer = platform.browser.request_handoff(
+        session,
+        bound,
+        page.origin,
+        host.wall_ms(clock),
+        exchange,
+    )
+        ?=> open_error
+    if !current_page(page, current())
+        || platform.browser.session_expired(session, host.wall_ms(clock)) {
+        return Error(Changed)
+    }
+    let platform.browser.Handoff(url: take target, code: take raw) = take answer
+    let code = result.unwrap(string.from_utf8(take raw))
     let html = "<!doctype html><title>Open site</title><form method=\"post\" target=\"_top\" action=\"\(target)\" autocomplete=\"off\"><input type=\"hidden\" name=\"code\" value=\"\(code)\"><button type=\"submit\">Open site</button></form>"
-    opening.state = Presented(session_end)
-    Some(PrivateForm(
+    Ok(PrivateForm(
         headers: [
             ("Content-Type", "text/html; charset=utf-8"),
             ("Cache-Control", "private, no-store"),
             ("Referrer-Policy", "origin"),
-            ("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action \(target)"),
+            (
+                "Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action \(target)",
+            ),
         ],
         html: take html,
     ))
 }
 
-type SiteEvent: key =
-    TimeAdvanced(u64) | CloseSite | Logout | Teardown | Abandoned | SubmissionUncertain | Invalidated
-
-fn end_required(mut opening: Opening, event: SiteEvent) -> bool {
-    if let TimeAdvanced(now) = event {
-        if let Presented(end) = opening.state {
-            if now >= end {
-                opening.state = Expired
-            }
-        }
-        return false
-    }
-    match opening.state {
-        Reviewing => {
-            opening.state = Cancelled
-            false
-        },
-        Approved | Presented(_) | EndNeeded => {
-            opening.state = Ending
-            true
-        },
-        _ => false,
+fn end_site(
+    take handle: platform.browser.Session,
+    exchange: scoped fn(take platform.operator.Ask) -> Option[platform.operator.Answer] waits,
+) -> OpeningState waits {
+    let mut session = take handle
+    match platform.browser.end(mut session, exchange) {
+        CloseConfirmed => Ended,
+        _ => EndUncertain,
     }
 }
 
-fn end_reply(mut opening: Opening, confirmed: bool) {
-    if opening.state == Ending {
-        opening.state = if confirmed { Ended } else { EndUncertain }
+fn approve_site(
+    mut opening: Opening,
+    approve: bool,
+    until_ms: u64,
+    take edit_id: Bytes,
+    take set_id: Bytes,
+    clock: Clock,
+    current: scoped fn() -> Option[OwnerPage],
+    exchange: scoped fn(take platform.operator.Ask) -> Option[platform.operator.Answer] waits,
+) -> Result[PrivateForm, OpenFailure] waits {
+    let Reviewing = view opening.state else {
+        return Error(Changed)
+    }
+    opening.state = Cancelled
+    if !approve || !current_page(opening.page, current()) {
+        return Error(Changed)
+    }
+    let session = match platform.browser.start(until_ms, host.wall_ms(clock), exchange) {
+        Error(Uncertain) => {
+            opening.state = StartUncertain
+            return Error(Unconfirmed)
+        },
+        Error(_) => return Error(Refused),
+        Ok(take value) => take value,
+    }
+    let response = prepare_site(
+        session,
+        opening.page,
+        take edit_id,
+        take set_id,
+        clock,
+        current,
+        exchange,
+    )
+    if result.is_ok(response) {
+        opening.state = Presented(take session)
+    } else {
+        opening.state = end_site(take session, exchange)
+    }
+    take response
+}
+
+type SiteEvent =
+    TimeAdvanced(u64)
+    | CloseSite
+    | Logout
+    | Teardown
+    | Abandoned
+    | SubmissionUncertain
+    | Invalidated
+
+fn site_event(
+    mut opening: Opening,
+    event: SiteEvent,
+    exchange: scoped fn(take platform.operator.Ask) -> Option[platform.operator.Answer] waits,
+) waits {
+    if let TimeAdvanced(now) = event {
+        let expired = match view opening.state {
+            Presented(session) => platform.browser.session_expired(session, now),
+            _ => false,
+        }
+        if expired {
+            opening.state = Expired
+        }
+        return
+    }
+    match replace(mut opening.state, Cancelled) {
+        Reviewing => (),
+        Presented(take session) => {
+            opening.state = end_site(take session, exchange)
+        },
+        take other => {
+            opening.state = take other
+        },
     }
 }

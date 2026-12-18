@@ -108,16 +108,23 @@ This offline tool cannot open an installed site. It has no authenticated HTTPS
 page or private browser response path. No command takes an approval or emits a
 handoff form.
 
-The private owner logic reviews one complete selection and presents a form
-once per approval. Its tests supply synthetic page context and handoff data.
-The eventual issuer must authenticate the action, protect it against cross-site
-requests, and keep the operator session on the server. It must use the checked
-target and code from the same operator session and honor the form's response
-headers. A close decision requires ending that session. A lost reply leaves
-termination uncertain.
+The [test-only owner flow](open.hirsel) uses Hirsel's `platform.browser`
+client with a synthetic page and operator. It reviews one exact selection,
+confirms consent by readback and checks the initiating HTTPS origin before
+requesting a handoff on the same grant. It renders a private, no-store POST
+form once per approval and retains the session until close or expiry.
+A lost close reply leaves termination uncertain. The test sends no form.
+
+The [installed flow](../os/API.md#installed-sites) still needs a trusted
+issuer to authenticate the action, prevent cross-site requests, keep the
+grant server-side and deliver the response only to the initiating page.
+The client checks session expiry. Front enforces the code's own lifetime
+and single use.
 
 ## Verification
 
-Run `hirsel check owner --frozen` and `hirsel test owner --frozen --rerun`.
+Run `hirsel test owner --frozen --rerun` with a toolchain providing
+`platform@1/browser`. The workspace's `hirsel.test.lock` supplies the extra
+test dependency. The offline executable still builds with `hirsel.lock`.
 The native tests use a published Ed25519 test vector, virtual time and synthetic
 inputs. They require no live credentials or services.

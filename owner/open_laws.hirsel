@@ -1,176 +1,495 @@
 fn example_page() -> OwnerPage {
     OwnerPage(
         session: 11,
+        pin: "work",
+        issuer: [1u8; 16],
         origin: "https://owner.test",
-        choice: SiteChoice(
-            pin: "work",
-            tenant: "test",
-            installation: "notes",
-            member: "web",
-            selection: "complete-opaque-selection-a",
+        selection: platform.operator.AppSelection(
+            scope: platform.operator.AppScope(
+                tenant: "test",
+                alias: "notes",
+                member: "web",
+                install_id: [2u8; 16],
+                revision: [3u8; 32],
+                root: [4u8; 32],
+                release: None,
+                birth: 9,
+                activation: 3,
+                generation: 1,
+                digest: [5u8; 32],
+            ),
+            key: "show",
+            interface: "notes",
+            identity: [6u8; 32],
         ),
     )
 }
 
 fn example_review() -> Opening {
     let page = example_page()
-    result.unwrap(review_site(Some(clone(page)), [clone(page.choice)]))
+    result.unwrap(review_site(Some(clone(page)), [clone(page.selection)]))
 }
 
-fn example_approved() -> Opening {
-    let mut opening = example_review()
-    assert(approve_site(mut opening, Some(example_page()), true))
-    take opening
+type Scenario: key =
+    Normal
+    | Hidden
+    | Missing
+    | BadOrigin
+    | BadReadback
+    | OtherIssuer
+    | OldPublication
+    | LostForm
+    | BadCode(Bytes)
+    | BadTarget(String)
+    | LostStart
+    | Preapproved
+
+type Script {
+    scenario: Scenario,
+    steps: List[String],
+    lose_close: bool,
 }
 
-fn example_handoff() -> (String, String) {
-    ("https://child.test:8443/hirsel/handoff", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+fn script_for(scenario: Scenario) -> Script {
+    Script(scenario: clone(scenario), steps: [], lose_close: false)
+}
+
+fn check_grant(g: platform.operator.AppGrant) {
+    assert(
+        g.session == [7u8; 16]
+            && g.grant == [8u8; 16]
+            && g.until_ms == 90
+            && g.caller == b"operator",
+    )
+}
+
+fn respond(
+    mut script: Script,
+    take request: platform.operator.Ask,
+) -> Option[platform.operator.Answer] waits {
+    let scenario = clone(script.scenario)
+    let mut page = example_page()
+    match request {
+        AppSessionAsk(until) => {
+            assert(until == 90)
+            list.push(mut script.steps, "start")
+            if scenario == LostStart {
+                return None
+            }
+            Some(AppGrantAnswer(platform.operator.AppGrant(
+                issuer: if scenario == OtherIssuer {
+                    [0u8; 16]
+                } else {
+                    clone(page.issuer)
+                },
+                caller: b"operator",
+                session: [7u8; 16],
+                grant: [8u8; 16],
+                until_ms: until,
+            )))
+        },
+        AppConsentAsk(g) => {
+            check_grant(g)
+            if list.len(script.steps) == 1 && scenario != Preapproved {
+                list.push(mut script.steps, "read")
+                return Some(AppConsentAnswer(platform.operator.AppConsent(revision: 0, sets: [])))
+            }
+            list.push(mut script.steps, "readback")
+            if scenario == BadReadback {
+                page.selection.scope.birth += 1
+            }
+            Some(AppConsentAnswer(platform.operator.AppConsent(
+                revision: 1,
+                sets: [
+                    platform.operator.AppConsentSet(
+                        set: [10u8; 16],
+                        selections: [clone(page.selection)],
+                    ),
+                ],
+            )))
+        },
+        AppConsentEditAsk(g, edit) => {
+            check_grant(g)
+            assert(edit.edit == [9u8; 16] && edit.set == [10u8; 16] && edit.expected == 0)
+            assert(
+                list.len(edit.selections) == 1
+                    && platform.browser.same_selection(edit.selections[0], page.selection),
+            )
+            list.push(mut script.steps, "consent")
+            Some(AppConsentEditedAnswer(1))
+        },
+        AppSiteAsk(g, selection) => {
+            check_grant(g)
+            assert(platform.browser.same_selection(selection, page.selection))
+            list.push(mut script.steps, "lookup")
+            Some(AppSiteAnswer(
+                match scenario {
+                    Hidden => Private,
+                    Missing => Unavailable,
+                    BadOrigin => Bound(publication: 3, origins: ["https://other.test"]),
+                    _ => Bound(publication: 3, origins: ["https://other.test", clone(page.origin)]),
+                },
+            ))
+        },
+        AppHandoffAsk(g, selection, publication, origin) => {
+            check_grant(g)
+            assert(platform.browser.same_selection(selection, page.selection))
+            assert(publication == 3 && origin == page.origin)
+            list.push(mut script.steps, "handoff")
+            if scenario == LostForm {
+                return None
+            }
+            if scenario == OldPublication {
+                return Some(ErrorAnswer(DeniedClass, "stale publication"))
+            }
+            let target = if let BadTarget(url) = view scenario {
+                clone(url)
+            } else {
+                "https://child.test:8443/hirsel/handoff"
+            }
+            let code = if let BadCode(raw) = view scenario {
+                clone(raw)
+            } else {
+                b"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            }
+            Some(AppHandoffAnswer(take target, take code))
+        },
+        AppEndAsk(g) => {
+            check_grant(g)
+            list.push(mut script.steps, "end")
+            if script.lose_close {
+                None
+            } else {
+                Some(AppAcceptedAnswer)
+            }
+        },
+        _ => fail("unexpected operator action"),
+    }
+}
+
+fn action(
+    mut opening: Opening,
+    mut script: Script,
+    approved: bool,
+    page: Option[OwnerPage],
+    now: u64,
+) -> Result[PrivateForm, OpenFailure] waits {
+    let (clock, _) = provide.clock(0, now)
+    approve_site(
+        mut opening,
+        approved,
+        90,
+        [9u8; 16],
+        [10u8; 16],
+        clock,
+        scoped fn() -> Option[OwnerPage] {
+            clone(page)
+        },
+        scoped fn(take ask: platform.operator.Ask) -> Option[platform.operator.Answer] waits {
+            respond(mut script, take ask)
+        },
+    )
+}
+
+fn event_for(mut opening: Opening, mut script: Script, event: SiteEvent) waits {
+    site_event(
+        mut opening,
+        event,
+        scoped fn(take ask: platform.operator.Ask) -> Option[platform.operator.Answer] waits {
+            respond(mut script, take ask)
+        },
+    )
 }
 
 @test
-fn open_app_requires_issuer_and_exact_review() {
+fn open_app_requires_issuer_and_exact_review() waits {
     let page = example_page()
-    let offers: List[SiteChoice] = [clone(page.choice)]
-    let Error("Open site unavailable.") = review_site(None, offers) else { fail("offline") }
-    for origin in ["", "null", "http://owner.test", "https://owner.test/", "https://owner.test:443"] {
+    let offers: List[platform.operator.AppSelection] = [clone(page.selection)]
+    let Error(Unavailable) = review_site(None, offers) else {
+        fail("offline")
+    }
+    for origin in [
+        "",
+        "null",
+        "http://owner.test",
+        "https://owner.test/",
+        "https://owner.test:443",
+    ] {
         let mut other = example_page()
         other.origin = clone(origin)
-        let Error("Open site unavailable.") = review_site(Some(take other), offers) else {
+        let Error(Unavailable) = review_site(Some(take other), offers) else {
             fail("insecure page")
         }
     }
-    let Error("Ambiguous site selection.") = review_site(
-        Some(clone(page)), [clone(page.choice), clone(page.choice)],
-    ) else { fail("duplicate") }
-    let mut other = example_page()
-    other.choice.selection = "complete-opaque-selection-b"
-    let Error("Choose a current site.") = review_site(Some(clone(other)), offers) else {
-        fail("wrong selection")
+    let Error(
+        Changed,
+    ) = review_site(Some(clone(page)), [clone(page.selection), clone(page.selection)]) else {
+        fail("duplicate")
     }
-    let mut review = result.unwrap(review_site(
-        Some(clone(page)), [clone(other.choice), clone(page.choice)],
-    ))
-    assert(review_fields(review) == [
-        ("Owner origin", "https://owner.test"),
-        ("Operator pin", "work"),
-        ("Tenant", "test"),
-        ("Installation", "notes"),
-        ("Member", "web"),
-        ("Selection", "complete-opaque-selection-a"),
-    ])
-    assert(!approve_site(mut review, Some(clone(page)), false))
-    assert(list.len(review_fields(review)) == 0)
-    assert(!approve_site(mut review, Some(clone(page)), true))
-    assert(!end_required(mut review, Logout))
-    let mut absent = example_review()
-    assert(!approve_site(mut absent, None, true))
-    for field in 0u64 .. 7u64 {
+    let mut missing = example_page()
+    missing.selection.scope.member = ""
+    let Error(Changed) = review_site(Some(clone(missing)), [clone(missing.selection)]) else {
+        fail("missing member")
+    }
+    let mut script = script_for(Normal)
+    for field in 0u64 .. 18u64 {
         let mut changed = example_page()
         match field {
-            0 => { changed.session = 12 },
-            1 => { changed.origin = "https://other.test" },
-            2 => { changed.choice.pin = "other" },
-            3 => { changed.choice.tenant = "other" },
-            4 => { changed.choice.installation = "other" },
-            5 => { changed.choice.member = "other" },
-            _ => { changed.choice.selection = "complete-opaque-selection-b" },
+            0 => {
+                changed.session = 12
+            },
+            1 => {
+                changed.origin = "https://other.test"
+            },
+            2 => {
+                changed.pin = "other"
+            },
+            3 => {
+                changed.issuer = [2u8; 16]
+            },
+            4 => {
+                changed.selection.scope.tenant = "other"
+            },
+            5 => {
+                changed.selection.scope.alias = "other"
+            },
+            6 => {
+                changed.selection.scope.install_id = [3u8; 16]
+            },
+            7 => {
+                changed.selection.scope.member = "other"
+            },
+            8 => {
+                changed.selection.scope.birth += 1
+            },
+            9 => {
+                changed.selection.scope.activation += 1
+            },
+            10 => {
+                changed.selection.scope.generation += 1
+            },
+            11 => {
+                changed.selection.scope.digest = [6u8; 32]
+            },
+            12 => {
+                changed.selection.scope.revision = [6u8; 32]
+            },
+            13 => {
+                changed.selection.scope.root = [6u8; 32]
+            },
+            14 => {
+                changed.selection.identity = [7u8; 32]
+            },
+            15 => {
+                changed.selection.key = "other"
+            },
+            16 => {
+                changed.selection.interface = "other"
+            },
+            _ => {
+                changed
+                    .selection
+                    .scope
+                    .release = Some(platform.operator.InstallRelease(
+                    lineage: [1u8; 32],
+                    scoped_name: "test/notes",
+                    version: "2.0.0",
+                    mapping: [2u8; 32],
+                ))
+            },
         }
-        let mut fresh = example_review()
-        assert(!approve_site(mut fresh, Some(clone(changed)), true))
-        let mut approved = example_approved()
-        assert(option.is_none(present_site(
-            mut approved, Some(take changed), 1, 90, 10, example_handoff(),
-        )))
-        assert(end_required(mut approved, Abandoned))
+        if field >= 4 {
+            let Error(Changed) = review_site(Some(clone(changed)), offers) else {
+                fail("unlisted selection")
+            }
+        }
+        let mut review = example_review()
+        let Error(Changed) = action(mut review, mut script, true, Some(take changed), 1) else {
+            fail("changed page")
+        }
     }
+    let mut review = example_review()
+    assert(review_fields(review)[1] == ("Operator pin", "work"))
+    assert(review_fields(review)[6] == ("Member", "web"))
+    assert(result.is_err(action(mut review, mut script, false, Some(example_page()), 1)))
+    assert(list.is_empty(review_fields(review)))
+    assert(result.is_err(action(mut review, mut script, true, Some(example_page()), 1)))
+    let mut expired = example_review()
+    let Error(Refused) = action(mut expired, mut script, true, Some(example_page()), 90) else {
+        fail("expired")
+    }
+    assert(list.is_empty(script.steps))
 }
 
 @test
-fn open_app_one_private_form_survives_response() {
-    let mut opening = example_approved()
-    assert(!approve_site(mut opening, Some(example_page()), true))
-    let form = option.unwrap(present_site(
-        mut opening, Some(example_page()), 1, 90, 10, example_handoff(),
-    ))
-    assert(form.html == "<!doctype html><title>Open site</title><form method=\"post\" target=\"_top\" action=\"https://child.test:8443/hirsel/handoff\" autocomplete=\"off\"><input type=\"hidden\" name=\"code\" value=\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"><button type=\"submit\">Open site</button></form>")
-    assert(form.headers == [
-        ("Content-Type", "text/html; charset=utf-8"),
-        ("Cache-Control", "private, no-store"),
-        ("Referrer-Policy", "origin"),
-        ("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action https://child.test:8443/hirsel/handoff"),
-    ])
-    assert(option.is_none(present_site(
-        mut opening, Some(example_page()), 2, 91, 11, example_handoff(),
-    )))
-    assert(!end_required(mut opening, TimeAdvanced(89)))
-    assert(opening.state == Presented(90))
-    assert(!end_required(mut opening, TimeAdvanced(90)))
-    assert(opening.state == Expired)
-    assert(!end_required(mut opening, TimeAdvanced(1)))
-    assert(!approve_site(mut opening, Some(example_page()), true))
-    assert(opening.state == Expired)
+fn open_app_one_private_form_survives_response() waits {
+    let mut opening = example_review()
+    let mut script = script_for(Normal)
+    let form = result.unwrap(action(mut opening, mut script, true, Some(example_page()), 1))
+    assert(script.steps == ["start", "read", "consent", "readback", "lookup", "handoff"])
+    assert(
+        form.html
+            == "<!doctype html><title>Open site</title><form method=\"post\" target=\"_top\" action=\"https://child.test:8443/hirsel/handoff\" autocomplete=\"off\"><input type=\"hidden\" name=\"code\" value=\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"><button type=\"submit\">Open site</button></form>",
+    )
+    assert(
+        form.headers
+            == [
+                ("Content-Type", "text/html; charset=utf-8"),
+                ("Cache-Control", "private, no-store"),
+                ("Referrer-Policy", "origin"),
+                (
+                    "Content-Security-Policy",
+                    "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action https://child.test:8443/hirsel/handoff",
+                ),
+            ],
+    )
+    assert(result.is_err(action(mut opening, mut script, true, Some(example_page()), 2)))
+    event_for(mut opening, mut script, TimeAdvanced(89))
+    {
+        let Presented(active) = view opening.state else {
+            fail("lost session")
+        }
+        assert(platform.browser.session_state(active) == SessionActive)
+    }
+    event_for(mut opening, mut script, TimeAdvanced(90))
+    if let Expired = view opening.state {} else {
+        fail("late")
+    }
+    event_for(mut opening, mut script, TimeAdvanced(1))
+    assert(list.len(script.steps) == 6)
 }
 
 @test
-fn open_app_refuses_unsafe_or_abandoned_forms() {
-    let (target, code) = example_handoff()
-    for bad in [
-        "http://child.test/hirsel/handoff",
-        "https://child.test/other",
-        "https://child.test/hirsel/handoff?code=bad",
-        "https://owner.test@child.test/hirsel/handoff",
-        "https://child.test\" onclick=\"x/hirsel/handoff",
+fn open_app_refusals_end_only_the_started_session() waits {
+    for scenario in [
+        Hidden,
+        Missing,
+        BadOrigin,
+        BadReadback,
+        OtherIssuer,
+        OldPublication,
+        LostForm,
+        BadCode(b""),
+        BadCode(b"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\""),
+        BadTarget("http://child.test/hirsel/handoff"),
+        BadTarget("https://child.test/other"),
+        BadTarget("https://child.test/hirsel/handoff?code=bad"),
+        BadTarget("https://owner.test@child.test/hirsel/handoff"),
+        BadTarget("https://child.test\" onclick=\"x/hirsel/handoff"),
+        LostStart,
+        Preapproved,
     ] {
-        let mut opening = example_approved()
-        assert(option.is_none(present_site(
-            mut opening, Some(example_page()), 1, 90, 10, (clone(bad), clone(code)),
-        )))
-        assert(end_required(mut opening, Abandoned))
-    }
-    for bad in ["", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\""] {
-        let mut opening = example_approved()
-        assert(option.is_none(present_site(
-            mut opening, Some(example_page()), 1, 90, 10, (clone(target), clone(bad)),
-        )))
-        assert(end_required(mut opening, Abandoned))
-    }
-    let expired: List[(Option[OwnerPage], u64, u64)] = [
-        (None, 90, 10), (Some(example_page()), 10, 11), (Some(example_page()), 90, 10),
-    ]
-    for (page, session_end, code_end) in expired {
-        let mut opening = example_approved()
-        assert(option.is_none(present_site(
-            mut opening, page, 10, session_end, code_end, example_handoff(),
-        )))
-        assert(option.is_none(present_site(
-            mut opening, Some(example_page()), 1, 90, 10, example_handoff(),
-        )))
-        assert(end_required(mut opening, Abandoned))
+        let mut opening = example_review()
+        let mut script = script_for(scenario)
+        let answer = action(mut opening, mut script, true, Some(example_page()), 1)
+        match (clone(scenario), take answer) {
+            (Hidden, Error(Private))
+                | (Missing, Error(Unavailable))
+                | (Preapproved, Error(Changed))
+                | (OtherIssuer, Error(Changed))
+                | (BadReadback, Error(Unconfirmed))
+                | (BadOrigin, Error(Refused))
+                | (OldPublication, Error(Refused))
+                | (LostForm, Error(Unconfirmed))
+                | (BadCode(_), Error(Unconfirmed))
+                | (BadTarget(_), Error(Unconfirmed))
+                | (LostStart, Error(Unconfirmed)) => (),
+            _ => fail("unexpected site result"),
+        }
+        let steps: List[String] = match scenario {
+            LostStart => ["start"],
+            OtherIssuer => ["start", "end"],
+            Preapproved => ["start", "readback", "end"],
+            BadReadback => ["start", "read", "consent", "readback", "end"],
+            Missing
+                | Hidden
+                | BadOrigin => ["start", "read", "consent", "readback", "lookup", "end"],
+            _ => ["start", "read", "consent", "readback", "lookup", "handoff", "end"],
+        }
+        assert(result.is_err(action(mut opening, mut script, true, Some(example_page()), 1)))
+        assert(script.steps == steps)
+        if scenario == LostStart {
+            if let StartUncertain = view opening.state {} else {
+                fail("lost start settled")
+            }
+        } else {
+            if let Ended = view opening.state {} else {
+                fail("session not closed")
+            }
+        }
     }
 }
 
 @test
-fn open_app_close_logout_and_uncertainty() {
-    for reason in [CloseSite, Logout, Teardown, Abandoned, SubmissionUncertain, Invalidated] {
-        let mut opening = example_approved()
-        if reason != Abandoned {
-            assert(option.is_some(present_site(
-                mut opening, Some(example_page()), 1, 90, 10, example_handoff(),
-            )))
+fn open_app_close_logout_and_uncertainty() waits {
+    for event in [CloseSite, Logout, Teardown, Abandoned, SubmissionUncertain, Invalidated] {
+        for lost in [false, true] {
+            let mut opening = example_review()
+            let mut script = script_for(Normal)
+            script.lose_close = lost
+            let _ = result.unwrap(action(mut opening, mut script, true, Some(example_page()), 1))
+            event_for(mut opening, mut script, event)
+            event_for(mut opening, mut script, Logout)
+            event_for(mut opening, mut script, TimeAdvanced(91))
+            assert(result.is_err(action(mut opening, mut script, true, Some(example_page()), 2)))
+            assert(
+                script.steps
+                    == ["start", "read", "consent", "readback", "lookup", "handoff", "end"],
+            )
+            if lost {
+                if let EndUncertain = view opening.state {} else {
+                    fail("lost close settled")
+                }
+            } else {
+                if let Ended = view opening.state {} else {
+                    fail("close not confirmed")
+                }
+            }
         }
-        assert(end_required(mut opening, reason))
-        assert(!end_required(mut opening, Logout))
-        assert(opening.state == Ending)
-        end_reply(mut opening, false)
-        assert(!end_required(mut opening, TimeAdvanced(91)))
-        assert(!end_required(mut opening, CloseSite))
-        assert(opening.state == EndUncertain)
-        assert(option.is_none(present_site(
-            mut opening, Some(example_page()), 2, 90, 10, example_handoff(),
-        )))
     }
-    let mut opening = example_approved()
-    assert(end_required(mut opening, Logout))
-    end_reply(mut opening, true)
-    assert(opening.state == Ended && !end_required(mut opening, Teardown))
+}
+
+@test
+fn open_app_rechecks_page_and_expiry_before_rendering() waits {
+    for cut in 0u64 .. 6u64 {
+        let mut opening = example_review()
+        let mut script = script_for(Normal)
+        let (wall, hand) = provide.clock(0, 1)
+        let mut timer = hand
+        let mut check = 0u64
+        let reply = approve_site(
+            mut opening,
+            true,
+            90,
+            [9u8; 16],
+            [10u8; 16],
+            wall,
+            scoped fn() -> Option[OwnerPage] {
+                check += 1
+                if check == cut {
+                    return None
+                }
+                Some(example_page())
+            },
+            scoped fn(take ask: platform.operator.Ask) -> Option[platform.operator.Answer] waits {
+                if cut == 0 {
+                    if let AppHandoffAsk(..) = view ask {
+                        clock.set_wall(mut timer, 90)
+                    }
+                }
+                respond(mut script, take ask)
+            },
+        )
+        let Error(Changed) = reply else {
+            fail("issued form after logout or expiry")
+        }
+        let steps: List[String] = match cut {
+            1 => [],
+            2 => ["start", "read", "end"],
+            3 => ["start", "read", "consent", "readback", "end"],
+            4 => ["start", "read", "consent", "readback", "lookup", "end"],
+            _ => ["start", "read", "consent", "readback", "lookup", "handoff", "end"],
+        }
+        assert(script.steps == steps)
+    }
 }

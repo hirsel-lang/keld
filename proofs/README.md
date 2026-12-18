@@ -8,7 +8,7 @@ store populated. Keep installed tests separate from tests using local doubles.
 | --- | --- | --- | --- |
 | Codebase | Two owners approve against one head, an identical save supersedes a proposal, a replay changes the predecessor | [Store restart](../dev/codebase/lib/laws.hirsel), [all six transaction orders](../dev/codebase/lib/race.hirsel), [review UI](../dev/web/test/dom.test.js) | [Lean](lean/Codebase.lean), [TLA+](tla/Codebase.tla) |
 | Dev | A late check follows a new proposal or counts a missing member as complete | [Frozen inputs and eviction](../tests/analysis.test.mjs), [editor races](../dev/web/test/dom.test.js), [Chromium](../tests/agents-ui-browser.mjs) | [Native compiler tests](../dev/analysis/cli/tests.hirsel) require a matching worker |
-| Installed sites | A catalog issues a handoff, or an approval survives a changed selection | [Home](../tests/home.browser.mjs), [Canvas](../tests/canvas.browser.mjs), [owner lifecycle](../owner/open_laws.hirsel) | Synthetic inputs cover form rendering and close decisions only |
+| Installed sites | A catalog issues a handoff, or an approval survives a changed selection | [Home](../tests/home.browser.mjs), [Canvas](../tests/canvas.browser.mjs), [owner lifecycle](../owner/open_laws.hirsel) | Typed browser client with a synthetic operator and owner page |
 | Hub | Publication reply disappears or an upgrade leaves a stale observation | [Receipt readback, saved upgrade and reopen](../os/hub/laws.hirsel) | [Lean](lean/Hub.lean) |
 | Accounts | A delayed edit clears usage, a duplicate claim spends twice, or renewal bypasses a disconnect | [Ledger](../accounts/place/tests.hirsel), [generation](../accounts/place/generation_tests.hirsel), [synthetic renewal](../accounts/place/renewal_tests.hirsel), [reconnect](../tests/accounts-ui.test.mjs) | [TLA+ allowance model](tla/Allowance.tla) |
 | Agents | Old grants survive a birth change or a link silently selects a different proposal | [Manager](../agents/manager/tests.hirsel), [author](../agents/session/author.hirsel), [Agents to Dev](../tests/agents-ui-browser.mjs) | Compare exact issuer, birth, revision, generation and proposal in the relevant test |
@@ -87,6 +87,15 @@ requires its own installed proof.
 
 ## Next operator client
 
+The [owner tests](../owner/README.md#open-site) exercised the unchanged
+`platform@1/browser` module from Hirsel `0392e81a` with the `2961e6b0`
+library sources and `b53e4c84` driver. Five Open App tests and seven
+existing owner tests passed uncached. The offline executable built against
+the original libraries. With all sources at `0392e81a`, the older driver
+stopped at `LANG-7` in `core/string.hirsel` before execution. Repeat the
+owner tests with a matching toolchain. Authentication, form delivery,
+redemption and installed access remain unverified.
+
 Hirsel `b25bb45e` joins launcher pairing to a durable, single-use Catalog
 claim. Use the existing `hirsel host pair` flow (`HOPAIR03`). A lost final
 reply can leave the key enrolled. Recover with a fresh invitation for the
@@ -113,6 +122,22 @@ Upstream reported eight compiler, six LSP workspace and seven other editor
 checks passing, including five successive edits compared with fresh results.
 Each completion query still starts a fresh editor check for the owning member.
 Reuse remains upstream work. Dev has not adopted this interface yet.
+
+## In-memory App preparation
+
+Hirsel `1ae58605` adds `compiler.prepare_app`. With a matching compiler
+worker and sources, pass the immutable revision's files and verified library
+frames to `compiler.AppSources(files, libraries, review)`. Compare the returned
+App root, declarations, requirements and libraries with the result of
+`compiler.check_app(c, prepared.archive)`. Review pins only the App root.
+The archive is unsigned. Trust, signing and staging remain separate decisions.
+
+Upstream tested `1e073078` against canonical pack output, including exclusion
+of a test dependency, a changed reviewed asset, missing library, wrong digest
+and input limits. Keep the 65,536-file and 512 MiB ceilings and any tighter
+worker limits on input and output. The OS driver lacks the adjacent
+`hirsel-worker` and its source libraries lack this call. Resume the OS
+check when both match, using in-memory inputs throughout.
 
 ## Fleet networking inputs
 
