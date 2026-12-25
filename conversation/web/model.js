@@ -39,58 +39,38 @@ export function validModel(model) {
   return slashes === 1;
 }
 
-// A session name is 1–64 bytes of [a-z0-9_-].
+// An agent's name is 1–64 bytes of [a-z0-9_-], and one owner uses it once.
+const NAME_MAX = 64;
 export const validName = name => typeof name === "string" && /^[a-z0-9_-]{1,64}$/.test(name);
 
-// A manager name is a friendly base plus a generated suffix, so two agents
-// given the same friendly name still get distinct names.
-const SUFFIX_BYTES = 10;
-const BASE_MAX = 64 - 1 - 2 * SUFFIX_BYTES;
-
-export function newName(base, random) {
-  return base + "-" + hex(random(SUFFIX_BYTES));
-}
-
-// Friendly text → a name base of [a-z0-9-], or "" when nothing usable is left.
+// Friendly text → a name of [a-z0-9-], or "" when nothing usable is left.
 export function slug(text) {
   return String(text ?? "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, BASE_MAX).replace(/-+$/, "");
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, NAME_MAX).replace(/-+$/, "");
 }
 
-const SUFFIX = /^(.+)-([0-9a-f]{16,})$/;
-export const baseOf = name => SUFFIX.exec(name)?.[1] ?? name;
-
 export function displayName(name) {
-  const words = baseOf(name).replace(/[-_]+/g, " ").trim();
+  const words = name.replace(/[-_]+/g, " ").trim();
   return words ? words[0].toUpperCase() + words.slice(1) : name;
 }
 
-// Session names → labels. Names that read the same get a short tag each.
+// Names → labels. Names that read the same show the name too.
 export function labels(names) {
-  const groups = new Map();
-  for (const name of names) {
-    const label = displayName(name);
-    groups.set(label, [...(groups.get(label) ?? []), name]);
-  }
-  const out = new Map();
-  for (const [label, group] of groups) {
-    const tags = group.map(name => (SUFFIX.exec(name)?.[2] ?? name).slice(0, 6));
-    const unique = new Set(tags).size === group.length;
-    group.forEach((name, i) => out.set(name, group.length === 1 ? label : label + " · " + (unique ? tags[i] : name)));
-  }
-  return out;
+  const items = [...names].map(name => ({name, label: displayName(name)}));
+  distinguish(items, item => item.name);
+  return new Map(items.map(item => [item.name, item.label]));
 }
 
-// A base no listed agent uses yet: "agent", "agent-2", … A trailing number is
+// A name not in `names`: "agent", "agent-2", … A trailing number is
 // replaced rather than stacked, so a copy of "menu-2" suggests "menu-3".
 export function suggest(text, names) {
   const root = slug(text) || "agent";
-  const taken = new Set([...names].map(baseOf));
+  const taken = new Set(names);
   if (!taken.has(root)) return root;
   const stem = root.replace(/-[0-9]+$/, "") || root;
   for (let i = 2; ; i++) {
     const tail = "-" + i;
-    const candidate = stem.slice(0, BASE_MAX - tail.length).replace(/-+$/, "") + tail;
+    const candidate = stem.slice(0, NAME_MAX - tail.length).replace(/-+$/, "") + tail;
     if (!taken.has(candidate)) return candidate;
   }
 }
@@ -125,6 +105,12 @@ const changeName = change => typeof change === "string" && handoffName(change);
 const generationWord = g => typeof g === "string" && /^(0|[1-9][0-9]{0,19})$/.test(g) && BigInt(g) <= 0xffffffffffffffffn;
 
 // A project view passes a saved revision and UTF-8 ranges in the URL fragment as
+// #agent=<name> opens that agent. Anything else in that form names none.
+export function agentLink(hash) {
+  const name = /^#agent=(.*)$/.exec(hash ?? "")?.[1];
+  return name === undefined ? null : {name: validName(name) ? name : null};
+}
+
 // #context=<encodeURIComponent(JSON)>. Only those public fields are accepted.
 // Anything else (including a credential-shaped extra field) rejects the hint.
 export function parseContext(hash) {
@@ -201,8 +187,7 @@ export function blocked({account, row, text, scope, projectScopes, offline = fal
   if (!row) return "Open an agent first.";
   if (offline) return "The agent service disconnected. Copy your draft, then reload to reconnect.";
   if (row.pendingSend) return "Retry or discard the unconfirmed message first.";
-  if ("birth" in row && (!row.birth || !row.status)) return "Refresh this agent before sending.";
-  if (row.status && some(row.status.active) != null) return "Wait for the reply, or stop it.";
+  if (row.error && !row.status) return "Refresh this agent before sending.";
   const a = allowance(account);
   if (!a.ready) return a.text;
   if (row.model && row.model !== a.model) {
@@ -364,6 +349,7 @@ export function stepLabel(step) {
 const COPY = {
   forbidden: "This sign-in isn't allowed to do that. Open Conversation again from Home.",
   missing: "That agent no longer exists.",
+  exists: "That name is taken. A deleted agent's name can't be used again, so choose another.",
   stale: "The agent changed meanwhile. Refresh and try again.",
   too_large: "That's larger than the agent accepts.",
   unavailable: "The agent service is unavailable. Try again in a moment.",
@@ -490,15 +476,11 @@ export function activeApps(value) {
   return accessGroups(value).filter(g => g.active).map(g => g.label);
 }
 
-// Issue a scoped credential for one session from the owner’s HirselOS
-// checkout, or null when the name or birth isn't in canonical form. A birth is
-// a routable Place key; only `~` needs quoting, and nothing may read as an option.
-const MCP_BIRTH = /^[A-Za-z0-9._~-]{1,128}$/;
-const shellWord = value => /^[A-Za-z0-9._-]+$/.test(value) ? value : "'" + value + "'";
-
-export function mcpCommand(name, birth) {
-  if (!validName(name) || typeof birth !== "string" || !MCP_BIRTH.test(birth) || name[0] === "-" || birth[0] === "-") return null;
-  return 'AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp ' + name + " " + shellWord(birth) + ')" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call';
+// Issue a scoped credential for one agent from the owner’s HirselOS checkout, or
+// null when the name isn't valid or would read as an option.
+export function mcpCommand(name) {
+  if (!validName(name) || name[0] === "-") return null;
+  return 'AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp ' + name + ')" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call';
 }
 
 // A tool result names the callable; show the app's name for it when known.

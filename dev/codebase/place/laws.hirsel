@@ -10,7 +10,9 @@ fn test_keys(random: Random) -> (String, std.jwt.Signer) {
     let Ok(key) = secret.sign_key(Ed25519, random, "sign(ed25519)", mut public) else {
         fail("key generation failed")
     }
-    let mut jwks = string.from("{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",\"x\":\"")
+    let mut jwks = string.from(
+        "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",\"x\":\"",
+    )
     std.base64.encode_url(mut jwks, public, false)
     string.push(mut jwks, "\"}]}")
     (take jwks, std.jwt.signer(EdDsa, random, take key))
@@ -22,7 +24,10 @@ fn only_named_roles_bind(clock: Clock, random: Random) {
         fail("the shipped empty key set produced a verifier")
     }
     let (keys, signer) = test_keys(random)
-    let g = codebase.auth.Keys(owner: jwtbind.public_grant(result.unwrap(verifier(keys, clock))), agents: None)
+    let g = codebase.auth.Keys(
+        owner: jwtbind.public_grant(result.unwrap(verifier(keys, clock))),
+        agents: None,
+    )
     let now = host.wall_ms(clock) / 1000u64
     let end = now + 600u64
     for bad in [

@@ -51,8 +51,18 @@ fn strokes_are_guarded_replayed_once_and_undone_only_when_safe(
         tables,
         fn(mut tx, h) -> Result[(), store.Error] {
             let a = artist()
-            let agent = store.Caller(issuer: 3u8, subject: string.into_bytes(string.from("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")))
-            for c in [store.Caller(issuer: 3u8, subject: b"artist"), store.Caller(issuer: 2u8, subject: b"owner"), clone(agent)] {
+            let agent = store.Caller(
+                issuer: 3u8,
+                subject: string
+                    .into_bytes(string.from(
+                    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                )),
+            )
+            for c in [
+                store.Caller(issuer: 3u8, subject: b"artist"),
+                store.Caller(issuer: 2u8, subject: b"owner"),
+                clone(agent),
+            ] {
                 let Error(Forbidden) = paint(mut tx, h, c, brush(90, [px(0, 0, 1)])) else {
                     fail("a non-artist painted")
                 }
@@ -63,7 +73,9 @@ fn strokes_are_guarded_replayed_once_and_undone_only_when_safe(
                     fail("a non-artist read the board")
                 }
             }
-            let invalid: List[Paint] = [
+            let invalid: List[
+                Paint,
+            ] = [
                 brush(91, []),
                 brush(91, [px(432, 0, 1)]),
                 brush(91, [px(0, 0, 13)]),
@@ -71,7 +83,11 @@ fn strokes_are_guarded_replayed_once_and_undone_only_when_safe(
                 brush(91, [px(0, 0, 0)]),
                 brush(91, [px(5, 0, 1), px(5, 0, 2)]),
                 Paint(request: [1u8, 2u8], device: "law", pixels: [px(0, 0, 1)]),
-                Paint(request: rid(91), device: "a device name longer than allowed", pixels: [px(0, 0, 1)]),
+                Paint(
+                    request: rid(91),
+                    device: "a device name longer than allowed",
+                    pixels: [px(0, 0, 1)],
+                ),
                 Paint(request: rid(91), device: "tab\there", pixels: [px(0, 0, 1)]),
             ]
             for p in invalid {
@@ -82,14 +98,18 @@ fn strokes_are_guarded_replayed_once_and_undone_only_when_safe(
             assert(current(tx, h).version == 0u64)
             assert(option.is_none(stored(tx, h, 0u64)))
 
-            let Ok(Applied(first)) = paint(mut tx, h, a, brush(1, [px(0, 0, 3), px(1, 0, 3)])) else {
+            let Ok(
+                Applied(first),
+            ) = paint(mut tx, h, a, brush(1, [px(0, 0, 3), px(1, 0, 3)])) else {
                 fail("the first stroke did not apply")
             }
             assert(first == Receipt(stroke: 0u64, version: 1u64))
 
             // A second device still believes cell 1 is bare. Its stroke is refused
             // whole, naming only the cell that moved, and changes nothing.
-            let Ok(Clashed(clash)) = paint(mut tx, h, a, brush(2, [px(1, 0, 5), px(2, 0, 5)])) else {
+            let Ok(
+                Clashed(clash),
+            ) = paint(mut tx, h, a, brush(2, [px(1, 0, 5), px(2, 0, 5)])) else {
                 fail("a stale stroke overwrote another artist's cell")
             }
             assert(clash == Clash(version: 1u64, cells: [1u32]))
@@ -104,7 +124,9 @@ fn strokes_are_guarded_replayed_once_and_undone_only_when_safe(
             assert(second == Receipt(stroke: 1u64, version: 2u64))
 
             // A retry of a committed request returns its receipt and paints nothing.
-            let Ok(Applied(again)) = paint(mut tx, h, a, brush(1, [px(0, 0, 3), px(1, 0, 3)])) else {
+            let Ok(
+                Applied(again),
+            ) = paint(mut tx, h, a, brush(1, [px(0, 0, 3), px(1, 0, 3)])) else {
                 fail("a replayed request was not recognised")
             }
             assert(again == first && current(tx, h).version == 2u64)
@@ -115,9 +137,13 @@ fn strokes_are_guarded_replayed_once_and_undone_only_when_safe(
             assert(undone == Receipt(stroke: 2u64, version: 3u64))
             let board = current(tx, h)
             assert(board.cells[0] == 0u8 && board.cells[1] == 0u8 && board.cells[2] == 5u8)
-            let Some(gone) = stored(tx, h, 0u64) else { fail("history lost the undone stroke") }
+            let Some(gone) = stored(tx, h, 0u64) else {
+                fail("history lost the undone stroke")
+            }
             assert(gone.undone_by == Some(2u64))
-            let Some(inverse) = stored(tx, h, 2u64) else { fail("history lost the undo") }
+            let Some(inverse) = stored(tx, h, 2u64) else {
+                fail("history lost the undo")
+            }
             assert(inverse.undoes == Some(0u64) && inverse.pixels == [px(0, 3, 0), px(1, 3, 0)])
             let Error(Stale) = undo(mut tx, h, a, back(5, 0u64)) else {
                 fail("a stroke was undone twice")
@@ -132,7 +158,9 @@ fn strokes_are_guarded_replayed_once_and_undone_only_when_safe(
                 fail("an undo could not be undone")
             }
             assert(redo.stroke == 3u64 && current(tx, h).cells[1] == 3u8)
-            let Some(live) = stored(tx, h, 0u64) else { fail("history lost the restored stroke") }
+            let Some(live) = stored(tx, h, 0u64) else {
+                fail("history lost the restored stroke")
+            }
             assert(option.is_none(live.undone_by))
 
             // Once another stroke paints over it, the redo can no longer be undone.
@@ -172,8 +200,13 @@ fn artist_receipts_under_power_cuts(tasks: Tasks) -> Result[(), String] waits {
     let mut image = std.sim.fs.new()
     for phase in 0u64 .. 4u64 {
         let (dir, server) = std.sim.fs.mount(tasks, clock, take image, 262144, bytes 16777216)
-        let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options()) ?=> |_| "open"
-        let mode: store.Mode = if phase == 0 { Migrate } else { Open }
+        let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options())
+            ?=> |_| "open"
+        let mode: store.Mode = if phase == 0 {
+            Migrate
+        } else {
+            Open
+        }
         let h = store.bind_declaration(mut db, mode, schema) ?=> |_| "bind"
         let tried = store.run(
             mut db,
@@ -204,7 +237,11 @@ fn artist_receipts_under_power_cuts(tasks: Tasks) -> Result[(), String] waits {
                     let Error(Invalid(_)) = paint(mut tx, h, a, brush(1, [px(1, 0, 8)])) else {
                         fail("changed pixels received the first receipt")
                     }
-                    let other_device = Paint(request: rid(1), device: "phone", pixels: [px(0, 0, 3)])
+                    let other_device = Paint(
+                        request: rid(1),
+                        device: "phone",
+                        pixels: [px(0, 0, 3)],
+                    )
                     let Error(Invalid(_)) = paint(mut tx, h, a, take other_device) else {
                         fail("another device received the first receipt")
                     }
@@ -224,7 +261,8 @@ fn artist_receipts_under_power_cuts(tasks: Tasks) -> Result[(), String] waits {
                 }
                 Ok(())
             },
-        ) ?=> |_| "transaction"
+        )
+            ?=> |_| "transaction"
         match take tried {
             Committed(saved) => store.durable(mut db, saved.ticket) ?=> |_| "durable",
             Failed(Raised(take causes)) => fail_causes(take causes),
@@ -300,17 +338,25 @@ fn two_stale_artists_agree_with_a_plain_model(
                     let target = if roll(mut seed, 4u64) == 0u64 {
                         roll(mut seed, version)
                     } else {
-                        let window = if version < 12u64 { version } else { 12u64 }
+                        let window = if version < 12u64 {
+                            version
+                        } else {
+                            12u64
+                        }
                         version - 1u64 - roll(mut seed, window)
                     }
                     let got = undo(mut tx, h, a, back(request, target))
                     if target + KEEP < version {
-                        let Error(Missing(_)) = got else { fail("undo reached a pruned stroke") }
+                        let Error(Missing(_)) = got else {
+                            fail("undo reached a pruned stroke")
+                        }
                         refused_undos += 1u64
                         continue
                     }
                     if let Some(_) = model[target].undone_by {
-                        let Error(Stale) = got else { fail("undo of an undone stroke was not Stale") }
+                        let Error(Stale) = got else {
+                            fail("undo of an undone stroke was not Stale")
+                        }
                         refused_undos += 1u64
                         continue
                     }
@@ -324,12 +370,16 @@ fn two_stale_artists_agree_with_a_plain_model(
                         list.push(mut inverse, Pixel(at: p.at, from: p.to, to: p.from))
                     }
                     if !list.is_empty(stale) {
-                        let Ok(Clashed(c)) = got else { fail("undo erased a later stroke") }
+                        let Ok(Clashed(c)) = got else {
+                            fail("undo erased a later stroke")
+                        }
                         assert(c == Clash(version: version, cells: take stale))
                         refused_undos += 1u64
                         continue
                     }
-                    let Ok(Applied(r)) = got else { fail("a safe undo was refused") }
+                    let Ok(Applied(r)) = got else {
+                        fail("a safe undo was refused")
+                    }
                     assert(r == Receipt(stroke: version, version: version + 1u64))
                     for p in inverse {
                         truth[int.widen(p.at)] = p.to
@@ -340,7 +390,10 @@ fn two_stale_artists_agree_with_a_plain_model(
                             model[o].undone_by = None
                         }
                     }
-                    list.push(mut model, Model(pixels: take inverse, undoes: Some(target), undone_by: None))
+                    list.push(
+                        mut model,
+                        Model(pixels: take inverse, undoes: Some(target), undone_by: None),
+                    )
                     continue
                 }
                 let want = 1u64 + roll(mut seed, 4u64)
@@ -370,12 +423,16 @@ fn two_stale_artists_agree_with_a_plain_model(
                 }
                 let got = paint(mut tx, h, a, brush(request, clone(pixels)))
                 if !list.is_empty(stale) {
-                    let Ok(Clashed(c)) = got else { fail("a stale stroke overwrote a newer cell") }
+                    let Ok(Clashed(c)) = got else {
+                        fail("a stale stroke overwrote a newer cell")
+                    }
                     assert(c == Clash(version: version, cells: take stale))
                     clashes += 1u64
                     continue
                 }
-                let Ok(Applied(r)) = got else { fail("a current stroke was refused") }
+                let Ok(Applied(r)) = got else {
+                    fail("a current stroke was refused")
+                }
                 assert(r == Receipt(stroke: version, version: version + 1u64))
                 for p in pixels {
                     let at: u64 = int.widen(p.at)
@@ -394,7 +451,9 @@ fn two_stale_artists_agree_with_a_plain_model(
                     assert(option.is_none(row))
                     continue
                 }
-                let Some(s) = row else { fail("history lost a retained stroke") }
+                let Some(s) = row else {
+                    fail("history lost a retained stroke")
+                }
                 assert(s.version == id + 1u64 && s.pixels == model[id].pixels)
                 assert(s.undoes == model[id].undoes && s.undone_by == model[id].undone_by)
             }

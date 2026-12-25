@@ -1,0 +1,107 @@
+pkg_v1.Package(
+    name: "local/agent_session",
+    version: "1.0.0",
+    min_hirsel: "0.6.0",
+    description: Some("An independent Lash session with per-turn access."),
+    charge: ChargeV1,
+    sources: [
+        ("agent.hirsel", "agent"),
+        ("repo.hirsel", "agent"),
+        ("apps.hirsel", "agent"),
+        ("workspace.hirsel", "agent"),
+        ("mail.hirsel", "agent"),
+        ("agents.hirsel", "agent"),
+        ("main.hirsel", "main"),
+    ],
+    dependencies: [
+        ("lash", Inherit),
+        ("inference", Inherit),
+        ("codebase", Inherit),
+        ("analysis", Inherit),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("store", Toolchain(package: "store", major: 1, authority: [])),
+        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+        ("jwtbind", Toolchain(package: "jwtbind", major: 1, authority: [])),
+    ],
+    build: Some(Build(root_limit: Some(536870912))),
+    program: Some(Program(
+        module: Some("main"),
+        function: Some("main"),
+        grants: Some([
+            Dir("."),
+            Clock,
+            Random,
+            Tasks,
+            Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+            Net(Connect(cidr: "127.0.0.0/8", first_port: 1, last_port: 65535)),
+            Secret(
+                parameter: "signing_seed",
+                source: Sealed("agents_session_seed"),
+                policy: "seed(ed25519)",
+            ),
+        ]),
+    )),
+    place: Some(Place(n_place: Some(1048576))),
+    tests: Some(Tests(
+        sources: [
+            ("driver.hirsel", "agent"),
+            ("author.hirsel", "agent"),
+            ("tests.hirsel", "agent"),
+            ("app_laws.hirsel", "agent"),
+        ],
+        root_limit: Some(1610612736),
+        grants: [
+            Clock,
+            Random,
+            Telemetry,
+            Tasks,
+            Dir("."),
+            Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+            Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+        ],
+        runs: [
+            (
+                "local/agent_session@1/agent/installed_author_round",
+                TestRun(
+                    grant_change: Some(ReplaceAll([
+                        Clock,
+                        Random,
+                        Telemetry,
+                        Tasks,
+                        Dir("."),
+                        ReadOnlyDir("links"),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Secret(
+                            parameter: "session_key",
+                            source: Sealed("author_fixture_seed"),
+                            policy: "seed(ed25519)",
+                        ),
+                    ])),
+                    place_seed: Some(PlaceSeed(
+                        key: b"\x06tenant\x07session",
+                        body: b"\x21\x00\x00\x00deepseek/deepseek-v4.1-flash-1214\x00\x00\x00\x00\x01\x00\x00\x00\x00\x08\x00\x00\x00agents@1\x00\x00\x00\x00\x20\x00\x00\x00\xe3\xb0\xc4\x42\x98\xfc\x1c\x14\x9a\xfb\xf4\xc8\x99\x6f\xb9\x24\x27\xae\x41\xe4\x64\x9b\x93\x4c\xa4\x95\x99\x1b\x78\x52\xb8\x55\x00\x00\x00\x00",
+                    )),
+                ),
+            ),
+            (
+                "local/agent_session@1/agent/test_codebase_tool_round",
+                TestRun(
+                    place_seed: Some(PlaceSeed(
+                        key: b"\x06tenant\x07session",
+                        body: b"\x21\x00\x00\x00deepseek/deepseek-v4.1-flash-1214\x00\x00\x00\x00\x01\x00\x00\x00\x00\x08\x00\x00\x00agents@1\x00\x00\x00\x00\x20\x00\x00\x00\xe3\xb0\xc4\x42\x98\xfc\x1c\x14\x9a\xfb\xf4\xc8\x99\x6f\xb9\x24\x27\xae\x41\xe4\x64\x9b\x93\x4c\xa4\x95\x99\x1b\x78\x52\xb8\x55\x00\x00\x00\x00",
+                    )),
+                ),
+            ),
+            (
+                "local/agent_session@1/agent/app_permissions_round",
+                TestRun(
+                    place_seed: Some(PlaceSeed(
+                        key: b"\x06tenant\x07session",
+                        body: b"\x21\x00\x00\x00deepseek/deepseek-v4.1-flash-1214\x00\x00\x00\x00\x01\x00\x00\x00\x00\x08\x00\x00\x00agents@1\x00\x00\x00\x00\x20\x00\x00\x00\xe3\xb0\xc4\x42\x98\xfc\x1c\x14\x9a\xfb\xf4\xc8\x99\x6f\xb9\x24\x27\xae\x41\xe4\x64\x9b\x93\x4c\xa4\x95\x99\x1b\x78\x52\xb8\x55\x00\x00\x00\x00",
+                    )),
+                ),
+            ),
+        ],
+    )),
+)

@@ -64,7 +64,9 @@ fn named(subject: Bytes, prefix: Bytes) -> bool {
     let p = list.len(prefix)
     // Change authors are stored by subject. Reserve the Store-derived form
     // for the session issuer so two different issuers cannot share an author.
-    n > p && n - p <= NAME_MAX && list.starts_with(subject, prefix)
+    n > p
+        && n - p <= NAME_MAX
+        && list.starts_with(subject, prefix)
         && !session_subject(subject, prefix)
 }
 

@@ -1,0 +1,57 @@
+pkg_v1.Workspace(
+    members: [
+        "os/hub",
+        "agents/session",
+        "agents/manager",
+        "agents/offers",
+        "dev/analysis/lib",
+        "dev/analysis/engine",
+        "dev/analysis/reader",
+        "dev/analysis/place",
+        "dev/analysis/cli",
+        "accounts/lib",
+        "accounts/place",
+        "dev/codebase/lib",
+        "dev/codebase/place",
+        "dev/codebase/served",
+        "dev/codebase/cli",
+        "dev/desktop/place",
+        "owner",
+        "bundle",
+        "tests/site",
+    ],
+    dependencies: Some([
+        ("offers", Path(package: "local/offers", major: 1, path: "agents/offers", authority: [])),
+        (
+            "inference",
+            Path(
+                package: "hirsel.ai/inference",
+                major: 1,
+                path: "accounts/lib",
+                authority: [Dir, Net, Clock, Random, Telemetry, Tasks, Secret, Cred, Places, Seed],
+            ),
+        ),
+        (
+            "analysis",
+            Path(package: "hirsel.ai/analysis", major: 1, path: "dev/analysis/lib", authority: []),
+        ),
+        (
+            "codebase",
+            Path(package: "hirsel.ai/codebase", major: 1, path: "dev/codebase/lib", authority: []),
+        ),
+        (
+            "lash",
+            Published(
+                package: "hirsel.ai/lash",
+                major: 2,
+                root: "sha256:9538b149ac67a503ac03da6092aa98143a01b62d6f19fe17e1f4427c9c12cdfc",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/lash",
+                    rev: "9a0a4e27f51bc35d01bb7b5110b729cacd715dbc",
+                    dir: Some("harness"),
+                ),
+                authority: [Dir, Net, Clock, Random, Telemetry, Tasks, Secret, Cred, Places, Seed],
+            ),
+        ),
+    ]),
+)

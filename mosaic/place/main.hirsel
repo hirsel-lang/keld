@@ -57,11 +57,7 @@ pub fn own_birth(seed: places.Seed) -> String {
     string.from(places.key_text(place))
 }
 
-fn mint(
-    seed: mosaic.Keys,
-    _tables: mosaic.Tables,
-    _input: (),
-) -> Result[mosaic.Keys, Capacity] {
+fn mint(seed: mosaic.Keys, _tables: mosaic.Tables, _input: ()) -> Result[mosaic.Keys, Capacity] {
     Ok(mosaic.share_keys(seed))
 }
 
@@ -97,27 +93,40 @@ pub fn bind(
 }
 
 const BIND_BYTES: u64 = 2u64 * jwtbind.BIND_BYTES
+
 const BIND_STEPS: u64 = 2u64 * jwtbind.BIND_STEPS
 
 fn startup() -> FrozenBytes {
     let mut plan = runner.empty_startup(mosaic.PLACE_BYTES, 8u64, Some(4194304u64))
-    plan.needs = [
-        runner.ProviderNeed(slot: 1u32, kind: "Clock", purpose: "bind_verifier", operations: ["wall_ms"]),
-        runner.ProviderNeed(slot: 5u32, kind: "Seed", purpose: "bind_birth", operations: ["seed_place"]),
+    plan
+        .needs = [
+        runner.ProviderNeed(
+            slot: 1u32,
+            kind: "Clock",
+            purpose: "bind_verifier",
+            operations: ["wall_ms"],
+        ),
+        runner.ProviderNeed(
+            slot: 5u32,
+            kind: "Seed",
+            purpose: "bind_birth",
+            operations: ["seed_place"],
+        ),
     ]
-    plan.wire = Some(runner.GroupFact(
-        mode: "DeadlineOnly",
-        identities: [clone(code.identity(code.describe(bind)))],
-        routes: list.new(),
-        entries: list.new(),
-        limits: [("bind_bytes", BIND_BYTES), ("bind_steps", BIND_STEPS)],
-        slots: list.new(),
-    ))
-    plan.bind = Some(runner.MintFact(
-        identity: clone(code.identity(code.describe(mint))),
-        mint_bytes: 65536u64,
-        mint_steps: runner.DEFAULT_STEPS,
-        slots: [1u32, 5u32],
+    plan
+        .wire = Some(runner.WirePlan(
+        mode: DeadlineWire(
+            clone(code.identity(code.describe(bind))),
+            BIND_BYTES,
+            BIND_STEPS,
+            runner.MintFact(
+                identity: clone(code.identity(code.describe(mint))),
+                mint_bytes: 65536u64,
+                mint_steps: runner.DEFAULT_STEPS,
+                slots: [1u32, 5u32],
+            ),
+        ),
+        group: runner.GroupFact(entries: list.new(), slots: list.new()),
     ))
     runner.freeze_startup(Fixed(take plan))
 }
@@ -132,12 +141,13 @@ fn provide(
     let agent = agent_verifier(trust.SESSION_JWKS, clock) ?=> |_| refused
     let keys = keys_of(artist, agent, own_birth(seed))
     Ok(runner.StartupLive(
-        wire: Some(runner.wire(code.describe(bind), BIND_BYTES, BIND_STEPS)),
+        wire: Some(LiveBound(
+            runner.wire(code.describe(bind), BIND_BYTES, BIND_STEPS),
+            runner.LiveMint(seed: take keys, mint: code.describe(mint)),
+        )),
         http: None,
-        author: None,
+        triggers: None,
         members: None,
-        attempt: None,
-        bind: Some(runner.LiveMint(seed: take keys, mint: code.describe(mint))),
         claim: None,
         call: None,
     ))
@@ -151,7 +161,8 @@ fn hosted(
     args: Args,
     take origin: std.http_origin.OriginPolicy,
 ) -> Result[runner.HostedBase[mosaic.Keys, mosaic.Tables], Exit] {
-    let session = runner.wire_for_root(805306368u64, 8u64, 1048576u64, take origin) ?=> |_| Exit(status: 3u8)
+    let session = runner.wire_for_root(805306368u64, 8u64, 1048576u64, take origin)
+        ?=> |_| Exit(status: 3u8)
     Ok(runner.HostedBase(
         directory: dir,
         sizes: store.default_settings(),
@@ -168,8 +179,17 @@ fn hosted(
     ))
 }
 
-pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args, seed: places.Seed) -> Result[(), Exit] waits {
-    let Some(_) = runner.launch_factory(
+pub fn main(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    seed: places.Seed,
+) -> Result[(), Exit] waits {
+    let Some(
+        _,
+    ) = runner.launch_factory(
         clock,
         code.describe(mosaic.register),
         code.describe(mosaic.schema),
@@ -181,7 +201,6 @@ pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args, se
     runner.store_hosted(
         hosted(dir, clock, random, tasks, args, std.http_origin.native_origin())?,
         args,
-        code.describe(startup),
     )
 }
 
@@ -196,12 +215,12 @@ fn serve(
     seed: places.Seed,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
-    let origin = std.http_origin.origin_policy(trust.trusted_origins(), false) ?=> |_| Exit(status: 2u8)
+    let origin = std.http_origin.origin_policy(trust.trusted_origins(), false)
+        ?=> |_| Exit(status: 2u8)
     runner.serve_checked(
         entry,
         args,
         hosted(dir, clock, random, tasks, args, take origin)?,
-        code.describe(startup),
         code.describe(provide),
         (clock, seed),
         None,

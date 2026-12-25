@@ -47,8 +47,16 @@ fn place_setup(
     ))
 }
 
-pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Result[(), Exit] waits {
-    let Some(_) = runner.launch_factory(
+pub fn main(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+) -> Result[(), Exit] waits {
+    let Some(
+        _,
+    ) = runner.launch_factory(
         clock,
         code.describe(place),
         code.describe(schema),
@@ -57,15 +65,21 @@ pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) ->
     )? else {
         return Ok(())
     }
-    runner.store_hosted(place_setup(dir, clock, random, tasks, args)?, args, code.describe(startup))
+    runner.store_hosted(place_setup(dir, clock, random, tasks, args)?, args)
 }
 
-fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args, entry: places.ServingEntry) -> Result[(), Exit] waits {
+fn serve(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    entry: places.ServingEntry,
+) -> Result[(), Exit] waits {
     runner.serve_checked(
         entry,
         args,
         place_setup(dir, clock, random, tasks, args)?,
-        code.describe(startup),
         code.describe(provide),
         (),
         None,

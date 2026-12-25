@@ -144,11 +144,15 @@ pub fn schema(mut d: store.Declare) -> Result[Tables, store.Error] {
     let heads = store.finish(mut d, take heads)?
     let changes: store.TableDecl[String, Change] = store.declare_table(mut d, "changes")?
     let changes = store.finish(mut d, take changes)?
-    let proposals: store.TableDecl[u64, Proposal] =
-        store.declare_seq_table(mut d, "proposals", std.codec.of())?
+    let proposals: store.TableDecl[
+        u64,
+        Proposal,
+    ] = store.declare_seq_table(mut d, "proposals", std.codec.of())?
     let proposals = store.finish_seq(mut d, take proposals)?
-    let conflicts: store.TableDecl[u64, Conflict] =
-        store.declare_seq_table(mut d, "conflicts", std.codec.of())?
+    let conflicts: store.TableDecl[
+        u64,
+        Conflict,
+    ] = store.declare_seq_table(mut d, "conflicts", std.codec.of())?
     let conflicts = store.finish_seq(mut d, take conflicts)?
     Ok(Tables(
         parts: take parts,
@@ -430,11 +434,18 @@ fn apply(
     Ok(Revision(entries: take entries))
 }
 
-fn symlink_target(tx: store.Tx, t: Tables, file: Digest, rec: FileRec) -> Result[(), CodebaseError] {
+fn symlink_target(
+    tx: store.Tx,
+    t: Tables,
+    file: Digest,
+    rec: FileRec,
+) -> Result[(), CodebaseError] {
     if rec.size == 0u64 || rec.size > SYMLINK_MAX {
         return Error(Invalid("symlink target"))
     }
-    let Some(chunk) = store.fetch(tx, t.parts, Part(file: clone(file), index: 0u64)) ?=> |_| Store else {
+    let Some(
+        chunk,
+    ) = store.fetch(tx, t.parts, Part(file: clone(file), index: 0u64)) ?=> |_| Store else {
         return Error(Missing("part"))
     }
     if list.contains(chunk, 0u8) {
@@ -802,7 +813,12 @@ fn conflicts_table(t: Tables) -> store.SeqTable[Conflict] {
 pub fn register(mut r: runner.Registry[auth.Keys, Tables]) -> Result[(), runner.RegisterError] {
     runner.transact_recovered(mut r, code.describe(put_parts), WRITE_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut r, code.describe(put_file), WRITE_BYTES, runner.DEFAULT_STEPS)?
-    runner.transact_recovered(mut r, code.describe(create_target), WRITE_BYTES, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(
+        mut r,
+        code.describe(create_target),
+        WRITE_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
     runner.transact_recovered(mut r, code.describe(open_change), WRITE_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut r, code.describe(write), WRITE_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut r, code.describe(propose), WRITE_BYTES, runner.DEFAULT_STEPS)?
@@ -835,17 +851,59 @@ pub fn register(mut r: runner.Registry[auth.Keys, Tables]) -> Result[(), runner.
         READ_BYTES,
         runner.DEFAULT_STEPS,
     )?
-    runner.query_as(mut r, code.describe(read_head), runner.slots(), READ_BYTES, runner.DEFAULT_STEPS)?
-    runner.query_as(mut r, code.describe(read_change), runner.slots(), READ_BYTES, runner.DEFAULT_STEPS)?
-    runner.query_as(mut r, code.describe(read_proposal), runner.slots(), READ_BYTES, runner.DEFAULT_STEPS)?
-    runner.query_as(mut r, code.describe(read_conflict), runner.slots(), READ_BYTES, runner.DEFAULT_STEPS)?
+    runner.query_as(
+        mut r,
+        code.describe(read_head),
+        runner.slots(),
+        READ_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.query_as(
+        mut r,
+        code.describe(read_change),
+        runner.slots(),
+        READ_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.query_as(
+        mut r,
+        code.describe(read_proposal),
+        runner.slots(),
+        READ_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.query_as(
+        mut r,
+        code.describe(read_conflict),
+        runner.slots(),
+        READ_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
     runner.with_reply_max(mut r, CONTENT_REPLY, content)
 }
 
 fn content(mut r: runner.Registry[auth.Keys, Tables]) -> Result[(), runner.RegisterError] {
-    runner.query_as(mut r, code.describe(read_tree), runner.slots(), TREE_READ_BYTES, runner.DEFAULT_STEPS)?
-    runner.query_as(mut r, code.describe(read_file), runner.slots(), READ_BYTES, runner.DEFAULT_STEPS)?
-    runner.query_as(mut r, code.describe(read_part), runner.slots(), READ_BYTES, runner.DEFAULT_STEPS)
+    runner.query_as(
+        mut r,
+        code.describe(read_tree),
+        runner.slots(),
+        TREE_READ_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.query_as(
+        mut r,
+        code.describe(read_file),
+        runner.slots(),
+        READ_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.query_as(
+        mut r,
+        code.describe(read_part),
+        runner.slots(),
+        READ_BYTES,
+        runner.DEFAULT_STEPS,
+    )
 }
 
 pub fn put_parts_entry() -> runner.client.Callee[PutParts, Result[(), CodebaseError]] {
@@ -905,17 +963,29 @@ pub fn read_part_entry() -> runner.client.ViewEntry[Part, Lookup[Bytes]] {
 }
 
 pub fn heads_entry() -> Result[runner.client.ViewEntry[(), Access], runner.RegisterError] {
-    Ok(runner.client.query_as_entry(code.describe(heads), runner.table_slot("heads", code.describe(heads_table))?))
+    Ok(runner.client.query_as_entry(
+        code.describe(heads),
+        runner.table_slot("heads", code.describe(heads_table))?,
+    ))
 }
 
 pub fn changes_entry() -> Result[runner.client.ViewEntry[(), Access], runner.RegisterError] {
-    Ok(runner.client.query_as_entry(code.describe(changes), runner.table_slot("changes", code.describe(changes_table))?))
+    Ok(runner.client.query_as_entry(
+        code.describe(changes),
+        runner.table_slot("changes", code.describe(changes_table))?,
+    ))
 }
 
 pub fn proposals_entry() -> Result[runner.client.ViewEntry[(), Access], runner.RegisterError] {
-    Ok(runner.client.query_as_entry(code.describe(proposals), runner.seq_slot("proposals", code.describe(proposals_table))?))
+    Ok(runner.client.query_as_entry(
+        code.describe(proposals),
+        runner.seq_slot("proposals", code.describe(proposals_table))?,
+    ))
 }
 
 pub fn conflicts_entry() -> Result[runner.client.ViewEntry[(), Access], runner.RegisterError] {
-    Ok(runner.client.query_as_entry(code.describe(conflicts), runner.seq_slot("conflicts", code.describe(conflicts_table))?))
+    Ok(runner.client.query_as_entry(
+        code.describe(conflicts),
+        runner.seq_slot("conflicts", code.describe(conflicts_table))?,
+    ))
 }

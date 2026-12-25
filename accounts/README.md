@@ -26,7 +26,7 @@ the allowance. The owner must explicitly allow a model again to enable spending.
 
 ## Running without a provider
 
-The checked-in [manifest](place/hirsel.hcfg) selects the pinned [offline entry](place/main.hirsel).
+The checked-in [manifest](place/hirsel.hdata) selects the pinned [offline entry](place/main.hirsel).
 It needs only its directory, clock, randomness, tasks and the Hub birth seed. Install the public
 verifier keys and the exact view origins before launch.
 A viewer can inspect status without providing a key. The enabled entry requires a

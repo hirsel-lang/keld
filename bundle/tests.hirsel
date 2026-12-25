@@ -58,11 +58,11 @@ fn stage_sdk(dir: Dir, component: String, identity: String) waits {
         dir, "\(root)/modules.json",
         "[\"codec.js\",\"entries.js\",\"manifest.json\",\"place.js\",\"modules.json\"]",
     )
-    fixture(dir, "\(root)/codec.js", "codec")
     fixture(dir, "\(root)/place.js", "place")
     let id = identity_array(identity)
+    fixture(dir, "\(root)/entries.js", "entries")
     fixture(
-        dir, "\(root)/entries.js", "fixture\nexport const want = [\n{identity:Uint8Array.from(\(id)),args_fp:0n},\n];\n",
+        dir, "\(root)/codec.js", "codec\nexport const manifest = JSON.parse(\"{\\\"version\\\":2,\\\"entries\\\":[{\\\"identity\\\":\(id)}]}\");\n",
     )
     fixture(dir, "\(root)/manifest.json", "{\"version\":2,\"entries\":[{\"identity\":\(id)}]}")
     let mut modules = string.from("[")
@@ -281,14 +281,19 @@ fn mosaic_requires_the_reviewed_identity_in_both_files(dir: Dir) waits {
     assert(!belongs("mosaic", wrong))
     assert(!belongs("agent", offers.MOSAIC_ENTRY))
     let sdk = result.unwrap(std.dir.narrow(dir, "clients/mosaic/sdk/mosaic"))
-    result.unwrap(std.file.replace(sdk, "entries.js", b"// missing want list"))
+    let codec = result.unwrap(read(dir, "web/sdk/mosaic/codec.js", 16384u64))
+    result
+        .unwrap(std.file.replace(
+        sdk,
+        "codec.js",
+        b"codec\nexport const manifest = JSON.parse(\"{}\");\n",
+    ))
     assert(result.is_err(public_files(dir, "mosaic")))
-    let entries = result.unwrap(read(dir, "web/sdk/mosaic/entries.js", 16384u64))
-    result.unwrap(std.file.replace(sdk, "entries.js", entries))
+    result.unwrap(std.file.replace(sdk, "codec.js", codec))
     let wrong_manifest = "{\"version\":2,\"entries\":[{\"identity\":\(identity_array(wrong))}]}"
     result.unwrap(std.file.replace(sdk, "manifest.json", string.as_bytes(wrong_manifest)))
     assert(result.is_err(public_files(dir, "mosaic")))
-    assert(!valid_manifest("{\"version\":2,\"entries\":[{\"identity\":[3,256]}]}", "mosaic", ""))
+    assert(!valid_manifest("{\"version\":2,\"entries\":[{\"identity\":[3,256]}]}", "mosaic"))
 }
 
 @test

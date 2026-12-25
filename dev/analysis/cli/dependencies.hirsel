@@ -38,13 +38,13 @@ fn review_dependencies(
 fn frozen_dependencies(
     c: Compiler,
     request: compiler.DependencyRequest,
-) -> Result[(compiler.EffectiveLock, compiler.Workspace), compiler.DependencyError] waits {
+) -> Result[(compiler.EffectiveLock, analysis.Request), compiler.DependencyError] waits {
     let lock = compiler.effective_lock(c, request, true)?
     let scope = std.lock.inventory(lock.content, inventory.limits())
         ?=> |_| DependencyRefusal(Rejected("Cannot inspect the selected workspace lock."))
     let mut members = workspace_members(scope)
     for file in request.files {
-        if !string.ends_with(file.path, ".hirsel") && std.path.name(file.path) != "hirsel.hcfg" {
+        if !string.ends_with(file.path, ".hirsel") && std.path.name(file.path) != "hirsel.hdata" {
             continue
         }
         let Some((at, take path)) = select(scope, file.path) else {
@@ -52,15 +52,18 @@ fn frozen_dependencies(
         }
         list.push(
             mut members[at].files,
-            compiler.WorkspaceFile(path: take path, content: clone(file.content)),
+            analysis.File(path: take path, content: clone(file.content)),
         )
     }
-    let mut pins: List[compiler.LibraryEntry] = list.new()
+    let mut pins: List[analysis.Pin] = list.new()
     for pin in scope.pins {
         let mut found = false
         for supplied in request.pins {
             if supplied.root == pin.root {
-                list.push(mut pins, clone(supplied))
+                list.push(
+                    mut pins,
+                    analysis.Pin(root: clone(supplied.root), content: clone(supplied.content)),
+                )
                 found = true
                 break
             }
@@ -71,11 +74,13 @@ fn frozen_dependencies(
     }
     Ok((
         take lock,
-        compiler.Workspace(
+        analysis.Request(
             members: take members,
             pins: take pins,
-            target: "host",
             include_tests: true,
+            changes: list.new(),
+            queries: list.new(),
+            max_rows: 100,
         ),
     ))
 }

@@ -3,8 +3,8 @@
 // Credentials stay in memory; nothing is written to browser storage.
 import {Agents} from "./client.js";
 import {
-  DEFAULT_MODEL, INSTRUCTIONS_MAX, SCOPE_LABEL, SCOPES, accessGroups, activeApps, baseOf, bytes, contextLabel, displayName, explain, inDoubt,
-  WORK_LABEL, labels, mcpCommand, parseContext, phase, reviewLink, slug, some, stepLabel, suggest, toolLabel, validModel, viewLink,
+  DEFAULT_MODEL, INSTRUCTIONS_MAX, SCOPE_LABEL, SCOPES, accessGroups, activeApps, bytes, contextLabel, displayName, explain, inDoubt,
+  WORK_LABEL, agentLink, labels, mcpCommand, parseContext, phase, reviewLink, slug, some, stepLabel, suggest, toolLabel, validModel, viewLink,
 } from "./model.js";
 
 const emptyDraft = () => ({text: "", context: null, scope: "Chat"});
@@ -236,11 +236,11 @@ class View {
     return this.labels.get(row.name) ?? displayName(row.name);
   }
 
-  // The name base for a new agent or fork: the typed name, or a suggestion
-  // no listed agent uses. Null when the typed name has nothing usable.
-  baseFor(typed, fallback) {
+  // The name for a new agent or fork: the typed name, or a free suggestion.
+  // Null when the typed name has nothing usable.
+  nameFor(typed, fallback) {
     if (typed.trim()) return slug(typed) || null;
-    return suggest(fallback, this.agents.rows.keys());
+    return suggest(fallback, this.agents.names());
   }
 
   // What the user reviewed before a send. Usage alone may change.
@@ -263,13 +263,33 @@ class View {
     } catch (error) {
       this.notify(error);
     } finally {
-      if (hash && /^#?context=/.test(hash)) history.replaceState(null, "", location.pathname + location.search);
+      if (hash && /^#?context=/.test(hash)) this.address();
     }
     this.render();
   }
 
+  // The open agent is in the address, so its link can be copied or bookmarked.
+  address() {
+    const hash = this.selected === null ? "" : "#agent=" + this.selected;
+    if (location.hash !== hash) history.replaceState(null, "", location.pathname + location.search + hash);
+  }
+
+  // Another agent may have just created it, so look once more before giving up.
+  async follow(hash) {
+    const link = agentLink(hash);
+    if (!link || (this.selected !== null && link.name === this.selected)) return;
+    if (link.name && !this.agents.rows.has(link.name)) await this.agents.refresh();
+    if (location.hash !== hash) return;
+    // Without the list there's no telling; the page already says it couldn't load.
+    if (this.agents.listError) return;
+    if (link.name && this.agents.rows.has(link.name)) return this.select(link.name);
+    this.address();
+    this.notify("There's no agent with that name. It may have been removed.");
+  }
+
   select(name, listVisible = false) {
     this.selected = name;
+    this.address();
     this.listVisible = listVisible;
     this.showWork = false;
     this.drawnLog = "";
@@ -359,15 +379,15 @@ class View {
     if (this.pendingCreate) return this.retry(this.pendingCreate);
     const draft = this.fresh;
     const model = draft.model.trim();
-    const base = this.baseFor(draft.name, "agent");
+    const name = this.nameFor(draft.name, "agent");
     const instructions = draft.instructions;
-    if (!base || bytes(instructions) > INSTRUCTIONS_MAX) return;
+    if (!name || bytes(instructions) > INSTRUCTIONS_MAX) return;
     const message = {text: draft.text, context: draft.context, scope: draft.scope};
     const trial = {name: "new", model, status: null, pendingSend: null};
     const sending = Boolean(message.text.trim()) && !this.agents.blocked(trial, message.text, message.scope);
     const reviewed = this.reviewed();
     return this.act("create", async () => {
-      const row = await this.agents.create({model, base, instructions});
+      const row = await this.agents.create({model, name, instructions});
       const moved = this.adopt(row);
       if (!sending) return;
       const same = moved.text === message.text && moved.context === message.context && moved.scope === message.scope;
@@ -411,7 +431,7 @@ class View {
     // Unchanged rows keep their nodes, so a background refresh keeps focus.
     const signature = JSON.stringify([this.selected, agents.listed, agents.listError?.message ?? null, this.busy.has("retry"),
       agents.unconfirmed.map(u => [u.kind, u.argument.name]),
-      rows.map(r => [r.name, r.birth, this.labelOf(r), r.title, r.model, r.error ? 1 : 0, r.pendingSend?.state ?? null,
+      rows.map(r => [r.name, this.labelOf(r), r.title, r.model, r.error ? 1 : 0, r.pendingSend?.state ?? null,
         r.status ? phase(r.status).label : null, this.reviewable(r)?.proposal ?? null])]);
     if (signature === this.drawnList) return;
     this.drawnList = signature;
@@ -464,7 +484,7 @@ class View {
 
   renderPane() {
     const row = this.row;
-    if (this.selected && !row) { this.selected = null; this.listVisible = true; }
+    if (this.selected && !row) { this.selected = null; this.listVisible = true; this.address(); }
     if (this.draft !== this.displayedDraft) {
       this.showWork = false;
       this.loadComposer();
@@ -482,7 +502,7 @@ class View {
     this.draftSub.textContent = (this.project
       ? "Choose access to " + this.project + " per message. "
       : "") + "It starts with no app access. Allow apps after you create it.";
-    this.nameInput.placeholder = displayName(suggest("agent", this.agents.rows.keys()));
+    this.nameInput.placeholder = displayName(this.nameFor("", "agent"));
     const request = this.pendingCreate;
     this.instructions.disabled = this.nameInput.disabled = this.model.disabled = Boolean(request) || this.busy.has("create");
     if (request) {
@@ -501,8 +521,7 @@ class View {
     const p = row.error && !row.status ? {kind: "failed", label: "Unavailable"} : phase(row.status);
     const working = p.kind === "working";
     const scope = some(row.status?.scope)?.tag;
-    const pending = this.agents.unconfirmed.find(request => request.kind === "fork"
-      && request.argument.from === row.name && request.argument.expected_source.text === row.birth);
+    const pending = this.agents.unconfirmed.find(request => request.kind === "fork" && request.argument.from === row.name);
     const review = this.latestWork(row);
     const reviewHref = review && reviewLink(this.links.surface, review);
     const actions = h("div", {class: "actions"},
@@ -518,15 +537,17 @@ class View {
         : button("Fork", {class: "ghost", disabled: !row.status || this.busy.has("fork") || this.busy.has("retry"),
           onclick: () => this.forkDialog(row)}, "fork"),
       h("button", {type: "button", class: "icon", title: "Remove", "aria-label": "Remove",
-        disabled: !row.birth, onclick: () => this.removeDialog(row)}, glyph("trash")),
+        onclick: () => this.removeDialog(row)}, glyph("trash")),
       h("button", {type: "button", class: "icon", title: "Refresh", "aria-label": "Refresh",
         onclick: () => this.act("load:" + row.name, () => this.agents.load(row))}, glyph("refresh")));
     const hasWork = Boolean(row.status?.plan?.length || row.work.length || (working && scope === "Propose"));
     const facts = h("p", {class: "facts"},
       h("span", {class: "state " + p.kind}, h("i", {class: "dot " + p.kind, "aria-hidden": "true"}), p.label),
       row.model && h("code", {}, row.model),
-      h("button", {type: "button", class: "permissions access-fact", disabled: !row.birth, onclick: () => this.accessDialog(row)},
+      h("button", {type: "button", class: "permissions access-fact", onclick: () => this.accessDialog(row)},
         glyph("apps"), this.accessSummary(row)),
+      row.status?.waiting > 0n && h("span", {class: "waiting"}, row.status.waiting + (row.status.waiting === 1n ? " message" : " messages") + " waiting"),
+      some(row.status?.made_by) && h("span", {}, "Created by " + (this.labels.get(some(row.status.made_by)) ?? some(row.status.made_by))),
       scope && h("span", {}, "Last message: " + SCOPE_LABEL[scope]),
       hasWork && h("button", {type: "button", class: "access-fact", "aria-expanded": String(this.showWork),
         onclick: event => {
@@ -539,9 +560,8 @@ class View {
         row.title && h("p", {class: "first", title: "First message"}, row.title), facts), actions);
     const notes = [];
     if (pending) notes.push(h("div", {class: "banner warn"}, "The fork “" + displayName(pending.argument.name)
-      + "” is unconfirmed. Retry uses the same version. ",
+      + "” is unconfirmed. Retrying repeats the same request. ",
       button("Dismiss request", {class: "link", disabled: this.busy.has("retry"), onclick: () => this.agents.release(pending)})));
-    if (row.replaced) notes.push(h("p", {class: "banner"}, "This name now belongs to a new agent. Earlier messages aren't shown."));
     if (p.detail) notes.push(h("p", {class: "banner warn"}, "The last run stopped: " + p.detail));
     if (p.warning) notes.push(h("p", {class: "banner warn", role: "note"}, h("strong", {}, "Outcome unknown. "), p.warning));
     if (row.error) notes.push(h("div", {class: "banner warn"}, explain(row.error), " ",
@@ -549,8 +569,8 @@ class View {
     const log = this.renderLog(row);
     // Keep the textarea attached while status or account updates arrive, and
     // keep the header and plan nodes while nothing they show has changed.
-    const key = JSON.stringify([row.name, row.birth, p, row.model, row.title, scope ?? null, String(row.status?.version ?? ""),
-      pending?.argument.name ?? null, row.replaced, row.error?.message ?? null, this.accessSummary(row), this.profile.forkReady ?? null,
+    const key = JSON.stringify([row.name, p, String(row.status?.waiting ?? ""), row.model, row.title, scope ?? null, String(row.status?.version ?? ""),
+      pending?.argument.name ?? null, row.error?.message ?? null, this.accessSummary(row), this.profile.forkReady ?? null,
       ["stop", "fork", "retry"].map(k => this.busy.has(k)), JSON.stringify(row.status?.plan ?? []), JSON.stringify(row.work)]);
     if (this.pane.lastChild === this.composer && this.drawnHead === key) {
       if (!log.isConnected) this.pane.querySelector(".conversation > .log")?.replaceWith(log);
@@ -570,7 +590,7 @@ class View {
 
   renderLog(row) {
     const pending = row.pendingSend;
-    const key = row.name + "|" + row.birth + "|" + row.messages.length + "|" + (pending?.state ?? "") + "|" + row.loaded
+    const key = row.name + "|" + row.messages.length + "|" + (pending?.state ?? "") + "|" + row.loaded
       + "|" + this.busy.has("retry-send") + "|" + (phase(row.status).kind) + "|" + (row.access?.version ?? "");
     if (this.drawnLog === key && this.logNode) return this.logNode;
     const stick = !this.logNode || this.logNode.scrollHeight - this.logNode.scrollTop - this.logNode.clientHeight < 48;
@@ -756,21 +776,20 @@ class View {
 
   forkDialog(row) {
     const confirm = h("button", {type: "button", class: "primary"}, "Fork");
-    const suggested = suggest(baseOf(row.name), this.agents.rows.keys());
+    const suggested = suggest(row.name, this.agents.names());
     const name = h("input", {type: "text", spellcheck: false, autocomplete: "off", maxlength: 64, placeholder: displayName(suggested),
       oninput: () => { confirm.disabled = Boolean(name.value.trim()) && !slug(name.value); },
       onkeydown: e => { if (e.key === "Enter") { e.preventDefault(); confirm.click(); } }});
     this.showDialog("Fork “" + this.labelOf(row) + "”", [
-      h("p", {class: "sub"}, "Copies the conversation and plan exactly as of version " + row.status.version
-        + ". The fork can't spend or touch the project until you send it a message."),
+      h("p", {class: "sub"}, "Copies the conversation and plan as of the last finished reply. The fork can't spend or touch the project until you send it a message."),
       h("label", {class: "field"}, h("span", {}, "Name (optional)"), name),
       h("p", {class: "field"}, "Keeps the same model ", h("code", {}, row.status.model), "."),
     ], confirm);
     confirm.addEventListener("click", () => {
       if (confirm.disabled) return;
-      const base = name.value.trim() ? slug(name.value) : suggested;
+      const chosen = this.nameFor(name.value, row.name);
       this.closeDialog();
-      this.act("fork", async () => this.select((await this.agents.fork(row, {base})).name));
+      this.act("fork", async () => this.select((await this.agents.fork(row, chosen)).name));
     });
   }
 
@@ -807,7 +826,7 @@ class View {
         this.accessNote = {text: "App access changed. Review the current permissions before allowing access.", info: false};
       }
     }
-    const key = JSON.stringify([row.name, row.birth, row.accessError?.message ?? null,
+    const key = JSON.stringify([row.name, row.accessError?.message ?? null,
       Boolean(row.accessReading), busy, this.confirming, this.accessNote?.text ?? null]);
     if (key === this.drawnAccess) return;
     this.drawnAccess = key;
@@ -885,23 +904,20 @@ class View {
   }
 
   // Connects an external MCP client to this agent. Shown only once the agent
-  // service has confirmed this sign-in manages the agent's access, and built
-  // from the birth on screen, so a replaced agent never shows an old command.
+  // service has confirmed this sign-in manages the agent's access.
   mcpSection(row, allowed) {
-    const command = mcpCommand(row.name, row.birth);
+    const command = mcpCommand(row.name);
     if (this.mcpCopied !== command) this.copyNote(null, "");
     const copy = async () => {
-      const current = this.accessFor === row && this.agents.rows.get(row.name) === row ? mcpCommand(row.name, row.birth) : null;
-      if (!current || current !== command) { this.drawnAccess = ""; this.render(); return; }
       try {
-        await navigator.clipboard.writeText(current);
-        this.copyNote(current, "Copied. Run this in your private terminal with tracing off.");
+        await navigator.clipboard.writeText(command);
+        this.copyNote(command, "Copied. Run this in your private terminal with tracing off.");
       } catch {
         const range = document.createRange();
         range.selectNodeContents(code);
         getSelection()?.removeAllRanges();
         getSelection()?.addRange(range);
-        this.copyNote(current, "Couldn't copy automatically. The command is selected; copy it with your keyboard.");
+        this.copyNote(command, "Couldn't copy automatically. The command is selected; copy it with your keyboard.");
       }
     };
     const code = command && h("code", {class: "command", tabindex: "0", "aria-label": "Command for " + this.labelOf(row)}, command);
@@ -916,7 +932,7 @@ class View {
               h("button", {type: "button", class: "secondary", "aria-label": "Copy command", onclick: copy}, "Copy")),
             this.mcpNote,
             h("p", {class: "muted"}, "Set AGENTS_URL to your trusted Agents Wire URL. Run from the HirselOS root with tracing off. Enter the Agents seed at the private terminal prompt. The credential lasts 15 minutes.")]
-          : h("p", {class: "muted"}, "This agent's name or version can't be passed to the command safely, so no command is offered.")));
+          : h("p", {class: "muted"}, "This agent's name can't be passed to the command safely, so no command is offered.")));
   }
 
   copyNote(command, text) {
@@ -929,7 +945,7 @@ class View {
   removeDialog(row) {
     const confirm = h("button", {type: "button", class: "primary danger"}, "Remove");
     this.showDialog("Remove “" + this.labelOf(row) + "”?", [
-      h("p", {class: "sub"}, "Its conversation and plan are deleted. If another agent has taken this name since you opened it, nothing is removed."),
+      h("p", {class: "sub"}, "Its conversation and plan are deleted. Agents it created stay. Its name can't be used again."),
     ], confirm);
     confirm.addEventListener("click", () => {
       this.closeDialog();
@@ -945,7 +961,10 @@ export async function mount(root, profile, sdk, deps = {}) {
   const view = new View(root, profile ?? {});
   let manager, accounts, agents, closed = false;
   const stops = [];
-  const onHash = () => view.takeContext(location.hash);
+  const onHash = () => {
+    view.takeContext(location.hash);
+    if (agents && !closed) view.follow(location.hash);
+  };
   // Catch up whenever the page comes back into view, and every ~30 s while it
   // stays visible, so a conversation continued on another device shows here.
   const visible = () => document.visibilityState !== "hidden";
@@ -1024,7 +1043,7 @@ export async function mount(root, profile, sdk, deps = {}) {
     }));
   }
   view.render();
-  onHash();
+  view.takeContext(location.hash);
   await Promise.allSettled([
     agents.list().catch(() => {}),
     agents.refreshAccount(),
@@ -1034,5 +1053,6 @@ export async function mount(root, profile, sdk, deps = {}) {
     view.loadComposer();
   }
   view.render();
+  if (!closed) await view.follow(location.hash);
   return {unmount};
 }

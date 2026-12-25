@@ -1,4 +1,4 @@
-// Deliberately omit the install revision and service keys from the display model.
+// Deliberately omit the generation and service keys from the display model.
 type AppRow: codec + send {
     key: Bytes,
     reach: places.Reach,
@@ -15,49 +15,39 @@ type Catalog: codec + send {
     services: List[ServiceRow]
 }
 
-fn append_app(
-    mut rows: List[AppRow],
-    child: places.Child,
-    inspected: places.Inspection,
-) -> Result[(), Refusal] {
-    if child.reach.place != inspected.place {
-        return Error(InDoubt)
-    }
-    for row in rows {
-        if row.key == child.key || row.reach.place == child.reach.place {
-            return Error(InDoubt)
-        }
-    }
-    list.push(
-        mut rows,
-        AppRow(
-            key: clone(child.key),
-            reach: clone(child.reach),
-            activation: "\(inspected.activation)",
-        ),
-    )
-    Ok(())
-}
-
-// One manager turn covers the entire walk. No Hub mutation can run between
-// pages, or between a listed birth and its activation check.
-fn read_catalog(m: Manager) -> Result[Catalog, Refusal] waits {
+// Each listed birth is inspected as itself. One that was replaced or removed
+// during the walk makes the whole read stale, so no answer mixes births.
+fn read_catalog(hub: Hub) -> Result[Catalog, Refusal] waits {
+    let generation = places.generation(hub.apps)
     let mut apps: List[AppRow] = list.new()
-    let mut after: Option[places.PlaceKey] = None
+    let mut after: Option[Bytes] = None
     loop {
-        let rows = places.list(m.apps, after, 64u32) ?=> Registry
+        let rows = places.list(hub.apps, generation, after, 64u32) ?=> Registry
         if list.len(rows) == 0u64 {
             break
         }
         for child in rows {
-            let inspected = places.inspect(m.apps, child.key) ?=> Registry
-            append_app(mut apps, child, inspected)?
-            after = Some(clone(child.reach.place))
+            let birth = Some(clone(child.reach.place))
+            let inspected = match places.inspect(hub.apps, generation, child.key, birth) {
+                Ok(take found) => take found,
+                Error(Gone) | Error(Conflict) => return Error(Stale),
+                Error(take why) => return Error(Registry(take why)),
+            }
+            list.push(
+                mut apps,
+                AppRow(
+                    key: clone(child.key),
+                    reach: clone(child.reach),
+                    activation: "\(inspected.activation)",
+                ),
+            )
+            after = Some(clone(child.key))
         }
     }
     let mut services: List[ServiceRow] = list.new()
-    for s in m.services {
-        let reach = match lookup(s.pool, b"primary")? {
+    for s in hub.services {
+        let state = service_state(s.pool)?
+        let reach = match view state.child {
             Some(child) => Some(clone(child.reach)),
             None => None,
         }
@@ -71,9 +61,8 @@ fn catalog(
     caller: runner.Caller,
     take _input: (),
 ) -> Result[Result[Catalog, Refusal], Capacity] waits {
-    let (
-        take send,
-        take reply,
-    ): (Sender[Result[Catalog, Refusal]], Receiver[Result[Catalog, Refusal]]) = channel.new(1u64)
-    dispatch(g, caller, ReadCatalog(take send), take reply)
+    let Some(hub) = operator(g, caller) else {
+        return Ok(Error(Denied))
+    }
+    Ok(read_catalog(hub))
 }

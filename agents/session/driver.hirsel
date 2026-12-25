@@ -1,5 +1,5 @@
 type TestSeed: send {
-    child: lash.ClassSession,
+    child: lash.PlaceSession,
     clock: Clock,
     link: Link
 }
@@ -41,7 +41,11 @@ fn hex_of(reference: String) -> String {
 }
 
 fn ask(id: String, name: String, take args: String) -> lash.Call {
-    lash.Call(id: string.from(id), name: string.from(name), args: Inline(string.into_bytes(take args)))
+    lash.Call(
+        id: string.from(id),
+        name: string.from(name),
+        args: Inline(string.into_bytes(take args)),
+    )
 }
 
 fn scripted(
@@ -50,11 +54,22 @@ fn scripted(
     mut _draft: Option[lash.preview.Source],
 ) -> Result[lash.Answer, lash.ModelFault] waits {
     let (calls, text) = script(r) ?=> |why| Rejected(why)
-    let stop = if list.len(calls) == 0u64 { "end" } else { "tool_use" }
+    let stop = if list.len(calls) == 0u64 {
+        "end"
+    } else {
+        "tool_use"
+    }
     let (reply, replied): (Sender[lash.Answer], Receiver[lash.Answer]) = channel.new(1u64)
     let _ = channel.send(
         reply,
-        lash.Answer(text: take text, calls: take calls, stop: string.from(stop), usage: scripted_usage(), layout: [], prefix: b""),
+        lash.Answer(
+            text: take text,
+            calls: take calls,
+            stop: string.from(stop),
+            usage: scripted_usage(),
+            layout: [],
+            prefix: b"",
+        ),
     )
     match channel.receive(replied) {
         Ok(take a) => Ok(take a),
@@ -66,8 +81,11 @@ fn test_agent(t: Tables) -> lash.Agent[Grants, Tables] {
     build(t, lash.custom("dev", code.describe(scripted)))
 }
 
-fn test_wired() -> Result[lash.Wiring, lash.Refused] {
-    lash.wiring(code.describe(test_advance), code.describe(test_effect))
+fn test_wired() -> Result[Wired, lash.Refused] {
+    wired(
+        lash.wiring(code.describe(test_advance), code.describe(test_effect)),
+        code.describe(test_next),
+    )
 }
 
 fn test_advance(
@@ -77,7 +95,19 @@ fn test_advance(
     take wake: runner.park.ParkId,
 ) -> Result[(), lash.Refused] {
     let a = configured(tx, h, test_agent(h.tables)) ?=> |_| Storage
-    lash.advance_park(mut tx, h.harness, a, test_wired()?, take wake)
+    let w = test_wired()?
+    lash.advance_park(mut tx, h.harness, a, w.lash, wake)?
+    arm_next(mut tx, h, w) ?=> |_| Storage
+    Ok(())
+}
+
+fn test_next(
+    mut tx: store.Tx,
+    h: Handles,
+    _caller: store.Caller,
+    take _ask: (),
+) -> Result[(), lash.Refused] {
+    start_next(mut tx, h, test_agent(h.tables), test_wired()?)
 }
 
 fn test_effect(
@@ -98,7 +128,9 @@ fn test_settle(
         return Error(Missing("harness: wiring"))
     }
     let configured = configured(tx, h, test_agent(h.tables))?
-    lash.settle(mut tx, h.harness, configured, w, a, take m)
+    let filed = lash.settle(mut tx, h.harness, configured, w.lash, a, take m)?
+    arm_next(mut tx, h, w)?
+    Ok(take filed)
 }
 
 fn test_place(mut r: runner.Registry[Grants, Handles]) -> Result[(), runner.RegisterError] {
@@ -111,17 +143,23 @@ fn test_place(mut r: runner.Registry[Grants, Handles]) -> Result[(), runner.Regi
         8388608u64,
         16777216u64,
     )?
+    runner.transact_recovered(mut r, code.describe(test_next), 8388608u64, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(external), 16777216u64, runner.DEFAULT_STEPS)
 }
 
 fn test_mint(s: TestSeed, h: Handles, ctx: runner.TriggerContext) -> Result[Grants, Capacity] {
     Ok(Grants(
         handles: clone(h),
-        class_session: Some(clone(s.child)),
+        place_session: Some(clone(s.child)),
         context: Some(runner.share_trigger_context(ctx)),
         clock: s.clock,
         effect: None,
-        link: Some(Link(net: s.link.net, tasks: s.link.tasks, random: s.link.random, key: secret.share(s.link.key))),
+        link: Some(Link(
+            net: s.link.net,
+            tasks: s.link.tasks,
+            random: s.link.random,
+            key: secret.share(s.link.key),
+        )),
     ))
 }
 
@@ -137,12 +175,20 @@ fn run_place(
     tasks: Tasks,
     net: Net,
     telemetry: Telemetry,
-    child: lash.ClassSession,
-    take key: Secret,
+    child: lash.PlaceSession,
+    take key: Secret[Bytes],
 ) -> Result[(), String] waits {
-    let grants: runner.Grants[Grants, Handles, TestSeed] = runner.Grants(
+    let grants: runner.Grants[
+        Grants,
+        Handles,
+        TestSeed,
+    ] = runner.Grants(
         attempt: Some(runner.Mint(
-            seed: TestSeed(child: clone(child), clock, link: Link(net, tasks, random, key: take key)),
+            seed: TestSeed(
+                child: clone(child),
+                clock,
+                link: Link(net, tasks, random, key: take key),
+            ),
             mint: test_mint,
             mint_bytes: 65536u64,
             mint_steps: runner.DEFAULT_STEPS,
@@ -151,7 +197,12 @@ fn run_place(
         claim: None,
         bind: None,
     )
-    let config: runner.PlaceConfig[Grants, Handles, TestSeed, ()] = runner.PlaceConfig(
+    let config: runner.PlaceConfig[
+        Grants,
+        Handles,
+        TestSeed,
+        (),
+    ] = runner.PlaceConfig(
         backing: runner.disk_backing(dir),
         sizes: runner.triggers.law_options().settings,
         selection: Reopen,
@@ -198,7 +249,7 @@ fn run_place(
 }
 
 // A fresh Ed25519 key and the JWKS that publishes its public half.
-fn test_key(random: Random, kid: Option[String]) -> (String, Secret) {
+fn test_key(random: Random, kid: Option[String]) -> (String, Secret[Bytes]) {
     let mut public: Bytes = list.with_capacity(32u64)
     let Ok(key) = secret.sign_key(Ed25519, random, "sign(ed25519)", mut public) else {
         fail("key generation failed")
@@ -214,5 +265,10 @@ fn test_key(random: Random, kid: Option[String]) -> (String, Secret) {
 }
 
 fn message(key: String, text: String, a: Access) -> Message {
-    Message(client_key: string.from(key), text: string.from(text), access: clone(a))
+    Message(
+        client_key: string.from(key),
+        text: string.from(text),
+        rights: Fresh(clone(a)),
+        reply: None,
+    )
 }

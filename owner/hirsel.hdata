@@ -4,9 +4,7 @@ pkg_v1.Package(
     min_hirsel: "0.6.0",
     charge: ChargeV1,
     sources: [("main.hirsel", "main"), ("profile.hirsel", "main")],
-    dependencies: [
-        ("std", Toolchain(package: "std", major: 1, authority: [])),
-    ],
+    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
     program: Some(Program(grants: Some([Stdin, Stdout, Stderr, Clock, Random]))),
     tests: Some(Tests(
         dependencies: Some([("platform", Toolchain(package: "platform", major: 1, authority: []))]),

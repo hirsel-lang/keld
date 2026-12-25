@@ -132,7 +132,12 @@ pub fn valid_name(name: String) -> bool {
 }
 
 pub fn find(entries: List[Entry], path: Bytes) -> Result[u64, u64] {
-    list.binary_search_by(entries, fn(e: Entry) -> Order { order.cmp(string.as_bytes(e.path), path) })
+    list.binary_search_by(
+        entries,
+        fn(e: Entry) -> Order {
+            order.cmp(string.as_bytes(e.path), path)
+        },
+    )
 }
 
 // No entry may be a directory prefix of another: a target filesystem cannot hold

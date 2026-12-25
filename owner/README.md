@@ -36,7 +36,7 @@ rotate the corresponding pins deliberately.
 ```text
 hirsel run owner --frozen -- hex AUDIENCE SUBJECT
 hirsel run owner --frozen -- compact AUDIENCE SUBJECT
-hirsel run owner --frozen -- hex agent-mcp NAME BIRTH
+hirsel run owner --frozen -- hex agent-mcp NAME
 ```
 
 Each command requires private capture of stdout and refuses terminal output.
@@ -54,7 +54,7 @@ a custom lifetime, additional audience, or arbitrary claims.
 | `compiler` | `dev` | hex or compact |
 | `compiler` | `installer` | hex |
 | `mosaic` | `artist` | hex or compact |
-| `agent-mcp` | derived from the session name and birth | hex |
+| `agent-mcp` | the agent's name | hex |
 
 For stock `hirsel call` or `hirsel mcp`, capture the hex line without its newline
 in a variable supplied only to the client via `--credential-env VAR`. For example,
@@ -65,11 +65,12 @@ to the following client. Use a trusted Hub URL and disable shell tracing.
 hirsel mcp --url HUB_URL --credential-env HUB_JWT_HEX
 ```
 
-For an external conversation client, use `hex agent-mcp NAME BIRTH` with the
+For an external conversation client, use `hex agent-mcp NAME` with the
 `agent` seed and limit the client to `--allow main/app_tools --allow main/app_call`.
-Use the exact Agents name (1–64 lowercase letters, digits, underscores or hyphens)
-and birth (1–256 visible ASCII characters without spaces). The subject binds
-both values to the personal tenant. Keep the broader `agent personal` credential
+Use the agent's exact name (1–64 lowercase letters, digits, underscores or hyphens).
+The credential reaches only that agent, and only the apps you allowed it. A deleted
+agent's name is never used again, so an old credential can't reach a new agent.
+Keep the broader `agent personal` credential
 with the owner.
 
 ## Browser connections
@@ -130,7 +131,7 @@ and single use.
 
 ## Verification
 
-Run `hirsel test owner --frozen --rerun` with a toolchain providing
+Run `hirsel test --all owner --frozen --rerun` with a toolchain providing
 `platform@1/browser`. The workspace's `hirsel.test.lock` supplies the extra
 test dependency. The offline executable still builds with `hirsel.lock`.
 The native tests use a published Ed25519 test vector, virtual time and synthetic

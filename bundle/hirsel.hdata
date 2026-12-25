@@ -4,7 +4,10 @@ pkg_v1.Package(
     min_hirsel: "0.6.0",
     charge: ChargeV1,
     sources: [("main.hirsel", "main"), ("views.hirsel", "main"), ("sdk.hirsel", "main")],
-    dependencies: [("offers", Inherit), ("std", Toolchain(package: "std", major: 1, authority: []))],
+    dependencies: [
+        ("offers", Inherit),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+    ],
     program: Some(Program(grants: Some([ReadOnlyDir("input"), Dir("out"), Stdout, Stderr]))),
     build: Some(Build(root_limit: Some(268435456))),
     tests: Some(Tests(

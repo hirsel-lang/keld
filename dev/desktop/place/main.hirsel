@@ -141,10 +141,8 @@ fn provide(
     Ok(runner.StartupLive(
         wire: None,
         http: Some(runner.fallback_http(web, ".", None, errors)),
-        author: None,
+        triggers: None,
         members: None,
-        attempt: None,
-        bind: None,
         claim: None,
         call: None,
     ))
@@ -195,7 +193,7 @@ pub fn main(
     )? else {
         return Ok(())
     }
-    runner.store_hosted(config(dir, clock, random, tasks, args)?, args, code.describe(startup))
+    runner.store_hosted(config(dir, clock, random, tasks, args)?, args)
 }
 
 fn serve(
@@ -212,7 +210,6 @@ fn serve(
         entry,
         args,
         config(dir, clock, random, tasks, args)?,
-        code.describe(startup),
         code.describe(provide),
         (web, errors),
         None,

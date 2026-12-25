@@ -5,18 +5,26 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [
-        ("assets", Published(
-            package: "hirsel.ai/assets",
-            major: 1,
-            root: "sha256:824d5d896962e61293cae8f05f16106e01997a035622d4f466f833f6cee25465",
-            locator: Store,
-            authority: [Dir, Stderr],
-        )),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Toolchain(package: "store", major: 1, authority: [])),
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+        (
+            "assets",
+            Published(
+                package: "hirsel.ai/assets",
+                major: 1,
+                root: "sha256:6ae0577cbf6aceef8a3c157735fa67a5669048a202b025b2881522caa2929a65",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/assets",
+                    rev: "f16053bcd015612beefcd94c7d15c03fe8e740b4",
+                ),
+                authority: [Dir, Stderr],
+            ),
+        ),
     ],
-    program: Some(Program(grants: Some([Dir("."), ReadOnlyDir("web"), Clock, Random, Tasks, Stderr]))),
+    program: Some(Program(
+        grants: Some([Dir("."), ReadOnlyDir("web"), Clock, Random, Tasks, Stderr]),
+    )),
     build: Some(Build(root_limit: Some(536870912))),
     place: Some(Place(n_place: Some(1048576))),
     tests: Some(Tests(

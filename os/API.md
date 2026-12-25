@@ -6,7 +6,7 @@ credentials, queries and fragments out of the URL. Never take a Hub address or
 operation from a browser request.
 
 The checked-in [trust set](hub/trust.hirsel) is empty. A deployment needs its own
-Ed25519 public JWKS. Keep the signing key outside the workspace and children.
+Ed25519 public JWKS. Keep the signing key outside the workspace and applications.
 Only issuer `hirsel-os` (issuer number 2), audience `hub`, subject `admin` binds.
 Expiry is required, at most an hour ahead, with zero clock skew allowance.
 The [owner program](../owner) issues a 15-minute credential with `hex hub admin`.
@@ -32,8 +32,19 @@ KEY=617070
 
 `617070` is the UTF-8 key `app` in hex. Bytes are hex, integers are decimal,
 and records and variants are JSON. Pass opaque records back unchanged.
-For another inventory page use `{"tag":"Some","value":{"text":"…"}}` with
-the last child's issued `reach.place`.
+For another inventory page use `{"tag":"Some","value":"…"}` with the last
+row's hex `key`. Rows are in key order.
+
+### Naming a change
+
+Every change carries an `intent`, `{"generation":N,"operation":"…"}`. Copy
+`generation` from `list_apps`, `describe` or `service` and choose 16 fresh
+random bytes (32 hex digits) for `operation`. Save the whole request before
+sending it. Repeating it unchanged is safe after a lost reply or a restart and
+answers with the original result. The same operation with other arguments
+returns `Conflict`. A restored Hub has a new generation, so older intents are
+refused and need a fresh review. A new intent may create a new Place under a
+key that was removed. A late retry of the removed one returns `Gone`.
 
 Check **both** result tags. A successful call looks like
 `{"tag":"Returned","value":{"tag":"Ok","value":…}}`. The CLI can exit zero
@@ -55,9 +66,10 @@ The allow list limits tool exposure. The Hub enforces administrator access.
 ## Home inventory
 
 `main/catalog` lists applications and pinned services in one manager turn.
-The Hub follows the issued PlaceKey cursor, checks each inspected birth,
-and refuses duplicate keys or births. A failure returns no partial catalog.
-The result omits the creation revision, service keys, grants and credentials.
+The Hub lists in key order and inspects each listed birth as itself. One that
+was replaced or removed meanwhile makes the read `Stale`. A failure returns no
+partial catalog. The result omits the generation, service keys, grants and
+credentials.
 
 - `apps` contains the hex `key`, issued `reach` and decimal string `activation`.
   Preserve the string even above JavaScript's safe integer range.
@@ -105,11 +117,11 @@ consent, activation change, rebirth and an unaffected sibling.
 
 ## Publication recovery
 
-Use `main/publish` for the owner's open application class. Signed release
+Use `main/publish` for the owner's `apps` configuration. Signed release
 attachments require separate review. Stage any required packages and assets
-first. Keep the exact ordered tree and a **fresh 16-byte operation** in private
-state before sending. Save the Hub address with them. Use 32 hex digits for
-`TICKET`. Set `TREE` to the reviewed JSON record with these fields.
+first. Keep the exact ordered tree and a **fresh intent** in private state
+before sending. Save the Hub address with them. Set `INTENT` to that intent
+and `TREE` to the reviewed JSON record with these fields.
 
 | Field | Value |
 | --- | --- |
@@ -119,49 +131,49 @@ state before sending. Save the Hub address with them. Use 32 hex digits for
 | assets | `{"tag":"None"}` or `{"tag":"Some","value":…}` around the finished AssetSet |
 
 ```bash
-"${hub[@]}" main/publish --operation "$TICKET" --tree "$TREE"
-"${hub[@]}" main/publication --ticket "$TICKET"
+"${hub[@]}" main/publish --intent "$INTENT" --tree "$TREE"
+"${hub[@]}" main/publication --intent "$INTENT"
 ```
 
-A successful submission must echo the ticket. The recovered transaction
+A successful submission returns `Ok` with no value. The recovered transaction
 schedules admission after commit. For a large tree use stock MCP with
 `--allow main/publish --allow main/publication` to avoid shell argument limits.
-The arguments to `main.publish` are `operation` and the nested `tree` object.
+The arguments to `main.publish` are `intent` and the nested `tree` object.
 
 Alternatively, send those two fields as one JSON object on one line in a
 private file. Choose a fresh Wire stream ID (32 hex digits) and retain it
-separately from the Hub ticket. Use this file invocation **instead of** the
-inline submission. Read the ticket with the same `main/publication` call.
+separately from the intent. Use this file invocation **instead of** the
+inline submission. Read the result with the same `main/publication` call.
 
 ```bash
 hirsel call --url "$HUB_URL" --credential-env HUB_JWT_HEX \
   --stream "$STREAM" --each "$BUILD_JSONL" -- main/publish
 ```
 
-After a lost reply, mismatched echo or restart, read `main/publication` with
-the original ticket on the same Hub. Repeat that read while the answer is
+After a lost reply or restart, read `main/publication` with the original
+intent on the same Hub. Repeat that read while the answer is
 `Ok(None)`. `Ok(Some(...))` contains the admitted `template`, `describe` bytes
 and checked `pins`. `PublicationFailed` retains the Places reason.
 
-The publication worker checks the same host ticket once if it gets `InDoubt`
+The publication worker checks the same host receipt once if it gets `InDoubt`
 or `Unavailable` from Places. An uncertain result can persist in the Hub even
 after the host has finished. For `InDoubt` (including a nested one), a parked
 attempt or `PublicationFailed(Unavailable)`, read the host receipt directly.
 
 ```bash
-"${hub[@]}" main/publication_status --ticket "$TICKET"
+"${hub[@]}" main/publication_status --intent "$INTENT"
 ```
 
 This administrator read returns `Ok(Publication)` directly on success. It only
-looks up the original operation in the current Hub and class scope. It cannot
+looks up the original intent for this Hub's `apps`. It cannot
 compare trees, change the Hub outcome, release a parked trigger or start a
-build. Never use it to override a conflict or to validate a reused ticket.
+build. Never use it to override a conflict or to validate a reused intent.
 A missing host receipt yields `PublicationFailed(InDoubt)`. If the read is
-uncertain or unavailable, keep the ticket and retry only the read. A changed
+uncertain or unavailable, keep the intent and retry only the read. A changed
 Hub activation can deny access. Never start a fresh build to recover a reply.
 
-An exact repeat of a committed request returns its ticket. A changed tree or
-finished handle under that operation returns `Conflict`. Another operation
+An exact repeat of a committed request succeeds again. A changed tree or
+finished handle under that intent returns `Conflict`. Another intent
 during a pending build returns `Busy`. Later builds leave earlier receipts
 readable while Runner retains their outcomes.
 
@@ -207,21 +219,19 @@ template records from publication, each of the form `{"hash":"…"}` with a
 
 ### Install
 
-Read `describe` immediately before installation. Require `child` to be `None`
-and copy the returned revision into `REVISION`. This example uses an empty seed.
+Read `describe` first. Require `current` to be `None` and build `INTENT` from
+the returned generation. This example uses an empty seed.
 
 ```bash
 "${hub[@]}" main/describe --key "$KEY"
-"${hub[@]}" main/install --key "$KEY" --revision "$REVISION" --template "$CURRENT" --seed ''
-"${hub[@]}" main/reconcile --key "$KEY" --template "$CURRENT"
+"${hub[@]}" main/install --key "$KEY" --template "$CURRENT" --seed '' --intent "$INTENT"
+"${hub[@]}" main/describe --key "$KEY"
 ```
 
-The class-wide creation revision is single-use. Restart, removal and any
-upgrade sent to Places invalidate it, even if the reply is lost. After
-`Stale`, read and review a fresh description before installing.
-Record the `Created` or `Exists` reach. Confirm
-`active: true`, the same key and birth, and a present activation. On a lost
-reply inspect and reconcile before deciding whether another write is safe.
+Record the `Created` or `Exists` reach. Confirm that `current` has the same
+`place` and the requested `template`. After a lost reply repeat the same
+request. Installing under a key already in use answers `Exists` if the seed
+matches and `Conflict` otherwise, so check `template` before relying on it.
 
 ### Review and apply an upgrade
 
@@ -239,33 +249,32 @@ Planning reads the current birth and activation. It returns `Stale` if the
 specified predecessor is no longer active. Save the entire successful result
 before applying it. It is the exact argument object for MCP `main.upgrade`.
 For the CLI copy its `expected` PlaceKey record into `BIRTH`, decimal
-`activation` into `ACTIVATION` and hex `request_id` into `REQUEST_ID`. Preserve
-all 64 activation bits. Use the saved key, template and fates unchanged.
+`activation` into `ACTIVATION` and `intent` into `INTENT`. Preserve all 64
+activation bits. Use the saved key, template and fates unchanged.
 
 ```bash
 "${hub[@]}" main/upgrade --key "$KEY" --expected "$BIRTH" \
-  --activation "$ACTIVATION" --request_id "$REQUEST_ID" --template "$TARGET" --fates "$FATES"
-"${hub[@]}" main/reconcile --key "$KEY" --template "$TARGET"
+  --activation "$ACTIVATION" --template "$TARGET" --fates "$FATES" --intent "$INTENT"
+"${hub[@]}" main/describe --key "$KEY"
 ```
 
-The 16-byte request ID binds the key, birth, activation, target and fates. It
-survives a change of install revision. After uncertainty, repeat the **saved
-upgrade** against the same Hub. This can complete the guarded move or
-return its receipt. A filtered list can still show the old template after
-a lost reply, so `active: false` alone cannot establish failure. Never
-re-plan a retry. Keep older saved requests verbatim, including their IDs.
-`Moved` or `Current` can describe a historical receipt even after another
-upgrade. Confirm the same birth and active target with `reconcile` before
-reporting the current state.
+The planned intent is derived from the key, birth, activation, target and
+fates, so planning the same change twice cannot apply it twice. After
+uncertainty, repeat the **saved upgrade** against the same Hub. This completes
+the guarded move or returns its receipt. Never re-plan a retry. `Moved` or
+`Current` can describe a historical receipt even after another upgrade. Confirm
+the same `place` and the target `template` with `describe` before reporting the
+current state.
 
 ### Remove
 
-Use the reviewed birth from `child.value.reach.place` as `BIRTH`. A vacant key
-succeeds. The birth guard protects a replacement under the same name. Check
-that `child` is now `None`, including after an uncertain removal.
+Use the reviewed `current.value.place` as `BIRTH` and a fresh intent. The birth
+guard protects a replacement under the same key. Check that `current` is now
+`None`, including after an uncertain removal. Removing an application leaves
+any Places it created running.
 
 ```bash
-"${hub[@]}" main/remove --key "$KEY" --expected "$BIRTH"
+"${hub[@]}" main/remove --key "$KEY" --expected "$BIRTH" --intent "$INTENT"
 "${hub[@]}" main/describe --key "$KEY"
 ```
 
@@ -279,29 +288,28 @@ agent manager receives a scoped session grant.
 
 ```bash
 "${hub[@]}" main/service --name "$NAME"
-"${hub[@]}" main/provision --name "$NAME" --seed "$ORIGIN_HEX"
+"${hub[@]}" main/provision --name "$NAME" --seed "$ORIGIN_HEX" --intent "$INTENT"
 "${hub[@]}" main/service --name "$NAME"
 # For retirement only, copy the service's observed reach.place into SERVICE_BIRTH.
-"${hub[@]}" main/retire_service --name "$NAME" --expected "$SERVICE_BIRTH"
+"${hub[@]}" main/retire_service --name "$NAME" --expected "$SERVICE_BIRTH" --intent "$RETIRE_INTENT"
 ```
 
-The [base class](../headless.hirsel) permits eight births and sixteen templates,
-each birth in a separate process with up to 768 MiB. Retired data is retained.
-Applications can request their own directory, clock, randomness, tasks,
-stderr and the read-only directory `web`. The ceiling includes `jwtbind` and
-the pinned assets library. No provider, network or manager binding passes to
-an application. Each asset generation allows up to 16 MiB under `web`.
+The [App definition](../headless.hirsel) permits eight live applications and
+sixteen templates. Applications are packed into a shared process, each with up
+to 768 MiB. Retired data is retained. Applications can request their own
+directory, clock, randomness, tasks, stderr and the read-only directory `web`.
+No provider, network or manager binding passes to an application. Each asset generation allows up to 16 MiB under `web`.
 
 The hosted wildcard is `*.apps.os.test`. Keep the issued `reach.base` path
 including `/hirsel` and change only the scheme from HTTP(S) to WS(S) for
 Place Wire. A new incarnation needs a new origin. Never derive it from a
-display name or send a Hub credential to a child.
+display name or send a Hub credential to an application.
 
 ## Check without a running Hub
 
 From the repository root with the frozen packages available, run
-`hirsel check os/hub --frozen` and `hirsel test os/hub --frozen --rerun`.
+`hirsel check os/hub --frozen` and `hirsel test --all os/hub --frozen --grant Clock --grant Random --grant Tasks --grant Fs --rerun`.
 The [Hub laws](hub/laws.hirsel) exercise caller binding, catalog consistency,
-upgrade request identity, stale install revisions, lost-reply readback and
+upgrade request identity, stale upgrades, lost-reply readback and
 publication receipts across Store reopen.
 They use local fixtures and do not deploy or contact a running Hub.

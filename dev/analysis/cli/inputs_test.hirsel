@@ -1,36 +1,41 @@
-fn workspace_error(stage: String, label: String, take reason: compiler.WorkspaceError) -> String {
-    let detail = match engine.failure(take reason) {
-        Limited(name) => "compiler limit (\(name))",
-        Invalid(text) | Unsupported(text) | Unavailable(text) | Internal(text) => clone(text),
-        Minimum(required, actual) => "requires \(required), got \(actual)",
-        Busy => "busy",
-        Cancelled => "cancelled",
-        Evicted => "evicted",
-    }
-    "\(stage) refused for \(label): \(detail)"
-}
-
-fn verify(root: Dir, packages: Dir, c: Compiler, out: Stdout, label: String) -> u64 waits {
+fn verify(root: Dir, packages: Dir, kit: Dir, out: Stdout, label: String) -> u64 waits {
     let lock = result.unwrap(read_file(root, "hirsel.lock", 1048576))
     let Ok(scope) = std.lock.inventory(lock, inventory.limits()) else {
         fail("invalid lock in \(label)")
     }
     let workspace = result.unwrap(collect(root, packages, scope))
-    let snapshot = match compiler.open_workspace(c, workspace) {
+    let tools = match read_toolchain(kit, workspace.members) {
+        Ok(take loaded) => take loaded,
+        Error(reason) => fail("toolchain for \(label): \(reason)"),
+    }
+    let snapshot = match engine.open(tools, workspace) {
         Ok(take opened) => take opened,
-        Error(take reason) => fail(workspace_error("open", label, take reason)),
+        Error(reason) => fail("open refused for \(label): \(describe(reason))"),
     }
-    let report = match compiler.query_workspace(snapshot, WorkspaceDiagnostics, 2000) {
+    let report = match engine.ask(snapshot, Diagnostics, 2000) {
         Ok(take answer) => take answer,
-        Error(take reason) => fail(workspace_error("query", label, take reason)),
+        Error(reason) => fail("query refused for \(label): \(describe(reason))"),
     }
-    let Ok(()) = std.lock.require_coverage(scope, "ws", [], Some(view report.members)) else {
-        fail("incomplete or incorrect coverage for \(label)")
+    for row in report.members {
+        let state = match view row.coverage {
+            Complete => "complete",
+            Partial(why) | UnavailableMember(why) => clone(why),
+        }
+        let line = "\(label) \(row.directory) \(row.identity) \(state) \(list.len(row.diagnostics))"
+        result.unwrap(stdout.write_line(out, line))
+        for d in row.diagnostics {
+            let at = "\(d.at.file):\(d.at.line):\(d.at.column) \(d.rule) \(d.message)"
+            result.unwrap(stdout.write_line(out, at))
+        }
+    }
+    let rows = lock_rows(report.members)
+    if let Error(why) = std.lock.require_coverage(scope, "ws", [], Some(view rows)) {
+        fail("incomplete or incorrect coverage for \(label): \(inventory_reason(why))")
     }
     assert(report.include_tests && string.byte_len(report.revision) == 64)
     assert(report.compiler_id != "" && report.target != "")
     for row in report.members {
-        if row.diagnostics.dropped != 0 || !list.is_empty(row.diagnostics.rows) {
+        if row.dropped != 0 || !list.is_empty(row.diagnostics) {
             fail("diagnostics under \(label) for \(row.directory)")
         }
     }
@@ -41,10 +46,10 @@ fn verify(root: Dir, packages: Dir, c: Compiler, out: Stdout, label: String) -> 
 }
 
 @test
-fn frozen_workspaces(c: Compiler, source: Dir, packages: Dir, out: Stdout) waits {
-    assert(verify(source, packages, c, out, ".") == 31u64)
+fn frozen_workspaces(source: Dir, packages: Dir, toolchain: Dir, out: Stdout) waits {
+    assert(verify(source, packages, toolchain, out, ".") == 32u64)
     let root = result.unwrap(std.dir.narrow(source, "mosaic"))
-    assert(verify(root, packages, c, out, "mosaic") == 2u64)
+    assert(verify(root, packages, toolchain, out, "mosaic") == 2u64)
 }
 
 @test
@@ -52,14 +57,14 @@ fn frozen_inputs(source: Dir, packages: Dir) waits {
     let lock = result.unwrap(read_file(source, "hirsel.lock", 1048576))
     let scope = result.unwrap(std.lock.inventory(lock, inventory.limits()))
     let inputs = result.unwrap(collect(source, packages, scope))
-    assert(list.len(inputs.members) == 20 && list.len(inputs.pins) == 11)
+    assert(list.len(inputs.members) == 20 && list.len(inputs.pins) == 12)
     let mut hub = false
     let mut tools = false
     let mut total = 0u64
     for m in inputs.members {
         assert(!list.is_empty(m.files))
         if m.directory == "ws" {
-            assert(list.len(m.files) == 1 && m.files[0].path == "hirsel.hcfg")
+            assert(list.len(m.files) == 1 && m.files[0].path == "hirsel.hdata")
         }
         for f in m.files {
             assert(!list.is_empty(f.content))
@@ -86,4 +91,17 @@ fn frozen_inputs(source: Dir, packages: Dir) waits {
     assert(list.len(workspace.members) == 2 && list.is_empty(workspace.pins))
     assert(workspace.members[1].directory == "ws/place")
     assert(!list.is_empty(workspace.members[1].files))
+}
+
+fn inventory_reason(e: std.lock.InventoryError) -> String {
+    match view e {
+        std.lock.Document(_) => "unreadable lock document",
+        std.lock.MalformedGraph(why) => "malformed graph \(why)",
+        std.lock.Duplicate(why) => "duplicate \(why)",
+        std.lock.Missing(why) => "missing \(why)",
+        std.lock.Masked(why) => "masked \(why)",
+        std.lock.Unavailable(why) => "unavailable \(why)",
+        std.lock.Unexpected(why) => "unexpected \(why)",
+        std.lock.WrongIdentity(why) => "wrong identity \(why)",
+    }
 }

@@ -1,0 +1,42 @@
+pkg_v1.Package(
+    name: "local/hub",
+    version: "1.0.0",
+    min_hirsel: "0.6.0",
+    charge: ChargeV1,
+    sources: [
+        ("main.hirsel", "main"),
+        ("boot.hirsel", "main"),
+        ("services.hirsel", "main"),
+        ("lifecycle.hirsel", "main"),
+        ("catalog.hirsel", "main"),
+        ("publication.hirsel", "main"),
+        ("trust.hirsel", "main"),
+    ],
+    dependencies: [
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("store", Toolchain(package: "store", major: 1, authority: [])),
+        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+        ("jwtbind", Toolchain(package: "jwtbind", major: 1, authority: [])),
+    ],
+    program: Some(Program(
+        grants: Some([
+            Dir("."),
+            Clock,
+            Random,
+            Tasks,
+            Places(parameter: "apps", class: "apps"),
+            Places(parameter: "agents", class: "agents"),
+            Places(parameter: "sessions", class: "sessions"),
+            Places(parameter: "compilers", class: "compilers"),
+            Places(parameter: "accounts", class: "accounts"),
+        ]),
+    )),
+    build: Some(Build(root_limit: Some(805306368))),
+    place: Some(Place(n_place: Some(16777216))),
+    tests: Some(Tests(
+        sources: [("laws.hirsel", "main")],
+        root_limit: Some(67108864),
+        grants: [Clock, Random, Tasks, Dir(".")],
+        runs: [],
+    )),
+)

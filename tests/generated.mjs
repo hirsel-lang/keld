@@ -24,7 +24,7 @@ const client = {
     if (entry.name === "write") {
       assert.deepEqual(args.expected, head);
       assert.equal(args.edits[0].tag, "Put");
-      assert.deepEqual(args.edits[1], {tag: "Delete", value: "obsolete"});
+      assert.deepEqual(args.edits[1], {tag: "Delete", value: {path: "obsolete"}});
     }
     const value = entry.name === "put_file" ? args.digest : answers.get(entry.name);
     const encoded = entry.result.encode({tag: "Ok", value});
@@ -63,11 +63,12 @@ if (process.argv.includes("--compiler")) {
   exercise(compiler, {
     inspect_lock: {content: file.content},
     deposit: {root: "a".repeat(64), offset: 0n, total: 3n, part: file.content},
+    deposit_toolchain: {id: "std@1", digest: "a".repeat(64), offset: 0n, total: 3n, part: file.content},
     analyze: {
       members: [{directory: "ws", files: [file]}], roots: [], include_tests: true,
-      changes: [{tag: "Put", values: ["ws", file]}, {tag: "Delete", values: ["ws", "old.hirsel"]}],
-      queries: [{tag: "Diagnostics"}, {tag: "Definition", values: ["ws/main.hirsel", 1n]},
-                {tag: "References", value: "symbol"}, {tag: "Dependents", values: ["symbol", true]},
+      changes: [{tag: "Put", value: {directory: "ws", file}}, {tag: "Delete", value: {directory: "ws", path: "old.hirsel"}}],
+      queries: [{tag: "Diagnostics"}, {tag: "Definition", value: {path: "ws/main.hirsel", offset: 1n}},
+                {tag: "References", value: "symbol"}, {tag: "Dependents", value: {name: "symbol", transitive: true}},
                 {tag: "Authority", value: "symbol"}],
       max_rows: 300n,
     },

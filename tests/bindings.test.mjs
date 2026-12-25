@@ -108,8 +108,8 @@ test("write seals all parts and preserves the observed generation on conflict", 
     if (name === "write") {
       assert.deepEqual(args.expected, head);
       assert.deepEqual(args.onto, option(null));
-      assert.deepEqual(args.edits[0], {tag: "Put", values: ["x", {tag: "Executable"}, digest(sha(payload))]});
-      assert.deepEqual(args.edits[1], {tag: "Delete", value: "z"});
+      assert.deepEqual(args.edits[0], {tag: "Put", value: {path: "x", kind: {tag: "Executable"}, file: digest(sha(payload))}});
+      assert.deepEqual(args.edits[1], {tag: "Delete", value: {path: "z"}});
       return {tag: "Competing", value: {id: 4n, current: {...head, generation: 4n}}};
     }
   }});
@@ -142,7 +142,7 @@ test("a recovered symbolic link reaches Codebase with its original kind and targ
     if (name === "put_parts") assert.deepEqual(args.parts[0].chunk, bytes);
     if (name === "put_file") return args.digest;
     if (name === "write") {
-      assert.deepEqual(args.edits, [{tag: "Put", values: ["alias", {tag: "Symlink"}, digest(sha(bytes))]}]);
+      assert.deepEqual(args.edits, [{tag: "Put", value: {path: "alias", kind: {tag: "Symlink"}, file: digest(sha(bytes))}}]);
       return {tag: "Saved", value: head};
     }
   }});

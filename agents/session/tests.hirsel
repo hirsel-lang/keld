@@ -12,15 +12,24 @@ const EDITED: String = "fn main() {}\nfn added() {}\n"
 fn script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
     let mut prompt = string.new()
     for msg in r.messages {
-        if let User(s) = msg { prompt = clone(s) }
+        if let User(s) = msg {
+            prompt = clone(s)
+        }
     }
-    if prompt == "Test overrides without a default and exclusion of private connection files. Check and propose the change." { return author_script(r) }
-    if prompt == "count" || prompt == "revoke" { return counter_script(r, prompt == "revoke") }
+    if prompt
+        == "Test overrides without a default and exclusion of private connection files. Check and propose the change." {
+        return author_script(r)
+    }
+    if prompt == "count" || prompt == "revoke" {
+        return counter_script(r, prompt == "revoke")
+    }
     for msg in r.messages {
         if let User(prompt) = msg {
             if prompt == "Answer without a project" {
-                if list.len(r.tools) != 0u64 {
-                    return Error("offered tools without an attachment")
+                for t in r.tools {
+                    if !string.starts_with(t.name, "agent_") {
+                        return Error("offered project tools without an attachment")
+                    }
                 }
                 return Ok((list.new(), "unattached"))
             }
@@ -42,7 +51,10 @@ fn script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         return Error("the plan did not reach the model")
     }
     let Some(opened) = returned(r, "o1") else {
-        list.push(mut calls, ask("f1", "read_file", "{\"rev\":\"\(hex_of(head))\",\"path\":\"src/main.hirsel\"}"))
+        list.push(
+            mut calls,
+            ask("f1", "read_file", "{\"rev\":\"\(hex_of(head))\",\"path\":\"src/main.hirsel\"}"),
+        )
         list.push(mut calls, ask("o1", "open_change", "{\"name\":\"c1\",\"target\":\"main\"}"))
         return Ok((take calls, ""))
     }
@@ -50,8 +62,15 @@ fn script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         return Error("the seeded file or the change base did not come back")
     }
     let Some(saved) = returned(r, "w1") else {
-        let files = "[{\"path\":\"src/main.hirsel\",\"text\":\"fn main() {}\\nfn added() {}\\n\",\"executable\":false}]"
-        list.push(mut calls, ask("w1", "write_files", "{\"change\":\"c1\",\"expected\":\"\(opened)\",\"files\":\(files),\"delete\":[]}"))
+        let files =
+            "[{\"path\":\"src/main.hirsel\",\"text\":\"fn main() {}\\nfn added() {}\\n\",\"executable\":false}]"
+        list.push(
+            mut calls,
+            ask(
+                "w1",
+                "write_files", "{\"change\":\"c1\",\"expected\":\"\(opened)\",\"files\":\(files),\"delete\":[]}",
+            ),
+        )
         return Ok((take calls, ""))
     }
     let Some(tip) = string.strip_prefix(saved, "saved; the change tip is ") else {
@@ -78,7 +97,11 @@ fn signed(signer: std.jwt.Signer, sub: String, end: u64) -> Bytes {
     string.into_bytes(take jwt)
 }
 
-fn codebase_mint(seed: codebase.auth.Keys, _t: codebase.Tables, _input: ()) -> Result[codebase.auth.Keys, Capacity] {
+fn codebase_mint(
+    seed: codebase.auth.Keys,
+    _t: codebase.Tables,
+    _input: (),
+) -> Result[codebase.auth.Keys, Capacity] {
     Ok(codebase.auth.share(seed))
 }
 
@@ -87,15 +110,20 @@ fn codebase_bind(
     grant: codebase.auth.Keys,
     credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, claims: _) =
-        match jwtbind.verify_public(grant.owner, credential) {
-            Ok(take user) => take user,
-            Error(Rejected) => {
-                let Some(key) = view grant.agents else { return Error(Rejected) }
-                jwtbind.verify_public(key, credential)?
-            },
-            Error(e) => return Error(e),
-        }
+    let jwtbind.Verified(
+        caller: take caller,
+        expires_at_ms: expires,
+        claims: _,
+    ) = match jwtbind.verify_public(grant.owner, credential) {
+        Ok(take user) => take user,
+        Error(Rejected) => {
+            let Some(key) = view grant.agents else {
+                return Error(Rejected)
+            }
+            jwtbind.verify_public(key, credential)?
+        },
+        Error(e) => return Error(e),
+    }
     if !codebase.auth.can_read(caller) {
         return Error(Rejected)
     }
@@ -119,11 +147,21 @@ fn codebase_place(
     )
     issuer.leeway_s = 0u64
     let owner = jwtbind.static_verifier(take issuer, owner_keys, clock) ?=> |_| "codebase verifier"
-    let mut sessions = jwtbind.issuer_defaults("hirsel-agents", codebase.auth.AUDIENCE, 3u8, std.jwt.allow(EdDsa))
+    let mut sessions = jwtbind.issuer_defaults(
+        "hirsel-agents",
+        codebase.auth.AUDIENCE,
+        3u8,
+        std.jwt.allow(EdDsa),
+    )
     sessions.leeway_s = 0u64
     sessions.max_life_s = 120u64
-    let agents = jwtbind.static_verifier(take sessions, session_keys, clock) ?=> |_| "session verifier"
-    let setup: runner.PlaceSetup[codebase.auth.Keys, codebase.Tables, ()] = runner.PlaceSetup(
+    let agents = jwtbind.static_verifier(take sessions, session_keys, clock)
+        ?=> |_| "session verifier"
+    let setup: runner.PlaceSetup[
+        codebase.auth.Keys,
+        codebase.Tables,
+        (),
+    ] = runner.PlaceSetup(
         backing: runner.memory_backing(),
         sizes: store.default_settings(),
         selection: Current(0u64),
@@ -146,19 +184,31 @@ fn codebase_place(
         http: None,
         members: None,
     )
-    let grants: runner.Grants[codebase.auth.Keys, codebase.Tables, codebase.auth.Keys] = runner.Grants(
+    let grants: runner.Grants[
+        codebase.auth.Keys,
+        codebase.Tables,
+        codebase.auth.Keys,
+    ] = runner.Grants(
         attempt: None,
         call: None,
         claim: None,
         bind: Some(runner.Mint(
-            seed: codebase.auth.Keys(owner: jwtbind.public_grant(owner), agents: Some(jwtbind.public_grant(agents))),
+            seed: codebase.auth.Keys(
+                owner: jwtbind.public_grant(owner),
+                agents: Some(jwtbind.public_grant(agents)),
+            ),
             mint: codebase_mint,
             mint_bytes: 65536u64,
             mint_steps: runner.DEFAULT_STEPS,
         )),
     )
-    let wire = runner.wire(code.describe(codebase_bind), 2u64 * jwtbind.BIND_BYTES, 2u64 * jwtbind.BIND_STEPS)
-    let config = runner.place_config(take setup, Some(wire), Some(take grants), None) ?=> |_| "codebase config"
+    let wire = runner.wire(
+        code.describe(codebase_bind),
+        2u64 * jwtbind.BIND_BYTES,
+        2u64 * jwtbind.BIND_STEPS,
+    )
+    let config = runner.place_config(take setup, Some(wire), Some(take grants), None)
+        ?=> |_| "codebase config"
     match runner.fixture.start(take config, 5000u64) {
         Ok(f) => Ok(f),
         Error(Start(problem)) => Error("codebase start: \(runner.start_text(problem))"),
@@ -176,21 +226,23 @@ fn join(
     take credential: Bytes,
 ) -> Result[runner.client.Client, String] waits {
     let keys = runner.client.entry_keys(code.describe(codebase.register)) ?=> |_| "codebase entries"
-    Ok(runner.client.client_at(
-        tasks,
-        runner.client.worker_cost(SocketWithProvider),
-        net,
-        clock,
-        random,
-        keys,
-        std.wsock.defaults(std.http_origin.native_origin()),
-        address,
-        b"127.0.0.1",
-        runner.credential.fixed(take credential),
-        None,
-        5000u64,
+    Ok(
+        runner.client.client_at(
+            tasks,
+            runner.client.worker_cost(SocketWithProvider),
+            net,
+            clock,
+            random,
+            keys,
+            std.wsock.defaults(std.http_origin.native_origin()),
+            address,
+            b"127.0.0.1",
+            runner.credential.fixed(take credential),
+            None,
+            5000u64,
+        )
+            ?=> |_| "codebase join",
     )
-        ?=> |_| "codebase join")
 }
 
 fn owned[A: codec, R: codec](
@@ -208,20 +260,57 @@ fn owned[A: codec, R: codec](
 
 // The owner lands src/main.hirsel = SEEDED on target main, the agent's starting point.
 fn seed_codebase(mut owner: runner.client.Client) -> Result[(), String] waits {
-    let base = owned(mut owner, codebase.create_target_entry(), codebase.NewTarget(name: "main"), "create main")?
+    let base = owned(
+        mut owner,
+        codebase.create_target_entry(),
+        codebase.NewTarget(name: "main"),
+        "create main",
+    )?
     let text = string.as_bytes(SEEDED)
     let digest = codebase.digest_of(text)
     let part = codebase.PartBytes(file: clone(digest), index: 0u64, chunk: clone(text))
-    let _: () = owned(mut owner, codebase.put_parts_entry(), codebase.PutParts(parts: [part]), "seed part")?
-    let _ = owned(mut owner, codebase.put_file_entry(), codebase.FileSpec(digest: clone(digest), size: list.len(text)), "seed file")?
-    let _ = owned(mut owner, codebase.open_change_entry(), codebase.OpenChange(name: "seed", target: "main"), "seed change")?
-    let edits: List[codebase.Edit] = [Put(path: "src/main.hirsel", kind: Regular, file: clone(digest))]
-    let wrote = owned(mut owner, codebase.write_entry(), codebase.Write(change: "seed", expected: clone(base), onto: None, edits), "seed write")?
+    let _: () = owned(
+        mut owner,
+        codebase.put_parts_entry(),
+        codebase.PutParts(parts: [part]),
+        "seed part",
+    )?
+    let _ = owned(
+        mut owner,
+        codebase.put_file_entry(),
+        codebase.FileSpec(digest: clone(digest), size: list.len(text)),
+        "seed file",
+    )?
+    let _ = owned(
+        mut owner,
+        codebase.open_change_entry(),
+        codebase.OpenChange(name: "seed", target: "main"),
+        "seed change",
+    )?
+    let edits: List[
+        codebase.Edit,
+    ] = [Put(path: "src/main.hirsel", kind: Regular, file: clone(digest))]
+    let wrote = owned(
+        mut owner,
+        codebase.write_entry(),
+        codebase.Write(change: "seed", expected: clone(base), onto: None, edits),
+        "seed write",
+    )?
     let Saved(tip) = wrote else {
         return Error("seed write competed")
     }
-    let id = owned(mut owner, codebase.propose_entry(), codebase.Propose(change: "seed", expected: clone(tip)), "seed propose")?
-    let _ = owned(mut owner, codebase.land_entry(), codebase.Land(target: "main", expected: base, proposal: id), "seed land")?
+    let id = owned(
+        mut owner,
+        codebase.propose_entry(),
+        codebase.Propose(change: "seed", expected: clone(tip)),
+        "seed propose",
+    )?
+    let _ = owned(
+        mut owner,
+        codebase.land_entry(),
+        codebase.Land(target: "main", expected: base, proposal: id),
+        "seed land",
+    )?
     Ok(())
 }
 
@@ -242,16 +331,16 @@ fn looked[A: codec, R: codec](
 
 type Admitted: send {
     store: store.StoreId,
-    first: Turn,
-    retry: Turn,
-    changed_text: Result[Turn, lash.Refused],
-    changed_scope: Result[Turn, lash.Refused],
-    changed_offer: Result[Turn, lash.Refused],
-    second: Result[Turn, lash.Refused],
-    stranger: Result[Turn, lash.Refused]
+    first: Placed,
+    retry: Placed,
+    changed_text: Result[Placed, lash.Refused],
+    changed_scope: Result[Placed, lash.Refused],
+    changed_offer: Result[Placed, lash.Refused],
+    second: Result[Placed, lash.Refused],
+    stranger: Result[Placed, lash.Refused]
 }
 
-// One turn through the real class session: the agent plans, reads the landed file,
+// One turn through a real session Place: the agent plans, reads the landed file,
 // opens a change, rewrites the file and proposes it, all through the Codebase's typed
 // entries over loopback with the ticket the session signs for its own Store.
 @test
@@ -281,15 +370,19 @@ fn test_codebase_tool_round(
         assert(option.is_none(codebase_endpoint(bad)))
     }
 
-    let child = lash.class_session(seed) ?=> |_| "class seed"
+    let child = lash.place_session(seed) ?=> |_| "session seed"
     let access = Access(
         apps: [],
         accounts: "ws://accounts.localhost:1/hirsel",
-        offer: inference.main.Offer(generation: 1u64, model: lash.class_model(child)),
+        agents: "ws://manager.localhost:1/hirsel",
+        offer: inference.main.Offer(generation: 1u64, model: lash.session_model(child)),
         scope: Propose,
-        project: Some(Project(url: "ws://project.localhost:\(address.port)/hirsel", compiler: None)),
+        project: Some(Project(
+            url: "ws://project.localhost:\(address.port)/hirsel",
+            compiler: None,
+        )),
     )
-    let reader = lash.class_reader(child)
+    let reader = lash.session_reader(child)
     let stranger = store.Caller(issuer: 2u8, subject: b"agent:other")
     let mut name = string.with_capacity(32u64)
     let dir = host.mkdtemp(parent, mut name) ?=> |_| "session directory"
@@ -299,23 +392,91 @@ fn test_codebase_tool_round(
     let admitted = store.run(
         mut db,
         None,
-        (clone(child), store.copy_env(h), take w, store.copy_env(reader), store.copy_env(stranger), take access),
-        fn(mut tx: store.Tx, env: (lash.ClassSession, Handles, lash.Wiring, store.Caller, store.Caller, Access)) -> Result[Admitted, lash.Refused] {
-            lash.start_class_session(mut tx, env.1.harness, env.0)?
+        (
+            clone(child),
+            store.copy_env(h),
+            take w,
+            store.copy_env(reader),
+            store.copy_env(stranger),
+            take access,
+        ),
+        fn(
+            mut tx: store.Tx,
+            env: (lash.PlaceSession, Handles, Wired, store.Caller, store.Caller, Access),
+        ) -> Result[Admitted, lash.Refused] {
+            lash.start_session(mut tx, env.1.harness, env.0)?
             let said = "add a function to src/main.hirsel and propose it"
-            let first = submit(mut tx, env.1, test_agent(env.1.tables), env.2, env.3, message("k1", said, env.5))?
-            let retry = submit(mut tx, env.1, test_agent(env.1.tables), env.2, env.3, message("k1", said, env.5))?
-            let changed_text = submit(mut tx, env.1, test_agent(env.1.tables), env.2, env.3, message("k1", "delete src/main.hirsel", env.5))
+            let first = submit(
+                mut tx,
+                env.1,
+                test_agent(env.1.tables),
+                env.2,
+                env.3,
+                message("k1", said, env.5),
+            )?
+            let retry = submit(
+                mut tx,
+                env.1,
+                test_agent(env.1.tables),
+                env.2,
+                env.3,
+                message("k1", said, env.5),
+            )?
+            let changed_text = submit(
+                mut tx,
+                env.1,
+                test_agent(env.1.tables),
+                env.2,
+                env.3,
+                message("k1", "delete src/main.hirsel", env.5),
+            )
             let mut narrower = clone(env.5)
             narrower.scope = ReadProject
-            let changed_scope = submit(mut tx, env.1, test_agent(env.1.tables), env.2, env.3, message("k1", said, narrower))
+            let changed_scope = submit(
+                mut tx,
+                env.1,
+                test_agent(env.1.tables),
+                env.2,
+                env.3,
+                message("k1", said, narrower),
+            )
             let mut newer = clone(env.5)
             newer.offer.generation = 2u64
-            let changed_offer = submit(mut tx, env.1, test_agent(env.1.tables), env.2, env.3, message("k1", said, newer))
-            let second = submit(mut tx, env.1, test_agent(env.1.tables), env.2, env.3, message("k2", "again", env.5))
-            let outside = submit(mut tx, env.1, test_agent(env.1.tables), env.2, env.4, message("k1", "hi", env.5))
+            let changed_offer = submit(
+                mut tx,
+                env.1,
+                test_agent(env.1.tables),
+                env.2,
+                env.3,
+                message("k1", said, newer),
+            )
+            let second = submit(
+                mut tx,
+                env.1,
+                test_agent(env.1.tables),
+                env.2,
+                env.3,
+                message("k2", "again", env.5),
+            )
+            let outside = submit(
+                mut tx,
+                env.1,
+                test_agent(env.1.tables),
+                env.2,
+                env.4,
+                message("k1", "hi", env.5),
+            )
             let here = store.info(mut tx).id.store
-            Ok(Admitted(store: here, first, retry, changed_text, changed_scope, changed_offer, second, stranger: outside))
+            Ok(Admitted(
+                store: here,
+                first,
+                retry,
+                changed_text,
+                changed_scope,
+                changed_offer,
+                second,
+                stranger: outside,
+            ))
         },
     )
         ?=> |_| "submit transaction"
@@ -334,14 +495,24 @@ fn test_codebase_tool_round(
         stranger: take outside,
     ) = clone(saved.value)
     store.close(take db) ?=> |_| "close"
-    if first.run != 0u64 || retry.run != first.run || retry.before != first.before || retry.user_pos != first.user_pos {
+    let (Started(first), Started(retry)) = (take first, take retry) else {
+        return Error("the first message did not start a turn")
+    }
+    if first.run != 0u64
+        || retry.run != first.run
+        || retry.before != first.before
+        || retry.user_pos != first.user_pos {
         return Error("a retried submit started another turn")
     }
-    let (Error(Conflict), Error(Conflict), Error(Conflict)) = (take changed_text, take changed_scope, take changed_offer) else {
+    let (
+        Error(Conflict),
+        Error(Conflict),
+        Error(Conflict),
+    ) = (take changed_text, take changed_scope, take changed_offer) else {
         return Error("a retried client key was accepted for a different text, scope or offer")
     }
-    let (Error(Conflict), Error(NotAllowed)) = (take second, take outside) else {
-        return Error("a second turn or a stranger was admitted")
+    let (Ok(Queued), Error(NotAllowed)) = (take second, take outside) else {
+        return Error("a second message did not wait, or a stranger was admitted")
     }
     run_place(dir, clock, random, tasks, net, telemetry, child, secret.share(session_key))?
 
@@ -353,17 +524,34 @@ fn test_codebase_tool_round(
     if change.author != string.as_bytes(author) || change.base == change.tip {
         return Error("the change is not the session's edit")
     }
-    let offered = looked(mut owner, tasks, codebase.read_proposal_entry(), proposal, "the agent's proposal")?
-    if offered.tip != change.tip || offered.proposer != string.as_bytes(author) || offered.change != "c1" {
+    let offered = looked(
+        mut owner,
+        tasks,
+        codebase.read_proposal_entry(),
+        proposal,
+        "the agent's proposal",
+    )?
+    if offered.tip != change.tip
+        || offered.proposer != string.as_bytes(author)
+        || offered.change != "c1" {
         return Error("the proposal is not the session's tip")
     }
-    let listing = looked(mut owner, tasks, codebase.read_tree_entry(), codebase.Page(rev: clone(offered.tip.rev), after: None), "the proposed tree")?
+    let listing = looked(
+        mut owner,
+        tasks,
+        codebase.read_tree_entry(),
+        codebase.Page(rev: clone(offered.tip.rev), after: None),
+        "the proposed tree",
+    )?
     let edited = codebase.digest_of(string.as_bytes(EDITED))
-    if list.len(listing.entries) != 1u64 || listing.entries[0u64].path != "src/main.hirsel" || listing.entries[0u64].file != edited {
+    if list.len(listing.entries) != 1u64
+        || listing.entries[0u64].path != "src/main.hirsel"
+        || listing.entries[0u64].file != edited {
         return Error("the proposed tree is not the edited file")
     }
     let mut repo = Repo(client: take owner, tasks)
-    let proposed = file_text(mut repo, hex(offered.tip.rev), "src/main.hirsel") ?=> |_| "proposed bytes"
+    let proposed = file_text(mut repo, hex(offered.tip.rev), "src/main.hirsel")
+        ?=> |_| "proposed bytes"
     if proposed != EDITED {
         return Error("the proposed bytes are not the model's edit")
     }
@@ -373,14 +561,16 @@ fn test_codebase_tool_round(
         return Error("the codebase did not stop")
     }
 
-    let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options()) ?=> |_| "reopen"
+    let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options())
+        ?=> |_| "reopen"
     let h = store.bind_declaration(mut db, Open, schema) ?=> |_| "reopen schema"
     let snap = store.snapshot(db)
     let r = store.reader(db) ?=> |_| "reader"
     let plan = store.get(r, snap, h.tables.plan, 0u64) ?=> |_| "plan row"
     let run = store.get(r, snap, h.harness.runs, 0u64) ?=> |_| "run row"
+    let next = store.get(r, snap, h.harness.runs, 1u64) ?=> |_| "second run row"
     let here = attached(r, snap, h, first.run) ?=> |_| "attached row"
-    let later = attached(r, snap, h, first.run + 1u64) ?=> |_| "later run row"
+    let later = attached(r, snap, h, first.run + 2u64) ?=> |_| "later run row"
     let row = store.get(r, snap, h.repo, 0u64) ?=> |_| "repo row"
     let _ = take snap
     let _ = take r
@@ -415,9 +605,16 @@ fn test_codebase_tool_round(
     let Some(copied) = row else {
         return Error("no attached row")
     }
+    let Some(second) = next else {
+        return Error("the message that waited was never started")
+    }
+    let Finished(Answered) = clone(second.phase) else {
+        return Error("the message that waited was not answered")
+    }
     let mut forked = string.with_capacity(32u64)
     let fork_dir = host.mkdtemp(parent, mut forked) ?=> |_| "fork directory"
-    let mut fork_db = store.open(tasks, fork_dir, clock, random, runner.triggers.law_options()) ?=> |_| "open fork"
+    let mut fork_db = store.open(tasks, fork_dir, clock, random, runner.triggers.law_options())
+        ?=> |_| "open fork"
     let fh = store.bind_declaration(mut fork_db, Migrate, schema) ?=> |_| "fork schema"
     let carried = store.run(
         mut fork_db,
@@ -425,7 +622,16 @@ fn test_codebase_tool_round(
         (store.copy_env(fh), take copied),
         fn(mut tx: store.Tx, env: (Handles, Attached)) -> Result[(), store.Error] {
             store.put(mut tx, env.0.repo, 0u64, clone(env.1))?
-            Ok(())
+            // Waiting for the parent, so the fork must neither start it nor wait behind it.
+            let parents = Mail(
+                store: env.1.store,
+                receipt: b"parent",
+                caller: store.Caller(issuer: 2u8, subject: b"parent"),
+                text: "parent",
+                access: clone(env.1.access),
+                reply: None,
+            )
+            store.put(mut tx, env.0.mail, 0u64, parents)
         },
     )
         ?=> |_| "fork copy"
@@ -440,7 +646,8 @@ fn test_codebase_tool_round(
     let chat = Access(
         apps: [],
         accounts: "ws://accounts.localhost:1/hirsel",
-        offer: inference.main.Offer(generation: 1u64, model: lash.class_model(child)),
+        agents: "ws://manager.localhost:1/hirsel",
+        offer: inference.main.Offer(generation: 1u64, model: lash.session_model(child)),
         scope: Chat,
         project: None,
     )
@@ -448,23 +655,29 @@ fn test_codebase_tool_round(
         mut fork_db,
         None,
         (clone(child), store.copy_env(fh), store.copy_env(reader), take chat),
-        fn(mut tx: store.Tx, env: (lash.ClassSession, Handles, store.Caller, Access)) -> Result[Turn, lash.Refused] {
-            lash.start_class_session(mut tx, env.1.harness, env.0)?
+        fn(
+            mut tx: store.Tx,
+            env: (lash.PlaceSession, Handles, store.Caller, Access),
+        ) -> Result[Placed, lash.Refused] {
+            lash.start_session(mut tx, env.1.harness, env.0)?
             let ask = message("plain", "Answer without a project", env.3)
             submit(mut tx, env.1, test_agent(env.1.tables), test_wired()?, env.2, take ask)
         },
-    ) ?=> |_| "chat submit in the fork"
+    )
+        ?=> |_| "chat submit in the fork"
     let Committed(started) = take unlinked else {
         return Error("the chat turn was refused")
     }
     store.durable(mut fork_db, started.ticket) ?=> |_| "persist chat turn"
     store.close(take fork_db) ?=> |_| "close fork"
     run_place(fork_dir, clock, random, tasks, net, telemetry, child, take session_key)?
-    let mut plain = store.open(tasks, fork_dir, clock, random, runner.triggers.law_options()) ?=> |_| "reopen chat turn"
+    let mut plain = store.open(tasks, fork_dir, clock, random, runner.triggers.law_options())
+        ?=> |_| "reopen chat turn"
     let ph = store.bind_declaration(mut plain, Open, schema) ?=> |_| "chat turn schema"
     let snap = store.snapshot(plain)
     let r = store.reader(plain) ?=> |_| "chat turn reader"
     let result = store.get(r, snap, ph.harness.runs, 0u64) ?=> |_| "chat turn outcome"
+    let extra = store.get(r, snap, ph.harness.runs, 1u64) ?=> |_| "chat turn successor"
     let _ = take snap
     let _ = take r
     store.close(take plain) ?=> |_| "close chat turn"
@@ -473,7 +686,10 @@ fn test_codebase_tool_round(
         return Error("the chat turn was missing")
     }
     let Finished(Answered) = clone(answer.phase) else {
-        return Error("a Chat turn offered tools")
+        return Error("a Chat turn offered project tools")
+    }
+    let None = extra else {
+        return Error("a fork started a message left for its parent")
     }
     let None = kept else {
         return Error("a fork kept its parent's access")
@@ -509,41 +725,61 @@ fn workspace_queries_preserve_scope_and_unicode() {
     let ws = Workspace(dirs: ["lib", "lib/deeper"], roots: [])
     assert(placement(ws, "lib/deeper/main.hirsel") == Some((2u64, "main.hirsel")))
     assert(placement(ws, "lib/tests/file.hirsel") == Some((1u64, "tests/file.hirsel")))
-    assert(placement(ws, "hirsel.hcfg") == Some((0u64, "hirsel.hcfg")))
+    assert(placement(ws, "hirsel.hdata") == Some((0u64, "hirsel.hdata")))
     assert(placement(ws, "lib2/main.hirsel") == None)
     assert(placement(ws, "build.hirsel") == None)
-    let input = b"{\"rev\":\"tree\",\"workspace\":\"app\",\"operation\":\"definition\",\"path\":\"lib/main.hirsel\",\"offset\":9}"
+    let input =
+        b"{\"rev\":\"tree\",\"workspace\":\"app\",\"operation\":\"definition\",\"path\":\"lib/main.hirsel\",\"offset\":9}"
     let decoded: Result[QueryArgs, lash.Fault] = args(input, SMALL_ARGS_MAX, "query")
-    let Ok(query) = decoded else { fail("query shape") }
-    let Ok(Definition(path, offset)) = question(query) else { fail("expected definition") }
+    let Ok(query) = decoded else {
+        fail("query shape")
+    }
+    let Ok(Definition(path, offset)) = question(query) else {
+        fail("expected definition")
+    }
     assert(path == "ws/lib/main.hirsel" && offset == 9u64)
 }
 
 // Each route a turn may carry is checked before it is stored.
 @test
 fn access_routes_stay_local_and_match_scope() {
-    let project = Project(url: "ws://project.localhost:4000/hirsel", compiler: Some("ws://compiler.localhost:4001/hirsel"))
+    let project = Project(
+        url: "ws://project.localhost:4000/hirsel",
+        compiler: Some("ws://compiler.localhost:4001/hirsel"),
+    )
     let good = Access(
         apps: [],
         accounts: "ws://accounts.localhost:4002/hirsel",
+        agents: "ws://manager.localhost:4003/hirsel",
         offer: inference.main.Offer(generation: 1u64, model: "deepseek/deepseek-v4.1-flash-1214"),
         scope: Propose,
         project: Some(clone(project)),
     )
-    let Ok(()) = validate(good) else { fail("a local Propose route was refused") }
+    let Ok(()) = validate(good) else {
+        fail("a local Propose route was refused")
+    }
     let mut chat_with_project = clone(good)
     chat_with_project.scope = Chat
-    let Error(Malformed(_)) = validate(chat_with_project) else { fail("a Chat turn carried a project") }
+    let Error(Malformed(_)) = validate(chat_with_project) else {
+        fail("a Chat turn carried a project")
+    }
     let mut reading_nothing = clone(good)
     reading_nothing.scope = ReadProject
     reading_nothing.project = None
-    let Error(NotAllowed) = validate(reading_nothing) else { fail("a project scope had no project") }
+    let Error(NotAllowed) = validate(reading_nothing) else {
+        fail("a project scope had no project")
+    }
     let mut compiler_is_project = clone(good)
-    compiler_is_project.project = Some(Project(url: clone(project.url), compiler: Some(clone(project.url))))
-    let Error(Malformed(_)) = validate(compiler_is_project) else { fail("the compiler route reused the project") }
+    compiler_is_project
+        .project = Some(Project(url: clone(project.url), compiler: Some(clone(project.url))))
+    let Error(Malformed(_)) = validate(compiler_is_project) else {
+        fail("the compiler route reused the project")
+    }
     let mut remote = clone(good)
     remote.accounts = "wss://openrouter.ai/hirsel"
-    let Error(Malformed(_)) = validate(remote) else { fail("a remote Accounts route was accepted") }
+    let Error(Malformed(_)) = validate(remote) else {
+        fail("a remote Accounts route was accepted")
+    }
 }
 
 // Once a call may have left the client, Accounts may already have paid the
@@ -553,16 +789,38 @@ fn access_routes_stay_local_and_match_scope() {
 // through, and a call refused before execution stays a clean failure.
 @test
 fn accounts_reply_keeps_a_lost_answer_in_doubt() {
-    let said = lash.Answer(text: "hi", calls: list.new(), stop: "end", usage: scripted_usage(), layout: [], prefix: b"")
-    let Ok(back) = accounts_reply(Ok(runner.client.Replied(answer: Returned(Ok(take said)), version: 0u64))) else {
+    let said = lash.Answer(
+        text: "hi",
+        calls: list.new(),
+        stop: "end",
+        usage: scripted_usage(),
+        layout: [],
+        prefix: b"",
+    )
+    let Ok(
+        back,
+    ) = accounts_reply(Ok(runner.client.Replied(
+        answer: Returned(Ok(take said)),
+        version: 0u64,
+    ))) else {
         fail("a returned answer was not delivered")
     }
     assert(back.text == "hi")
-    let Error(Rejected(why)) = accounts_reply(Ok(runner.client.Replied(answer: Returned(Error(Rejected("account allowance exhausted"))), version: 0u64))) else {
+    let Error(
+        Rejected(why),
+    ) = accounts_reply(Ok(runner.client.Replied(
+        answer: Returned(Error(Rejected("account allowance exhausted"))),
+        version: 0u64,
+    ))) else {
         fail("an Accounts refusal was not delivered")
     }
     assert(why == "account allowance exhausted")
-    let lost: List[Result[runner.client.Replied[Result[lash.Answer, lash.ModelFault]], runner.client.CallError]] = [
+    let lost: List[
+        Result[
+            runner.client.Replied[Result[lash.Answer, lash.ModelFault]],
+            runner.client.CallError,
+        ],
+    ] = [
         Error(LocallyUnknown),
         Error(Decode(Truncated(0u64))),
         Error(Protocol("InDoubt")),
@@ -577,7 +835,12 @@ fn accounts_reply_keeps_a_lost_answer_in_doubt() {
         }
         assert(info.recovery == OutcomeUnknown)
     }
-    let refused: List[Result[runner.client.Replied[Result[lash.Answer, lash.ModelFault]], runner.client.CallError]] = [
+    let refused: List[
+        Result[
+            runner.client.Replied[Result[lash.Answer, lash.ModelFault]],
+            runner.client.CallError,
+        ],
+    ] = [
         Error(Closed),
         Error(Deadline(130000u64)),
         Error(ConnectDenied),
@@ -596,7 +859,8 @@ fn accounts_reply_keeps_a_lost_answer_in_doubt() {
 fn verify_compiler_inputs(mut repo: Repo) -> Result[(), String] waits {
     let open = codebase.OpenChange(name: "inputs", target: "main")
     let tip = call(mut repo, codebase.open_change_entry(), take open) ?=> |_| "open compiler inputs"
-    let declared = "pkg_v1.Package(name: \"local/one\", version: \"1.0.0\", min_hirsel: \"0.6.0\", charge: ChargeV1, sources: [(\"src/main.hirsel\", \"main\")], dependencies: [])\n"
+    let declared =
+        "pkg_v1.Package(name: \"local/one\", version: \"1.0.0\", min_hirsel: \"0.6.0\", charge: ChargeV1, sources: [(\"src/main.hirsel\", \"main\")], dependencies: [])\n"
     let Error(Refused(_)) = request_at(mut repo, tip.rev, ".", Diagnostics) else {
         return Error("a missing workspace lock was accepted")
     }
@@ -604,7 +868,7 @@ fn verify_compiler_inputs(mut repo: Repo) -> Result[(), String] waits {
         change: "inputs",
         expected: ref_text(tip),
         files: [
-            FileText(path: "hirsel.hcfg", text: clone(declared), executable: false),
+            FileText(path: "hirsel.hdata", text: clone(declared), executable: false),
             FileText(path: "hirsel.lock", text: LOCK, executable: false),
             FileText(path: "lib/hirsel.lock", text: "frozen", executable: false),
             FileText(path: "notes/🙂", text: "memo", executable: false),
@@ -612,7 +876,8 @@ fn verify_compiler_inputs(mut repo: Repo) -> Result[(), String] waits {
         delete: [],
     )
     let _ = write_text(mut repo, take w) ?=> |_| "save compiler inputs"
-    let change = read(mut repo, codebase.read_change_entry(), "inputs", "change") ?=> |_| "verify save"
+    let change = read(mut repo, codebase.read_change_entry(), "inputs", "change")
+        ?=> |_| "verify save"
     let rev = view change.tip.rev
     let memo = file_text(mut repo, hex(rev), "notes/🙂") ?=> |_| "UTF-8 lookup"
     assert(memo == "memo")
@@ -620,7 +885,7 @@ fn verify_compiler_inputs(mut repo: Repo) -> Result[(), String] waits {
     assert(list.len(request.members) == 1 && request.include_tests)
     assert(request.roots == [PIN_HEX])
     assert(request.members[0].directory == "ws" && list.len(request.members[0].files) == 2)
-    assert(request.members[0].files[0].path == "hirsel.hcfg")
+    assert(request.members[0].files[0].path == "hirsel.hdata")
     assert(request.members[0].files[0].content == string.as_bytes(declared))
     assert(request.members[0].files[1].path == "src/main.hirsel")
     assert(request.members[0].files[1].content == string.as_bytes(SEEDED))

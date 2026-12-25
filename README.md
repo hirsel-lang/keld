@@ -14,7 +14,7 @@ read-only asset directory. Each can be selected independently by member key.
 The editor and compiler panels are an optional [Dev workbench](dev/web/README.md).
 Accounts, Mosaic and Loops also have separate bundles. The Hub, Agents,
 Accounts and Analysis services retain their own grants. Only views and
-browser tests use JavaScript. The [root workspace](hirsel.hcfg) owns Desktop
+browser tests use JavaScript. The [root workspace](hirsel.hdata) owns Desktop
 and those services. Mosaic has an independent workspace.
 
 | Task | Native entry point |
@@ -27,6 +27,7 @@ and those services. Mosaic has an independent workspace.
 | Review model allowances | [Accounts](accounts/README.md) |
 | Work on a project | [Codebase CLI](dev/codebase/API.md#native-codebase-cli), [Analysis](dev/analysis/API.md), [Dev UI](dev/web/README.md) |
 | Assemble a browser view | [Bundle](bundle/README.md), [Desktop](dev/desktop/place) |
+| Follow one journey through the installed product | [Showcase](docs/showcase.md) |
 
 ## From a request to a decision
 
@@ -53,19 +54,22 @@ remain in Conversation.
 
 ## Frozen inputs
 
-Use [Hirsel](https://github.com/hirsel-lang/hirsel/commit/5e41ba77e204064f1e0b88986e0050adfdde51ad)
-at `5e41ba77e204064f1e0b88986e0050adfdde51ad` with its matching libraries,
+Use [Hirsel](https://github.com/hirsel-lang/hirsel/commit/f4c046c5ebbc0d4d1d2cf6432189240efed976eb)
+at `f4c046c5ebbc0d4d1d2cf6432189240efed976eb` with its matching libraries,
 worker and runtime. Installed qualification requires a matching kit.
-The [vendor archive](vendor/README.md) contains the private Lash revision,
+The [vendor archive](vendor/README.md) contains the pinned Lash revision,
 Desktop assets and dependencies selected by the workspace lock.
 
-Set STORE to a fresh absolute package store. Import the whole archive once.
-Use this store for every frozen command. No provider connection is required.
+Set STORE to a fresh package store beneath the checkout, such as the ignored
+`.hirsel/os-store`, and run the commands from the repository root. Archive
+import accepts only paths relative to the working directory. Import the whole
+archive once and use this store for every frozen command. No provider
+connection is required.
 
 ```sh
 hirsel vendor import . --archive vendor/os.hpkg-set --package-store "$STORE"
 hirsel check --workspace --frozen --package-store "$STORE"
-hirsel check mosaic/place --frozen --package-store "$STORE"
+(cd mosaic && hirsel check place --frozen --package-store "../$STORE")
 hirsel inspect headless.hirsel --frozen --package-store "$STORE" --json
 
 # After assembling the Essentials assets under out/essentials
@@ -82,38 +86,45 @@ The repository contains no active signing keys or usable public trust sets.
 Use a private deployment checkout. Pin the [owner's public JWKS](owner/README.md)
 in [Hub trust](os/hub/trust.hirsel), [manager trust](agents/manager/trust.hirsel),
 [Accounts](accounts/place/trust.hirsel) and [Analysis](dev/analysis/place/trust.hirsel).
-Keep service keys distinct. Use the public session verifier for the separate
-session issuer. Keep the two host secrets `agents_manager_key` and
-`agents_session_seed` in host custody. Review the intended browser origins
-and the child seed before provisioning. Never commit deployment pins or secrets.
+Keep service keys distinct. Sessions sign with their own key: pin its public
+JWKS as `SESSION_JWKS` in the trust file of every service that admits agents.
+Keep the two host secrets `agents_manager_key` and `agents_session_seed` in
+host custody. Review the intended browser origins and the session seed before
+provisioning. Never commit deployment pins or secrets.
 
 The full App uses the offline Accounts entry. It has no provider network or
 secret grant. This build cannot sign in to ChatGPT or run a live model.
-The headless App selects a separate checked Hub entry with only the apps class.
-A successful inspection still lists unresolved recipes and effective grants.
-Review the exact source and grants before preparing any installation.
+The headless App selects a separate checked Hub entry that can create only
+the `apps` configuration. A successful inspection still lists unresolved
+recipes and effective grants. Review the exact source and grants before
+preparing any installation.
 
 For the full App, build immutable recipes with the same compiler, package
-store and code store. Set CODE to an absolute private code store.
+store and code store. Set CODE to a relative path beneath the
+checkout, such as the ignored `.hirsel/code`.
 
 ```sh
-hirsel build agents/manager --backend cranelift --emit recipe --frozen --code-store "$CODE" --package-store "$STORE"
-hirsel build agents/session --backend cranelift --emit recipe --frozen --code-store "$CODE" --package-store "$STORE"
-hirsel build accounts/place --backend cranelift --emit recipe --frozen --code-store "$CODE" --package-store "$STORE"
-hirsel build dev/analysis/place --backend cranelift --emit recipe --frozen --code-store "$CODE" --package-store "$STORE"
+hirsel build agents/manager --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
+hirsel build agents/session --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
+hirsel build accounts/place --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
+hirsel build dev/analysis/place --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
 ```
 
-Use the populated default store for the installed dev command. Supply the four hashes by template key
-to prepare the Hub. Preparation does not start the App.
+Review the hosted release with the four hashes, each under its member name.
+This step reads the populated default package store and refuses `--package-store`
+and `--code-store`, so it lists the recipes as unverified. It uses no network
+and starts nothing.
 
 ```sh
-hirsel dev app.hirsel --prepare --backend cranelift --code-store "$CODE" \
-  --recipe "agent=$AGENT" --recipe "session=$SESSION" \
-  --recipe "accounts=$ACCOUNTS" --recipe "analysis=$ANALYSIS"
+hirsel deploy app.hirsel --plan --offline \
+  --recipe "agents=$AGENTS" --recipe "sessions=$SESSIONS" \
+  --recipe "accounts=$ACCOUNTS" --recipe "compilers=$COMPILERS"
 ```
 
-Review the reported classes and limits. Use the same App, bindings, context
-and reviewed digest with `--approve-classes DIGEST` for the intended host.
+A passing plan does not mean the App can be installed: it does not check the
+hosted release limits in the Hirsel App specification. The agent manager
+creates its own sessions, which needs Hirsel `9f59028dc5` or later.
+
 Do not reset existing state to recover an uncertain operation. Use the
 [Hub protocol](os/API.md) for staging, publication, readback and recovery.
 
@@ -122,15 +133,18 @@ Do not reset existing state to recover an uncertain operation. Use the
 Use the [verification guide](proofs/README.md) to select the matching
 simulations, proof checks and end-to-end exercises for a change.
 
+Each test run must approve every grant kind its package's tests declare with
+`--grant KIND`. A run that lacks one stops before building and names it.
+
 ```sh
-hirsel test owner --frozen --rerun
-hirsel test bundle --frozen --rerun
-hirsel test os/hub --frozen --rerun
-hirsel test agents/manager --frozen --rerun
-hirsel test accounts/place --frozen --rerun
-hirsel test dev/codebase/lib --frozen --rerun
-hirsel test dev/codebase/cli --frozen --rerun
-hirsel test dev/desktop/place --frozen --rerun
+hirsel test --all owner --frozen --rerun
+hirsel test --all bundle --frozen --rerun --grant Fs
+hirsel test --all os/hub --frozen --rerun --grant Clock --grant Random --grant Tasks --grant Fs
+hirsel test --all agents/manager --frozen --rerun --grant Clock --grant Random --grant Net
+hirsel test --all accounts/place --frozen --rerun --grant Clock --grant Random --grant Tasks --grant Fs
+hirsel test --all dev/codebase/lib --frozen --rerun --grant Clock --grant Random --grant Tasks --grant Fs
+hirsel test --all dev/codebase/cli --frozen --rerun --grant Fs
+hirsel test --all dev/desktop/place --frozen --rerun
 ```
 
 The served Codebase, session and Mosaic integration laws need the installed

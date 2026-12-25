@@ -5,46 +5,40 @@ const CALL_BYTES: u64 = 8388608u64
 // Runner starts a 4 KiB watcher around each granted wire call.
 const WIRE_WATCH_BYTES: u64 = 4096u64
 
-const NAME_MAX: u64 = 64u64
-
 const SYSTEM_MAX: u64 = 65536u64
 
 const LIST_PAGE: u32 = 64u32
+
+// The entries of a conversation an agent reads at once, and the most text of them.
+const READ_ENTRIES: u64 = 20u64
+
+const READ_BYTES: u64 = 32768u64
+
+const READ_ENTRY_BYTES: u64 = 8192u64
 
 const READER_LABEL: String = "hirsel-os/agents/reader/1\n"
 
 const SYSTEM: String =
     "You are a personal assistant in Hirsel OS. Answer concisely. Use only the tools available for this turn."
 
+// An agent is its owner's, by name, and a name is used once. `key` is the request's own:
+// under the same key a request that ran before is the same request.
 pub type Create: codec + send {
     name: String,
     system: Option[String],
-    model: String
+    model: String,
+    key: String
 }
 
 pub type Fork: codec + send {
     from: String,
     name: String,
-    expected_source: places.PlaceKey,
-    version: u64,
-    request_id: Bytes,
-    model: String
-}
-
-pub type Instance: codec + send {
-    name: String,
-    expected: places.PlaceKey
-}
-
-pub type Branch: codec + send {
-    name: String,
-    place: String,
-    cut: Bytes
+    key: String
 }
 
 pub type Say: codec + send {
-    session: Instance,
-    client_key: String,
+    name: String,
+    key: String,
     text: String,
     offer: inference.main.Offer,
     scope: session.agent.Scope
@@ -57,7 +51,7 @@ pub type Catalog: codec + send {
 }
 
 pub type Selection: codec + send {
-    session: Instance,
+    name: String,
     choice: session.agent.Consent
 }
 
@@ -74,24 +68,26 @@ pub type AppCall: codec + send {
 }
 
 pub type Read: codec + send {
-    session: Instance,
+    name: String,
     from: u64,
     limit: u64
 }
 
+// One run, or whichever is running.
 pub type Cancel: codec + send {
-    session: Instance,
-    run: u64
+    name: String,
+    run: Option[u64]
 }
 
-pub type Opened: codec + send {
-    name: String,
-    place: String
+pub type Listing: codec + send {
+    after: Option[String]
 }
 
 pub type Failure: codec + send =
     Unauthorized
     | NotFound
+    // Another agent has this name, or had it.
+    | Taken
     | Conflict
     | Busy
     | TooLarge
@@ -99,7 +95,7 @@ pub type Failure: codec + send =
     | Invalid(String)
     | Unavailable(String)
 
-pub type Grants: send = Verify(jwtbind.PublicGrant, jwtbind.PublicGrant) | Manage(Manager)
+pub type Grants: send = Verify(auth.Keys) | Manage(Manager)
 
 pub type Manager: send {
     sessions: places.Places,
@@ -107,7 +103,7 @@ pub type Manager: send {
     tasks: Tasks,
     clock: Clock,
     random: Random,
-    key: Secret,
+    key: Secret[Bytes],
     services: trust.Services
 }
 
@@ -124,21 +120,16 @@ fn share_manager(s: Manager) -> Manager {
 }
 
 fn valid_name(name: String) -> Result[(), Failure] {
-    let b = string.as_bytes(name)
-    if list.len(b) == 0u64 || list.len(b) > NAME_MAX {
-        return Error(Invalid("a session name is 1 to 64 bytes"))
-    }
-    for c in b {
-        let ok = (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8) || c == 95u8 || c == 45u8
-        if !ok {
-            return Error(Invalid("a session name uses only a-z, 0-9, _ and -"))
-        }
+    if !auth.valid_name(string.as_bytes(name)) {
+        return Error(Invalid("an agent name is 1 to 64 bytes of a-z, 0-9, _ and -"))
     }
     Ok(())
 }
 
 fn tenant_of(caller: runner.Caller) -> Result[Bytes, Failure] {
-    if !auth.tenant(caller) { return Error(Unauthorized) }
+    if !auth.tenant(caller) {
+        return Error(Unauthorized)
+    }
     let mut t: Bytes = list.new()
     runner.caller_key(caller, mut t) ?=> |_| TooLarge
     Ok(take t)
@@ -160,12 +151,12 @@ fn credential(g: Manager, tenant: Bytes) -> Result[Bytes, Failure] {
     Ok(take cred)
 }
 
-fn seed_for(cred: Bytes, model: String) -> Result[lash.ClassSessionSeed, Failure] {
+fn seed_for(cred: Bytes, model: String) -> Result[lash.SessionSeed, Failure] {
     if !inference.main.valid_model(model) {
         return Error(Invalid("expected a provider/model name"))
     }
     let reader = lash.gateway.local_identity(cred) ?=> |_| Unavailable("reader identity")
-    Ok(lash.ClassSessionSeed(
+    Ok(lash.SessionSeed(
         model: clone(model),
         narrow: All,
         reader: take reader,
@@ -210,8 +201,8 @@ fn lash_refused(e: lash.Refused) -> Failure {
     }
 }
 
-fn session_name(g: Manager, tenant: Bytes, key: Bytes) -> Option[String] {
-    let Ok(take id) = lash.class_session_identity(g.sessions, tenant, key) else {
+fn session_name(tenant: Bytes, key: Bytes) -> Option[String] {
+    let Ok(take id) = lash.session_identity(tenant, key) else {
         return None
     }
     let lash.SessionIdentity(tenant: _, session: take raw) = take id
@@ -221,41 +212,41 @@ fn session_name(g: Manager, tenant: Bytes, key: Bytes) -> Option[String] {
     }
 }
 
-fn children(g: Manager, tenant: Bytes) -> Result[List[places.Child], Failure] waits {
-    let mut all: List[places.Child] = list.new()
-    let mut after: Option[places.PlaceKey] = None
-    loop {
-        let page = lash.list_class_sessions(g.sessions, tenant, clone(after), LIST_PAGE)
-            ?=> |e| refused(e)
-        let n = list.len(page)
-        if n > 0u64 {
-            after = Some(clone(page[n - 1u64].reach.place))
-        }
-        for take c in take page {
-            list.push(mut all, take c)
-        }
-        let page_len: u64 = int.widen(LIST_PAGE)
-        if n < page_len {
-            return Ok(take all)
-        }
+fn find(g: Manager, tenant: Bytes, name: String) -> Result[Option[places.Reach], Failure] waits {
+    let id = identity(tenant, name)
+    let row = lash.find_session(g.sessions, places.generation(g.sessions), id) ?=> |e| refused(e)
+    match take row {
+        Some(take c) => Ok(Some(clone(c.reach))),
+        None => Ok(None),
     }
 }
 
-fn find(g: Manager, tenant: Bytes, name: String) -> Result[places.Reach, Failure] waits {
-    for c in children(g, tenant)? {
-        if session_name(g, tenant, c.key) == Some(clone(name)) {
-            return Ok(clone(c.reach))
-        }
+// An operation on an agent has one id however often and from wherever it is asked for. The
+// platform keeps each operation's outcome, so a name whose agent is gone stays used.
+fn operation(g: Manager, tenant: Bytes, parts: List[String]) -> places.Intent {
+    let mut data: Bytes = list.new()
+    std.codec.encode_key(std.codec.key_bytes(), mut data, tenant)
+    for part in parts {
+        std.codec.encode_key(std.codec.key_bytes(), mut data, string.as_bytes(part))
     }
-    Error(NotFound)
+    let hash = std.sha256.hash(data)
+    let mut id = [0u8; 16]
+    for i in 0u64 .. 16u64 {
+        id[i] = hash[i]
+    }
+    places.Intent(generation: places.generation(g.sessions), operation: id)
 }
 
-// dev issues each class child its own <birth>.localhost origin. Only use
-// this shortcut for the exact Reach returned by our scoped class. Connect
+// dev issues each session its own <birth>.localhost origin. Only use this
+// shortcut for the exact Reach our own `sessions` grant returned. Connect
 // to loopback while preserving the original authority for Front routing.
 fn local_front(birth: String, base: String) -> Option[std.websocket.Endpoint] {
-    let Some(rest) = string.strip_prefix(base, "http://") else { return None }
-    let Ok(take peer) = std.websocket.endpoint("ws://\(rest)") else { return None }
+    let Some(rest) = string.strip_prefix(base, "http://") else {
+        return None
+    }
+    let Ok(take peer) = std.websocket.endpoint("ws://\(rest)") else {
+        return None
+    }
     if peer.port == 0u16 || base != "http://\(birth).localhost:\(peer.port:d)/hirsel" {
         return None
     }
@@ -264,9 +255,14 @@ fn local_front(birth: String, base: String) -> Option[std.websocket.Endpoint] {
 
 fn session_route(g: Manager, reach: places.Reach) -> runner.wire_client.Route {
     if let Some(take peer) = local_front(places.key_text(reach.place), reach.base) {
-        return Tcp(g.net, std.net.localhost(peer.port), clone(string.as_bytes(peer.authority)), clone(peer.target))
+        return Tcp(
+            g.net,
+            std.net.localhost(peer.port),
+            clone(string.as_bytes(peer.authority)),
+            clone(peer.target),
+        )
     }
-    runner.wire_client.place_route(g.sessions, g.net, reach, System, places.wire)
+    runner.wire_client.place_route(g.sessions, g.net, reach, System, PublicWeb1, places.wire)
 }
 
 fn connect_failure(e: runner.client.CallError) -> Failure {
@@ -315,21 +311,19 @@ fn open(
     g: Manager,
     reach: places.Reach,
     cred: Bytes,
-    take opening: lash.ClassOpening,
+    take opening: session.agent.Opening,
 ) -> Result[(), Failure] waits {
     let mut init: Bytes = b"init."
     list.append(mut init, lash.gateway.bearer_token(cred))
     let entry = session.main.open_entry()
     let mut c = connect(g, reach, take init, runner.client.entry_key(entry))?
-    let reply = runner.client.call(
-        mut c,
-        entry,
-        take opening,
-        int.truncate(CALL_MS),
-    )
+    let reply = runner.client.call(mut c, entry, take opening, int.truncate(CALL_MS))
     runner.client.close(take c)
     match take reply {
         Ok(runner.client.Replied(answer: Returned(Ok(())), ..)) => Ok(()),
+        Ok(
+            runner.client.Replied(answer: Returned(Error(Conflict | NotAllowed)), ..),
+        ) => Error(Taken),
         Ok(runner.client.Replied(answer: Returned(Error(e)), ..)) => Error(lash_refused(e)),
         _ => Error(InDoubt),
     }
@@ -337,23 +331,24 @@ fn open(
 
 fn relay[A: codec, R: codec](
     g: Manager,
-    caller: runner.Caller,
-    target: Instance,
+    tenant: Bytes,
+    name: String,
     e: runner.client.Callee[A, Result[R, lash.Refused]],
     take a: A,
 ) -> Result[R, Failure] waits {
-    valid_name(target.name)?
-    let tenant = tenant_of(caller)?
-    let reach = find(g, tenant, target.name)?
-    if reach.place != target.expected {
-        return Error(Conflict)
+    valid_name(name)?
+    let Some(reach) = find(g, tenant, name)? else {
+        return Error(NotFound)
     }
     relay_at(g, tenant, reach, e, take a)
 }
 
 fn relay_at[A: codec, R: codec](
-    g: Manager, tenant: Bytes, reach: places.Reach,
-    e: runner.client.Callee[A, Result[R, lash.Refused]], take a: A,
+    g: Manager,
+    tenant: Bytes,
+    reach: places.Reach,
+    e: runner.client.Callee[A, Result[R, lash.Refused]],
+    take a: A,
 ) -> Result[R, Failure] waits {
     let cred = credential(g, tenant)?
     let mut c = connect(g, reach, lash.gateway.bearer_token(cred), runner.client.entry_key(e))?
@@ -366,127 +361,181 @@ fn relay_at[A: codec, R: codec](
     }
 }
 
-fn created(g: Manager, caller: runner.Caller, take ask: Create) -> Result[Opened, Failure] waits {
-    valid_name(ask.name)?
-    let system = match ask.system {
-        Some(s) => clone(s),
-        None => SYSTEM,
-    }
+// Who asks for an agent: `made` tells this request from any other, `by` is the agent that
+// made it, if one did.
+type Maker {
+    made: String,
+    by: Option[String]
+}
+
+fn user_made(key: String) -> Maker {
+    Maker(made: "u/\(key)", by: None)
+}
+
+fn make(
+    g: Manager,
+    tenant: Bytes,
+    name: String,
+    take system: String,
+    model: String,
+    take maker: Maker,
+) -> Result[(), Failure] waits {
+    valid_name(name)?
     if string.byte_len(system) > SYSTEM_MAX {
         return Error(TooLarge)
     }
-    let tenant = tenant_of(caller)?
     let cred = credential(g, tenant)?
-    let seed = seed_for(cred, ask.model)?
-    let id = identity(tenant, ask.name)
-    let context = lash.ClassContext(system: take system, parent: None)
-    let ensured = lash.ensure_class_session_with_context(g.sessions, id, seed, context)
-        ?=> |e| refused(e)
+    let seed = seed_for(cred, model)?
+    let id = identity(tenant, name)
+    let context = lash.SessionContext(system: take system, parent: None)
+    let intent = operation(g, tenant, ["name", clone(name)])
+    let ensured = match lash.ensure_session(g.sessions, id, seed, context, Packed, None, intent) {
+        Ok(take e) => take e,
+        Error(Conflict | Gone) => return Error(Taken),
+        Error(e) => return Error(refused(e)),
+    }
     let reach = match take ensured {
         Created(take r) | Exists(take r) => take r,
     }
-    open(
-        g,
-        reach,
-        cred,
-        lash.ClassOpening(identity: take id, seed: take seed, context: take context),
-    )?
-    Ok(Opened(name: clone(ask.name), place: string.from(places.key_text(reach.place))))
+    let opening = lash.SessionOpening(identity: take id, seed: take seed, context: take context)
+    let Maker(made: take made, by: take made_by) = take maker
+    open(g, reach, cred, session.agent.Opening(session: take opening, made: take made, made_by))
 }
 
-fn inspected(
+// A fork starts from the newest version of `from` with nothing running, and keeps its model.
+fn branch(
     g: Manager,
-    caller: runner.Caller,
-    take name: String,
-) -> Result[places.Inspection, Failure] waits {
+    tenant: Bytes,
+    from: String,
+    name: String,
+    take maker: Maker,
+) -> Result[(), Failure] waits {
+    valid_name(from)?
+    valid_name(name)?
+    if from == name {
+        return Error(Invalid("a fork needs a distinct name"))
+    }
+    let cred = credential(g, tenant)?
+    let parent = identity(tenant, from)
+    let id = identity(tenant, name)
+    // A repeated request finds the fork that the first one made, whatever `from` did since.
+    let (reach, model) = if let Some(take there) = find(g, tenant, name)? {
+        let s = relay_at(g, tenant, there, session.main.status_entry(), ())?
+        (take there, clone(s.model))
+    } else {
+        let Some(source) = find(g, tenant, from)? else {
+            return Error(NotFound)
+        }
+        let s = relay_at(g, tenant, source, session.main.status_entry(), ())?
+        let cut = lash.resolve_session_cut(
+            g.sessions,
+            parent,
+            source.place,
+            s.version,
+            operation(
+                g,
+                tenant,
+                ["cut", clone(name), string.from(places.key_text(source.place)), "\(s.version)"],
+            ),
+        )
+            ?=> |e| fork_refused(e)
+        let intent = operation(g, tenant, ["name", clone(name)])
+        let seed = seed_for(cred, s.model)?
+        let born = match lash.fork_session(
+            g.sessions,
+            id,
+            seed,
+            parent,
+            source.place,
+            cut,
+            intent,
+        ) {
+            Ok(take b) => take b,
+            Error(Conflict | CutMismatch | Gone) => return Error(Taken),
+            Error(e) => return Error(fork_refused(e)),
+        }
+        let reach = match born.ensured {
+            Created(r) | Exists(r) => clone(r),
+        }
+        (take reach, clone(s.model))
+    }
+    let context = lash.SessionContext(system: "", parent: Some(take parent))
+    let opening = lash.SessionOpening(
+        identity: take id,
+        seed: seed_for(cred, model)?,
+        context: take context,
+    )
+    let Maker(made: take made, by: take made_by) = take maker
+    open(g, reach, cred, session.agent.Opening(session: take opening, made: take made, made_by))
+}
+
+fn names(g: Manager, tenant: Bytes, after: Option[String]) -> Result[List[String], Failure] waits {
+    let from: Option[Bytes] = match after {
+        Some(name) => {
+            valid_name(name)?
+            Some(lash.session_key(identity(tenant, name)))
+        },
+        None => None,
+    }
+    let generation = places.generation(g.sessions)
+    let page = lash.list_sessions(g.sessions, generation, tenant, from, LIST_PAGE)
+        ?=> |e| refused(e)
+    let mut out: List[String] = list.new()
+    for c in page {
+        if let Some(take n) = session_name(tenant, c.key) {
+            list.push(mut out, take n)
+        }
+    }
+    Ok(take out)
+}
+
+fn created(g: Manager, caller: runner.Caller, take ask: Create) -> Result[(), Failure] waits {
+    let tenant = tenant_of(caller)?
+    let system = match ask.system {
+        Some(s) => clone(s),
+        None => string.from(SYSTEM),
+    }
+    make(g, tenant, ask.name, take system, ask.model, user_made(ask.key))
+}
+
+fn forked(g: Manager, caller: runner.Caller, take ask: Fork) -> Result[(), Failure] waits {
+    let tenant = tenant_of(caller)?
+    branch(g, tenant, ask.from, ask.name, user_made(ask.key))
+}
+
+fn removed(g: Manager, caller: runner.Caller, take name: String) -> Result[(), Failure] waits {
     valid_name(name)?
     let tenant = tenant_of(caller)?
-    Ok(lash.inspect_class_session(g.sessions, identity(tenant, name)) ?=> |e| refused(e))
-}
-
-// Resolve and create have separate receipt namespaces. Both receive the same stable ID,
-// including after a lost reply. The manager never substitutes the name's current occupant.
-fn forked(g: Manager, caller: runner.Caller, take ask: Fork) -> Result[Branch, Failure] waits {
-    valid_name(ask.from)?
-    valid_name(ask.name)?
-    if ask.from == ask.name || list.len(ask.request_id) != 16u64 {
-        return Error(Invalid("a fork needs a distinct name and a 16-byte request ID"))
+    let Some(reach) = find(g, tenant, name)? else {
+        return Error(NotFound)
     }
-    let tenant = tenant_of(caller)?
-    let cred = credential(g, tenant)?
-    let seed = seed_for(cred, ask.model)?
-    // A branch inherits its source model. Check before creating the child.
-    // Previously issued fork receipts remain resolvable if the parent is gone.
-    let source = Instance(name: clone(ask.from), expected: clone(ask.expected_source))
-    match relay(g, caller, source, session.main.status_entry(), ()) {
-        Ok(status) => {
-            if status.model != ask.model {
-                return Error(Invalid("a fork keeps its parent's model"))
-            }
-        },
-        Error(NotFound) | Error(Conflict) => (),
-        Error(take reason) => return Error(take reason),
-    }
-    let parent = identity(tenant, ask.from)
-    let id = identity(tenant, ask.name)
-    let cut = lash.resolve_class_cut(
-        g.sessions,
-        parent,
-        ask.expected_source,
-        ask.version,
-        ask.request_id,
-    )
-        ?=> |e| fork_refused(e)
-    let born = lash.fork_class_session(
-        g.sessions,
-        id,
-        seed,
-        parent,
-        ask.expected_source,
-        cut,
-        ask.request_id,
-    )
-        ?=> |e| fork_refused(e)
-    let reach = match born.ensured {
-        Created(r) | Exists(r) => clone(r),
-    }
-    let context = lash.ClassContext(system: "", parent: Some(take parent))
-    open(
+    let intent = operation(
         g,
-        reach,
-        cred,
-        lash.ClassOpening(identity: take id, seed: take seed, context: take context),
-    )?
-    Ok(Branch(
-        name: clone(ask.name),
-        place: string.from(places.key_text(reach.place)),
-        cut: places.cut_id_bytes(born.cut),
-    ))
-}
-
-fn removed(g: Manager, caller: runner.Caller, take ask: Instance) -> Result[(), Failure] waits {
-    valid_name(ask.name)?
-    let tenant = tenant_of(caller)?
-    lash.remove_class_session(g.sessions, identity(tenant, ask.name), ask.expected)
-        ?=> |e| refused(e)
+        tenant,
+        ["remove", clone(name), string.from(places.key_text(reach.place))],
+    )
+    lash.remove_session(g.sessions, identity(tenant, name), reach.place, intent) ?=> |e| refused(e)
     Ok(())
 }
 
-fn listed(g: Manager, caller: runner.Caller, take _ask: ()) -> Result[List[String], Failure] waits {
+// A page of names, in the platform's key order: the shorter first. Fewer than a full page
+// is the last.
+fn listed(
+    g: Manager,
+    caller: runner.Caller,
+    take ask: Listing,
+) -> Result[List[String], Failure] waits {
     let tenant = tenant_of(caller)?
-    let mut names: List[String] = list.new()
-    for c in children(g, tenant)? {
-        if let Some(take n) = session_name(g, tenant, c.key) {
-            list.push(mut names, take n)
-        }
-    }
-    Ok(take names)
+    names(g, tenant, ask.after)
 }
 
 type Role = Tenant | Owner | External
 
 fn authorized[A, R](
-    grants: Grants, caller: runner.Caller, role: Role, take ask: A,
+    grants: Grants,
+    caller: runner.Caller,
+    role: Role,
+    take ask: A,
     run: fn(Manager, runner.Caller, take A) -> Result[R, Failure] waits,
 ) -> Result[Result[R, Failure], Capacity] waits {
     let admitted = match role {
@@ -494,101 +543,152 @@ fn authorized[A, R](
         Owner => caller == auth.personal(),
         External => auth.external(caller),
     }
-    if !admitted { return Ok(Error(Unauthorized)) }
-    let Manage(g) = view grants else { return Ok(Error(Unavailable("manager grant"))) }
+    if !admitted {
+        return Ok(Error(Unauthorized))
+    }
+    let Manage(g) = view grants else {
+        return Ok(Error(Unavailable("manager grant")))
+    }
     Ok(run(g, caller, take ask))
 }
 
 fn create(
-    g: Grants, caller: runner.Caller, take ask: Create,
-) -> Result[Result[Opened, Failure], Capacity] waits {
+    g: Grants,
+    caller: runner.Caller,
+    take ask: Create,
+) -> Result[Result[(), Failure], Capacity] waits {
     authorized(g, caller, Tenant, take ask, created)
 }
 
-fn inspect(
-    g: Grants, caller: runner.Caller, take ask: String,
-) -> Result[Result[places.Inspection, Failure], Capacity] waits {
-    authorized(g, caller, Tenant, take ask, inspected)
-}
-
 fn fork(
-    g: Grants, caller: runner.Caller, take ask: Fork,
-) -> Result[Result[Branch, Failure], Capacity] waits {
+    g: Grants,
+    caller: runner.Caller,
+    take ask: Fork,
+) -> Result[Result[(), Failure], Capacity] waits {
     authorized(g, caller, Tenant, take ask, forked)
 }
 
 fn remove(
-    g: Grants, caller: runner.Caller, take ask: Instance,
+    g: Grants,
+    caller: runner.Caller,
+    take ask: String,
 ) -> Result[Result[(), Failure], Capacity] waits {
     authorized(g, caller, Tenant, take ask, removed)
 }
 
 fn sessions(
-    g: Grants, caller: runner.Caller, take ask: (),
+    g: Grants,
+    caller: runner.Caller,
+    take ask: Listing,
 ) -> Result[Result[List[String], Failure], Capacity] waits {
     authorized(g, caller, Tenant, take ask, listed)
 }
 
 fn submit(
-    g: Grants, caller: runner.Caller, take ask: Say,
-) -> Result[Result[session.agent.Turn, Failure], Capacity] waits {
+    g: Grants,
+    caller: runner.Caller,
+    take ask: Say,
+) -> Result[Result[session.agent.Placed, Failure], Capacity] waits {
     authorized(g, caller, Owner, take ask, submitted)
 }
 
 fn permissions(
-    g: Grants, caller: runner.Caller, take ask: Instance,
+    g: Grants,
+    caller: runner.Caller,
+    take ask: String,
 ) -> Result[Result[Catalog, Failure], Capacity] waits {
     authorized(g, caller, Owner, take ask, permissions_of)
 }
 
 fn consent(
-    g: Grants, caller: runner.Caller, take ask: Selection,
+    g: Grants,
+    caller: runner.Caller,
+    take ask: Selection,
 ) -> Result[Result[Catalog, Failure], Capacity] waits {
     authorized(g, caller, Owner, take ask, changed)
 }
 
 fn app_tools(
-    g: Grants, caller: runner.Caller, take ask: (),
+    g: Grants,
+    caller: runner.Caller,
+    take ask: (),
 ) -> Result[Result[List[AppTool], Failure], Capacity] waits {
     authorized(g, caller, External, take ask, external_tools)
 }
 
 fn app_call(
-    g: Grants, caller: runner.Caller, take ask: AppCall,
+    g: Grants,
+    caller: runner.Caller,
+    take ask: AppCall,
 ) -> Result[Result[session.agent.Outcome, Failure], Capacity] waits {
     authorized(g, caller, External, take ask, external_call)
 }
 
 fn status(
-    g: Grants, caller: runner.Caller, take ask: Instance,
+    g: Grants,
+    caller: runner.Caller,
+    take ask: String,
 ) -> Result[Result[session.agent.Status, Failure], Capacity] waits {
     authorized(g, caller, Tenant, take ask, status_of)
 }
 
 fn transcript(
-    g: Grants, caller: runner.Caller, take ask: Read,
+    g: Grants,
+    caller: runner.Caller,
+    take ask: Read,
 ) -> Result[Result[session.agent.Page, Failure], Capacity] waits {
     authorized(g, caller, Tenant, take ask, transcript_of)
 }
 
 fn cancel(
-    g: Grants, caller: runner.Caller, take ask: Cancel,
-) -> Result[Result[lash.Finish, Failure], Capacity] waits {
+    g: Grants,
+    caller: runner.Caller,
+    take ask: Cancel,
+) -> Result[Result[Option[lash.Finish], Failure], Capacity] waits {
     authorized(g, caller, Tenant, take ask, cancelled)
 }
 
+// The agent tools of the personal owner's sessions, and the replies those sessions owe.
+fn agents(
+    g: Grants,
+    caller: runner.Caller,
+    take ask: session.agent.AgentsAsk,
+) -> Result[Result[Bytes, lash.Fault], Capacity] waits {
+    if !auth.agent(caller) {
+        return Ok(Error(Refused("unauthorized")))
+    }
+    let Manage(g) = view g else {
+        return Ok(Error(Unavailable))
+    }
+    Ok(
+        match serve_agent(g, caller, take ask) {
+            Ok(take text) => Ok(string.into_bytes(take text)),
+            Error(e) => Error(agent_fault(e)),
+        },
+    )
+}
+
 fn submitted(
-    g: Manager, caller: runner.Caller, take say: Say,
-) -> Result[session.agent.Turn, Failure] waits {
-    let Say(session: take target, client_key: take client_key, text: take text,
-        offer: take offer, scope) = take say
+    g: Manager,
+    caller: runner.Caller,
+    take ask: Say,
+) -> Result[session.agent.Placed, Failure] waits {
+    let tenant = tenant_of(caller)?
+    let Say(name: take name, key: take key, text: take text, offer: take offer, scope) = take ask
     let access = turn_access(g.services, take offer, scope)?
-    let m = session.agent.Message(client_key: take client_key, text: take text, access: take access)
-    relay(g, caller, target, session.main.submit_entry(), take m)
+    let m = session.agent.Message(
+        client_key: "u/\(key)",
+        text: take text,
+        rights: Fresh(take access),
+        reply: None,
+    )
+    relay(g, tenant, name, session.main.submit_entry(), take m)
 }
 
 fn turn_access(
-    services: trust.Services, take offer: inference.main.Offer, scope: session.agent.Scope,
+    services: trust.Services,
+    take offer: inference.main.Offer,
+    scope: session.agent.Scope,
 ) -> Result[session.agent.Access, Failure] {
     let project: Option[session.agent.Project] = match scope {
         Chat => None,
@@ -599,8 +699,14 @@ fn turn_access(
             Some(clone(p))
         },
     }
-    Ok(session.agent.Access(accounts: clone(services.accounts), offer: take offer,
-        scope, project: take project, apps: clone(installed(services))))
+    Ok(session.agent.Access(
+        accounts: clone(services.accounts),
+        agents: clone(services.agents),
+        offer: take offer,
+        scope,
+        project: take project,
+        apps: clone(installed(services)),
+    ))
 }
 
 fn installed(s: trust.Services) -> View[List[session.agent.Installed]] in s noalloc {
@@ -617,14 +723,24 @@ fn catalog(s: trust.Services, take state: session.agent.Permissions) -> Catalog 
 }
 
 fn permissions_of(
-    g: Manager, caller: runner.Caller, take target: Instance,
+    g: Manager,
+    caller: runner.Caller,
+    take name: String,
 ) -> Result[Catalog, Failure] waits {
-    let state = relay(g, caller, target, session.main.permissions_entry(), clone(installed(g.services)))?
+    let tenant = tenant_of(caller)?
+    let state = relay(
+        g,
+        tenant,
+        name,
+        session.main.permissions_entry(),
+        clone(installed(g.services)),
+    )?
     Ok(catalog(g.services, take state))
 }
 
 fn change(
-    s: trust.Services, take choice: session.agent.Consent,
+    s: trust.Services,
+    take choice: session.agent.Consent,
 ) -> Result[session.agent.Change, Failure] {
     if choice.allow {
         let mut found = false
@@ -634,35 +750,44 @@ fn change(
                 found = true
             }
         }
-        if !found { return Error(Unauthorized) }
+        if !found {
+            return Error(Unauthorized)
+        }
     }
     Ok(session.agent.Change(choice: take choice, installed: clone(installed(s))))
 }
 
 fn changed(
-    g: Manager, caller: runner.Caller, take ask: Selection,
+    g: Manager,
+    caller: runner.Caller,
+    take ask: Selection,
 ) -> Result[Catalog, Failure] waits {
-    let Selection(session: take target, choice: take choice) = take ask
+    let tenant = tenant_of(caller)?
+    let Selection(name: take name, choice: take choice) = take ask
     let edit = change(g.services, take choice)?
-    let state = relay(g, caller, target, session.main.consent_entry(), take edit)?
+    let state = relay(g, tenant, name, session.main.consent_entry(), take edit)?
     Ok(catalog(g.services, take state))
 }
 
-// Only the issuer can select a session. Resolve once against the personal
-// class and keep its exact Reach across the catalog read and invoke.
+// Only the issuer can select an agent. Resolve its name once against the personal owner's
+// agents and keep its exact Reach across the catalog read and invoke.
 fn external_session(
-    g: Manager, caller: runner.Caller,
+    g: Manager,
+    caller: runner.Caller,
 ) -> Result[(Bytes, places.Reach, session.agent.Permissions), Failure] waits {
     let tenant = tenant_of(auth.personal())?
-    for c in children(g, tenant)? {
-        if let Some(name) = session_name(g, tenant, c.key) {
-            if auth.targets(caller, name, places.key_text(c.reach.place)) {
-                let state = relay_at(g, tenant, c.reach, session.main.permissions_entry(), clone(installed(g.services)))?
-                return Ok((take tenant, clone(c.reach), take state))
-            }
-        }
+    let name = string.from_utf8(clone(caller.subject)) ?=> |_| Unauthorized
+    let Some(take reach) = find(g, tenant, name)? else {
+        return Error(Unauthorized)
     }
-    Error(Unauthorized)
+    let state = relay_at(
+        g,
+        tenant,
+        reach,
+        session.main.permissions_entry(),
+        clone(installed(g.services)),
+    )?
+    Ok((take tenant, take reach, take state))
 }
 
 fn tools(state: session.agent.Permissions) -> List[AppTool] {
@@ -670,66 +795,106 @@ fn tools(state: session.agent.Permissions) -> List[AppTool] {
     for row in state.allowed {
         if row.active {
             let p = view row.permission
-            list.push(mut out, AppTool(tool: clone(p.tool), description: clone(p.description), input: clone(p.input)))
+            list.push(
+                mut out,
+                AppTool(
+                    tool: clone(p.tool),
+                    description: clone(p.description),
+                    input: clone(p.input),
+                ),
+            )
         }
     }
     take out
 }
 
 fn external_tools(
-    g: Manager, caller: runner.Caller, take _ask: (),
+    g: Manager,
+    caller: runner.Caller,
+    take _ask: (),
 ) -> Result[List[AppTool], Failure] waits {
     let (_, _, state) = external_session(g, caller)?
     Ok(tools(state))
 }
 
 fn dispatch(
-    state: session.agent.Permissions, take ask: AppCall,
-    invoke: scoped fn(take session.agent.Invocation) -> Result[session.agent.Outcome, Failure] waits,
+    state: session.agent.Permissions,
+    take ask: AppCall,
+    invoke: scoped fn(
+        take session.agent.Invocation,
+    ) -> Result[session.agent.Outcome, Failure] waits,
 ) -> Result[session.agent.Outcome, Failure] waits {
     for row in state.allowed {
         if row.active && row.permission.tool == ask.tool {
-            let AppCall(request: take request, tool: take tool, arguments: take arguments) = take ask
-            return invoke(session.agent.Invocation(request: take request, tool: take tool,
-                grant: row.grant, arguments: take arguments))
+            let AppCall(
+                request: take request,
+                tool: take tool,
+                arguments: take arguments,
+            ) = take ask
+            return invoke(session.agent.Invocation(
+                request: take request,
+                tool: take tool,
+                grant: row.grant,
+                arguments: take arguments,
+            ))
         }
     }
     Error(Unauthorized)
 }
 
 fn external_call(
-    g: Manager, caller: runner.Caller, take ask: AppCall,
+    g: Manager,
+    caller: runner.Caller,
+    take ask: AppCall,
 ) -> Result[session.agent.Outcome, Failure] waits {
     let (tenant, reach, state) = external_session(g, caller)?
-    dispatch(state, take ask,
-        scoped fn(take call: session.agent.Invocation) -> Result[session.agent.Outcome, Failure] waits {
-            relay_at(g, tenant, reach, session.main.invoke_entry(), (take call, clone(installed(g.services))))
+    dispatch(
+        state,
+        take ask,
+        scoped fn(
+            take call: session.agent.Invocation,
+        ) -> Result[session.agent.Outcome, Failure] waits {
+            relay_at(
+                g,
+                tenant,
+                reach,
+                session.main.invoke_entry(),
+                (take call, clone(installed(g.services))),
+            )
         },
     )
 }
 
 fn status_of(
-    g: Manager, caller: runner.Caller, take target: Instance,
+    g: Manager,
+    caller: runner.Caller,
+    take name: String,
 ) -> Result[session.agent.Status, Failure] waits {
-    relay(g, caller, target, session.main.status_entry(), ())
+    let tenant = tenant_of(caller)?
+    relay(g, tenant, name, session.main.status_entry(), ())
 }
 
 fn transcript_of(
-    g: Manager, caller: runner.Caller, take ask: Read,
+    g: Manager,
+    caller: runner.Caller,
+    take ask: Read,
 ) -> Result[session.agent.Page, Failure] waits {
+    let tenant = tenant_of(caller)?
     let w = session.agent.Window(from: ask.from, limit: ask.limit)
-    relay(g, caller, ask.session, session.main.transcript_entry(), take w)
+    relay(g, tenant, ask.name, session.main.transcript_entry(), take w)
 }
 
 fn cancelled(
-    g: Manager, caller: runner.Caller, take ask: Cancel,
-) -> Result[lash.Finish, Failure] waits {
-    relay(g, caller, ask.session, session.main.cancel_entry(), ask.run)
+    g: Manager,
+    caller: runner.Caller,
+    take ask: Cancel,
+) -> Result[Option[lash.Finish], Failure] waits {
+    let tenant = tenant_of(caller)?
+    relay(g, tenant, ask.name, session.main.cancel_entry(), ask.run)
 }
 
 fn place(mut r: runner.Registry[Grants, ()]) -> Result[(), runner.RegisterError] {
     runner.granted(mut r, code.describe(create), CALL_BYTES, runner.DEFAULT_STEPS)?
-    runner.granted(mut r, code.describe(inspect), CALL_BYTES, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(fork), CALL_BYTES, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(remove), CALL_BYTES, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(sessions), CALL_BYTES, runner.DEFAULT_STEPS)?
@@ -740,14 +905,13 @@ fn place(mut r: runner.Registry[Grants, ()]) -> Result[(), runner.RegisterError]
     runner.granted(mut r, code.describe(app_call), CALL_BYTES, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(status), CALL_BYTES, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(transcript), CALL_BYTES, runner.DEFAULT_STEPS)?
-    runner.granted(mut r, code.describe(cancel), CALL_BYTES, runner.DEFAULT_STEPS)
+    runner.granted(mut r, code.describe(cancel), CALL_BYTES, runner.DEFAULT_STEPS)?
+    runner.granted(mut r, code.describe(agents), CALL_BYTES, runner.DEFAULT_STEPS)
 }
 
 fn allowed() -> Result[runner.triggers.Entries, ()] {
     let mut calls = runner.triggers.empty_entries()
     runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(create)) ?=> |_| ())
-        ?=> |_| ()
-    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(inspect)) ?=> |_| ())
         ?=> |_| ()
     runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(fork)) ?=> |_| ())
         ?=> |_| ()
@@ -771,34 +935,32 @@ fn allowed() -> Result[runner.triggers.Entries, ()] {
         ?=> |_| ()
     runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(cancel)) ?=> |_| ())
         ?=> |_| ()
+    runner.triggers.allow(mut calls, runner.triggers.granted(code.describe(agents)) ?=> |_| ())
+        ?=> |_| ()
     Ok(take calls)
 }
 
-pub fn create_entry() -> runner.client.Callee[Create, Result[Opened, Failure]] {
+pub fn create_entry() -> runner.client.Callee[Create, Result[(), Failure]] {
     runner.client.granted_entry(code.describe(create))
 }
 
-pub fn inspect_entry() -> runner.client.Callee[String, Result[places.Inspection, Failure]] {
-    runner.client.granted_entry(code.describe(inspect))
-}
-
-pub fn fork_entry() -> runner.client.Callee[Fork, Result[Branch, Failure]] {
+pub fn fork_entry() -> runner.client.Callee[Fork, Result[(), Failure]] {
     runner.client.granted_entry(code.describe(fork))
 }
 
-pub fn remove_entry() -> runner.client.Callee[Instance, Result[(), Failure]] {
+pub fn remove_entry() -> runner.client.Callee[String, Result[(), Failure]] {
     runner.client.granted_entry(code.describe(remove))
 }
 
-pub fn sessions_entry() -> runner.client.Callee[(), Result[List[String], Failure]] {
+pub fn sessions_entry() -> runner.client.Callee[Listing, Result[List[String], Failure]] {
     runner.client.granted_entry(code.describe(sessions))
 }
 
-pub fn submit_entry() -> runner.client.Callee[Say, Result[session.agent.Turn, Failure]] {
+pub fn submit_entry() -> runner.client.Callee[Say, Result[session.agent.Placed, Failure]] {
     runner.client.granted_entry(code.describe(submit))
 }
 
-pub fn permissions_entry() -> runner.client.Callee[Instance, Result[Catalog, Failure]] {
+pub fn permissions_entry() -> runner.client.Callee[String, Result[Catalog, Failure]] {
     runner.client.granted_entry(code.describe(permissions))
 }
 
@@ -814,7 +976,7 @@ pub fn app_call_entry() -> runner.client.Callee[AppCall, Result[session.agent.Ou
     runner.client.granted_entry(code.describe(app_call))
 }
 
-pub fn status_entry() -> runner.client.Callee[Instance, Result[session.agent.Status, Failure]] {
+pub fn status_entry() -> runner.client.Callee[String, Result[session.agent.Status, Failure]] {
     runner.client.granted_entry(code.describe(status))
 }
 
@@ -822,8 +984,12 @@ pub fn transcript_entry() -> runner.client.Callee[Read, Result[session.agent.Pag
     runner.client.granted_entry(code.describe(transcript))
 }
 
-pub fn cancel_entry() -> runner.client.Callee[Cancel, Result[lash.Finish, Failure]] {
+pub fn cancel_entry() -> runner.client.Callee[Cancel, Result[Option[lash.Finish], Failure]] {
     runner.client.granted_entry(code.describe(cancel))
+}
+
+pub fn agents_entry() -> runner.client.Callee[session.agent.AgentsAsk, Result[Bytes, lash.Fault]] {
+    runner.client.granted_entry(code.describe(agents))
 }
 
 fn schema(mut _d: store.Declare) -> Result[(), store.Error] {
@@ -833,7 +999,7 @@ fn schema(mut _d: store.Declare) -> Result[(), store.Error] {
 fn mint(s: Grants, _h: (), _input: ()) -> Result[Grants, Capacity] {
     match view s {
         Manage(manager) => Ok(Manage(share_manager(manager))),
-        Verify(users, clients) => Ok(Verify(jwtbind.share_public(users), jwtbind.share_public(clients))),
+        Verify(keys) => Ok(Verify(auth.share(keys))),
     }
 }
 
@@ -841,47 +1007,91 @@ fn bind(
     g: Grants,
     credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    let Verify(users, clients) = view g else { return Error(Rejected) }
-    auth.verify(users, clients, credential)
+    let Verify(keys) = view g else {
+        return Error(Rejected)
+    }
+    auth.verify(keys, credential)
 }
 
-const BIND_BYTES: u64 = 2 * jwtbind.BIND_BYTES
-const BIND_STEPS: u64 = 2 * jwtbind.BIND_STEPS
+const BIND_BYTES: u64 = 3 * jwtbind.BIND_BYTES
+
+const BIND_STEPS: u64 = 3 * jwtbind.BIND_STEPS
 
 fn startup() -> FrozenBytes {
     let mut closed = runner.empty_startup(1048576u64, 8u64, Some(1048576u64))
-    closed.needs = [
-        runner.ProviderNeed(slot: 1u32, kind: "Clock", purpose: "bind_and_call",
-            operations: ["wall_ms", "mono_ns"]),
+    closed
+        .needs = [
+        runner.ProviderNeed(
+            slot: 1u32,
+            kind: "Clock",
+            purpose: "bind_and_call",
+            operations: ["wall_ms", "mono_ns"],
+        ),
         runner.ProviderNeed(slot: 2u32, kind: "Random", purpose: "call", operations: ["random"]),
         runner.ProviderNeed(slot: 3u32, kind: "Tasks", purpose: "call", operations: ["try_spawn"]),
-        runner.ProviderNeed(slot: 5u32, kind: "Net", purpose: "call", operations: ["connect", "wire"]),
-        runner.ProviderNeed(slot: 6u32, kind: "Secret", purpose: "call", operations: ["hmac_sha256"]),
-        runner.ProviderNeed(slot: 7u32, kind: "Places", purpose: "call",
-            operations: ["delegated_prefix", "within", "list", "ensure", "inspect",
-                "resolve_cut", "ensure_from", "remove", "wire"]),
-        runner.ProviderNeed(slot: 8u32, kind: "Seed", purpose: "browser_and_services", operations: ["seed_bytes"]),
+        runner.ProviderNeed(
+            slot: 5u32,
+            kind: "Net",
+            purpose: "call",
+            operations: ["connect", "wire"],
+        ),
+        runner.ProviderNeed(
+            slot: 6u32,
+            kind: "Secret",
+            purpose: "call",
+            operations: ["hmac_sha256"],
+        ),
+        runner.ProviderNeed(
+            slot: 7u32,
+            kind: "Places",
+            purpose: "call",
+            operations: [
+                "delegated_prefix",
+                "within",
+                "list",
+                "ensure",
+                "inspect",
+                "resolve_cut",
+                "ensure_from",
+                "remove",
+                "wire",
+            ],
+        ),
+        runner.ProviderNeed(
+            slot: 8u32,
+            kind: "Seed",
+            purpose: "browser_and_services",
+            operations: ["seed_bytes", "seed_place"],
+        ),
     ]
     let calls: List[u32] = [1u32, 2u32, 3u32, 5u32, 6u32, 7u32, 8u32]
-    closed.wire = Some(runner.GroupFact(
-        mode: "DeadlineOnly",
-        identities: [clone(code.identity(code.describe(bind)))],
-        routes: list.new(),
-        entries: runner.triggers.entry_facts(result.unwrap(allowed())),
-        limits: [("bind_bytes", BIND_BYTES), ("bind_steps", BIND_STEPS)],
-        slots: [8u32],
+    closed
+        .wire = Some(runner.WirePlan(
+        mode: DeadlineWire(
+            clone(code.identity(code.describe(bind))),
+            BIND_BYTES,
+            BIND_STEPS,
+            runner.MintFact(
+                identity: clone(code.identity(code.describe(mint))),
+                mint_bytes: 65536u64,
+                mint_steps: runner.DEFAULT_STEPS,
+                slots: [1u32],
+            ),
+        ),
+        group: runner.GroupFact(
+            entries: runner.triggers.entry_facts(result.unwrap(allowed())),
+            slots: [8u32],
+        ),
     ))
-    closed.bind = Some(runner.MintFact(
-        identity: clone(code.identity(code.describe(mint))),
-        mint_bytes: 65536u64,
-        mint_steps: runner.DEFAULT_STEPS,
-        slots: [1u32],
-    ))
-    closed.call = Some(runner.MintFact(
-        identity: clone(code.identity(code.describe(mint))),
-        mint_bytes: 65536u64,
-        mint_steps: runner.DEFAULT_STEPS,
-        slots: take calls,
+    closed
+        .calls = Some(runner.CallMintPlan(
+        mint: runner.MintFact(
+            identity: clone(code.identity(code.describe(mint))),
+            mint_bytes: 65536u64,
+            mint_steps: runner.DEFAULT_STEPS,
+            slots: take calls,
+        ),
+        hub: None,
     ))
     runner.freeze_startup(Fixed(take closed))
 }
@@ -891,18 +1101,24 @@ fn provide(
     take manager: Manager,
 ) -> Result[runner.StartupLive[Grants, (), Grants, ()], Exit] {
     let refused = Exit(status: 2u8)
-    let verifier = auth.verifier(trust.ISSUER_JWKS, manager.clock, false) ?=> |_| refused
-    let clients = auth.verifier(trust.ISSUER_JWKS, manager.clock, true) ?=> |_| refused
+    let users = auth.verifier(trust.ISSUER_JWKS, manager.clock, User) ?=> |_| refused
+    let clients = auth.verifier(trust.ISSUER_JWKS, manager.clock, Client) ?=> |_| refused
+    let sessions = auth.verifier(trust.SESSION_JWKS, manager.clock, Agent) ?=> |_| refused
     Ok(runner.StartupLive(
-        wire: Some(runner.wire(code.describe(bind), BIND_BYTES, BIND_STEPS)),
-        http: None,
-        author: None,
-        members: None,
-        attempt: None,
-        bind: Some(runner.LiveMint(
-            seed: Verify(jwtbind.public_grant(verifier), jwtbind.public_grant(clients)),
-            mint: code.describe(mint),
+        wire: Some(LiveBound(
+            runner.wire(code.describe(bind), BIND_BYTES, BIND_STEPS),
+            runner.LiveMint(
+                seed: Verify(auth.Keys(
+                    users: jwtbind.public_grant(users),
+                    clients: jwtbind.public_grant(clients),
+                    agents: jwtbind.public_grant(sessions),
+                )),
+                mint: code.describe(mint),
+            ),
         )),
+        http: None,
+        triggers: None,
+        members: None,
         claim: None,
         call: Some(runner.LiveMint(seed: Manage(take manager), mint: code.describe(mint))),
     ))
@@ -943,7 +1159,7 @@ pub fn main(
     tasks: Tasks,
     args: Args,
     net: Net,
-    manager_key: Secret,
+    manager_key: Secret[Bytes],
     sessions: places.Places,
     browser: places.Seed,
 ) -> Result[(), Exit] waits {
@@ -961,7 +1177,6 @@ pub fn main(
     runner.store_hosted(
         hosted(data, clock, random, tasks, args, std.http_origin.native_origin())?,
         args,
-        code.describe(startup),
     )
 }
 
@@ -972,20 +1187,30 @@ fn serve(
     tasks: Tasks,
     args: Args,
     net: Net,
-    manager_key: Secret,
+    manager_key: Secret[Bytes],
     sessions: places.Places,
     browser: places.Seed,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
-    let services = trust.services(places.seed_bytes(browser))?
+    let services = trust.services(
+        places.seed_bytes(browser),
+        places.key_text(places.seed_place(browser)),
+    )?
     let origin = trust.browser_origin(services)?
     runner.serve_checked(
         entry,
         args,
         hosted(data, clock, random, tasks, args, take origin)?,
-        code.describe(startup),
         code.describe(provide),
-        Manager(sessions, net, tasks, clock, random, key: secret.share(manager_key), services: take services),
+        Manager(
+            sessions,
+            net,
+            tasks,
+            clock,
+            random,
+            key: secret.share(manager_key),
+            services: take services,
+        ),
         None,
     )
 }

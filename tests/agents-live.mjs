@@ -1,4 +1,4 @@
-// The operator seeds one distinctly named session, checks its birth again after
+// The operator seeds one distinctly named agent, checks it is still there after
 // the browser exits, and owns cleanup. No messages or provider calls are needed.
 import assert from "node:assert/strict";
 import {mkdir, readFile} from "node:fs/promises";

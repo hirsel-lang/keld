@@ -1,4 +1,5 @@
-// Only typed queries come from stdin. Read sources and pins from separate read-only grants.
+// Only typed queries come from stdin. Read sources, pins and the toolchain
+// from separate read-only grants.
 fn read(input: Stdin) -> Result[List[analysis.Question], Exit] waits {
     let mut body: Bytes = list.new()
     loop {
@@ -20,7 +21,7 @@ fn analyze(
     mut clean: bool,
     source: Dir,
     packages: Dir,
-    c: Compiler,
+    kit: Dir,
     questions: List[analysis.Question],
 ) -> Result[List[analysis.Answer], analysis.Failure] waits {
     if list.is_empty(questions) || list.len(questions) > 16 {
@@ -30,24 +31,25 @@ fn analyze(
     let scope = std.lock.inventory(raw, inventory.limits())
         ?=> |_| Invalid("Invalid workspace lock.")
     let inputs = collect(source, packages, scope) ?=> |why| Invalid(clone(why))
-    let snapshot = compiler.open_workspace(c, inputs) ?=> engine.failure
+    let tools = read_toolchain(kit, inputs.members) ?=> |why| Unavailable(clone(why))
+    let snapshot = engine.open(tools, inputs)?
     let mut answers: List[analysis.Answer] = list.new()
     for q in questions {
-        let report = engine.query(snapshot, q, 2000)?
+        let report = engine.ask(snapshot, q, 2000)?
+        let rows = lock_rows(report.members)
         if !report.include_tests
             || string.byte_len(report.revision) != 64
             || report.compiler_id == ""
             || report.target == ""
-            || result
-                .is_err(std.lock.require_coverage(scope, "ws", [], Some(view report.members))) {
+            || result.is_err(std.lock.require_coverage(scope, "ws", [], Some(view rows))) {
             clean = false
         }
         for row in report.members {
-            if row.diagnostics.dropped != 0 || !list.is_empty(row.diagnostics.rows) {
+            if row.dropped != 0 || !list.is_empty(row.diagnostics) {
                 clean = false
             }
         }
-        list.push(mut answers, engine.reply(report))
+        list.push(mut answers, take report)
     }
     Ok(take answers)
 }
@@ -55,18 +57,17 @@ fn analyze(
 pub fn main(
     source: Dir,
     packages: Dir,
+    toolchain: Dir,
     input: Stdin,
     out: Stdout,
-    c: Compiler,
 ) -> Result[(), Exit] waits {
     let mut clean = true
-    let answers = analyze(mut clean, source, packages, c, read(input)?)
+    let answers = analyze(mut clean, source, packages, toolchain, read(input)?)
     let mut line = string.new()
-    let mut scratch: Bytes = list.new()
     let format: std.json.Format[
         Result[List[analysis.Answer], analysis.Failure],
     ] = result.unwrap(std.json.typed())
-    std.json.push_typed(mut line, format, answers, mut scratch) ?=> |_| Exit(status: 70u8)
+    std.json.push_typed(mut line, format, answers) ?=> |_| Exit(status: 70u8)
     stdout.write_line(out, line) ?=> |_| Exit(status: 74u8)
     if result.is_err(answers) {
         return Error(Exit(status: 2u8))

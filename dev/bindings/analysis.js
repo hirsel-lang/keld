@@ -19,7 +19,7 @@ export function offset(source, line, column) {
 }
 
 function location(files, span, directory) {
-  const key = span.file === "hirsel.hcfg" ? directory + "/" + span.file : span.file;
+  const key = span.file === "hirsel.hdata" ? directory + "/" + span.file : span.file;
   const found = files.get(key);
   if (!found) return null;
   const {path, content} = found;
@@ -57,7 +57,7 @@ async function input(client, entry, options) {
 }
 
 const directory = d => d === "." ? "ws" : "ws/" + d;
-const manifest = /(^|\/)hirsel\.(hcfg|lock|test\.lock)$/;
+const manifest = /(^|\/)hirsel\.(hdata|lock|test\.lock)$/;
 const sourceLimit = 786432;
 
 // The member that owns a workspace-relative name, or null when no declared
@@ -65,7 +65,7 @@ const sourceLimit = 786432;
 function place(name, dirs) {
   const owner = dirs.filter(d => d !== "." && name.startsWith(d + "/"))
     .sort((a, b) => b.length - a.length)[0] ?? ".";
-  if (owner === "." && !dirs.includes(".") && name !== "hirsel.hcfg") return null;
+  if (owner === "." && !dirs.includes(".") && name !== "hirsel.hdata") return null;
   return {owner, path: owner === "." ? name : name.slice(owner.length + 1)};
 }
 
@@ -82,7 +82,7 @@ async function workspace(client, compiler, entries, base, scope, options, questi
   for (const entry of entries) {
     if (!entry.path.startsWith(base)) continue;
     const name = entry.path.slice(base.length);
-    if (!name.endsWith(".hirsel") && !/(^|\/)hirsel\.hcfg$/.test(name)) continue;
+    if (!name.endsWith(".hirsel") && !/(^|\/)hirsel\.hdata$/.test(name)) continue;
     const at = place(name, dirs);
     if (!at) continue;
     const content = await input(client, entry, options);
@@ -97,11 +97,11 @@ async function workspace(client, compiler, entries, base, scope, options, questi
     const key = directory(owner) + "/" + path;
     if (draft.delete) {
       files.delete(key);
-      return {tag: "Delete", values: [directory(owner), path]};
+      return {tag: "Delete", value: {directory: directory(owner), path}};
     }
     admit(name, draft.bytes);
     files.set(key, {path: draft.path, content: draft.bytes});
-    return {tag: "Put", values: [directory(owner), {path, content: draft.bytes}]};
+    return {tag: "Put", value: {directory: directory(owner), file: {path, content: draft.bytes}}};
   });
   const members = [...parts.keys()].sort().map(d => ({directory: directory(d), files: parts.get(d)}));
   const query = question ? namedQuery(question, files, base) : {tag: "Diagnostics"};
@@ -168,11 +168,11 @@ function namedQuery(q, files, base) {
     if (q.offset > subject.content.length || (subject.content[q.offset] & 192) === 128) {
       throw problem("invalid", "Choose a character in the saved file.");
     }
-    return {tag: q.kind, values: [path, offset]};
+    return {tag: q.kind, value: {path, offset}};
   }
   const name = q.symbol?.trim();
   if (!name) throw problem("invalid", "Select a name in the editor or type a symbol.");
-  if (q.kind === "Dependents") return {tag: q.kind, values: [name, Boolean(q.transitive)]};
+  if (q.kind === "Dependents") return {tag: q.kind, value: {name, transitive: Boolean(q.transitive)}};
   if (q.kind === "Authority" || q.kind === "References") return {tag: q.kind, value: name};
   throw problem("invalid", "Unknown compiler query.");
 }

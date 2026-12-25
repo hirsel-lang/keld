@@ -3,7 +3,7 @@ import {after, test} from "node:test";
 import assert from "node:assert/strict";
 import {Agents} from "../conversation/web/client.js";
 import {
-  accessGroups, activeApps, allowance, baseOf, blocked, compose, decompose, explain, labels, mcpCommand, parseContext, phase, reviewLink, slug,
+  accessGroups, activeApps, allowance, blocked, compose, decompose, explain, labels, mcpCommand, parseContext, phase, reviewLink, slug,
   suggest, validModel,
   validName,
 } from "../conversation/web/model.js";
@@ -81,7 +81,6 @@ test("Sending needs an enabled, unspent allowance for the agent's own model", ()
   assert.match(send({error: new Error("down")}), /Can't reach Accounts/);
   assert.equal(allowance(status("Enabled", 2n)).text, "3 of 5 calls left");
   assert.match(blocked({account: status("Enabled"), row: idle, text: "hi", scope: "Propose", projectScopes: false}), /No project/);
-  assert.match(blocked({account: status("Enabled"), row: {...idle, status: {active: {tag: "Some", value: 0n}}}, text: "hi", scope: "Chat"}), /Wait/);
 });
 
 test("An unconfirmed send is retried with every original field, even after the allowance changes", async () => {
@@ -113,44 +112,58 @@ test("A definite refusal clears the pending send instead of offering a retry", a
   assert.equal(row.pendingSend, null);
 });
 
-test("An unconfirmed fork keeps its id, version and names, and a replacement parent can't satisfy it", async () => {
+test("An unconfirmed fork repeats the same request, and a deleted source can't lose the copy it made", async () => {
   const {manager, agents} = await setup({sessions: {parent: {entries: [{tag: "User", value: "plan the menu"}]}}});
   const row = agents.rows.get("parent");
   await agents.load(row);
   manager.drop("fork");
-  await assert.rejects(agents.fork(row, {base: "parent-2"}), {code: "unknown_outcome"});
+  await assert.rejects(agents.fork(row, "parent-2"), {code: "unknown_outcome"});
   assert.equal(agents.unconfirmed.length, 1);
-  // The parent is replaced under the same name before the retry.
-  manager.places.delete("parent");
-  manager.seed("parent", {entries: [{tag: "User", value: "something else"}]});
+  await agents.remove(row);
   const branch = await agents.retry(agents.unconfirmed[0]);
   const [first, second] = ops(manager, "fork");
   assert.deepEqual(second, first);
-  assert.equal(first.version, 1n);
-  assert.equal(first.model, row.status.model);
-  assert.equal(first.expected_source.text, "birth-1");
   assert.equal(agents.unconfirmed.length, 0);
   assert.deepEqual(branch.messages.map(m => m.text), ["plan the menu"]);
 });
 
-test("Removal names the birth, so a same-name replacement survives", async () => {
+test("Removal is confirmed after a lost reply, and the name can't be used again", async () => {
   const {manager, agents} = await setup({sessions: {draft: {}}});
-  const row = agents.rows.get("draft");
-  manager.places.delete("draft");
-  const replacement = manager.seed("draft");
-  await assert.rejects(agents.remove(row), {code: "stale", message: /Nothing was removed/});
-  assert.equal(manager.places.get("draft"), replacement);
-  assert.equal(agents.rows.get("draft").birth, replacement.birth);
+  manager.drop("remove");
+  await assert.rejects(agents.remove(agents.rows.get("draft")), {code: "unknown_outcome"});
   await agents.remove(agents.rows.get("draft"));
-  assert.equal(manager.places.size, 0);
   assert.equal(agents.rows.size, 0);
+  const model = "acme/large-1";
+  await assert.rejects(agents.create({model, name: "draft"}), error => error.code === "exists" && /taken/.test(explain(error)));
+  assert.deepEqual(agents.unconfirmed, []);
+  // Another device deleted this one, so only the refusal tells.
+  manager.deleted.add("agent");
+  assert.equal(suggest("agent", agents.names()), "agent");
+  await assert.rejects(agents.create({model, name: "agent"}), {code: "exists"});
+  assert.equal(suggest("agent", agents.names()), "agent-2");
+});
+
+test("A message sent while the agent works waits its turn and is then followed to its reply", async () => {
+  const {manager, agents} = await setup({sessions: {notes: {}}});
+  const row = agents.rows.get("notes");
+  await agents.send(row, {text: "first", scope: "Chat", context: null});
+  const placed = await agents.send(row, {text: "second", scope: "Chat", context: null});
+  assert.equal(placed.tag, "Queued");
+  assert.equal(row.status.waiting, 1n);
+  assert.deepEqual(row.messages.map(m => m.text), ["first"]);
+  manager.answer("notes", "one");
+  await agents.load(row);
+  assert.deepEqual(row.messages.map(m => m.text), ["first", "one", "second"]);
+  assert.equal(row.status.waiting, 0n);
 });
 
 test("A new agent is created without an account and nothing is sent", async () => {
   const {manager, agents} = await setup({account: {state: "Disconnected"}});
-  const row = await agents.create({model: "acme/large-1"});
-  assert.deepEqual(ops(manager, "create"), [{name: row.name, system: {tag: "None"}, model: "acme/large-1"}]);
-  assert.match(row.name, /^agent-[0-9a-f]{20}$/);
+  const row = await agents.create({model: "acme/large-1", name: "helper"});
+  const [{key, ...sent}] = ops(manager, "create");
+  assert.ok(key);
+  assert.deepEqual(sent, {name: "helper", system: {tag: "None"}, model: "acme/large-1"});
+  assert.equal(row.name, "helper");
   assert.equal(ops(manager, "submit").length, 0);
   assert.match(agents.blocked(row, "hello", "Chat"), /No model account/);
 });
@@ -159,10 +172,10 @@ test("Only explicit agent instructions are saved and the limit applies to UTF-8 
   const {manager, agents} = await setup({account: {state: "Disconnected"}});
   const instructions = "é".repeat(32768);
   const model = "acme/large-1";
-  await assert.rejects(agents.create({model, instructions: instructions + "x"}), {code: "invalid"});
+  await assert.rejects(agents.create({model, name: "a", instructions: instructions + "x"}), {code: "invalid"});
   assert.deepEqual(ops(manager, "create"), []);
-  await agents.create({model, instructions});
-  await agents.create({model, instructions: "  \n "});
+  await agents.create({model, name: "a", instructions});
+  await agents.create({model, name: "b", instructions: "  \n "});
   assert.deepEqual(ops(manager, "create").map(c => c.system), [{tag: "Some", value: instructions}, {tag: "None"}]);
   assert.deepEqual(ops(manager, "submit"), []);
 });
@@ -170,106 +183,71 @@ test("Only explicit agent instructions are saved and the limit applies to UTF-8 
 test("An unconfirmed create retries the same name and instructions", async () => {
   const {manager, agents} = await setup();
   manager.drop("create");
-  await assert.rejects(agents.create({model: "acme/large-1", base: "alpha", instructions: "Keep it brief."}), {code: "unknown_outcome"});
-  const row = await agents.create({model: "acme/other-2", base: "beta"});
+  await assert.rejects(agents.create({model: "acme/large-1", name: "alpha", instructions: "Keep it brief."}), {code: "unknown_outcome"});
+  const row = await agents.create({model: "acme/other-2", name: "beta"});
   const [first, second] = ops(manager, "create");
   assert.deepEqual(second, first);
   assert.deepEqual(first.system, {tag: "Some", value: "Keep it brief."});
-  assert.match(row.name, /^alpha-[0-9a-f]{20}$/);
+  assert.equal(row.name, "alpha");
   assert.equal(row.model, "acme/large-1");
-  assert.equal(manager.places.size, 1);
+  assert.equal(manager.agents.size, 1);
 });
 
-test("A registered agent whose first connection failed retries without a second birth", async () => {
+test("A registered agent whose first connection failed is retried as the same agent", async () => {
   const {manager, agents} = await setup();
   const original = manager.create.bind(manager);
   manager.create = arg => {
     original(arg);
     throw Object.assign(new Error("session unreachable"), {code: "unavailable"});
   };
-  await assert.rejects(agents.create({model: "acme/large-1", base: "first"}), {code: "unavailable"});
+  await assert.rejects(agents.create({model: "acme/large-1", name: "first"}), {code: "unavailable"});
   const [request] = agents.unconfirmed;
   assert.match(explain(request.error), /couldn't start/);
-  const registered = manager.places.get(request.argument.name);
   manager.create = original;
-  manager.refuse("create", "unavailable");
-  await assert.rejects(agents.retry(request), {code: "unavailable"});
-  assert.equal(agents.unconfirmed.length, 1);
-  assert.equal((await agents.retry(request)).birth, registered.birth);
-  assert.equal(manager.places.size, 1);
+  assert.equal((await agents.retry(request)).name, "first");
+  assert.equal(manager.agents.size, 1);
   assert.equal(agents.unconfirmed.length, 0);
-  assert.deepEqual(ops(manager, "submit"), []);
 });
 
-test("An uncertain fork keeps its cut, but a full session list rejects a new agent definitively", async () => {
-  const {manager, agents} = await setup({sessions: {menu: {}}});
-  const parent = agents.rows.get("menu");
-  const fork = manager.fork.bind(manager);
-  manager.fork = arg => ({...fork(arg), cut: null});
-  await assert.rejects(agents.fork(parent), {code: "unknown_outcome"});
-  const [request] = agents.unconfirmed;
-  const first = structuredClone(request.argument);
-  manager.fork = fork;
-  manager.places.get("menu").version++;
-  await agents.retry(request);
-  assert.deepEqual(ops(manager, "fork"), [first, first]);
-  assert.equal(manager.places.size, 2);
+test("A full platform rejects a new agent definitively", async () => {
+  const {manager, agents} = await setup();
   manager.create = () => { throw Object.assign(new Error("session limit reached"), {code: "unavailable"}); };
-  await assert.rejects(agents.create({model: "acme/large-1"}), error => /agent limit/.test(explain(error)));
+  await assert.rejects(agents.create({model: "acme/large-1", name: "a"}), error => /agent limit/.test(explain(error)));
   assert.deepEqual(agents.unconfirmed, []);
 });
 
-test("A missing inspection prevents both sending and unguarded removal", async () => {
+test("An agent whose status can't be read can't be sent to", async () => {
   const {manager, agents} = await setup();
   manager.seed("waiting");
-  manager.refuse("inspect", "missing");
+  manager.refuse("status", "unavailable");
   await agents.list();
-  const row = agents.rows.get("waiting");
-  assert.match(agents.blocked(row, "draft", "Chat"), /Refresh/);
-  await assert.rejects(agents.remove(row), {code: "stale"});
-  assert.deepEqual(ops(manager, "remove"), []);
-  assert.deepEqual(ops(manager, "submit"), []);
+  assert.match(agents.blocked(agents.rows.get("waiting"), "draft", "Chat"), /Refresh/);
 });
 
-test("Friendly names make valid, distinct manager names that read back the same after reload", async () => {
+test("Every page of a long agent list is read once", async () => {
+  const names = Array.from({length: 130}, (_, i) => "agent-" + i);
+  const {agents} = await setup({sessions: Object.fromEntries(names.map(name => [name, {}]))});
+  assert.deepEqual([...agents.rows.keys()].sort(), [...names].sort());
+});
+
+test("Friendly names make valid names that read back the same after reload", async () => {
   assert.equal(slug("  Plan the Menu! "), "plan-the-menu");
   assert.equal(slug("Café_notes"), "cafe-notes");
   assert.equal(slug("菜单 ✓"), "");
   const long = slug("word ".repeat(40));
-  assert.ok(long.length <= 43 && !long.endsWith("-"), long);
-
-  const {manager, agents} = await setup({sessions: {menu: {entries: [{tag: "User", value: "plan the menu"}]}}});
-  const a = await agents.create({model: "acme/large-1", base: "reading-list"});
-  const b = await agents.create({model: "acme/large-1", base: "reading-list"});
-  const plain = await agents.create({model: "acme/large-1"});
-  const longest = await agents.create({model: "acme/large-1", base: long});
-  for (const row of [a, b, plain, longest]) assert.ok(validName(row.name), row.name);
-  assert.match(a.name, /^reading-list-[0-9a-f]{20}$/);
-  assert.notEqual(a.name, b.name);
-  await assert.rejects(agents.create({model: "acme/large-1", base: ""}), {code: "invalid"});
-
-  const parent = agents.rows.get("menu");
-  assert.equal(suggest(baseOf(parent.name), agents.rows.keys()), "menu-2");
-  const fork = await agents.fork(parent, {base: "menu-2"});
-  assert.match(fork.name, /^menu-2-[0-9a-f]{20}$/);
-  assert.equal(ops(manager, "fork")[0].model, parent.status.model);
-  assert.equal(suggest("menu-2", agents.rows.keys()), "menu-3");
-  assert.equal(suggest("agent", agents.rows.keys()), "agent-2");
-
-  // A fresh view over the same manager names every agent apart.
-  const again = new Agents({manager, accounts: new Accounts(), random});
-  opened.push(again);
-  await again.list();
-  const shown = labels(again.rows.keys());
-  assert.equal(shown.get("menu"), "Menu");
-  assert.equal(shown.get(fork.name), "Menu 2");
-  assert.equal(shown.get(plain.name), "Agent");
-  assert.equal(shown.get(a.name), "Reading list · " + a.name.slice(-20, -14));
-  assert.equal(new Set(shown.values()).size, again.rows.size);
-  assert.equal(again.rows.get(fork.name).title, "plan the menu");
+  assert.ok(validName(long) && !long.endsWith("-"), long);
+  assert.ok(validName(suggest(long, [long])));
+  const {agents} = await setup({sessions: {menu: {entries: [{tag: "User", value: "plan the menu"}]}}});
+  await assert.rejects(agents.create({model: "acme/large-1", name: ""}), {code: "invalid"});
+  const fork = await agents.fork(agents.rows.get("menu"), suggest("menu", agents.names()));
+  assert.equal(fork.name, "menu-2");
+  assert.equal(fork.title, "plan the menu");
+  assert.equal(suggest("menu-2", agents.names()), "menu-3");
+  const shown = labels(["menu", "menu-2", "reading-list", "reading_list"]);
+  assert.deepEqual([...shown.values()], ["Menu", "Menu 2", "Reading list · reading-list", "Reading list · reading_list"]);
 });
 
-test("A long transcript is read page by page, and a reused name drops the old history", async () => {
+test("A long transcript is read page by page", async () => {
   const entries = Array.from({length: 150}, (_, i) => i % 3 === 2
     ? {tag: "Note", value: ["n", new Uint8Array()]}
     : {tag: i % 3 ? "Inform" : "User", value: "m" + i});
@@ -279,13 +257,6 @@ test("A long transcript is read page by page, and a reused name drops the old hi
   await agents.load(row);
   assert.deepEqual(row.messages.map(m => m.pos), entries.flatMap((e, i) => e.tag === "Note" ? [] : [i]));
   assert.ok(ops(manager, "transcript").every(a => a.limit <= 64n));
-  manager.places.delete("long");
-  manager.seed("long", {entries: [{tag: "User", value: "fresh"}]});
-  await assert.rejects(agents.load(row), {code: "stale"});
-  const next = agents.rows.get("long");
-  assert.notEqual(next, row);
-  await agents.load(next);
-  assert.deepEqual(next.messages.map(m => m.text), ["fresh"]);
 });
 
 // Lash 2 harness/settle.hirsel stops a run whose model call may have
@@ -312,7 +283,7 @@ test("Stop cancels exactly the active run", async () => {
   const {manager, agents} = await setup({sessions: {busy: {active: 2}}});
   const row = agents.rows.get("busy");
   await agents.stop(row);
-  assert.deepEqual(ops(manager, "cancel"), [{session: {name: "busy", expected: {text: "birth-1"}}, run: 2n}]);
+  assert.deepEqual(ops(manager, "cancel"), [{name: "busy", run: {tag: "Some", value: 2n}}]);
   assert.equal(row.status.active.tag, "None");
   agents.close();
 });
@@ -327,9 +298,7 @@ const LARGE = perm("paint_large", "paint", "app_mosaic_paint_large", "Paint any 
 const READ = perm("read", "read", "app_mosaic_read", "Read the board");
 const keyOf = (groups, key) => groups.flatMap(g => g.keys).find(k => k.key === key);
 
-test("Consent labels distinguish agents, installations and keys that look alike", () => {
-  const names = ["helper-123456abcdef0000", "helper-123456abcdef1111"];
-  assert.deepEqual([...labels(names).values()], names.map(name => "Helper · " + name));
+test("Consent labels distinguish installations and keys that look alike", () => {
   const other = {...SMALL, birth: "mosaic-birth-2", tool: "app_second"};
   const twin = {...SMALL, key: "paint-small", tool: "app_dashed"};
   const groups = accessGroups({available: [SMALL, other, twin], allowed: []});
@@ -385,7 +354,7 @@ test("Keys over one callable are granted and revoked apart, and a changed key st
   assert.deepEqual(ops(manager, "submit"), []);
 });
 
-test("A review applies only to the same agent and catalog, even across a pending refresh", async () => {
+test("A review applies only to the same catalog, even across a pending refresh", async () => {
   const {manager, agents} = await setup({sessions: {helper: {}}});
   manager.apps = [SMALL];
   const row = agents.rows.get("helper");
@@ -405,10 +374,6 @@ test("A review applies only to the same agent and catalog, even across a pending
   await agents.permissions(row);
   assert.equal(row.access, null);
   await assert.rejects(agents.consent(row, updated, SMALL, true), {code: "access_changed"});
-  await agents.permissions(row);
-  manager.seed("helper");
-  await agents.sync("helper");
-  await assert.rejects(agents.consent(row, row.access, SMALL, true), {code: "access_changed"});
   assert.deepEqual(ops(manager, "consent"), []);
 });
 
@@ -440,7 +405,7 @@ test("A consent conflict or lost reply reads access back and is never sent again
   const row = agents.rows.get("helper");
   await agents.permissions(row);
   // Another device revokes nothing but moves the version first.
-  manager.consent({session: {name: "helper", expected: {text: row.birth}}, choice: {...READ, expected: 0n, allow: true}});
+  manager.consent({name: "helper", choice: {...READ, expected: 0n, allow: true}});
   await assert.rejects(agents.consent(row, row.access, SMALL, true), {code: "access_changed"});
   assert.equal(row.access.version, 1n);
   assert.equal(keyOf(accessGroups(row.access), "read").state, "on");
@@ -456,7 +421,7 @@ test("A refresh shows another device's agents and messages without sending or re
   const row = agents.rows.get("notes");
   await agents.load(row);
   row.pendingSend = {state: "doubt", request: {}, shown: {text: "held"}};
-  const s = manager.places.get("notes");
+  const s = manager.agents.get("notes");
   s.entries.push({tag: "Inform", value: "answered elsewhere"});
   s.version++;
   manager.seed("elsewhere");
@@ -469,14 +434,11 @@ test("A refresh shows another device's agents and messages without sending or re
   assert.equal(ops(manager, "sessions").length, 2);
 });
 
-test("The MCP command names one session exactly and refuses anything a shell or option parser would reinterpret", () => {
-  assert.equal(mcpCommand("menu-0a1b", "Qm9.x_y-z"), 'AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp menu-0a1b Qm9.x_y-z)" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call');
-  assert.equal(mcpCommand("menu", "~home"), `AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp menu '~home')" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call`);
-  const bad = [
-    ["menu", ""], ["menu", "a b"], ["menu", "a'b"], ["menu", "$(id)"], ["menu", "a;b"], ["menu", "a\nb"], ["menu", "é"],
-    ["menu", "-x"], ["menu", "x".repeat(129)], ["menu", undefined], ["Menu", "b"], ["-menu", "b"], ["", "b"], ["a".repeat(65), "b"],
-  ];
-  for (const [name, birth] of bad) assert.equal(mcpCommand(name, birth), null, JSON.stringify([name, birth]));
+test("The MCP command names one agent exactly and refuses anything a shell or option parser would reinterpret", () => {
+  assert.equal(mcpCommand("menu-0a1b"), 'AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp menu-0a1b)" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call');
+  for (const name of ["", "a b", "a'b", "$(id)", "a;b", "a\nb", "é", "-x", "Menu", undefined, "a".repeat(65)]) {
+    assert.equal(mcpCommand(name), null, JSON.stringify(name));
+  }
 });
 
 // Transcript entries as the session's repo tools write them (agents/session/repo.hirsel).
@@ -514,7 +476,7 @@ test("Project work follows each change only through a call and its own result, a
     {change: "menu-search", state: "proposed", tip: {rev: B, generation: "5"}, proposal: 0, target: "main"},
   ]);
   // A later save moves the tip, so the earlier proposal no longer describes it.
-  const s = manager.places.get("worker");
+  const s = manager.agents.get("worker");
   s.entries.push(call("w4", "write_files", {change: "menu-search", expected: B + ":5", files: [], delete: ["z"]}),
     result("w4", "saved; the change tip is " + C + ":6"));
   await agents.load(row);

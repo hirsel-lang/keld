@@ -3,17 +3,25 @@ pkg_v1.Package(
     version: "1.0.0",
     min_hirsel: "0.6.0",
     charge: ChargeV1,
-    sources: [("main.hirsel", "main"), ("pins.hirsel", "main"), ("trust.hirsel", "trust")],
+    sources: [
+        ("main.hirsel", "main"),
+        ("pins.hirsel", "main"),
+        ("toolchain.hirsel", "main"),
+        ("trust.hirsel", "trust"),
+    ],
     dependencies: [
         ("analysis", Path(package: "hirsel.ai/analysis", major: 1, path: "../lib", authority: [])),
-        ("engine", Path(package: "hirsel.ai/analysis_engine", major: 1, path: "../engine", authority: [Compiler])),
+        (
+            "engine",
+            Path(package: "hirsel.ai/analysis_engine", major: 1, path: "../engine", authority: []),
+        ),
         ("inventory", Path(package: "local/inventory", major: 1, path: "../reader", authority: [])),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Toolchain(package: "store", major: 1, authority: [])),
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),
         ("jwtbind", Toolchain(package: "jwtbind", major: 1, authority: [])),
     ],
-    program: Some(Program(grants: Some([Dir("."), Clock, Random, Tasks, Compiler]))),
+    program: Some(Program(grants: Some([Dir("."), Clock, Random, Tasks]))),
     build: Some(Build(root_limit: Some(1073741824))),
     place: Some(Place(n_place: Some(1048576))),
     tests: Some(Tests(

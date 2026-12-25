@@ -30,8 +30,7 @@ fn proposed_tests(opened: String, hub: String, desktop: String) -> Result[String
     )
     let format: std.json.Format[WriteArgs] = std.json.typed() ?=> |_| "write format"
     let mut body = string.new()
-    let mut scratch: Bytes = list.new()
-    std.json.push_typed(mut body, format, input, mut scratch) ?=> |_| "write request"
+    std.json.push_typed(mut body, format, input) ?=> |_| "write request"
     Ok(take body)
 }
 
@@ -226,7 +225,7 @@ fn installed_author_round(
     telemetry: Telemetry,
     seed: places.Seed,
     links: Dir,
-    session_key: Secret,
+    session_key: Secret[Bytes],
 ) -> Result[(), String] waits {
     let mut value: Bytes = list.new()
     std.file.read_bounded(links, mut value, "links.json", 65536u64) ?=> |_| "fixture input"
@@ -238,15 +237,16 @@ fn installed_author_round(
     let mut public: Bytes = list.with_capacity(32u64)
     let key = secret.sign_key_from_seed(Ed25519, session_key, "sign(ed25519)", mut public)
         ?=> |_| "session seed key"
-    let child = lash.class_session(seed) ?=> |_| "session seed"
+    let child = lash.place_session(seed) ?=> |_| "session seed"
     let access = Access(
         apps: list.new(),
         accounts: ACCOUNTS,
-        offer: inference.main.Offer(generation: 1u64, model: lash.class_model(child)),
+        agents: "ws://manager.localhost:1/hirsel",
+        offer: inference.main.Offer(generation: 1u64, model: lash.session_model(child)),
         scope: Propose,
         project: Some(Project(url: take url, compiler: Some(take compiler))),
     )
-    let reader = lash.class_reader(child)
+    let reader = lash.session_reader(child)
     let mut name = string.with_capacity(32u64)
     let dir = host.mkdtemp(parent, mut name) ?=> |_| "session directory"
     let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options()) ?=> |_| "open"
@@ -258,15 +258,19 @@ fn installed_author_round(
         (clone(child), store.copy_env(h), take w, store.copy_env(reader), take access),
         fn(
             mut tx: store.Tx,
-            e: (lash.ClassSession, Handles, lash.Wiring, store.Caller, Access),
+            e: (lash.PlaceSession, Handles, Wired, store.Caller, Access),
         ) -> Result[Turn, lash.Refused] {
-            lash.start_class_session(mut tx, e.1.harness, e.0)?
+            lash.start_session(mut tx, e.1.harness, e.0)?
             let ask = Message(
                 client_key: "two-laws",
                 text: "Test overrides without a default and exclusion of private connection files. Check and propose the change.",
-                access: clone(e.4),
+                rights: Fresh(clone(e.4)),
+                reply: None,
             )
-            submit(mut tx, e.1, test_agent(e.1.tables), e.2, e.3, take ask)
+            match submit(mut tx, e.1, test_agent(e.1.tables), e.2, e.3, take ask)? {
+                Started(take turn) => Ok(take turn),
+                Queued => Error(Conflict),
+            }
         },
     )
         ?=> |_| "session transaction"

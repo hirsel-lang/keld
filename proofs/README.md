@@ -11,52 +11,45 @@ store populated. Keep installed tests separate from tests using local doubles.
 | Installed sites | A catalog issues a handoff, or an approval survives a changed selection | [Home](../tests/home.browser.mjs), [Canvas](../tests/canvas.browser.mjs), [owner lifecycle](../owner/open_laws.hirsel) | Typed browser client with a synthetic operator and owner page |
 | Hub | Publication reply disappears or an upgrade leaves a stale observation | [Receipt readback, saved upgrade and reopen](../os/hub/laws.hirsel) | [Lean](lean/Hub.lean) |
 | Accounts | A delayed edit clears usage, a duplicate claim spends twice, or renewal bypasses a disconnect | [Ledger](../accounts/place/tests.hirsel), [generation](../accounts/place/generation_tests.hirsel), [synthetic renewal](../accounts/place/renewal_tests.hirsel), [reconnect](../tests/accounts-ui.test.mjs) | [TLA+ allowance model](tla/Allowance.tla) |
-| Agents | Old grants survive a birth change or a link silently selects a different proposal | [Manager](../agents/manager/tests.hirsel), [author](../agents/session/author.hirsel), [Conversation and optional Dev](../tests/conversation-ui-browser.mjs) | Compare exact issuer, birth, revision, generation and proposal in the relevant test |
+| Agents | An agent credential reaches another agent, or a link silently selects a different proposal | [Manager](../agents/manager/tests.hirsel), [author](../agents/session/author.hirsel), [Conversation and optional Dev](../tests/conversation-ui-browser.mjs) | Compare exact issuer, agent name, revision, generation and proposal in the relevant test |
 | Mosaic | A changed paint or undo receives another receipt, or a retry repaints after history eviction | [Store and power cuts](../mosaic/place/laws.hirsel), [browser session](../tests/mosaic.test.mjs) | Two stale artists compared with an independent array model |
 
 ## Essentials source check
 
-The [pinned Hirsel build](../README.md#frozen-inputs) at `5e41ba77` imported
-the OS archive into a fresh store. Its Lash frame matched the canonical
-`f571f30f` export. The offline workspace check accepted 18 members before
-the 300-second limit. The remaining `tests/site` member and Mosaic each
-passed a separate frozen check. Both App inspections passed with recipes
-and effective grants still unresolved.
+With the [pinned Hirsel build](../README.md#frozen-inputs), the archive imports
+into a fresh store and every root member and Mosaic passes a frozen check.
+App previews fail on this build, whose worker refuses sources above 4 MiB.
+[Dependency review](../dev/analysis/API.md#installed-checks) has not run
+against an installed worker. Both App inspections and the install plan pass.
+No service can be packaged yet: recipes refuse the operations that read a
+Place's seed, so the plan lists every recipe as unresolved.
 
-The three generated SDKs produced a reproducible Essentials bundle. The
-[packaged browser test](../tests/essentials.browser.mjs) checked 197 assets
-against inspection, loaded the generated modules and exercised the links
-on desktop and phone using simulated replies. The JavaScript suite passed
-191 tests. Native checks passed 52 tests plus 48 seeded Codebase executions.
-
-The source collector passed `frozen_inputs`. The compiler passed `dependency_review`,
-`app_preview_after_test_edit` and `independent_reviews` in the OS workspace.
-The separate [full-workspace check](../dev/analysis/API.md#installed-checks)
-reported a wall limit while opening the root at 20 seconds. The failure
-precedes diagnostics, so it leaves the 31 root and two Mosaic coverage
-rows unverified. Keep the limits and require every row on the next compiler
-revision.
+The bundler assembles the full Essentials bundle from freshly generated
+SDKs, and its [packaged browser test](../tests/essentials.browser.mjs) passes
+on desktop and phone.
 
 ## Seeded native checks
 
-These selectors currently execute 48, 24, 80, 24 and 40 tests respectively.
-The previous simulation run used libraries at `2961e6b0` and the `b53e4c84`
-driver. Use the [current source revision and archive](../README.md#frozen-inputs)
-for a new run. Record both revisions if the driver and libraries differ.
+These commands need a build whose simulation supplies directories, clocks and
+random numbers. The pinned build refuses them with `simulation of live test
+grants is unsupported`. Until then, run the same selectors without `--sim`
+and `--seeds`. The Accounts and Codebase orderings are enumerated inside each
+test and still run in full.
 
 ```sh
 set -e
 hirsel check --workspace --frozen
-hirsel test dev/codebase/lib --frozen --rerun --sim --seeds 16 -j 2
-hirsel test os/hub --frozen --rerun --sim --seeds 8 -j 2 \
+hirsel test --all dev/codebase/lib --frozen --grant Clock --grant Random --grant Tasks --grant Fs --rerun --sim --seeds 16 -j 2
+hirsel test --all os/hub --frozen --grant Clock --grant Random --grant Tasks --grant Fs --rerun --sim --seeds 8 -j 2 \
   --filter publication_survives_reopen --filter lost_publication_reply \
-  --filter attempted_move_invalidates
-hirsel test accounts/place --frozen --rerun --sim --seeds 8 -j 2 \
+  --filter upgrade_intent_binds
+hirsel test --all accounts/place --frozen --grant Clock --grant Random --grant Tasks --grant Fs --rerun --sim --seeds 8 -j 2 \
   --filter delayed_allowance_edits --filter allowance_survives_reopen --filter generation_
-hirsel test agents/manager --frozen --rerun --sim --seeds 8 -j 2 \
-  --filter external_sign_in_cannot --filter only_current_exact_permissions \
+hirsel test --all agents/manager --frozen --grant Clock --grant Random --grant Net --rerun --sim --seeds 8 -j 2 \
+  --filter each_sign_in_reaches --filter only_current_exact_permissions \
   --filter only_pinned_apps
-hirsel test mosaic/place --frozen --rerun --sim --seeds 8 -j 2 \
+cd mosaic
+hirsel test --all place --frozen --grant Clock --grant Random --grant Tasks --grant Fs --rerun --sim --seeds 8 -j 2 \
   --filter strokes_are_guarded --filter two_stale_artists --filter only_the_artist \
   --filter agent_keys_are_separate --filter artist_receipts
 ```
@@ -175,8 +168,8 @@ into an empty store before running the frozen tests.
 ## Fleet networking inputs
 
 Hirsel `a5086f7c` aligned Runner with HTTP/3 1.0.10 and QUIC 1.8.0. The
-root lock, test lock, Mosaic lock and [Hub ceiling](../os/ceiling/hirsel.hcfg)
-must use those same roots. Check all four with the matching compiler
+root lock, test lock and Mosaic lock must use those same roots. Check all
+three with the matching compiler
 and libraries. The [archive](../vendor/README.md) includes the exact
 published frames. Updating those inputs leaves OS networking paused.
 
@@ -225,17 +218,21 @@ operations on hold.
 
 ## Installed acceptance
 
+The [showcase](../docs/showcase.md) drives Essentials and Mosaic on live Places
+and lists what still awaits the installed kit.
+
 Use one matching Hirsel installation with the Places harness, compiler worker
 and checked images. Run loopback tests with isolated stores. A missing harness
 is a blocked test even if the package compiled.
 
 ```sh
 set -e
-hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/independent_reviews
-hirsel test dev/codebase/served --frozen --rerun
-hirsel test agents/session --frozen --rerun --exact local/agent_session@1/agent/test_codebase_tool_round
-hirsel test agents/session --frozen --rerun --exact local/agent_session@1/agent/app_permissions_round
-hirsel test mosaic/place --frozen --rerun
+hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/independent_reviews
+hirsel test --all dev/codebase/served --frozen --grant Clock --grant Random --grant Tasks --grant Net --grant Telemetry --rerun
+hirsel test --all agents/session --frozen --rerun --exact local/agent_session@1/agent/test_codebase_tool_round
+hirsel test --all agents/session --frozen --rerun --exact local/agent_session@1/agent/app_permissions_round
+cd mosaic
+hirsel test --all place --frozen --grant Clock --grant Random --grant Tasks --grant Fs --rerun
 ```
 
 On a disposable project with the editable `improve-discovery` change, the

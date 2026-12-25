@@ -1,5 +1,5 @@
-// The boot program selects pinned classes which the operator may provision.
-// The open application class and delegated session class never enter this list.
+// The boot program selects the pinned services the operator may provision.
+// The open application configuration and agent sessions never enter this list.
 type Service: send {
     name: String,
     pool: places.Places
@@ -7,7 +7,8 @@ type Service: send {
 
 type Provision: codec + send {
     name: String,
-    seed: Bytes
+    seed: Bytes,
+    intent: places.Intent
 }
 
 type ServiceName: codec + send {
@@ -16,11 +17,20 @@ type ServiceName: codec + send {
 
 type RetireService: codec + send {
     name: String,
-    expected: places.PlaceKey
+    expected: places.PlaceKey,
+    intent: places.Intent
 }
 
-fn pool(m: Manager, name: String) -> Result[places.Places, Refusal] {
-    for s in m.services {
+type ServiceState: codec + send {
+    generation: u64,
+    child: Option[places.Child]
+}
+
+fn pool(g: Grant, caller: runner.Caller, name: String) -> Result[places.Places, Refusal] {
+    let Some(hub) = operator(g, caller) else {
+        return Error(Denied)
+    }
+    for s in hub.services {
         if s.name == name {
             return Ok(s.pool)
         }
@@ -28,20 +38,36 @@ fn pool(m: Manager, name: String) -> Result[places.Places, Refusal] {
     Error(Denied)
 }
 
-fn launch_service(m: Manager, p: Provision) -> Result[places.Ensured, Refusal] waits {
-    let class = pool(m, p.name)?
-    if list.len(p.seed) > 1024u64 {
+fn service_state(p: places.Places) -> Result[ServiceState, Refusal] waits {
+    let generation = places.generation(p)
+    let rows = places.list(p, generation, None, 1u32) ?=> Registry
+    let child = if list.len(rows) == 0u64 {
+        None
+    } else {
+        Some(clone(rows[0u64]))
+    }
+    Ok(ServiceState(generation, child: take child))
+}
+
+fn start_service(
+    g: Grant,
+    caller: runner.Caller,
+    input: Provision,
+) -> Result[places.Ensured, Refusal] waits {
+    let p = pool(g, caller, input.name)?
+    if list.len(input.seed) > 1024u64 {
         return Error(Invalid)
     }
-    Ok(places.ensure(class, b"primary", p.seed) ?=> Registry)
+    Ok(places.ensure(p, b"primary", input.seed, Process, None, input.intent) ?=> Registry)
 }
 
-fn current_service(m: Manager, p: ServiceName) -> Result[Option[places.Child], Refusal] waits {
-    lookup(pool(m, p.name)?, b"primary")
-}
-
-fn stop_service(m: Manager, p: RetireService) -> Result[(), Refusal] waits {
-    Ok(places.remove(pool(m, p.name)?, b"primary", p.expected) ?=> Registry)
+fn stop_service(
+    g: Grant,
+    caller: runner.Caller,
+    input: RetireService,
+) -> Result[(), Refusal] waits {
+    let p = pool(g, caller, input.name)?
+    Ok(places.remove(p, b"primary", input.expected, input.intent) ?=> Registry)
 }
 
 fn provision(
@@ -49,29 +75,18 @@ fn provision(
     caller: runner.Caller,
     take input: Provision,
 ) -> Result[Result[places.Ensured, Refusal], Capacity] waits {
-    let (
-        take send,
-        take reply,
-    ): (
-        Sender[Result[places.Ensured, Refusal]],
-        Receiver[Result[places.Ensured, Refusal]],
-    ) = channel.new(1u64)
-    dispatch(g, caller, StartService(take input, take send), take reply)
+    Ok(start_service(g, caller, input))
 }
 
 fn service(
     g: Grant,
     caller: runner.Caller,
     take input: ServiceName,
-) -> Result[Result[Option[places.Child], Refusal], Capacity] waits {
-    let (
-        take send,
-        take reply,
-    ): (
-        Sender[Result[Option[places.Child], Refusal]],
-        Receiver[Result[Option[places.Child], Refusal]],
-    ) = channel.new(1u64)
-    dispatch(g, caller, ReadService(take input, take send), take reply)
+) -> Result[Result[ServiceState, Refusal], Capacity] waits {
+    match pool(g, caller, input.name) {
+        Error(take why) => Ok(Error(take why)),
+        Ok(p) => Ok(service_state(p)),
+    }
 }
 
 fn retire_service(
@@ -79,9 +94,5 @@ fn retire_service(
     caller: runner.Caller,
     take input: RetireService,
 ) -> Result[Result[(), Refusal], Capacity] waits {
-    let (
-        take send,
-        take reply,
-    ): (Sender[Result[(), Refusal]], Receiver[Result[(), Refusal]]) = channel.new(1u64)
-    dispatch(g, caller, StopService(take input, take send), take reply)
+    Ok(stop_service(g, caller, input))
 }

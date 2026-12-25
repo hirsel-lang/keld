@@ -58,8 +58,7 @@ type Strokes: codec {
     pixels: List[Cell],
 }
 
-type Nothing: codec {
-}
+type Nothing: codec {}
 
 type Rule: send = Read | PaintUpTo(u64, String)
 
@@ -113,7 +112,13 @@ pub fn call_digest(call: Call) -> Bytes {
 pub fn agent_subject(birth: String, signed: Bytes) -> Bytes {
     let tuple: std.codec.Codec[(String, String, Bytes)] = std.codec.of()
     let mut encoded: Bytes = list.new()
-    let Ok(()) = std.codec.encode(tuple, mut encoded, (string.from("mosaic agent subject"), clone(birth), clone(signed))) else {
+    let Ok(
+        (),
+    ) = std.codec.encode(
+        tuple,
+        mut encoded,
+        (string.from("mosaic agent subject"), clone(birth), clone(signed)),
+    ) else {
         fail("mosaic: an agent subject does not encode")
     }
     hex_digest(encoded)
@@ -153,7 +158,9 @@ fn painted(n: u64, r: Receipt) -> String {
 }
 
 fn board_text(b: Board) -> String {
-    let mut out = string.from("{\"version\":\(b.version),\"width\":\(WIDTH),\"height\":\(HEIGHT),\"colours\":\(COLOURS),\"cells\":[")
+    let mut out = string.from(
+        "{\"version\":\(b.version),\"width\":\(WIDTH),\"height\":\(HEIGHT),\"colours\":\(COLOURS),\"cells\":[",
+    )
     let mut first = true
     for c in b.cells {
         if !first {
@@ -192,13 +199,20 @@ fn agent_paint(
         }
         return Ok(painted(done.cells, Receipt(stroke: done.stroke, version: done.version)))
     }
-    let format: std.json.Format[Strokes] = std.json.interop(RejectUnknown) ?=> |_| string.from("The paint arguments could not be prepared.")
+    let format: std.json.Format[
+        Strokes,
+    ] = std.json.interop(RejectUnknown)
+        ?=> |_| string.from("The paint arguments could not be prepared.")
     let Ok(take wanted) = std.json.from_string(format, arguments, ARGUMENT_DECODE_BYTES) else {
-        return Error(string.from("The arguments must be {\"pixels\":[{\"at\",\"from\",\"to\"}, ...]} with no other members."))
+        return Error(string.from(
+            "The arguments must be {\"pixels\":[{\"at\",\"from\",\"to\"}, ...]} with no other members.",
+        ))
     }
     let n = list.len(wanted.pixels)
     if n > limit {
-        return Error("This permission paints at most \(limit) cells per stroke; this stroke changes \(n).")
+        return Error(
+            "This permission paints at most \(limit) cells per stroke; this stroke changes \(n).",
+        )
     }
     let mut pixels: List[Pixel] = list.with_capacity(n)
     for c in wanted.pixels {
@@ -220,11 +234,27 @@ fn agent_paint(
             }
             string.push(mut cells, "\(at)")
         }
-        return Error("Nothing was painted: cells [\(cells)] no longer hold the expected colour at board version \(board.version). Read the board and try again.")
+        return Error(
+            "Nothing was painted: cells [\(cells)] no longer hold the expected colour at board version \(board.version). Read the board and try again.",
+        )
     }
-    let receipt = commit(mut tx, t, caller, take board, agent_request(request_id), take device, take pixels, None)
+    let receipt = commit(
+        mut tx,
+        t,
+        caller,
+        take board,
+        agent_request(request_id),
+        take device,
+        take pixels,
+        None,
+    )
         ?=> |e| refusal(e)
-    let kept = AgentReceipt(call: clone(call), stroke: receipt.stroke, version: receipt.version, cells: n)
+    let kept = AgentReceipt(
+        call: clone(call),
+        stroke: receipt.stroke,
+        version: receipt.version,
+        cells: n,
+    )
     store.put(mut tx, t.receipts, clone(request_id), kept) ?=> |_| refusal(Store)
     Ok(painted(n, receipt))
 }
@@ -249,7 +279,8 @@ pub fn agent_action(
     if birth_len == 0u64 || birth_len > BIRTH_MAX {
         return Error(string.from("The installation is not named."))
     }
-    if !lower_hex(string.as_bytes(grant_id), ID_HEX) || !lower_hex(string.as_bytes(request_id), ID_HEX) {
+    if !lower_hex(string.as_bytes(grant_id), ID_HEX)
+        || !lower_hex(string.as_bytes(request_id), ID_HEX) {
         return Error(string.from("The grant or request id is malformed."))
     }
     let size = string.byte_len(arguments)
@@ -261,12 +292,18 @@ pub fn agent_action(
     }
     match r {
         Read => {
-            let format: std.json.Format[Nothing] = std.json.interop(RejectUnknown) ?=> |_| string.from("The read arguments could not be prepared.")
+            let format: std.json.Format[
+                Nothing,
+            ] = std.json.interop(RejectUnknown)
+                ?=> |_| string.from("The read arguments could not be prepared.")
             let Ok(_) = std.json.from_string(format, arguments, ARGUMENT_DECODE_BYTES) else {
                 return Error(string.from("Reading the board takes no arguments: send {}."))
             }
             Ok(board_text(load(tx, h) ?=> |e| refusal(e)))
         },
-        PaintUpTo(limit, take device) => agent_paint(mut tx, h, caller, limit, take device, request_id, digest, arguments),
+        PaintUpTo(
+            limit,
+            take device,
+        ) => agent_paint(mut tx, h, caller, limit, take device, request_id, digest, arguments),
     }
 }

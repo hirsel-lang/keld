@@ -5,7 +5,7 @@ const EFFECT_BYTES: u64 = 16777216u64
 const READ_BYTES: u64 = 4194304u64
 
 type Seed: send {
-    child: lash.ClassSession,
+    child: lash.PlaceSession,
     clock: Clock,
     link: Option[agent.Link]
 }
@@ -14,8 +14,8 @@ fn session(t: agent.Tables) -> lash.Agent[agent.Grants, agent.Tables] {
     agent.session_agent(t)
 }
 
-pub fn wired() -> Result[lash.Wiring, lash.Refused] {
-    lash.wiring(code.describe(advance), code.describe(effect))
+pub fn wired() -> Result[agent.Wired, lash.Refused] {
+    agent.wired(lash.wiring(code.describe(advance), code.describe(effect)), code.describe(next))
 }
 
 fn advance(
@@ -25,7 +25,19 @@ fn advance(
     take wake: runner.park.ParkId,
 ) -> Result[(), lash.Refused] {
     let a = agent.configured(tx, h, session(h.tables)) ?=> |_| Storage
-    lash.advance_park(mut tx, h.harness, a, wired()?, take wake)
+    let w = wired()?
+    lash.advance_park(mut tx, h.harness, a, w.lash, wake)?
+    agent.arm_next(mut tx, h, w) ?=> |_| Storage
+    Ok(())
+}
+
+fn next(
+    mut tx: store.Tx,
+    h: agent.Handles,
+    _caller: store.Caller,
+    take _ask: (),
+) -> Result[(), lash.Refused] {
+    agent.start_next(mut tx, h, session(h.tables), wired()?)
 }
 
 fn effect(
@@ -46,14 +58,16 @@ fn settle(
         return Error(Missing("harness: wiring"))
     }
     let configured = agent.configured(tx, h, session(h.tables))?
-    lash.settle(mut tx, h.harness, configured, w, a, take m)
+    let filed = lash.settle(mut tx, h.harness, configured, w.lash, a, take m)?
+    agent.arm_next(mut tx, h, w)?
+    Ok(take filed)
 }
 
 fn initialize(
     mut tx: store.Tx,
     h: agent.Handles,
     caller: store.Caller,
-    take opening: lash.ClassOpening,
+    take opening: agent.Opening,
 ) -> Result[(), lash.Refused] {
     agent.initialize(mut tx, h, caller, take opening)
 }
@@ -63,7 +77,7 @@ fn submit(
     h: agent.Handles,
     caller: store.Caller,
     take m: agent.Message,
-) -> Result[agent.Turn, lash.Refused] {
+) -> Result[agent.Placed, lash.Refused] {
     agent.submit(mut tx, h, session(h.tables), wired()?, caller, take m)
 }
 
@@ -71,8 +85,8 @@ fn cancel(
     mut tx: store.Tx,
     h: agent.Handles,
     caller: store.Caller,
-    take run: u64,
-) -> Result[lash.Finish, lash.Refused] {
+    take run: Option[u64],
+) -> Result[Option[lash.Finish], lash.Refused] {
     agent.cancel(mut tx, h, wired()?, caller, run)
 }
 
@@ -94,7 +108,9 @@ fn transcript(
     agent.transcript(tx, h, caller, w)
 }
 
-pub fn place(mut r: runner.Registry[agent.Grants, agent.Handles]) -> Result[(), runner.RegisterError] {
+pub fn place(
+    mut r: runner.Registry[agent.Grants, agent.Handles],
+) -> Result[(), runner.RegisterError] {
     lash.register_standard(
         mut r,
         code.describe(advance),
@@ -104,10 +120,26 @@ pub fn place(mut r: runner.Registry[agent.Grants, agent.Handles]) -> Result[(), 
         ENTRY_BYTES,
         EFFECT_BYTES,
     )?
+    runner.transact_recovered(mut r, code.describe(next), ENTRY_BYTES, runner.DEFAULT_STEPS)?
     runner.granted(mut r, code.describe(agent.external), EFFECT_BYTES, runner.DEFAULT_STEPS)?
-    runner.transact_recovered(mut r, code.describe(agent.consent), ENTRY_BYTES, runner.DEFAULT_STEPS)?
-    runner.transact_recovered(mut r, code.describe(agent.invoke), ENTRY_BYTES, runner.DEFAULT_STEPS)?
-    runner.transact_unrecovered(mut r, code.describe(agent.permissions), READ_BYTES, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(
+        mut r,
+        code.describe(agent.consent),
+        ENTRY_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_recovered(
+        mut r,
+        code.describe(agent.invoke),
+        ENTRY_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_unrecovered(
+        mut r,
+        code.describe(agent.permissions),
+        READ_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
     runner.transact_recovered(mut r, code.describe(initialize), ENTRY_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut r, code.describe(submit), ENTRY_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut r, code.describe(cancel), ENTRY_BYTES, runner.DEFAULT_STEPS)?
@@ -115,27 +147,39 @@ pub fn place(mut r: runner.Registry[agent.Grants, agent.Handles]) -> Result[(), 
     runner.transact_unrecovered(mut r, code.describe(transcript), READ_BYTES, runner.DEFAULT_STEPS)
 }
 
-pub fn permissions_entry() -> runner.client.Callee[List[agent.Installed], Result[agent.Permissions, lash.Refused]] {
+pub fn permissions_entry() -> runner.client.Callee[
+    List[agent.Installed],
+    Result[agent.Permissions, lash.Refused],
+] {
     runner.client.unrecovered_entry(code.describe(agent.permissions))
 }
 
-pub fn consent_entry() -> runner.client.Callee[agent.Change, Result[agent.Permissions, lash.Refused]] {
+pub fn consent_entry() -> runner.client.Callee[
+    agent.Change,
+    Result[agent.Permissions, lash.Refused],
+] {
     runner.client.transact_entry(code.describe(agent.consent))
 }
 
-pub fn invoke_entry() -> runner.client.Callee[(agent.Invocation, List[agent.Installed]), Result[agent.Outcome, lash.Refused]] {
+pub fn invoke_entry() -> runner.client.Callee[
+    (agent.Invocation, List[agent.Installed]),
+    Result[agent.Outcome, lash.Refused],
+] {
     runner.client.transact_entry(code.describe(agent.invoke))
 }
 
-pub fn open_entry() -> runner.client.Callee[lash.ClassOpening, Result[(), lash.Refused]] {
+pub fn open_entry() -> runner.client.Callee[agent.Opening, Result[(), lash.Refused]] {
     runner.client.transact_entry(code.describe(initialize))
 }
 
-pub fn submit_entry() -> runner.client.Callee[agent.Message, Result[agent.Turn, lash.Refused]] {
+pub fn submit_entry() -> runner.client.Callee[agent.Message, Result[agent.Placed, lash.Refused]] {
     runner.client.transact_entry(code.describe(submit))
 }
 
-pub fn cancel_entry() -> runner.client.Callee[u64, Result[lash.Finish, lash.Refused]] {
+pub fn cancel_entry() -> runner.client.Callee[
+    Option[u64],
+    Result[Option[lash.Finish], lash.Refused],
+] {
     runner.client.transact_entry(code.describe(cancel))
 }
 
@@ -156,7 +200,7 @@ pub fn wire() -> runner.WireConfig {
 fn grants_of(s: Seed, h: agent.Handles, take ctx: Option[runner.TriggerContext]) -> agent.Grants {
     agent.Grants(
         handles: clone(h),
-        class_session: Some(clone(s.child)),
+        place_session: Some(clone(s.child)),
         context: take ctx,
         clock: s.clock,
         effect: None,
@@ -178,55 +222,73 @@ fn bind(
     g: agent.Grants,
     header: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    let Some(child) = view g.class_session else {
+    let Some(child) = view g.place_session else {
         return Error(Rejected)
     }
-    lash.bind_class_session(child, header)
+    lash.bind_session(child, header)
 }
 
 const BIND_BYTES: u64 = 16384u64
 
 fn startup() -> FrozenBytes {
     let mut plan = runner.empty_startup(1048576u64, 8u64, Some(4194304u64))
-    plan.needs = [
-        runner.ProviderNeed(slot: 1u32, kind: "Clock", purpose: "bind_and_attempt",
-            operations: ["wall_ms", "mono_ns"]),
+    plan
+        .needs = [
+        runner.ProviderNeed(
+            slot: 1u32,
+            kind: "Clock",
+            purpose: "bind_and_attempt",
+            operations: ["wall_ms", "mono_ns"],
+        ),
         runner.ProviderNeed(slot: 2u32, kind: "Random", purpose: "attempt", operations: ["random"]),
-        runner.ProviderNeed(slot: 3u32, kind: "Tasks", purpose: "attempt", operations: ["try_spawn"]),
-        runner.ProviderNeed(slot: 5u32, kind: "Seed", purpose: "bind_and_attempt",
-            operations: ["seed_key", "seed_bytes"]),
+        runner.ProviderNeed(
+            slot: 3u32,
+            kind: "Tasks",
+            purpose: "attempt",
+            operations: ["try_spawn"],
+        ),
+        runner.ProviderNeed(
+            slot: 5u32,
+            kind: "Seed",
+            purpose: "bind_and_attempt",
+            operations: ["seed_key", "seed_bytes"],
+        ),
         runner.ProviderNeed(slot: 6u32, kind: "Net", purpose: "attempt", operations: ["connect"]),
-        runner.ProviderNeed(slot: 7u32, kind: "Secret", purpose: "attempt",
-            operations: ["sign_key_from_seed"]),
+        runner.ProviderNeed(
+            slot: 7u32,
+            kind: "Secret",
+            purpose: "attempt",
+            operations: ["sign_key_from_seed"],
+        ),
     ]
-    plan.wire = Some(runner.GroupFact(
-        mode: "DeadlineOnly",
-        identities: [clone(code.identity(code.describe(bind)))],
-        routes: list.new(),
-        entries: list.new(),
-        limits: [("bind_bytes", BIND_BYTES), ("bind_steps", runner.DEFAULT_STEPS)],
-        slots: list.new(),
-    ))
-    plan.bind = Some(runner.MintFact(
-        identity: clone(code.identity(code.describe(mint_bind))),
-        mint_bytes: 65536u64,
-        mint_steps: runner.DEFAULT_STEPS,
-        slots: [1u32, 5u32],
+    plan
+        .wire = Some(runner.WirePlan(
+        mode: DeadlineWire(
+            clone(code.identity(code.describe(bind))),
+            BIND_BYTES,
+            runner.DEFAULT_STEPS,
+            runner.MintFact(
+                identity: clone(code.identity(code.describe(mint_bind))),
+                mint_bytes: 65536u64,
+                mint_steps: runner.DEFAULT_STEPS,
+                slots: [1u32, 5u32],
+            ),
+        ),
+        group: runner.GroupFact(entries: list.new(), slots: list.new()),
     ))
     let attempt: List[u32] = [1u32, 2u32, 3u32, 5u32, 6u32, 7u32]
-    plan.triggers = Some(runner.GroupFact(
-        mode: "Triggers",
-        identities: list.new(),
-        routes: list.new(),
-        entries: runner.triggers.entry_facts(agent.triggers(result.unwrap(wired()))),
-        limits: list.new(),
-        slots: clone(attempt),
-    ))
-    plan.attempt = Some(runner.MintFact(
-        identity: clone(code.identity(code.describe(mint))),
-        mint_bytes: 1048576u64,
-        mint_steps: runner.DEFAULT_STEPS,
-        slots: take attempt,
+    plan
+        .triggers = Some(runner.TriggerPlan(
+        group: runner.GroupFact(
+            entries: runner.triggers.entry_facts(agent.triggers(result.unwrap(wired()))),
+            slots: clone(attempt),
+        ),
+        attempt: Some(runner.MintFact(
+            identity: clone(code.identity(code.describe(mint))),
+            mint_bytes: 1048576u64,
+            mint_steps: runner.DEFAULT_STEPS,
+            slots: take attempt,
+        )),
     ))
     runner.freeze_startup(Fixed(take plan))
 }
@@ -237,7 +299,7 @@ type Inputs: send {
     tasks: Tasks,
     seed: places.Seed,
     net: Net,
-    signing_seed: Secret
+    signing_seed: Secret[Bytes]
 }
 
 fn provide(
@@ -245,8 +307,9 @@ fn provide(
     take inputs: Inputs,
 ) -> Result[runner.StartupLive[agent.Grants, agent.Handles, Seed, ()], Exit] {
     let Inputs(clock, random, tasks, seed, net, signing_seed: take signing_seed) = take inputs
-    let child = lash.class_session(seed) ?=> |_| Exit(status: 1u8)
-    if lash.class_profile(child) != agent.PROFILE || !inference.main.valid_model(lash.class_model(child)) {
+    let child = lash.place_session(seed) ?=> |_| Exit(status: 1u8)
+    if lash.session_profile(child) != agent.PROFILE
+        || !inference.main.valid_model(lash.session_model(child)) {
         return Error(Exit(status: 1u8))
     }
     let mut public: Bytes = list.with_capacity(32u64)
@@ -255,18 +318,38 @@ fn provide(
     let bind_seed = Seed(child: clone(child), clock, link: None)
     let link = agent.Link(net, tasks, random, key: take key)
     Ok(runner.StartupLive(
-        wire: Some(runner.wire(code.describe(bind), BIND_BYTES, runner.DEFAULT_STEPS)),
-        http: None,
-        author: Some(store.Caller(issuer: 0u8, subject: list.new())),
-        members: None,
-        attempt: Some(runner.LiveMint(
-            seed: Seed(child: take child, clock, link: Some(take link)),
-            mint: code.describe(mint),
+        wire: Some(LiveBound(
+            runner.wire(code.describe(bind), BIND_BYTES, runner.DEFAULT_STEPS),
+            runner.LiveMint(seed: take bind_seed, mint: code.describe(mint_bind)),
         )),
-        bind: Some(runner.LiveMint(seed: take bind_seed, mint: code.describe(mint_bind))),
+        http: None,
+        triggers: Some(runner.LiveTriggers(
+            author: store.Caller(issuer: 0u8, subject: list.new()),
+            attempt: Some(runner.LiveMint(
+                seed: Seed(child: take child, clock, link: Some(take link)),
+                mint: code.describe(mint),
+            )),
+        )),
+        members: None,
         claim: None,
         call: None,
     ))
+}
+
+// Runner lends spare memory to background tools only when the Store names its limits and a
+// resident cap; otherwise it runs them one at a time. The limits are Store's defaults, so
+// a session that recorded them automatically reopens unchanged. The Store then takes about
+// 200 MiB of the session's 512 MiB, and each running tool reserves EFFECT_BYTES of the rest.
+fn sizes() -> store.Settings {
+    let mut tuned = store.default_settings()
+    let limits = store.StoreLimits(
+        frame: store.FRAME_LIMIT,
+        value: store.VALUE_LIMIT,
+        meta: 16777216u64,
+    )
+    tuned.limits = Some(limits)
+    tuned.resident_limit = Some(134217728u64)
+    take tuned
 }
 
 fn config(
@@ -278,7 +361,7 @@ fn config(
 ) -> Result[runner.HostedBase[agent.Grants, agent.Handles], Exit] {
     Ok(runner.HostedBase(
         directory: data,
-        sizes: store.default_settings(),
+        sizes: sizes(),
         selection: runner.launch_selection(args)?,
         place: code.describe(place),
         schema: code.describe(agent.schema),
@@ -300,9 +383,11 @@ pub fn main(
     args: Args,
     seed: places.Seed,
     net: Net,
-    signing_seed: Secret,
+    signing_seed: Secret[Bytes],
 ) -> Result[(), Exit] waits {
-    let Some(_) = runner.launch_factory(
+    let Some(
+        _,
+    ) = runner.launch_factory(
         clock,
         code.describe(place),
         code.describe(agent.schema),
@@ -311,7 +396,7 @@ pub fn main(
     )? else {
         return Ok(())
     }
-    runner.store_hosted(config(data, clock, random, tasks, args)?, args, code.describe(startup))
+    runner.store_hosted(config(data, clock, random, tasks, args)?, args)
 }
 
 fn serve(
@@ -322,14 +407,13 @@ fn serve(
     args: Args,
     seed: places.Seed,
     net: Net,
-    signing_seed: Secret,
+    signing_seed: Secret[Bytes],
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
     runner.serve_checked(
         entry,
         args,
         config(data, clock, random, tasks, args)?,
-        code.describe(startup),
         code.describe(provide),
         Inputs(clock, random, tasks, seed, net, signing_seed: secret.share(signing_seed)),
         None,

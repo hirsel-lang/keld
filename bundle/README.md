@@ -56,7 +56,7 @@ Hirsel toolchain and the frozen dependencies available, run
 
 ```sh
 hirsel check bundle --frozen
-hirsel test bundle --frozen --rerun
+hirsel test --all bundle --frozen --grant Fs --rerun
 hirsel build bundle --frozen --output "$STAGE/bundle"
 ```
 
@@ -115,10 +115,10 @@ hirsel sdk ts accounts/place --frozen --browser-only --output "$STAGE/input/clie
 Keep the generated `client/protocol/` subtree. Every component gets its own
 copy of the shared client so the assembler can check exact byte agreement.
 
-[sdk.hirsel](sdk.hirsel) checks the reviewed browser module inventory,
-version 2 manifest and a component-specific entry identity against the
-generated `entries.js` export. Mosaic requires the full agent identity and
-uses the artist subject. Review the inventory and entry format when upgrading
+[sdk.hirsel](sdk.hirsel) checks the reviewed browser module inventory, the
+version 2 manifest and its component-specific entry identity. The copy of the
+manifest in the generated `codec.js`, which `entries.js` reads, must match. Mosaic requires the full agent identity and
+uses the artist subject. Review the inventory and `codec.js` format when upgrading
 Hirsel. Limits are 16 KiB per module list, 2 MiB per SDK manifest, 8 MiB per
 other file and 32 MiB for the assembled tree. Inputs must be nonempty UTF-8
 regular files. No symlink component is accepted below the granted roots.

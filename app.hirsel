@@ -3,117 +3,72 @@ pub fn compose() -> app.App {
     let conversation = app.place("conversation", "dev/desktop/place")
     let inbox = app.place("inbox", "dev/desktop/place")
     let surface = app.place("surface", "dev/desktop/place")
-    let ceiling = app.template("application", "os/ceiling")
-    let manager = app.template("agent", "agents/manager")
-    let session = app.template("session", "agents/session")
-    let analysis = app.template("analysis", "dev/analysis/place")
-    let accounts = app.template("accounts", "accounts/place")
+    let apps = app.configuration("apps")
+    let agents = app.place("agents", "agents/manager")
+    let sessions = app.place("sessions", "agents/session")
+    let compilers = app.place("compilers", "dev/analysis/place")
+    let accounts = app.place("accounts", "accounts/place")
     app.new(
         "dev",
         [
-            app.host(conversation),
+            app.host(conversation, app.Process),
             http.publish(http.site("conversation.os.test", conversation)),
             app.place_assets(conversation, "web", "out/essentials/conversation/web"),
-            app.host(inbox),
+            app.host(inbox, app.Process),
             http.publish(http.site("inbox.os.test", inbox)),
             app.place_assets(inbox, "web", "out/essentials/inbox/web"),
-            app.host(surface),
+            app.host(surface, app.Process),
             http.publish(http.site("surface.os.test", surface)),
             app.place_assets(surface, "web", "out/essentials/surface/web"),
-            app.host(hub),
+            app.host(hub, app.Process),
             http.publish(http.site("hub.os.test", hub)),
-            http.publish(http.site("*.apps.os.test", hub)),
-            app.limits(hub, 1073741824u64),
-            app.class(
-                hub,
-                "apps",
-                app.published(ceiling, 16u64),
-                app.ClassPolicy(
-                    children: 8u64,
-                    memory: 805306368u64,
-                    retire: app.Keep,
-                    room: app.Process,
-                    fork: false,
-                    origin: Some(app.Suffix("*.apps.os.test")),
-                    asset_bytes: 16777216u64,
-                    net_allowances: None,
-                    delegation: None,
-                ),
+            app.memory(hub, 1073741824u64),
+            app.create(hub, apps, 8u64),
+            app.manage(hub, apps, operations()),
+            app.publish(hub, apps, 16u64),
+            app.rooms(apps, [app.Packed]),
+            app.memory(apps, 805306368u64),
+            app.grants(
+                apps,
+                ["Dir(\".\")", "ReadOnlyDir(\"web\")", "Clock", "Random", "Tasks", "Stderr"],
             ),
-            http.publish(http.site("*.agents.os.test", hub)),
-            app.class(
-                hub,
-                "agents",
-                app.pinned(manager),
-                app.ClassPolicy(
-                    children: 1u64,
-                    memory: 1073741824u64,
-                    retire: app.Keep,
-                    room: app.Process,
-                    fork: false,
-                    origin: Some(app.Suffix("*.agents.os.test")),
-                    asset_bytes: 0u64,
-                    net_allowances: None,
-                    delegation: None,
-                ),
-            ),
-            http.publish(http.site("*.compilers.os.test", hub)),
-            app.class(
-                hub,
-                "compilers",
-                app.pinned(analysis),
-                app.ClassPolicy(
-                    children: 1u64,
-                    memory: 1073741824u64,
-                    retire: app.Keep,
-                    room: app.Process,
-                    fork: false,
-                    origin: Some(app.Suffix("*.compilers.os.test")),
-                    asset_bytes: 0u64,
-                    net_allowances: None,
-                    delegation: None,
-                ),
-            ),
-            http.publish(http.site("*.accounts.os.test", hub)),
-            app.class(
-                hub,
-                "accounts",
-                app.pinned(accounts),
-                app.ClassPolicy(
-                    children: 1u64,
-                    memory: 805306368u64,
-                    retire: app.Keep,
-                    room: app.Process,
-                    fork: false,
-                    origin: Some(app.Suffix("*.accounts.os.test")),
-                    asset_bytes: 0u64,
-                    net_allowances: None,
-                    delegation: None,
-                ),
-            ),
-            app.class(
-                hub,
-                "sessions",
-                app.pinned(session),
-                app.ClassPolicy(
-                    children: 8u64,
-                    memory: 536870912u64,
-                    retire: app.Keep,
-                    room: app.Process,
-                    fork: true,
-                    origin: None,
-                    asset_bytes: 0u64,
-                    net_allowances: None,
-                    delegation: Some(app.Delegation(
-                        rights: [app.Ensure, app.List, app.Fork, app.Remove],
-                        depth: 1u32,
-                        births: 8u32,
-                        retained_bytes: 536870912u64,
-                        templates: 0u32,
-                        builds: 0u32,
-                    )),
-                ),
-            ),
+            app.asset_bytes(apps, 16777216u64),
+            http.publish(http.site("*.apps.os.test", apps)),
+            service(hub, agents, 1073741824u64),
+            http.publish(http.site("*.agents.os.test", agents)),
+            service(hub, compilers, 1073741824u64),
+            http.publish(http.site("*.compilers.os.test", compilers)),
+            service(hub, accounts, 805306368u64),
+            http.publish(http.site("*.accounts.os.test", accounts)),
+            app.create(agents, sessions, 4096u64),
+            app.manage(agents, sessions, [app.List, app.Fork, app.Remove]),
+            app.rooms(sessions, [app.Packed]),
+            app.memory(sessions, 536870912u64),
         ],
     )
+}
+
+// One pinned service the Hub starts on demand, in its own process.
+fn service(hub: app.PlaceRef, configuration: app.PlaceRef, memory: u64) -> app.Decl {
+    app
+        .group([
+        app.create(hub, configuration, 1u64),
+        app.manage(hub, configuration, operations()),
+        app.rooms(configuration, [app.Process]),
+        app.memory(configuration, memory),
+    ])
+}
+
+fn operations() -> List[app.Right] {
+    [
+        app.List,
+        app.Remove,
+        app.Upgrade,
+        app.Grant,
+        app.End,
+        app.Status,
+        app.Control,
+        app.Link,
+        app.Refer,
+    ]
 }

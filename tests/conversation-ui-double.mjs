@@ -5,16 +5,17 @@
 const fail = (code, message = code) => Object.assign(new Error(message), {code});
 const same = (a, b) => JSON.stringify(a, (_, v) => typeof v === "bigint" ? "n" + v : v instanceof Uint8Array ? [...v] : v)
   === JSON.stringify(b, (_, v) => typeof v === "bigint" ? "n" + v : v instanceof Uint8Array ? [...v] : v);
-const hexOf = bytes => Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+const option = value => value == null ? {tag: "None"} : {tag: "Some", value};
+const NAME = /^[a-z0-9_-]{1,64}$/;
+const PAGE = 64;
 
 export class Manager {
   constructor() {
-    this.places = new Map();
-    this.births = 0;
+    this.agents = new Map();
+    this.deleted = new Set();
     this.calls = [];
     this.drops = new Set();   // ops whose next reply is lost after applying
     this.refusals = new Map(); // op -> code, thrown before applying
-    this.forks = new Map();   // request_id hex -> Branch
     this.gates = new Map();   // op -> promise the next call waits on
     this.apps = [];           // the operator's trusted session.agent.Installed permissions
     this.moved = new Set();   // tools whose installed route or entry changed
@@ -29,28 +30,50 @@ export class Manager {
     return release;
   }
 
-  seed(name, {model = "acme/large-1", entries = [], plan = [], active = null} = {}) {
-    const s = {birth: "birth-" + ++this.births, model, entries: [...entries], plan, active, runs: 0, version: 1n,
-      keys: new Map(), scope: null, last: null, access: {version: 0n, allowed: []}};
-    this.places.set(name, s);
+  seed(name, {model = "acme/large-1", entries = [], plan = [], active = null, made = null, by = null} = {}) {
+    const s = {model, entries: [...entries], plan, active, runs: active == null ? 0 : active + 1, version: 1n, made, by,
+      keys: new Map(), waiting: [], scope: null, last: null, access: {version: 0n, allowed: []}};
+    this.agents.set(name, s);
     return s;
   }
 
-  live(instance) {
-    const s = this.places.get(instance.name);
+  live(name) {
+    const s = this.agents.get(name);
     if (!s) throw fail("missing");
-    if (s.birth !== instance.expected.text) throw fail("stale");
     return s;
   }
 
-  // Finish the active run with an answer, as the session would.
-  answer(name, text, plan) {
-    const s = this.places.get(name);
-    s.entries.push({tag: "Assistant", value: {text, calls: []}});
-    if (plan) s.plan = plan;
-    s.last = [BigInt(s.active), {tag: "Finished", value: {tag: "Answered"}}];
+  // One request makes an agent once. Any other finds the name taken, in use or deleted.
+  make(name, key, options) {
+    if (!NAME.test(name) || typeof key !== "string" || !key) throw fail("invalid");
+    if (this.deleted.has(name)) throw fail("exists");
+    const prior = this.agents.get(name);
+    if (prior && prior.made !== key) throw fail("exists");
+    if (!prior) this.seed(name, {...options(), made: key});
+  }
+
+  start(s, {text, scope}) {
+    const run = s.runs++;
+    s.entries.push({tag: "User", value: text});
+    s.active = run;
+    s.scope = scope.tag;
+    s.version++;
+    return {run: BigInt(run), before: s.version - 1n, user_pos: BigInt(s.entries.length - 1)};
+  }
+
+  // End the active run, as the session would, and start the next waiting message.
+  settle(s, outcome) {
+    s.last = [BigInt(s.active), {tag: "Finished", value: outcome}];
     s.active = null;
     s.version++;
+    if (s.waiting.length) this.start(s, s.waiting.shift());
+  }
+
+  answer(name, text, plan) {
+    const s = this.live(name);
+    s.entries.push({tag: "Assistant", value: {text, calls: []}});
+    if (plan) s.plan = plan;
+    this.settle(s, {tag: "Answered"});
   }
 
   call(op, arg) {
@@ -70,82 +93,66 @@ export class Manager {
 
   close() {}
 
-  sessions() { return [...this.places.keys()]; }
-
-  inspect(name) {
-    const s = this.places.get(name);
-    if (!s) throw fail("missing");
-    return {place: {text: s.birth}, activation: 1n};
+  // Shorter names first, as the platform orders its keys.
+  sessions({after}) {
+    const order = (a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+    const from = after.tag === "Some" ? after.value : null;
+    return [...this.agents.keys()].sort(order).filter(name => from == null || order(name, from) > 0).slice(0, PAGE);
   }
 
-  status(instance) {
-    const s = this.live(instance);
+  status(name) {
+    const s = this.live(name);
     return {
-      model: s.model, scope: s.scope ? {tag: "Some", value: {tag: s.scope}} : {tag: "None"},
+      model: s.model, made_by: option(s.by), scope: option(s.scope && {tag: s.scope}),
       version: s.version, next_pos: BigInt(s.entries.length),
-      active: s.active == null ? {tag: "None"} : {tag: "Some", value: BigInt(s.active)},
-      last: s.last ? {tag: "Some", value: s.last} : {tag: "None"},
-      plan: s.plan,
+      active: option(s.active == null ? null : BigInt(s.active)), waiting: BigInt(s.waiting.length),
+      last: option(s.last), plan: s.plan,
     };
   }
 
-  transcript({session, from, limit}) {
-    const s = this.live(session);
+  transcript({name, from, limit}) {
+    const s = this.live(name);
     if (limit > 64n) throw fail("invalid");
     const entries = [];
     for (let i = Number(from); i < Math.min(Number(from + limit), s.entries.length); i++) entries.push([BigInt(i), s.entries[i]]);
     return {entries, next_pos: BigInt(s.entries.length)};
   }
 
-  create({name, system, model}) {
-    if (!/^[a-z0-9_-]{1,64}$/.test(name) || system?.tag !== "None" && system?.tag !== "Some") throw fail("invalid");
-    const prior = this.places.get(name);
-    if (prior) {
-      if (prior.model !== model) throw fail("stale");
-      return {name, place: prior.birth};
-    }
-    return {name, place: this.seed(name, {model}).birth};
+  create({name, system, model, key}) {
+    if (system?.tag !== "None" && system?.tag !== "Some") throw fail("invalid");
+    this.make(name, key, () => ({model}));
   }
 
-  submit({session, client_key, text, offer, scope}) {
-    const s = this.live(session);
+  submit({name, key, text, offer, scope}) {
+    const s = this.live(name);
     const intent = {text, offer, scope};
-    const prior = s.keys.get(client_key);
+    const prior = s.keys.get(key);
     if (prior) {
       if (!same(prior.intent, intent)) throw fail("stale");
-      return prior.turn;
+      return prior.placed;
     }
-    if (s.active != null || s.model !== offer.model) throw fail("stale");
+    if (s.model !== offer.model) throw fail("stale");
     if (typeof offer.generation !== "bigint" || !["Chat", "ReadProject", "Propose"].includes(scope?.tag)) throw fail("invalid");
-    const turn = {run: BigInt(s.runs), before: s.version, user_pos: BigInt(s.entries.length)};
-    s.entries.push({tag: "User", value: text});
-    s.active = s.runs++;
-    s.scope = scope.tag;
-    s.version++;
-    s.keys.set(client_key, {intent, turn});
-    return turn;
+    const placed = s.active == null ? {tag: "Started", value: this.start(s, intent)} : {tag: "Queued"};
+    if (placed.tag === "Queued") s.waiting.push(intent);
+    s.keys.set(key, {intent, placed});
+    return placed;
   }
 
-  cancel({session, run}) {
-    const s = this.live(session);
-    if (s.active == null || BigInt(s.active) !== run) throw fail("stale");
-    s.last = [run, {tag: "Finished", value: {tag: "Cancelled"}}];
-    s.active = null;
-    s.version++;
-    return {tag: "Cancelled"};
+  cancel({name, run}) {
+    const s = this.live(name);
+    if (s.active == null) return {tag: "None"};
+    if (run.tag === "Some" && BigInt(s.active) !== run.value) throw fail("stale");
+    this.settle(s, {tag: "Cancelled"});
+    return option({tag: "Cancelled"});
   }
 
-  fork({from, name, expected_source, version, request_id, model}) {
-    if (!(request_id instanceof Uint8Array) || request_id.length !== 16) throw fail("invalid");
-    const key = hexOf(request_id);
-    const prior = this.forks.get(key);
-    if (prior) return prior;
-    const source = this.live({name: from, expected: expected_source});
-    if (version > source.version || this.places.has(name)) throw fail("stale");
-    const copy = this.seed(name, {model, entries: source.entries, plan: source.plan});
-    const branch = {name, place: copy.birth, cut: new Uint8Array(101).fill(7)};
-    this.forks.set(key, branch);
-    return branch;
+  fork({from, name, key}) {
+    this.make(name, key, () => {
+      const source = this.live(from);
+      const end = source.active == null ? source.entries.length : source.entries.findLastIndex(e => e.tag === "User");
+      return {model: source.model, entries: source.entries.slice(0, end), plan: source.plan};
+    });
   }
 
   // Design 5: the session holds grants; the manager joins them with the
@@ -163,10 +170,10 @@ export class Manager {
       allowed: s.access.allowed.map(a => ({...a, active: active(a)}))});
   }
 
-  permissions(instance) { return this.catalog(this.live(instance)); }
+  permissions(name) { return this.catalog(this.live(name)); }
 
-  consent({session, choice}) {
-    const s = this.live(session);
+  consent({name, choice}) {
+    const s = this.live(name);
     const {app, birth, key, expected, allow} = choice;
     if (typeof expected !== "bigint" || typeof allow !== "boolean") throw fail("invalid");
     if (expected !== s.access.version) throw fail("stale");
@@ -185,12 +192,10 @@ export class Manager {
     return this.catalog(s);
   }
 
-  remove(instance) {
-    const s = this.places.get(instance.name);
-    if (!s) return undefined;
-    if (s.birth !== instance.expected.text) throw fail("stale");
-    this.places.delete(instance.name);
-    return undefined;
+  remove(name) {
+    this.live(name);
+    this.agents.delete(name);
+    this.deleted.add(name);
   }
 }
 

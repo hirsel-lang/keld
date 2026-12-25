@@ -1,24 +1,66 @@
 const ISSUER: u8 = 2u8
+
 const MCP: u8 = 4u8
 
-pub fn verifier(keys: String, clock: Clock, mcp: bool) -> Result[jwtbind.PublicVerifier, jwtbind.ConfigError] {
-    let audience = if mcp { "agent-mcp" } else { "agent" }
-    let id = if mcp { MCP } else { ISSUER }
-    let mut issuer = jwtbind.issuer_defaults("hirsel-os", take audience, id, std.jwt.allow(EdDsa))
-    issuer.max_life_s = if mcp { 900u64 } else { 3600u64 }
+const AGENT: u8 = 5u8
+
+const NAME_MAX: u64 = 64u64
+
+// Who may sign in: people, an outside client that acts for one agent, and an agent. The
+// last two carry the agent's name, one of the personal owner's.
+pub type Kind = User | Client | Agent
+
+pub fn verifier(
+    keys: String,
+    clock: Clock,
+    kind: Kind,
+) -> Result[jwtbind.PublicVerifier, jwtbind.ConfigError] {
+    let (take issued_by, take audience, id, life) = match kind {
+        User => ("hirsel-os", "agent", ISSUER, 3600u64),
+        Client => ("hirsel-os", "agent-mcp", MCP, 900u64),
+        Agent => ("hirsel-agents", "agents", AGENT, 120u64),
+    }
+    let mut issuer = jwtbind.issuer_defaults(
+        take issued_by,
+        take audience,
+        id,
+        std.jwt.allow(EdDsa),
+    )
+    issuer.max_life_s = life
     issuer.leeway_s = 0u64
     jwtbind.static_verifier(take issuer, keys, clock)
 }
 
+pub type Keys: send {
+    users: jwtbind.PublicGrant,
+    clients: jwtbind.PublicGrant,
+    agents: jwtbind.PublicGrant
+}
+
+pub fn share(k: Keys) -> Keys {
+    Keys(
+        users: jwtbind.share_public(k.users),
+        clients: jwtbind.share_public(k.clients),
+        agents: jwtbind.share_public(k.agents),
+    )
+}
+
 pub fn verify(
-    users: jwtbind.PublicGrant, clients: jwtbind.PublicGrant, credential: Bytes,
+    k: Keys,
+    credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    let verified = match jwtbind.verify_public(users, credential) {
+    let verified = match jwtbind.verify_public(k.users, credential) {
         Ok(take user) => take user,
         Error(Rejected) => {
-            let client = jwtbind.verify_public(clients, credential)?
-            if !external(client.caller) { return Error(Rejected) }
-            take client
+            let named = match jwtbind.verify_public(k.clients, credential) {
+                Ok(take client) => take client,
+                Error(Rejected) => jwtbind.verify_public(k.agents, credential)?,
+                Error(e) => return Error(e),
+            }
+            if !external(named.caller) && !agent(named.caller) {
+                return Error(Rejected)
+            }
+            take named
         },
         Error(e) => return Error(e),
     }
@@ -27,25 +69,31 @@ pub fn verify(
 }
 
 pub fn tenant(caller: runner.Caller) -> bool {
-    caller.issuer == ISSUER && !list.is_empty(caller.subject) && list.len(caller.subject) <= runner.SUBJECT_MAX
+    caller.issuer == ISSUER
+        && !list.is_empty(caller.subject)
+        && list.len(caller.subject) <= runner.SUBJECT_MAX
 }
 
 pub fn personal() -> runner.Caller {
     store.Caller(issuer: ISSUER, subject: b"personal")
 }
 
-pub fn external(caller: runner.Caller) -> bool {
-    if caller.issuer != MCP || list.len(caller.subject) != 64 { return false }
-    for c in caller.subject {
-        if !int.is_ascii_digit(c) && !(c >= b'a' && c <= b'f') { return false }
+pub fn valid_name(name: Bytes) -> bool {
+    if list.is_empty(name) || list.len(name) > NAME_MAX {
+        return false
+    }
+    for c in name {
+        if !(c >= b'a' && c <= b'z') && !int.is_ascii_digit(c) && c != b'_' && c != b'-' {
+            return false
+        }
     }
     true
 }
 
-pub fn targets(caller: runner.Caller, name: String, birth: String) -> bool {
-    if !external(caller) { return false }
-    let hash = std.sha256.hash(string.as_bytes("personal\n\(name)\n\(birth)"))
-    let mut subject: Bytes = list.new()
-    std.hex.append_from(mut subject, 32, scoped fn(i: u64) -> u8 { hash[i] })
-    caller.subject == subject
+pub fn external(caller: runner.Caller) -> bool {
+    caller.issuer == MCP && valid_name(caller.subject)
+}
+
+pub fn agent(caller: runner.Caller) -> bool {
+    caller.issuer == AGENT && valid_name(caller.subject)
 }

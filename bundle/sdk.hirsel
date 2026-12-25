@@ -75,28 +75,24 @@ fn inventory(data: Bytes, shared: bool) -> Result[List[String], String] {
     Ok(take names)
 }
 
-fn exports_entry(entries: String, identity: Bytes) -> bool {
-    let Some((_, rest)) = string.split_once(entries, "\nexport const want = [\n") else {
+// The generated codec embeds the manifest, and the entries take their
+// identities from that copy. It must be the manifest reviewed here.
+fn embeds(codec: String, manifest: String) -> bool {
+    let Some((_, rest)) = string.split_once(codec, "\nexport const manifest = JSON.parse(") else {
         return false
     }
-    let Some((rows, _)) = string.split_once(rest, "];\n") else {
+    let Some((literal, _)) = string.split_once(rest, ");\n") else {
         return false
     }
-    let mut prefix = string.from("{identity:Uint8Array.from([")
-    for b in identity {
-        string.push(mut prefix, "\(b),")
-    }
-    let end = string.byte_len(prefix) - 1
-    string.truncate(mut prefix, end)
-    string.push(mut prefix, "]),args_fp:")
-    let mut at = 0u64
-    while let Some((line, next)) = string.next_split(rows, at, "\n") {
-        if string.starts_with(line, prefix) {
-            return true
+    region r {
+        let Ok(value) = std.json.parse(r, literal) else {
+            return false
         }
-        at = next
+        let Some(text) = std.json.as_text(value) else {
+            return false
+        }
+        text == manifest
     }
-    false
 }
 
 // Reject a valid SDK filed under the wrong component. Several Places
@@ -115,7 +111,7 @@ fn belongs(component: String, id: String) -> bool {
     }
 }
 
-fn valid_manifest(text: String, component: String, entries: String) -> bool {
+fn valid_manifest(text: String, component: String) -> bool {
     region r {
         let Ok(Obj(fields)) = std.json.parse(r, text) else {
             return false
@@ -160,7 +156,7 @@ fn valid_manifest(text: String, component: String, entries: String) -> bool {
                 return false
             }
             if belongs(component, identity) {
-                if found || !exports_entry(entries, raw) {
+                if found {
                     return false
                 }
                 found = true
@@ -178,25 +174,25 @@ fn client_files(input: Dir, component: String, mut bundle: Bundle) -> Result[(),
         add(mut bundle, "sdk/\(name)/modules.json", take data)?
         if name != "client" {
             let manifest = read(input, "\(source)/manifest.json", 2097152u64)?
-            let entries = read(input, "\(source)/entries.js", 8388608u64)?
+            let codec = read(input, "\(source)/codec.js", 8388608u64)?
             {
                 let Some(json) = string.view_utf8(manifest) else {
                     return Error("invalid manifest encoding")
                 }
-                let Some(js) = string.view_utf8(entries) else {
-                    return Error("invalid entries encoding")
+                let Some(js) = string.view_utf8(codec) else {
+                    return Error("invalid codec encoding")
                 }
-                if !valid_manifest(json, component, js) {
+                if !valid_manifest(json, component) || !embeds(js, json) {
                     return Error("missing or inconsistent SDK entry for \(component)")
                 }
             }
             add(mut bundle, "sdk/\(name)/manifest.json", take manifest)?
-            add(mut bundle, "sdk/\(name)/entries.js", take entries)?
+            add(mut bundle, "sdk/\(name)/codec.js", take codec)?
         }
         for module_name in names {
             if module_name == "modules.json"
                 || module_name == "manifest.json"
-                || module_name == "entries.js" {
+                || module_name == "codec.js" {
                 continue
             }
             capture(input, "\(source)/\(module_name)", "sdk/\(name)/\(module_name)", mut bundle)?

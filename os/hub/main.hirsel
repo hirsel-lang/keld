@@ -1,4 +1,4 @@
-type Grant: send = Verify(jwtbind.PublicGrant) | Operate(places.Places, Sender[Command]) | Publisher(places.Places)
+type Grant: send = Verify(jwtbind.PublicGrant) | Operate(Hub) | Publisher(places.Places)
 
 fn administrator(caller: runner.Caller) -> bool {
     caller.issuer == 2u8 && caller.subject == b"admin"
@@ -25,13 +25,19 @@ fn bind(
 fn mint(seed: Grant, _h: Handles, _input: ()) -> Result[Grant, Capacity] {
     match view seed {
         Verify(verifier) => Ok(Verify(jwtbind.share_public(verifier))),
-        Operate(apps, inbox) => Ok(Operate(apps, channel.sender(inbox))),
+        Operate(hub) => Ok(Operate(clone(hub))),
         Publisher(_) => fail("publisher cannot mint a Wire grant"),
     }
 }
 
-fn mint_publisher(seed: Grant, _h: Handles, _ctx: runner.TriggerContext) -> Result[Grant, Capacity] {
-    let Publisher(apps) = view seed else { fail("missing publication grant") }
+fn mint_publisher(
+    seed: Grant,
+    _h: Handles,
+    _ctx: runner.TriggerContext,
+) -> Result[Grant, Capacity] {
+    let Publisher(apps) = view seed else {
+        fail("missing publication grant")
+    }
     Ok(Publisher(apps))
 }
 
@@ -43,7 +49,6 @@ fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Regis
     runner.granted(mut reg, code.describe(catalog), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(list_apps), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(describe), 524288u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(reconcile), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(plan_upgrade), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(install), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(upgrade), 524288u64, runner.DEFAULT_STEPS)?
@@ -51,7 +56,12 @@ fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Regis
     runner.granted(mut reg, code.describe(provision), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(service), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(retire_service), 524288u64, runner.DEFAULT_STEPS)?
-    runner.use_trigger_tables(mut reg, fn(h: Handles) -> runner.triggers.Tables { clone(h.attempts) })
+    runner.use_trigger_tables(
+        mut reg,
+        fn(h: Handles) -> runner.triggers.Tables {
+            clone(h.attempts)
+        },
+    )
     runner.transact_recovered(mut reg, code.describe(publish), 16777216u64, runner.DEFAULT_STEPS)?
     runner.granted_attempt(mut reg, code.describe(admit), 33554432u64, runner.DEFAULT_STEPS)?
     runner.covered_read(mut reg, code.describe(publication), 4194304u64, runner.DEFAULT_STEPS)?
@@ -72,16 +82,19 @@ fn allow[A: codec, R: codec](
     result.unwrap(runner.triggers.allow(mut entries, result.unwrap(runner.triggers.granted(entry))))
 }
 
-fn headless_startup() -> FrozenBytes { plan(list.new()) }
+fn headless_startup() -> FrozenBytes {
+    plan(list.new())
+}
 
-fn startup() -> FrozenBytes { plan(service_slots()) }
+fn startup() -> FrozenBytes {
+    plan(service_slots())
+}
 
 fn plan(services: List[u32]) -> FrozenBytes {
     let mut entries = runner.triggers.empty_entries()
     allow(mut entries, code.describe(catalog))
     allow(mut entries, code.describe(list_apps))
     allow(mut entries, code.describe(describe))
-    allow(mut entries, code.describe(reconcile))
     allow(mut entries, code.describe(plan_upgrade))
     allow(mut entries, code.describe(install))
     allow(mut entries, code.describe(upgrade))
@@ -97,68 +110,113 @@ fn plan(services: List[u32]) -> FrozenBytes {
     allow(mut entries, code.describe(finish_assets))
     allow(mut entries, code.describe(finish_packages))
     let mut plan = runner.empty_startup(16777216u64, 4u64, Some(8388608u64))
-    plan.needs = [
+    plan
+        .needs = [
         runner.ProviderNeed(slot: 1u32, kind: "Clock", purpose: "bind", operations: ["wall_ms"]),
-        runner.ProviderNeed(slot: 2u32, kind: "Random", purpose: "call", operations: ["random"]),
-        runner.ProviderNeed(slot: 3u32, kind: "Tasks", purpose: "call", operations: ["spawn"]),
-        runner.ProviderNeed(slot: 5u32, kind: "Places", purpose: "call", operations: [
-            "list", "inspect", "on", "ensure", "upgrade", "remove", "begin_assets",
-            "begin_packages", "need", "put", "finish_assets", "finish_packages",
-            "publish", "publication",
-        ]),
+        runner.ProviderNeed(
+            slot: 5u32,
+            kind: "Places",
+            purpose: "call",
+            operations: [
+                "list",
+                "inspect",
+                "ensure",
+                "upgrade",
+                "remove",
+                "begin_assets",
+                "begin_packages",
+                "need",
+                "put",
+                "finish_assets",
+                "finish_packages",
+                "publish",
+                "publication",
+            ],
+        ),
     ]
-    let mut slots: List[u32] = [2u32, 3u32, 5u32]
+    let mut slots: List[u32] = [5u32]
     for slot in services {
         list.push(mut slots, slot)
-        list.push(mut plan.needs, runner.ProviderNeed(
-            slot, kind: "Places", purpose: "call", operations: ["list", "ensure", "remove"],
-        ))
+        list.push(
+            mut plan.needs,
+            runner.ProviderNeed(
+                slot,
+                kind: "Places",
+                purpose: "call",
+                operations: ["list", "ensure", "remove"],
+            ),
+        )
     }
-    plan.wire = Some(runner.GroupFact(
-        mode: "DeadlineOnly", identities: [clone(code.identity(code.describe(bind)))],
-        routes: list.new(), entries: runner.triggers.entry_facts(take entries),
-        limits: [("bind_bytes", jwtbind.BIND_BYTES), ("bind_steps", jwtbind.BIND_STEPS)],
-        slots: clone(slots),
+    plan
+        .wire = Some(runner.WirePlan(
+        mode: DeadlineWire(
+            clone(code.identity(code.describe(bind))),
+            jwtbind.BIND_BYTES,
+            jwtbind.BIND_STEPS,
+            runner.MintFact(
+                identity: clone(code.identity(code.describe(mint))),
+                mint_bytes: 65536u64,
+                mint_steps: runner.DEFAULT_STEPS,
+                slots: [1u32],
+            ),
+        ),
+        group: runner.GroupFact(
+            entries: runner.triggers.entry_facts(take entries),
+            slots: clone(slots),
+        ),
     ))
-    plan.bind = Some(runner.MintFact(
-        identity: clone(code.identity(code.describe(mint))),
-        mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS, slots: [1u32],
+    plan
+        .calls = Some(runner.CallMintPlan(
+        mint: runner.MintFact(
+            identity: clone(code.identity(code.describe(mint))),
+            mint_bytes: 65536u64,
+            mint_steps: runner.DEFAULT_STEPS,
+            slots: take slots,
+        ),
+        hub: None,
     ))
-    plan.call = Some(runner.MintFact(
-        identity: clone(code.identity(code.describe(mint))),
-        mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS, slots: take slots,
-    ))
-    plan.triggers = Some(runner.GroupFact(
-        mode: "Triggers", identities: list.new(), routes: list.new(), limits: list.new(),
-        entries: runner.triggers.entry_facts(publication_entries()), slots: [5u32],
-    ))
-    plan.attempt = Some(runner.MintFact(
-        identity: clone(code.identity(code.describe(mint_publisher))),
-        mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS, slots: [5u32],
+    plan
+        .triggers = Some(runner.TriggerPlan(
+        group: runner.GroupFact(
+            entries: runner.triggers.entry_facts(publication_entries()),
+            slots: [5u32],
+        ),
+        attempt: Some(runner.MintFact(
+            identity: clone(code.identity(code.describe(mint_publisher))),
+            mint_bytes: 65536u64,
+            mint_steps: runner.DEFAULT_STEPS,
+            slots: [5u32],
+        )),
     ))
     runner.freeze_startup(Fixed(take plan))
 }
 
 type Inputs: send {
     verifier: jwtbind.PublicGrant,
-    apps: places.Places,
-    inbox: Sender[Command]
+    hub: Hub
 }
 
 fn provide(
     _plan: runner.Closed,
     take inputs: Inputs,
 ) -> Result[runner.StartupLive[Grant, Handles, Grant, ()], Exit] {
-    let Inputs(verifier: take verifier, apps, inbox: take inbox) = take inputs
+    let Inputs(verifier: take verifier, hub: take hub) = take inputs
     Ok(runner.StartupLive(
-        wire: Some(runner.wire(code.describe(bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS)),
+        wire: Some(LiveBound(
+            runner.wire(code.describe(bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS),
+            runner.LiveMint(seed: Verify(take verifier), mint: code.describe(mint)),
+        )),
         http: None,
+        triggers: Some(runner.LiveTriggers(
+            author: store.Caller(issuer: 1u8, subject: b"hub"),
+            attempt: Some(runner.LiveMint(
+                seed: Publisher(hub.apps),
+                mint: code.describe(mint_publisher),
+            )),
+        )),
         members: None,
-        author: Some(store.Caller(issuer: 1u8, subject: b"hub")),
-        attempt: Some(runner.LiveMint(seed: Publisher(apps), mint: code.describe(mint_publisher))),
-        bind: Some(runner.LiveMint(seed: Verify(take verifier), mint: code.describe(mint))),
         claim: None,
-        call: Some(runner.LiveMint(seed: Operate(apps, take inbox), mint: code.describe(mint))),
+        call: Some(runner.LiveMint(seed: Operate(take hub), mint: code.describe(mint))),
     ))
 }
 
@@ -194,21 +252,7 @@ fn trust(keys: String, clock: Clock) -> Result[jwtbind.PublicVerifier, Exit] {
     Ok(jwtbind.static_verifier(take issuer, keys, clock) ?=> |_| Exit(status: 2u8))
 }
 
-fn start_manager(
-    clock: Clock,
-    random: Random,
-    tasks: Tasks,
-    apps: places.Places,
-    take services: List[Service],
-) -> Result[(Task[()], Inputs), Exit] waits {
+fn inputs(clock: Clock, apps: places.Places, take services: List[Service]) -> Result[Inputs, Exit] {
     let verifier = trust(ADMIN_JWKS, clock)?
-    let (take send, take inbox): (Sender[Command], Receiver[Command]) = channel.new(4u64)
-    let worker = task.spawn(
-        tasks,
-        bytes 67108864u64,
-        Manager(apps, random, services: take services, inbox: take inbox),
-        manage,
-    )
-    let inputs = Inputs(verifier: jwtbind.public_grant(verifier), apps, inbox: take send)
-    Ok((take worker, take inputs))
+    Ok(Inputs(verifier: jwtbind.public_grant(verifier), hub: Hub(apps, services: take services)))
 }

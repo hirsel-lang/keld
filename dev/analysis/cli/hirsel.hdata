@@ -7,10 +7,21 @@ pkg_v1.Package(
     dependencies: [
         ("inventory", Path(package: "local/inventory", major: 1, path: "../reader", authority: [])),
         ("analysis", Path(package: "hirsel.ai/analysis", major: 1, path: "../lib", authority: [])),
-        ("engine", Path(package: "hirsel.ai/analysis_engine", major: 1, path: "../engine", authority: [Compiler])),
+        (
+            "engine",
+            Path(package: "hirsel.ai/analysis_engine", major: 1, path: "../engine", authority: []),
+        ),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
     ],
-    program: Some(Program(grants: Some([ReadOnlyDir("source"), ReadOnlyDir("packages"), Stdin, Stdout, Compiler]))),
+    program: Some(Program(
+        grants: Some([
+            ReadOnlyDir("source"),
+            ReadOnlyDir("packages"),
+            ReadOnlyDir("toolchain"),
+            Stdin,
+            Stdout,
+        ]),
+    )),
     build: Some(Build(root_limit: Some(536870912))),
     tests: Some(Tests(
         sources: [
@@ -20,7 +31,13 @@ pkg_v1.Package(
             ("dependencies_test.hirsel", "main"),
         ],
         root_limit: Some(536870912),
-        grants: [Compiler, ReadOnlyDir("."), ReadOnlyDir("."), Stdout],
+        grants: [
+            Compiler,
+            ReadOnlyDir("source"),
+            ReadOnlyDir("packages"),
+            ReadOnlyDir("toolchain"),
+            Stdout,
+        ],
         runs: [],
     )),
 )

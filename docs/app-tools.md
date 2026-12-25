@@ -67,8 +67,8 @@ Staging a view, importing packages or naming a tool grants no access.
 ## Consent
 
 Consent happens in the manager, never in the app or the browser. `permissions`
-and `consent` accept only the `personal` owner and an exact session name and
-birth. `consent` takes `{app, birth, key, expected, allow}`.
+and `consent` accept only the `personal` owner and an agent's name. A choice in
+`consent` is `{app, birth, key, expected, allow}`, where `birth` is the app's.
 
 - `expected` must equal the current permission version, or the call returns
   `Conflict`.

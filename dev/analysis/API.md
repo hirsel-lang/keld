@@ -1,23 +1,25 @@
 # Hirsel Dev analysis
 
-The [engine](engine/engine.hirsel) takes a Compiler capability and explicit workspace bytes. The [data types](lib/analysis.hirsel) and [typed calls](lib/service.hirsel) form a separate library that reaches no capability. A batch answers up to sixteen questions on one immutable snapshot. The library opens the base, applies any whole-file puts and deletes together, and queries the resulting snapshot. Callers that need to retain both revisions can call `open`, `edit` and `ask` directly. A refused edit never falls back to querying the base.
+The [engine](engine/engine.hirsel) is a grant-free library over Hirsel's `workspace_analysis@1` toolchain package. It takes explicit toolchain inputs and workspace bytes and holds no capability. The [data types](lib/analysis.hirsel) and [typed calls](lib/service.hirsel) form a separate library that reaches no capability. A batch answers up to sixteen questions on one immutable snapshot. The library opens the base, applies any whole-file puts and deletes together, and queries the resulting snapshot. Callers that need to retain both revisions can call `open`, `edit` and `ask` directly. A refused edit never falls back to querying the base.
 
 ## Run locally
 
-Use the registered Compiler worker, standard library and checked images.
 The [native CLI](cli/main.hirsel) reads a JSON list of one to sixteen questions
-(up to 64 KiB) on stdin. Grant the source workspace and package store separately.
+(up to 64 KiB) on stdin. Grant the source workspace, package store and Hirsel
+toolchain separately. The toolchain directory supplies `libexec/hirsel/toolchain/std@1.capture`
+with its `std@1.sha256` digest and `core-packages/<name>-1.hpkg` for each other
+toolchain package the manifests declare. The CLI refuses a capture that does
+not match its digest.
 The [collector](cli/inputs.hirsel) reads the lock, selects the deepest declared
 member for each source and loads exact non-toolchain pins. Both the CLI and
 the service recompute each library root from the bytes they read before
-passing them to the compiler. The compiler checks the dependency closure.
-The combined input
-limit is 32 MiB. A query cannot choose another directory.
+analysing them. The analysis checks the dependency closure.
+The combined input limit is 32 MiB. A query cannot choose another directory.
 
 ```sh
 printf '%s\n' '["Diagnostics",{"References":"administrator"}]' | \
   hirsel run dev/analysis/cli --frozen --package-store "$STORE" \
-    --rebind-dir "source=$PWD" --rebind-dir "packages=$STORE"
+    --rebind-dir "source=$PWD" --rebind-dir "packages=$STORE" --rebind-dir "toolchain=$KIT"
 ```
 
 Exit zero requires complete coverage with no diagnostics or dropped rows.
@@ -60,12 +62,13 @@ report cannot establish that the saved revision has no diagnostics.
 The Hub pins the [analysis Place](place/main.hirsel) in its own process. It accepts an issuer key specific to that service. The browser origin comes from the creation seed. The operator issuer is `hirsel-os`. The session issuer is `hirsel-agents` with a separate verifier. Both use the audience `compiler`.
 
 - The `installer` role can only deposit canonical library contents. `main/deposit` takes the lowercase root without a prefix, a byte offset, the total length and a 64 KiB part. Only the final part may be shorter. The returned boolean confirms whether the whole package has been verified and atomically stored. The package limit is 8 MiB.
-- The browser role `dev` and a session with a 60-second `agent:` ticket naming its Store can inspect frozen locks and query workspaces. `main/inspect_lock` takes the lock bytes as `content` and returns the member directory and library root paired with each package identity. It neither compiles nor fetches dependencies. For `main/analyze`, each caller submits the library request with `roots` replacing `pins`. The service loads at most 16 MiB of verified dependencies. A single worker owns the compiler and serializes access. Sessions have no authority to name files on the machine. A missing root refuses the request.
+- The `installer` role also deposits the toolchain inputs. `main/deposit_toolchain` takes the input `id` (`std@1` for the raw standard library capture, otherwise `<package>@1` for a toolchain package archive), the lowercase SHA-256 of the whole input as `digest`, a byte offset, the total length and a 64 KiB part. An input is limited to 32 MiB and all inputs together to 96 MiB. The service checks the digest and decodes the input before atomically replacing the stored one. The next query loads the replaced set. Queries are refused until `std@1` is present.
+- The browser role `dev` and a session with a 60-second `agent:` ticket naming its Store can inspect frozen locks and query workspaces. `main/inspect_lock` takes the lock bytes as `content` and returns the member directory and library root paired with each package identity. It neither compiles nor fetches dependencies. For `main/analyze`, each caller submits the library request with `roots` replacing `pins`. The service loads at most 16 MiB of verified dependencies. The service has no Compiler grant. A single task owns the loaded toolchain and serializes analysis. Sessions have no authority to name files on the machine. A missing root refuses the request.
 - Coverage follows each frozen lock and includes test sources. App composition and undeclared files require their own gates. The browser reports unavailable workspaces when a request or result exceeds a wire limit. The workspace API supplies diagnostics. Executing tests and producing build artifacts from the same bytes require an upstream runner contract.
 
 ## Frozen input check
 
-Dev requires saving edits to `hirsel.hcfg`, `hirsel.lock` and
+Dev requires saving edits to `hirsel.hdata`, `hirsel.lock` and
 `hirsel.test.lock` before checking a draft. The current clients read the
 member and library inventory from `hirsel.lock`. The [OS inventory test](../../tests/analysis.test.mjs)
 checks that the owner test dependency leaves those members and roots
@@ -73,10 +76,10 @@ unchanged. The installed clients still need the new Compiler operation
 before they can check workspaces with additional test-only roots.
 
 Check the source inventory and pinned bytes for the root, Desktop and Mosaic
-without opening a compiler workspace. Use the same populated store as the build.
+without analysing a workspace. Use the same populated store as the build.
 
 ```sh
-hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/frozen_inputs \
+hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/frozen_inputs \
   --package-store "$STORE" --rebind-dir "source=$PWD" --rebind-dir "packages=$STORE"
 ```
 
@@ -104,9 +107,9 @@ frame from the read-only package store. The workspaces under review are
 created in memory. Use a matching worker and frozen Analysis workspace.
 
 ```sh
-hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/dependency_review \
+hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/dependency_review \
   --rebind-dir "packages=$STORE"
-hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/app_preview_after_test_edit \
+hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/app_preview_after_test_edit \
   --rebind-dir "packages=$STORE"
 ```
 
@@ -117,9 +120,9 @@ refusals and row limits. The [workspace test](cli/inputs_test.hirsel) checks
 31 rows in the root workspace, including Desktop, and two in Mosaic.
 
 ```sh
-hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/semantic_edits
-hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/independent_reviews
-hirsel test dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/frozen_workspaces \
+hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/semantic_edits
+hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/independent_reviews
+hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/frozen_workspaces \
   --rebind-dir "source=$PWD" --rebind-dir "packages=$STORE" \
   --set host.registry.check.cpu_seconds=20 --set host.registry.check.wall_ms=20000 \
   --set host.registry.check.memory_bytes=536870912

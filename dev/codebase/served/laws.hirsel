@@ -70,7 +70,14 @@ fn the_served_place_binds_roles_and_lands_through_the_owner(
     let (keys, signer) = test_keys(random)
     let verifier = result.unwrap(place.main.verifier(keys, clock))
     let wire = runner.wire(code.describe(place.main.bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS)
-    let Ok(config) = runner.place_config(setup(net, tasks, clock, random, trace_sink), Some(wire), Some(place.main.grants(verifier, None)), None) else {
+    let Ok(
+        config,
+    ) = runner.place_config(
+        setup(net, tasks, clock, random, trace_sink),
+        Some(wire),
+        Some(place.main.grants(verifier, None)),
+        None,
+    ) else {
         fail("the service configuration was refused")
     }
     let served = match runner.fixture.start(take config, 5000u64) {
@@ -88,43 +95,90 @@ fn the_served_place_binds_roles_and_lands_through_the_owner(
     let mut agent = join(tasks, net, clock, random, address, signed(signer, "agent:lash", end))?
     let mut reader = join(tasks, net, clock, random, address, signed(signer, "reader:web", end))?
 
-    let made = runner.client.call(mut owner, codebase.create_target_entry(), codebase.NewTarget(name: "main"), 5000u32)?
+    let made = runner.client.call(
+        mut owner,
+        codebase.create_target_entry(),
+        codebase.NewTarget(name: "main"),
+        5000u32,
+    )?
     let Returned(Ok(base)) = view made.answer else {
         fail("the owner could not create the target")
     }
     let text: Bytes = [102u8, 110u8, 32u8, 0u8, 255u8, 10u8]
     let digest = codebase.digest_of(text)
     let part = codebase.PartBytes(file: clone(digest), index: 0u64, chunk: clone(text))
-    let staged = runner.client.call(mut agent, codebase.put_parts_entry(), codebase.PutParts(parts: [part]), 5000u32)?
+    let staged = runner.client.call(
+        mut agent,
+        codebase.put_parts_entry(),
+        codebase.PutParts(parts: [part]),
+        5000u32,
+    )?
     let Returned(Ok(())) = view staged.answer else {
         fail("the agent could not stage a part")
     }
-    let sealed = runner.client.call(mut agent, codebase.put_file_entry(), codebase.FileSpec(digest: clone(digest), size: list.len(text)), 5000u32)?
+    let sealed = runner.client.call(
+        mut agent,
+        codebase.put_file_entry(),
+        codebase.FileSpec(digest: clone(digest), size: list.len(text)),
+        5000u32,
+    )?
     let Returned(Ok(_)) = view sealed.answer else {
         fail("the agent could not seal a file")
     }
-    let opened = runner.client.call(mut agent, codebase.open_change_entry(), codebase.OpenChange(name: "c1", target: "main"), 5000u32)?
+    let opened = runner.client.call(
+        mut agent,
+        codebase.open_change_entry(),
+        codebase.OpenChange(name: "c1", target: "main"),
+        5000u32,
+    )?
     let Returned(Ok(_)) = view opened.answer else {
         fail("the agent could not open a change")
     }
-    let edits: List[codebase.Edit] = [Put(path: "src/main.hirsel", kind: Regular, file: clone(digest))]
-    let denied = runner.client.call(mut reader, codebase.write_entry(), codebase.Write(change: "c1", expected: clone(base), onto: None, edits: clone(edits)), 5000u32)?
+    let edits: List[
+        codebase.Edit,
+    ] = [Put(path: "src/main.hirsel", kind: Regular, file: clone(digest))]
+    let denied = runner.client.call(
+        mut reader,
+        codebase.write_entry(),
+        codebase.Write(change: "c1", expected: clone(base), onto: None, edits: clone(edits)),
+        5000u32,
+    )?
     let Returned(Error(Forbidden)) = view denied.answer else {
         fail("the served Place let a reader write")
     }
-    let wrote = runner.client.call(mut agent, codebase.write_entry(), codebase.Write(change: "c1", expected: clone(base), onto: None, edits: clone(edits)), 5000u32)?
+    let wrote = runner.client.call(
+        mut agent,
+        codebase.write_entry(),
+        codebase.Write(change: "c1", expected: clone(base), onto: None, edits: clone(edits)),
+        5000u32,
+    )?
     let Returned(Ok(Saved(tip))) = view wrote.answer else {
         fail("the agent's write was not saved")
     }
-    let proposed = runner.client.call(mut agent, codebase.propose_entry(), codebase.Propose(change: "c1", expected: clone(tip)), 5000u32)?
+    let proposed = runner.client.call(
+        mut agent,
+        codebase.propose_entry(),
+        codebase.Propose(change: "c1", expected: clone(tip)),
+        5000u32,
+    )?
     let Returned(Ok(id)) = view proposed.answer else {
         fail("the agent could not propose")
     }
-    let self_land = runner.client.call(mut agent, codebase.land_entry(), codebase.Land(target: "main", expected: clone(base), proposal: id), 5000u32)?
+    let self_land = runner.client.call(
+        mut agent,
+        codebase.land_entry(),
+        codebase.Land(target: "main", expected: clone(base), proposal: id),
+        5000u32,
+    )?
     let Returned(Error(Forbidden)) = view self_land.answer else {
         fail("the served Place let an agent land")
     }
-    let landed = runner.client.call(mut owner, codebase.land_entry(), codebase.Land(target: "main", expected: clone(base), proposal: id), 5000u32)?
+    let landed = runner.client.call(
+        mut owner,
+        codebase.land_entry(),
+        codebase.Land(target: "main", expected: clone(base), proposal: id),
+        5000u32,
+    )?
     let Returned(Ok(head)) = view landed.answer else {
         fail("the owner could not land the proposal")
     }
@@ -145,12 +199,24 @@ fn the_served_place_binds_roles_and_lands_through_the_owner(
         fail("the reader could not read the landed head")
     }
     assert(seen == head)
-    let tree = runner.client.fence(mut reader, codebase.read_tree_entry(), codebase.Page(rev: clone(head.rev), after: None), tasks, 5000u64)?
+    let tree = runner.client.fence(
+        mut reader,
+        codebase.read_tree_entry(),
+        codebase.Page(rev: clone(head.rev), after: None),
+        tasks,
+        5000u64,
+    )?
     let Found(listing) = view tree.value else {
         fail("the landed revision did not list")
     }
     assert(list.len(listing.entries) == 1u64 && listing.entries[0u64].path == "src/main.hirsel")
-    let got = runner.client.fence(mut reader, codebase.read_part_entry(), codebase.Part(file: clone(digest), index: 0u64), tasks, 5000u64)?
+    let got = runner.client.fence(
+        mut reader,
+        codebase.read_part_entry(),
+        codebase.Part(file: clone(digest), index: 0u64),
+        tasks,
+        5000u64,
+    )?
     let Found(chunk) = view got.value else {
         fail("the landed file did not read back")
     }

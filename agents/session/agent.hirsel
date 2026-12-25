@@ -28,7 +28,10 @@ pub type Handles: shareable + send {
     tables: Tables,
     turns: store.Table[Bytes, Receipt],
     apps: AppTables,
-    repo: store.Table[u64, Attached]
+    // What each run may use, by run.
+    repo: store.Table[u64, Attached],
+    about: store.Table[u64, About],
+    mail: store.Table[u64, Mail]
 }
 
 pub fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
@@ -38,12 +41,18 @@ pub fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
     let turns: store.TableDecl[Bytes, Receipt] = store.declare_table(mut d, "agents.turns")?
     let turns_table = store.finish(mut d, take turns)?
     let repo: store.TableDecl[u64, Attached] = store.declare_table(mut d, "agents.repo")?
+    let repo_table = store.finish(mut d, take repo)?
+    let about: store.TableDecl[u64, About] = store.declare_table(mut d, "agents.about")?
+    let about_table = store.finish(mut d, take about)?
+    let mail: store.TableDecl[u64, Mail] = store.declare_table(mut d, "agents.mail")?
     Ok(Handles(
         harness: take harness,
         tables: Tables(plan: take plan_table),
         apps: declare_apps(mut d)?,
         turns: take turns_table,
-        repo: store.finish(mut d, take repo)?,
+        repo: take repo_table,
+        about: take about_table,
+        mail: store.finish(mut d, take mail)?,
     ))
 }
 
@@ -62,10 +71,15 @@ fn plan_args(raw: Bytes) -> Result[List[Step], lash.Fault] {
     if list.len(raw) > PLAN_ARGS_BYTES {
         return Error(TooLarge)
     }
-    let format: std.json.Format[PlanArgs] = std.json.interop(RejectUnknown)
-        ?=> |_| BadArgs("plan format")
-    let PlanArgs(steps: take steps) = std.json.decode_typed(format, clone(raw), PLAN_ARGS_BYTES)
-        ?=> |_| BadArgs("expected {\"steps\":[{\"text\":string,\"status\":\"Pending\"|\"Active\"|\"Done\"}]}")
+    let format: std.json.Format[
+        PlanArgs,
+    ] = std.json.interop(RejectUnknown) ?=> |_| BadArgs("plan format")
+    let PlanArgs(
+        steps: take steps,
+    ) = std.json.decode_typed(format, clone(raw), PLAN_ARGS_BYTES)
+        ?=> |_| BadArgs(
+            "expected {\"steps\":[{\"text\":string,\"status\":\"Pending\"|\"Active\"|\"Done\"}]}",
+        )
     if list.len(steps) > PLAN_STEPS {
         return Error(BadArgs("a plan has at most 32 steps"))
     }
@@ -85,7 +99,7 @@ fn update_plan(
 ) -> Result[lash.Reply, lash.Fault] {
     let steps = plan_args(inv.args)?
     let n = list.len(steps)
-    store.put(mut tx, t.plan, 0u64, take steps) ?=> |_| Unavailable
+    store.put(mut tx, t.plan, 0u64, steps) ?=> |_| Unavailable
     Ok(Now(string.into_bytes("plan has \(n) steps")))
 }
 
@@ -115,18 +129,19 @@ fn plan_section(tx: store.Tx, _h: lash.Handles, t: Tables) -> Result[Option[Stri
 
 pub type Grants: send {
     handles: Handles,
-    class_session: Option[lash.ClassSession],
+    place_session: Option[lash.PlaceSession],
     context: Option[runner.TriggerContext],
     clock: Clock,
     effect: Option[lash.EffectKey],
     link: Option[Link]
 }
 
-// A delayed effect cannot pick up a newer run's project or allowance.
+// `effect` names the run whose access applies, so a delayed effect cannot pick up a newer
+// run's project or allowance.
 fn for_effect(g: Grants, ctx: runner.TriggerContext, key: lash.EffectKey) -> Grants {
     Grants(
         handles: clone(g.handles),
-        class_session: None,
+        place_session: clone(g.place_session),
         context: Some(runner.share_trigger_context(ctx)),
         clock: g.clock,
         effect: Some(key),
@@ -146,6 +161,7 @@ pub fn build(t: Tables, take backend: lash.Backend[Grants]) -> lash.Agent[Grants
         ),
     )
     tools(mut a)
+    lash.add_agent_tools(mut a, code.describe(call_agents), code.describe(deliver_reply))
     list.push(mut a.sections, lash.Section(key: "plan", render: code.describe(plan_section)))
     a
 }
@@ -161,7 +177,9 @@ fn generate(
     take request: lash.Request,
     mut _draft: Option[lash.preview.Source],
 ) -> Result[lash.Answer, lash.ModelFault] waits {
-    if uncertain(request) { return Error(Rejected("tool result in doubt, review before continuing")) }
+    if uncertain(request) {
+        return Error(Rejected("tool result in doubt, review before continuing"))
+    }
     let a = access(g) ?=> |_| Rejected("no allowance for this turn")
     let entry = inference.main.generate_entry()
     let keys: List[Bytes] = [runner.client.entry_key(entry)]
@@ -178,7 +196,10 @@ fn generate(
 // before forwarding. Any other missing answer may follow a provider charge,
 // so Lash stops the run with unresolved spend and does not retry.
 fn accounts_reply(
-    take reply: Result[runner.client.Replied[Result[lash.Answer, lash.ModelFault]], runner.client.CallError],
+    take reply: Result[
+        runner.client.Replied[Result[lash.Answer, lash.ModelFault]],
+        runner.client.CallError,
+    ],
 ) -> Result[lash.Answer, lash.ModelFault] {
     match take reply {
         Ok(runner.client.Replied(answer: Returned(take answer), ..)) => take answer,
@@ -204,14 +225,28 @@ fn accounts_reply(
             | Error(LaneIndex(_, _))
             | Error(Tls(_))
             | Error(SealedOffTls) => Error(Rejected("Accounts did not confirm the request")),
-        _ => Error(lash.provider.plan_fault(0u16, "accounts", "reply_unconfirmed", "", "", OutcomeUnknown, Unresolved)),
+        _ => Error(lash.provider.plan_fault(
+            0u16,
+            "accounts",
+            "reply_unconfirmed",
+            "",
+            "",
+            OutcomeUnknown,
+            Unresolved,
+        )),
     }
 }
+
+// What a message's turn may use: its own access, or that of an earlier run of this session.
+// The second is how a reply comes back to the run that asked for it.
+pub type Rights: codec + send = Fresh(Access) | Run(u64)
 
 pub type Message: codec + send {
     client_key: String,
     text: String,
-    access: Access,
+    rights: Rights,
+    // The agent that waits for this message's answer.
+    reply: Option[lash.ReplyTo]
 }
 
 pub type Turn: codec + send {
@@ -220,17 +255,36 @@ pub type Turn: codec + send {
     user_pos: u64
 }
 
+pub type Placed: codec + send = Started(Turn) | Queued
+
 type Receipt: codec + send {
     intent: Inline[u8, 32],
-    turn: Turn
+    turn: Option[Turn]
 }
 
+// `made` tells one request to create this agent from every other, so only its own retry
+// finds the agent it made. `made_by` is a label.
+pub type Opening: codec + send {
+    session: lash.SessionOpening,
+    made: String,
+    made_by: Option[String]
+}
+
+type About: codec + send {
+    store: store.StoreId,
+    made: String,
+    made_by: Option[String]
+}
+
+// `version` is the newest with no turn running, which is the one to fork.
 pub type Status: codec + send {
     model: String,
+    made_by: Option[String],
     scope: Option[Scope],
     version: u64,
     next_pos: u64,
     active: Option[u64],
+    waiting: u64,
     last: Option[(u64, lash.Phase)],
     plan: List[Step]
 }
@@ -249,12 +303,26 @@ pub fn initialize(
     mut tx: store.Tx,
     h: Handles,
     caller: store.Caller,
-    take opening: lash.ClassOpening,
+    take opening: Opening,
 ) -> Result[(), lash.Refused] {
-    if opening.seed.profile != PROFILE {
+    if opening.session.seed.profile != PROFILE {
         return Error(Malformed("profile"))
     }
-    lash.initialize_class_session(mut tx, h.harness, caller, take opening)
+    let Opening(session: take session, made: take made, made_by: take made_by) = take opening
+    lash.initialize_session(mut tx, h.harness, caller, take session)?
+    let here = store.info(mut tx).id.store
+    match store.fetch(tx, h.about, 0u64) ?=> |_| Storage {
+        Some(a) if a.store == here => if a.made == made {
+            Ok(())
+        } else {
+            Error(Conflict)
+        },
+        _ => {
+            let row = About(store: here, made: take made, made_by: take made_by)
+            store.put(mut tx, h.about, 0u64, row) ?=> |_| Storage
+            Ok(())
+        },
+    }
 }
 
 pub fn admit(tx: store.Tx, h: Handles, caller: store.Caller) -> Result[lash.Session, lash.Refused] {
@@ -267,88 +335,205 @@ pub fn admit(tx: store.Tx, h: Handles, caller: store.Caller) -> Result[lash.Sess
     Ok(take s)
 }
 
-// The operator grants a single turn in one Store. The idempotency key
-// includes that Store, and the digest binds all user choices and routes.
+// The idempotency key includes the Store, and the digest binds the text, routes and rights.
 pub fn submit(
     mut tx: store.Tx,
     h: Handles,
     take agent: lash.Agent[Grants, Tables],
-    w: lash.Wiring,
+    w: Wired,
     caller: store.Caller,
     take m: Message,
-) -> Result[Turn, lash.Refused] {
+) -> Result[Placed, lash.Refused] {
     let s = admit(tx, h, caller)?
-    if string.byte_len(m.client_key) == 0 || string.byte_len(m.client_key) > 256
-        || string.byte_len(m.text) == 0 || string.byte_len(m.text) > 65536 {
+    if string.byte_len(m.client_key) == 0
+        || string.byte_len(m.client_key) > 256
+        || string.byte_len(m.text) == 0
+        || string.byte_len(m.text) > lash.INLINE_LIMIT {
         return Error(Malformed("message or request key"))
     }
-    let current = store.info(mut tx).id
+    let here = store.info(mut tx).id.store
     let mut key: Bytes = list.new()
-    std.codec.put_u64(mut key, current.store.hi)
-    std.codec.put_u64(mut key, current.store.lo)
+    std.codec.put_u64(mut key, here.hi)
+    std.codec.put_u64(mut key, here.lo)
     runner.caller_key(caller, mut key) ?=> |_| TooLarge
     std.codec.encode_key(std.codec.key_bytes(), mut key, string.as_bytes(m.client_key))
-    let mut body: Bytes = list.new()
-    let codec: std.codec.Codec[Message] = std.codec.of()
-    std.codec.encode(codec, mut body, m) ?=> |_| TooLarge
-    let intent = std.sha256.hash(body)
-    if let Some(Receipt(intent: prior, turn: take turn)) = store.fetch(tx, h.turns, key) ?=> |_| Storage {
+    let intent = std.sha256.hash(encoded(m)?)
+    if let Some(
+        Receipt(intent: prior, turn: take turn),
+    ) = store.fetch(tx, h.turns, key) ?=> |_| Storage {
         if prior != intent {
             return Error(Conflict)
         }
-        return Ok(take turn)
+        return Ok(
+            match take turn {
+                Some(take t) => Started(take t),
+                None => Queued,
+            },
+        )
     }
-    if s.active_run != None || s.model != m.access.offer.model {
+    let Message(client_key: _, text: take text, rights: take rights, reply: take reply) = take m
+    let access = match take rights {
+        Fresh(take a) => take a,
+        Run(run) => match store.fetch(tx, h.repo, run) ?=> |_| Storage {
+            Some(a) if a.store == here => clone(a.access),
+            _ => return Error(NotAllowed),
+        },
+    }
+    if s.model != access.offer.model {
         return Error(Conflict)
     }
-    validate(m.access)?
-    let name = hex(codebase.digest_of(key))
+    validate(access)?
+    let mail = Mail(
+        store: here,
+        receipt: clone(key),
+        caller: clone(caller),
+        text: take text,
+        access: take access,
+        reply: take reply,
+    )
+    // One that waits already goes first.
+    if s.active_run != None || option.is_some(first_mail(mut tx, h) ?=> |_| Storage) {
+        put_mail(mut tx, h, take mail) ?=> |_| Storage
+        store.put(mut tx, h.turns, key, Receipt(intent, turn: None)) ?=> |_| Storage
+        arm_next(mut tx, h, w) ?=> |_| Storage
+        return Ok(Queued)
+    }
+    let turn = start(mut tx, h, take agent, w, mail)?
+    store.put(mut tx, h.turns, key, Receipt(intent, turn: Some(clone(turn)))) ?=> |_| Storage
+    Ok(Started(take turn))
+}
+
+// Only an idle session starts a turn.
+fn start(
+    mut tx: store.Tx,
+    h: Handles,
+    take agent: lash.Agent[Grants, Tables],
+    w: Wired,
+    m: Mail,
+) -> Result[Turn, lash.Refused] {
+    let s = admit(tx, h, m.caller)?
+    let current = store.info(mut tx).id
+    let name = hex(codebase.digest_of(m.receipt))
     let tools = turn_tools(tx, h, current.store, m.access.apps)?
-    let mut enabled: List[String] = match m.access.scope {
-        Chat => [],
-        ReadProject => ["update_plan", "read_head", "read_tree", "read_file", "read_change", "workspace_query"],
-        Propose => ["update_plan", "read_head", "read_tree", "read_file", "read_change", "workspace_query",
-            "open_change", "write_files", "propose"],
+    let mut enabled: List[
+        String,
+    ] = [
+        "agent_create",
+        "agent_send",
+        "agent_ask",
+        "agent_read",
+        "agent_list",
+        "agent_stop",
+        "agent_fork",
+    ]
+    if m.access.scope != Chat {
+        for t in [
+            "update_plan",
+            "read_head",
+            "read_tree",
+            "read_file",
+            "read_change",
+            "workspace_query",
+        ] {
+            list.push(mut enabled, string.from(t))
+        }
+    }
+    if m.access.scope == Propose {
+        for t in ["open_change", "write_files", "propose"] {
+            list.push(mut enabled, string.from(t))
+        }
     }
     for b in tools {
         list.push(mut enabled, clone(b.installed.permission.tool))
     }
-    let no_tools = list.len(enabled) == 0u64
     let narrow: lash.Narrow = Only(take enabled)
     let mut configured = take agent
     add_apps(mut configured, tools)
-    let Applied = lash.command(mut tx, h.harness, configured, w, caller, "tools-\(name)", Narrow(take narrow))? else {
+    let Applied = lash.command(
+        mut tx,
+        h.harness,
+        configured,
+        w.lash,
+        m.caller, "tools-\(name)",
+        Narrow(take narrow),
+    )? else {
         return Error(Conflict)
     }
-    let chat = lash.ChatSubmit(
-        message: lash.Submit(client_key: "message-\(name)", text: clone(m.text)),
-        no_tools,
+    let message = lash.Submit(client_key: "message-\(name)", text: clone(m.text))
+    let placed = match view m.reply {
+        Some(
+            to,
+        ) => lash.submit_ask(
+            mut tx,
+            h.harness,
+            configured,
+            w.lash,
+            m.caller,
+            clone(to),
+            take message,
+        )?,
+        None => lash.submit_chat(
+            mut tx,
+            h.harness,
+            configured,
+            w.lash,
+            m.caller,
+            lash.ChatSubmit(message: take message, no_tools: false),
+        )?,
+    }
+    let Placed(run) = placed else {
+        return Error(Conflict)
+    }
+    let before = current.version - 1u64
+    let row = Attached(
+        store: current.store,
+        run,
+        before,
+        access: clone(m.access),
+        tools: take tools,
     )
-    let Placed(run) = lash.submit_chat(mut tx, h.harness, configured, w, caller, take chat)? else {
-        return Error(Conflict)
-    }
-    let receipt = Turn(run, before: current.version - 1u64, user_pos: s.next_pos)
-    let row = Attached(store: current.store, run, access: clone(m.access), tools: take tools)
-    store.put(mut tx, h.repo, 0u64, take row) ?=> |_| Storage
-    store.put(mut tx, h.turns, take key, Receipt(intent, turn: clone(receipt))) ?=> |_| Storage
-    Ok(take receipt)
+    store.put(mut tx, h.repo, run, row) ?=> |_| Storage
+    Ok(Turn(run, before, user_pos: s.next_pos))
 }
 
+// Stops one run, or whichever is running. The messages that wait stay.
 pub fn cancel(
     mut tx: store.Tx,
     h: Handles,
-    w: lash.Wiring,
+    w: Wired,
     caller: store.Caller,
-    run: u64,
-) -> Result[lash.Finish, lash.Refused] {
-    lash.cancel(mut tx, h.harness, w, caller, run)
+    run: Option[u64],
+) -> Result[Option[lash.Finish], lash.Refused] {
+    let s = admit(tx, h, caller)?
+    let stopped = match run {
+        Some(id) => Some(id),
+        None => s.active_run,
+    }
+    let Some(id) = stopped else {
+        return Ok(None)
+    }
+    let why = lash.cancel(mut tx, h.harness, w.lash, caller, id)?
+    arm_next(mut tx, h, w) ?=> |_| Storage
+    Ok(Some(take why))
 }
 
-pub fn status(
-    mut tx: store.Tx,
+// The run started last, if this Store started it.
+fn newest(
+    tx: store.Tx,
     h: Handles,
-    caller: store.Caller,
-) -> Result[Status, lash.Refused] {
+    s: lash.Session,
+    here: store.StoreId,
+) -> Result[Option[Attached], store.Error] {
+    if s.next_run == 0u64 {
+        return Ok(None)
+    }
+    match store.fetch(tx, h.repo, s.next_run - 1u64)? {
+        Some(take a) if a.store == here => Ok(Some(take a)),
+        _ => Ok(None),
+    }
+}
+
+pub fn status(mut tx: store.Tx, h: Handles, caller: store.Caller) -> Result[Status, lash.Refused] {
     let s = admit(tx, h, caller)?
     let last: Option[(u64, lash.Phase)] = if s.next_run == 0u64 {
         None
@@ -360,16 +545,26 @@ pub fn status(
         }
     }
     let current = store.info(mut tx).id
-    let scope = match store.fetch(tx, h.repo, 0u64) ?=> |_| Storage {
-        Some(a) if a.store == current.store => Some(a.access.scope),
+    let mut version = current.version - 1u64
+    let mut scope: Option[Scope] = None
+    if let Some(a) = newest(tx, h, s, current.store) ?=> |_| Storage {
+        scope = Some(a.access.scope)
+        if s.active_run == Some(a.run) {
+            version = a.before
+        }
+    }
+    let made_by: Option[String] = match store.fetch(tx, h.about, 0u64) ?=> |_| Storage {
+        Some(a) if a.store == current.store => clone(a.made_by),
         _ => None,
     }
     Ok(Status(
         model: clone(s.model),
+        made_by: take made_by,
         scope,
-        version: current.version - 1u64,
+        version,
         next_pos: s.next_pos,
         active: s.active_run,
+        waiting: mail_count(mut tx, h) ?=> |_| Storage,
         last: take last,
         plan: read_plan(tx, h.tables) ?=> |_| Storage,
     ))

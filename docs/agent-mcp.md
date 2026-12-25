@@ -1,13 +1,13 @@
 # External MCP agents
 
-In Agents, open the session’s Apps dialog and expand **Use from an MCP client**.
-The command names the current session and birth. A replacement with the same
-name has a different birth. Set AGENTS_URL to the trusted Agents Wire URL on
+In Conversation, open the agent's app access dialog and expand **Use from an MCP client**.
+The command names that agent. A deleted agent's name is never used again, so an old
+command can't reach a different agent. Set AGENTS_URL to the trusted Agents Wire URL on
 the owner's host. Use a private terminal with tracing off. Run from the
 HirselOS root with the frozen packages available.
 
 ```sh
-AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp NAME BIRTH)" \
+AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp NAME)" \
   hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX \
   --allow main/app_tools --allow main/app_call
 ```
@@ -16,11 +16,11 @@ The [owner program](../owner/README.md) reads the Agents seed from a
 terminal. For a client that starts the bridge over stdio, issue the credential
 separately and supply it only to the bridge process as AGENT_MCP_JWT_HEX.
 Never give the client the seed. Issue a new credential after 15 minutes.
-The manager checks issuer `hirsel-os`, audience `agent-mcp` and the lowercase
-hex digest of `personal\nNAME\nBIRTH` on every connection.
+The manager checks issuer `hirsel-os`, audience `agent-mcp` and the agent's name
+in the subject on every connection.
 
 The Agents service decides everything else. It accepts this credential only
-for the two operations below and only for the session it names. The
+for the two operations below and only for the agent it names. The
 credential carries no owner, Hub, Dev, Accounts or provider authority. The
 client cannot choose a model, a host, a route or a grant, and it cannot run
 commands.
@@ -29,7 +29,7 @@ commands.
 
 `main/app_tools(())` returns `Result[List[AppTool], Failure]`, where
 `AppTool { tool: String, description: String, input: String }`. It lists the
-tools you currently allow in the session. `input` is the tool's JSON Schema as
+tools you currently allow this agent. `input` is the tool's JSON Schema as
 text.
 
 `main/app_call({request, tool, arguments})` returns

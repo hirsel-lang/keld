@@ -33,26 +33,32 @@ fn plain(path: String) -> bool {
     true
 }
 
-// Narrow one component at a time. Even a link to another public input
-// directory must not substitute a different application's files.
+// Check every directory on the way down. Even a link to another public input
+// directory must not substitute a different application's files. A narrowed
+// Dir stays open until the program ends, so stat each one instead.
 fn read(input: Dir, path: String, ceiling: u64) -> Result[Bytes, String] waits {
     if !plain(path) {
         return Error("invalid input path")
     }
-    let mut parent = input
-    if let Some(prefix) = std.path.parent(path) {
+    if let Some(parent) = std.path.parent(path) {
+        let mut folder = string.with_capacity(string.byte_len(parent))
         let mut at = 0u64
-        while let Some((part, next)) = string.next_split(prefix, at, "/") {
-            parent = std.dir.narrow(parent, part) ?=> |_| "missing or invalid directory for \(path)"
+        while let Some((part, next)) = string.next_split(parent, at, "/") {
+            if at != 0 {
+                string.push(mut folder, "/")
+            }
+            string.push(mut folder, part)
+            let Ok(Stat(kind: Directory, ..)) = std.dir.stat(input, folder) else {
+                return Error("missing or invalid directory for \(path)")
+            }
             at = next
         }
     }
-    let name = std.path.name(path)
-    let Ok(Stat(kind: File, ..)) = std.dir.stat(parent, name) else {
+    let Ok(Stat(kind: File, ..)) = std.dir.stat(input, path) else {
         return Error("expected a regular file at \(path)")
     }
     let mut body: Bytes = list.new()
-    std.file.read_bounded(parent, mut body, name, ceiling) ?=> |_| "unreadable or oversized \(path)"
+    std.file.read_bounded(input, mut body, path, ceiling) ?=> |_| "unreadable or oversized \(path)"
     if list.len(body) == 0 || option.is_none(string.view_utf8(body)) {
         return Error("expected nonempty UTF-8 at \(path)")
     }
@@ -160,7 +166,10 @@ fn write_asset(root: Dir, path: String, body: Bytes) -> Result[(), String] waits
         return Error("invalid output path")
     }
     if let Some(parent) = std.path.parent(path) {
-        let _ = std.dir.create_dir_all(root, parent) ?=> |_| "cannot create asset directory"
+        // Each created Dir stays open until the program ends.
+        if result.is_err(std.dir.stat(root, parent)) {
+            let _ = std.dir.create_dir_all(root, parent) ?=> |_| "cannot create asset directory"
+        }
     }
     let mut file = std.file.open(root, path, CreateNew) ?=> |_| "cannot create \(path)"
     std.file.write_all(mut file, body) ?=> |_| "cannot write \(path)"

@@ -1,10 +1,10 @@
 type Page: codec + send {
-    after: Option[places.PlaceKey],
+    after: Option[Bytes],
     limit: u32
 }
 
 type Inventory: codec + send {
-    revision: Bytes,
+    generation: u64,
     children: List[places.Child],
     services: List[String]
 }
@@ -13,29 +13,18 @@ type Lookup: codec + send {
     key: Bytes
 }
 
+// `generation` goes into the Intent of the next change. A key without a live
+// application has no `current`.
 type Description: codec + send {
-    revision: Bytes,
-    child: Option[places.Child],
-    activation: Option[u64]
-}
-
-type Probe: codec + send {
-    key: Bytes,
-    template: places.Template
-}
-
-type Observation: codec + send {
-    revision: Bytes,
-    child: Option[places.Child],
-    activation: Option[u64],
-    active: bool
+    generation: u64,
+    current: Option[places.Inspection]
 }
 
 type Install: codec + send {
     key: Bytes,
-    revision: Bytes,
     template: places.Template,
-    seed: Bytes
+    seed: Bytes,
+    intent: places.Intent
 }
 
 type UpgradePlan: codec + send {
@@ -49,14 +38,15 @@ type Upgrade: codec + send {
     key: Bytes,
     expected: places.PlaceKey,
     activation: u64,
-    request_id: Bytes,
     template: places.Template,
     fates: places.Fates,
+    intent: places.Intent
 }
 
 type Remove: codec + send {
     key: Bytes,
-    expected: places.PlaceKey
+    expected: places.PlaceKey,
+    intent: places.Intent
 }
 
 type Refusal: codec + send =
@@ -71,119 +61,51 @@ type Refusal: codec + send =
     | Storage
     | Busy
 
-type Command: send =
-    ListApps(Page, Sender[Result[Inventory, Refusal]])
-    | ReadCatalog(Sender[Result[Catalog, Refusal]])
-    | StartService(Provision, Sender[Result[places.Ensured, Refusal]])
-    | ReadService(ServiceName, Sender[Result[Option[places.Child], Refusal]])
-    | StopService(RetireService, Sender[Result[(), Refusal]])
-    | Describe(Lookup, Sender[Result[Description, Refusal]])
-    | Reconcile(Probe, Sender[Result[Observation, Refusal]])
-    | Add(Install, Sender[Result[places.Ensured, Refusal]])
-    | Change(Upgrade, Sender[Result[places.Moved, Refusal]])
-    | DropApp(Remove, Sender[Result[(), Refusal]])
-
-type Manager: send {
+type Hub: send {
     apps: places.Places,
-    random: Random,
-    services: List[Service],
-    inbox: Receiver[Command]
+    services: List[Service]
 }
 
-fn nonce(random: Random) -> Bytes {
-    let mut draw: Bytes = list.with_capacity(32u64)
-    host.random(random, mut draw)
-    take draw
-}
-
-fn consume(random: Random, mut revision: Bytes, expected: Bytes) -> Result[(), Refusal] {
-    if revision != expected {
-        return Error(Stale)
+fn operator(g: Grant, caller: runner.Caller) -> Option[View[Hub]] in g {
+    if !administrator(caller) {
+        return None
     }
-    revision = nonce(random)
-    Ok(())
+    match view g {
+        Operate(hub) => Some(view hub),
+        Verify(_) | Publisher(_) => None,
+    }
 }
 
-fn inventory(m: Manager, revision: Bytes, page: Page) -> Result[Inventory, Refusal] waits {
+fn applications(g: Grant, caller: runner.Caller) -> Result[places.Places, Refusal] {
+    match operator(g, caller) {
+        Some(hub) => Ok(hub.apps),
+        None => Error(Denied),
+    }
+}
+
+fn inventory(g: Grant, caller: runner.Caller, page: Page) -> Result[Inventory, Refusal] waits {
+    let Some(hub) = operator(g, caller) else {
+        return Error(Denied)
+    }
     if page.limit == 0u32 || page.limit > 64u32 {
         return Error(Invalid)
     }
     let mut names: List[String] = list.new()
-    for item in m.services {
+    for item in hub.services {
         list.push(mut names, clone(item.name))
     }
-    let children = places.list(m.apps, page.after, page.limit) ?=> Registry
-    Ok(Inventory(revision: clone(revision), children: take children, services: take names))
+    let generation = places.generation(hub.apps)
+    let children = places.list(hub.apps, generation, page.after, page.limit) ?=> Registry
+    Ok(Inventory(generation, children: take children, services: take names))
 }
 
-fn lookup(apps: places.Places, key: Bytes) -> Result[Option[places.Child], Refusal] waits {
-    let mut after: Option[places.PlaceKey] = None
-    loop {
-        let rows = places.list(apps, after, 64u32) ?=> Registry
-        if list.len(rows) == 0u64 {
-            return Ok(None)
-        }
-        for row in rows {
-            if row.key == key {
-                return Ok(Some(clone(row)))
-            }
-            after = Some(clone(row.reach.place))
-        }
+fn observe(apps: places.Places, key: Bytes) -> Result[Description, Refusal] waits {
+    let generation = places.generation(apps)
+    match places.inspect(apps, generation, key, None) {
+        Ok(take current) => Ok(Description(generation, current: Some(take current))),
+        Error(Gone) => Ok(Description(generation, current: None)),
+        Error(take why) => Error(Registry(take why)),
     }
-}
-
-fn describe_app(
-    apps: places.Places,
-    revision: Bytes,
-    key: Bytes,
-) -> Result[Description, Refusal] waits {
-    let child = lookup(apps, key)?
-    let activation = if let Some(live) = view child {
-        let inspected = places.inspect(apps, key) ?=> Registry
-        if inspected.place != live.reach.place {
-            return Error(InDoubt)
-        }
-        Some(inspected.activation)
-    } else {
-        None
-    }
-    Ok(Description(revision: clone(revision), child: take child, activation))
-}
-
-fn observe(
-    apps: places.Places,
-    revision: Bytes,
-    input: Probe,
-) -> Result[Observation, Refusal] waits {
-    let Description(
-        revision: take current,
-        child: take child,
-        activation,
-    ) = describe_app(apps, revision, input.key)?
-    let mut active = false
-    if let Some(live) = view child {
-        let selected = places.on(apps, input.template)
-        if let Some(listed) = lookup(selected, input.key)? {
-            if listed.reach.place != live.reach.place {
-                return Error(InDoubt)
-            }
-            let checked = places.inspect(selected, input.key) ?=> Registry
-            if live.reach.place != checked.place || activation != Some(checked.activation) {
-                return Error(InDoubt)
-            }
-            active = true
-        }
-    }
-    Ok(Observation(revision: take current, child: take child, activation, active))
-}
-
-fn create(
-    m: Manager,
-    mut revision: Bytes,
-    input: Install,
-) -> Result[places.Ensured, Refusal] waits {
-    consume(m.random, mut revision, input.revision)?
-    Ok(places.ensure(places.on(m.apps, input.template), input.key, input.seed) ?=> Registry)
 }
 
 fn explicit(fates: places.Fates) -> bool {
@@ -203,130 +125,91 @@ fn explicit(fates: places.Fates) -> bool {
 }
 
 // Only preparation observes current state. The saved Upgrade is the complete
-// input to the host receipt, independent of the Hub's volatile install revision.
-fn prepare_upgrade(plan: UpgradePlan, seen: Observation) -> Result[Upgrade, Refusal] {
-    if !explicit(plan.fates) { return Error(Invalid) }
-    let Some(child) = view seen.child else { return Error(Stale) }
-    let Some(activation) = seen.activation else { return Error(Stale) }
-    if !seen.active || child.key != plan.key { return Error(Stale) }
+// request, and its operation is derived from that request, so planning the same
+// change twice cannot apply it twice.
+fn prepare_upgrade(plan: UpgradePlan, seen: Description) -> Result[Upgrade, Refusal] {
+    if !explicit(plan.fates) {
+        return Error(Invalid)
+    }
+    let Some(current) = view seen.current else {
+        return Error(Stale)
+    }
+    if current.template != Some(clone(plan.current)) {
+        return Error(Stale)
+    }
     let mut request = Upgrade(
-        key: clone(plan.key), expected: clone(child.reach.place), activation,
-        request_id: b"", template: clone(plan.template), fates: clone(plan.fates),
+        key: clone(plan.key),
+        expected: clone(current.place),
+        activation: current.activation,
+        template: clone(plan.template),
+        fates: clone(plan.fates),
+        intent: places.Intent(generation: seen.generation, operation: [0u8; 16]),
     )
-    let mut raw: Bytes = b"hirsel-os/upgrade/2\n"
+    let mut raw: Bytes = b"hirsel-os/upgrade/3\n"
     let codec: std.codec.Codec[Upgrade] = std.codec.of()
     std.codec.encode(codec, mut raw, request) ?=> |_| Invalid
     let hash = std.sha256.hash(raw)
-    request.request_id = clone(bytebuf.view_inline(hash, 0, 16))
+    for i in 0u64 .. 16u64 {
+        request.intent.operation[i] = hash[i]
+    }
     Ok(take request)
 }
 
-fn plan_upgrade(
+fn review_upgrade(
     g: Grant,
     caller: runner.Caller,
-    take input: UpgradePlan,
-) -> Result[Result[Upgrade, Refusal], Capacity] waits {
-    let probe = Probe(key: clone(input.key), template: clone(input.current))
-    match reconcile(g, caller, take probe)? {
-        Error(take why) => Ok(Error(take why)),
-        Ok(seen) => Ok(prepare_upgrade(input, seen)),
-    }
+    input: UpgradePlan,
+) -> Result[Upgrade, Refusal] waits {
+    prepare_upgrade(input, observe(applications(g, caller)?, input.key)?)
 }
 
-// A retry has to reach the original host receipt even after another activation.
-// Never re-resolve the predecessor or spend a local one-shot token on this path.
-fn begin_move(random: Random, mut revision: Bytes, input: Upgrade) -> Result[(), Refusal] {
-    if !explicit(input.fates) || list.len(input.request_id) != 16u64 {
-        return Error(Invalid)
-    }
-    // Even a lost move reply can leave an earlier install observation stale.
-    revision = nonce(random)
-    Ok(())
+fn create(
+    g: Grant,
+    caller: runner.Caller,
+    input: Install,
+) -> Result[places.Ensured, Refusal] waits {
+    let apps = applications(g, caller)?
+    Ok(
+        places.ensure(
+            apps,
+            input.key,
+            input.seed,
+            Packed,
+            Some(clone(input.template)),
+            input.intent,
+        )
+            ?=> Registry,
+    )
 }
 
+// A retry reaches the original host receipt, even after another activation.
+// Never re-resolve the predecessor on this path.
 fn move_app(
-    m: Manager,
-    mut revision: Bytes,
+    g: Grant,
+    caller: runner.Caller,
     input: Upgrade,
 ) -> Result[places.Moved, Refusal] waits {
-    begin_move(m.random, mut revision, input)?
+    let apps = applications(g, caller)?
+    if !explicit(input.fates) {
+        return Error(Invalid)
+    }
     Ok(
         places.upgrade(
-            places.on(m.apps, input.template),
+            apps,
             input.key,
             input.expected,
+            input.template,
             input.activation,
-            input.request_id,
             input.fates,
+            input.intent,
         )
             ?=> Move,
     )
 }
 
-fn retire(m: Manager, mut revision: Bytes, input: Remove) -> Result[(), Refusal] waits {
-    // Invalidate any outstanding install observation, including when removal is ambiguous.
-    revision = nonce(m.random)
-    Ok(places.remove(m.apps, input.key, input.expected) ?=> Registry)
-}
-
-fn manage(take m: Manager) -> () waits {
-    let mut revision = nonce(m.random)
-    while let Ok(take command) = channel.receive(m.inbox) {
-        match take command {
-            ReadCatalog(take reply) => {
-                let _ = channel.send(reply, read_catalog(m))
-            },
-            StartService(take p, take reply) => {
-                let _ = channel.send(reply, launch_service(m, p))
-            },
-            ReadService(take p, take reply) => {
-                let _ = channel.send(reply, current_service(m, p))
-            },
-            StopService(take p, take reply) => {
-                let _ = channel.send(reply, stop_service(m, p))
-            },
-            ListApps(take p, take reply) => {
-                let _ = channel.send(reply, inventory(m, revision, p))
-            },
-            Describe(take p, take reply) => {
-                let answer = describe_app(m.apps, revision, p.key)
-                let _ = channel.send(reply, take answer)
-            },
-            Reconcile(take p, take reply) => {
-                let _ = channel.send(reply, observe(m.apps, revision, p))
-            },
-            Add(take p, take reply) => {
-                let _ = channel.send(reply, create(m, mut revision, p))
-            },
-            Change(take p, take reply) => {
-                let _ = channel.send(reply, move_app(m, mut revision, p))
-            },
-            DropApp(take p, take reply) => {
-                let _ = channel.send(reply, retire(m, mut revision, p))
-            },
-        }
-    }
-}
-
-fn dispatch[T: send](
-    grant: Grant,
-    caller: runner.Caller,
-    take command: Command,
-    take reply: Receiver[Result[T, Refusal]],
-) -> Result[Result[T, Refusal], Capacity] waits {
-    let Operate(_, inbox) = view grant else {
-        return Ok(Error(Denied))
-    }
-    if !administrator(caller) {
-        return Ok(Error(Denied))
-    }
-    let Ok(()) = channel.send(inbox, take command) else {
-        return Ok(Error(InDoubt))
-    }
-    match channel.receive(reply) {
-        Ok(take outcome) => Ok(take outcome),
-        Error(_) => Ok(Error(InDoubt)),
-    }
+fn retire(g: Grant, caller: runner.Caller, input: Remove) -> Result[(), Refusal] waits {
+    let apps = applications(g, caller)?
+    Ok(places.remove(apps, input.key, input.expected, input.intent) ?=> Registry)
 }
 
 fn list_apps(
@@ -334,14 +217,7 @@ fn list_apps(
     caller: runner.Caller,
     take input: Page,
 ) -> Result[Result[Inventory, Refusal], Capacity] waits {
-    let (
-        take send,
-        take reply,
-    ): (
-        Sender[Result[Inventory, Refusal]],
-        Receiver[Result[Inventory, Refusal]],
-    ) = channel.new(1u64)
-    dispatch(g, caller, ListApps(take input, take send), take reply)
+    Ok(inventory(g, caller, input))
 }
 
 fn describe(
@@ -349,29 +225,18 @@ fn describe(
     caller: runner.Caller,
     take input: Lookup,
 ) -> Result[Result[Description, Refusal], Capacity] waits {
-    let (
-        take send,
-        take reply,
-    ): (
-        Sender[Result[Description, Refusal]],
-        Receiver[Result[Description, Refusal]],
-    ) = channel.new(1u64)
-    dispatch(g, caller, Describe(take input, take send), take reply)
+    match applications(g, caller) {
+        Error(take why) => Ok(Error(take why)),
+        Ok(apps) => Ok(observe(apps, input.key)),
+    }
 }
 
-fn reconcile(
+fn plan_upgrade(
     g: Grant,
     caller: runner.Caller,
-    take input: Probe,
-) -> Result[Result[Observation, Refusal], Capacity] waits {
-    let (
-        take send,
-        take reply,
-    ): (
-        Sender[Result[Observation, Refusal]],
-        Receiver[Result[Observation, Refusal]],
-    ) = channel.new(1u64)
-    dispatch(g, caller, Reconcile(take input, take send), take reply)
+    take input: UpgradePlan,
+) -> Result[Result[Upgrade, Refusal], Capacity] waits {
+    Ok(review_upgrade(g, caller, input))
 }
 
 fn install(
@@ -379,14 +244,7 @@ fn install(
     caller: runner.Caller,
     take input: Install,
 ) -> Result[Result[places.Ensured, Refusal], Capacity] waits {
-    let (
-        take send,
-        take reply,
-    ): (
-        Sender[Result[places.Ensured, Refusal]],
-        Receiver[Result[places.Ensured, Refusal]],
-    ) = channel.new(1u64)
-    dispatch(g, caller, Add(take input, take send), take reply)
+    Ok(create(g, caller, input))
 }
 
 fn upgrade(
@@ -394,14 +252,7 @@ fn upgrade(
     caller: runner.Caller,
     take input: Upgrade,
 ) -> Result[Result[places.Moved, Refusal], Capacity] waits {
-    let (
-        take send,
-        take reply,
-    ): (
-        Sender[Result[places.Moved, Refusal]],
-        Receiver[Result[places.Moved, Refusal]],
-    ) = channel.new(1u64)
-    dispatch(g, caller, Change(take input, take send), take reply)
+    Ok(move_app(g, caller, input))
 }
 
 fn remove(
@@ -409,9 +260,5 @@ fn remove(
     caller: runner.Caller,
     take input: Remove,
 ) -> Result[Result[(), Refusal], Capacity] waits {
-    let (
-        take send,
-        take reply,
-    ): (Sender[Result[(), Refusal]], Receiver[Result[(), Refusal]]) = channel.new(1u64)
-    dispatch(g, caller, DropApp(take input, take send), take reply)
+    Ok(retire(g, caller, input))
 }

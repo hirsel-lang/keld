@@ -211,12 +211,12 @@ export class Codebase {
     if (writes.length > 256) throw problem("too_large", "A change can save at most 256 paths at once.");
     for (const write of writes) {
       if (write.delete) {
-        edits.push({tag: "Delete", value: write.path});
+        edits.push({tag: "Delete", value: {path: write.path}});
       } else {
         const kind = writeKinds.get(write.kind);
         if (!kind) throw problem("invalid", "Cannot change the kind of this file.");
         const file = await this.upload(write.bytes, options);
-        edits.push({tag: "Put", values: [write.path, {tag: kind}, file]});
+        edits.push({tag: "Put", value: {path: write.path, kind: {tag: kind}, file}});
       }
     }
     const answer = await this.wire.call("write", request, options);

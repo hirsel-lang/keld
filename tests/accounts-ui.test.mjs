@@ -36,7 +36,7 @@ function place(initial) {
           if (this.owner.lose === "drop") throw problem("unknown_outcome", "The Place did not confirm the operation.");
           const g = row.offer.generation + 1n;
           const a = arg.action;
-          if (a.tag === "Allow") row = status("Enabled", g, a.values[0], a.values[1], 0);
+          if (a.tag === "Allow") row = status("Enabled", g, a.value.model, a.value.calls, 0);
           else if (a.tag === "Pause") row = {...row, state: {tag: "Paused"}, offer: {...row.offer, generation: g}};
           else if (a.tag === "Resume") row = {...row, state: {tag: "Enabled"}, offer: {...row.offer, generation: g}};
           else if (a.tag === "Disconnect") row = status("Disconnected", g, row.offer.model);
@@ -90,7 +90,7 @@ test("an owner confirms the exact cap and model, guarded by the generation they 
   button("Confirm and enable").click();
   await tick();
   const [, change] = p.calls.find(c => c[0] === "configure");
-  assert.deepEqual(change, {expected: 4n, action: {tag: "Allow", values: ["openai/gpt-oss-120b", 250n]}});
+  assert.deepEqual(change, {expected: 4n, action: {tag: "Allow", value: {model: "openai/gpt-oss-120b", calls: 250n}}});
   assert.deepEqual(p.calls, [["status", undefined], ["review", change], ["configure", change]]);
   assert.equal($(".badge").textContent, "Active");
   assert.match($(".facts").textContent, /0 of 250/);

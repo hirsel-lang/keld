@@ -1,6 +1,6 @@
 // RFC 8037 Appendix A.1, a published test vector. Only the virtual clock and
 // virtual random source are used. No test writes a credential to a stream.
-fn fixture() -> Secret {
+fn fixture() -> Secret[Bytes] {
     let mut raw: Bytes = list.new()
     assert(std.hex.decode(
         mut raw,
@@ -9,7 +9,7 @@ fn fixture() -> Secret {
     result.unwrap(secret.seal(take raw, "seed(ed25519)"))
 }
 
-fn exercise(words: List[String], seed: Secret) -> Result[String, String] {
+fn exercise(words: List[String], seed: Secret[Bytes]) -> Result[String, String] {
     let request = option.unwrap(parse(words))
     let (clock, _hand) = provide.clock(0, 1000999)
     render(request, seed, clock, provide.random(0))
@@ -104,17 +104,13 @@ fn browser_credentials_are_compact_and_single_audience() {
 }
 
 @test
-fn conversation_uses_agent_verifier_and_pinned_target() {
+fn an_agent_credential_names_only_that_agent() {
     let keys = result
         .unwrap(std.jwt.jwks_public(result.unwrap(exercise(["jwks", "agent"], fixture()))))
-    let token = decode_hex(result.unwrap(exercise(["hex", "agent-mcp", "s1", "p1"], fixture())))
+    let token = decode_hex(result.unwrap(exercise(["hex", "agent-mcp", "s1"], fixture())))
     let jwt = result.unwrap(std.jwt.verify_jwt_public(token, rules("agent-mcp", 1000), keys))
-    assert(
-        jwt.claims.sub == Some("7d74691a0846a386382a2d2536749381c41a4b9d86c8ff08a0594498bbdbffce"),
-    )
+    assert(jwt.claims.sub == Some("s1"))
     assert(!result.is_ok(std.jwt.verify_jwt_public(token, rules("agent", 1000), keys)))
-    assert(jwt.claims.sub != session_subject("s1", "p2"))
-    assert(jwt.claims.sub != session_subject("s2", "p1"))
 }
 
 @test
@@ -138,12 +134,11 @@ fn no_defaults_or_arbitrary_claims() {
         ["hex", "mosaic", "owner"],
         ["hex", "codebase", "reader:other"],
         ["hex", "hub", "admin", "3600"],
-        ["hex", "agent-mcp", "personal"],
-        ["compact", "agent-mcp", "s1", "p1"],
-        ["hex", "agent-mcp", "", "p1"],
-        ["hex", "agent-mcp", "s\n1", "p1"],
-        ["hex", "agent-mcp", "s1", ""],
-        ["hex", "agent-mcp", "s1", "two words"],
+        ["hex", "agent-mcp"],
+        ["compact", "agent-mcp", "s1"],
+        ["hex", "agent-mcp", ""],
+        ["hex", "agent-mcp", "s\n1"],
+        ["hex", "agent-mcp", "s1", "p1"],
     ]
     for words in rejected {
         assert(option.is_none(parse(words)))

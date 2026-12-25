@@ -65,3 +65,46 @@ fn operations_fit_the_wire() {
     result.unwrap(runner.describe(registry, mut description))
     assert(list.len(description) > 0)
 }
+
+fn input(id: String, digest: String, part: Bytes) -> analysis.main.ToolchainChunk {
+    analysis.main.ToolchainChunk(
+        id: clone(id),
+        digest: clone(digest),
+        offset: 0,
+        total: list.len(part),
+        part: clone(part),
+    )
+}
+
+@test
+fn toolchain_inputs_are_verified_before_use(data: Dir) waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let tmp = result.unwrap(std.dir.create_temp(data, mut name))
+    let d = result.unwrap(toolchain_dir(tmp))
+    // FIPS 180-2 vector: SHA-256("abc").
+    let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    let Error(Invalid(_)) = accept_toolchain(d, input("std@1", abc, b"abd")) else {
+        fail("a std capture that differs from its digest was stored")
+    }
+    let Error(Invalid(_)) = accept_toolchain(d, input("runner@1", abc, b"abc")) else {
+        fail("bytes that are not the named toolchain archive were stored")
+    }
+    let Error(Invalid(_)) = accept_toolchain(d, input("../std@1", abc, b"abc")) else {
+        fail("a toolchain input outside the directory was accepted")
+    }
+    let Error(Unavailable(_)) = load_toolchain(d) else {
+        fail("analysis started without a std capture")
+    }
+    assert(result.unwrap(accept_toolchain(d, input("std@1", abc, b"abc"))))
+    let mut stored: Bytes = list.new()
+    result.unwrap(std.file.read_bounded(d, mut stored, "std@1", 16))
+    assert(stored == b"abc")
+    let mut seen = 0u64
+    let mut walk = std.dir.walk(d, None)
+    while let Some(entry) = result.unwrap(std.dir.next(mut walk)) {
+        assert(entry.name == "std@1")
+        seen += 1
+    }
+    assert(seen == 1)
+    result.unwrap(std.dir.remove_all(data, name))
+}

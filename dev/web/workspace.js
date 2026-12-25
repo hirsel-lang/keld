@@ -12,7 +12,7 @@ const KNOWN = new Set(["forbidden", "invalid", "missing", "exists", "moved", "st
 const CACHE_LIMIT = 96 * 1024 * 1024;
 
 export function changesInventory(paths) {
-  return paths.some(path => /(^|\/)hirsel\.(hcfg|lock|test\.lock)$/.test(path));
+  return paths.some(path => /(^|\/)hirsel\.(hdata|lock|test\.lock)$/.test(path));
 }
 
 export function normError(e, method) {

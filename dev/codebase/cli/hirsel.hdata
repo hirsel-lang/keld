@@ -9,10 +9,18 @@ pkg_v1.Package(
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),
     ],
-    program: Some(Program(grants: Some([
-        Dir("."), Stdin, Stdout, Stderr, Tasks, Clock, Random,
-        Net(Connect(cidr: "127.0.0.1/32", first_port: 1, last_port: 65535)),
-    ]))),
+    program: Some(Program(
+        grants: Some([
+            Dir("."),
+            Stdin,
+            Stdout,
+            Stderr,
+            Tasks,
+            Clock,
+            Random,
+            Net(Connect(cidr: "127.0.0.1/32", first_port: 1, last_port: 65535)),
+        ]),
+    )),
     build: Some(Build(root_limit: Some(805306368))),
     tests: Some(Tests(
         sources: [("laws.hirsel", "main")],

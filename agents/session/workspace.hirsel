@@ -4,16 +4,24 @@ type Workspace: codec + send {
 }
 
 const SOURCE_BYTES: u64 = 786432u64
+
 const ENTRY_LIMIT: u64 = 4096u64
+
 const INVENTORY_BYTES: u64 = 65536u64
 
 // Calculate the inventory from the same immutable revision as its sources.
 // A tool cannot provide alternate pins or ask the worker to follow a locator.
 fn inventory(raw: Bytes) -> Result[Workspace, lash.Fault] {
     let limits = std.data.Limits(
-        input_bytes: INVENTORY_BYTES, depth: 64, nodes: 131072, collection: 65536,
-        decoded_bytes: 4194304, comparison_bytes: 16777216, diagnostics: 8,
-        validation_steps: 16777216, validation_bytes: 4194304,
+        input_bytes: INVENTORY_BYTES,
+        depth: 64,
+        nodes: 131072,
+        collection: 65536,
+        decoded_bytes: 4194304,
+        comparison_bytes: 16777216,
+        diagnostics: 8,
+        validation_steps: 16777216,
+        validation_bytes: 4194304,
     )
     let scope = std.lock.inventory(raw, limits) ?=> |_| Refused("invalid workspace lock")
     if list.len(scope.locals) > 65 || list.len(scope.pins) > 128 {
@@ -26,7 +34,9 @@ fn inventory(raw: Bytes) -> Result[Workspace, lash.Fault] {
             list.push(mut dirs, clone(local.directory))
         }
     }
-    if list.is_empty(dirs) { return Error(Refused("no workspace members")) }
+    if list.is_empty(dirs) {
+        return Error(Refused("no workspace members"))
+    }
     for pin in scope.pins {
         list.push(mut roots, clone(pin.root))
     }
@@ -69,7 +79,10 @@ fn question(q: QueryArgs) -> Result[analysis.Question, lash.Fault] {
 
 // Read all the pages and verify the revision before selecting its files. No
 // truncated page or changed lock can be reported as a successful negative.
-fn checked_tree(mut r: Repo, rev: codebase.Digest) -> Result[List[codebase.Entry], lash.Fault] waits {
+fn checked_tree(
+    mut r: Repo,
+    rev: codebase.Digest,
+) -> Result[List[codebase.Entry], lash.Fault] waits {
     let mut after: Option[String] = None
     let mut entries: List[codebase.Entry] = list.new()
     loop {
@@ -81,8 +94,11 @@ fn checked_tree(mut r: Repo, rev: codebase.Digest) -> Result[List[codebase.Entry
         for entry in listing.entries {
             list.push(mut entries, clone(entry))
         }
-        let Some(next) = view listing.next else { break }
-        if list.len(listing.entries) == 0 || listing.entries[list.len(listing.entries) - 1].path != next {
+        let Some(next) = view listing.next else {
+            break
+        }
+        if list.len(listing.entries) == 0
+            || listing.entries[list.len(listing.entries) - 1].path != next {
             return Error(Unavailable)
         }
         after = Some(clone(next))
@@ -123,10 +139,10 @@ fn placement(w: Workspace, path: String) -> Option[(u64, String)] {
         }
     }
     let relative = string.from(string.slice(path, score, string.byte_len(path)))
-    if chosen == 0 && !package && relative != "hirsel.hcfg" {
+    if chosen == 0 && !package && relative != "hirsel.hdata" {
         return None
     }
-    if relative == "hirsel.hcfg" || string.ends_with(relative, ".hirsel") {
+    if relative == "hirsel.hdata" || string.ends_with(relative, ".hirsel") {
         return Some((chosen, take relative))
     }
     None
@@ -142,7 +158,11 @@ fn request_at(
         return Error(BadArgs("choose a workspace directory or . for the root"))
     }
     let tree = checked_tree(mut r, rev)?
-    let prefix = if directory == "." { "" } else { "\(directory)/" }
+    let prefix = if directory == "." {
+        ""
+    } else {
+        "\(directory)/"
+    }
     let mut found: Option[Workspace] = None
     for entry in tree {
         if entry.path == "\(prefix)hirsel.lock" {
@@ -159,8 +179,12 @@ fn request_at(
     let mut members = workspace_members(w)
     let mut remaining = SOURCE_BYTES
     for entry in tree {
-        let Some(name) = string.strip_prefix(entry.path, prefix) else { continue }
-        let Some((at, take path)) = placement(w, name) else { continue }
+        let Some(name) = string.strip_prefix(entry.path, prefix) else {
+            continue
+        }
+        let Some((at, take path)) = placement(w, name) else {
+            continue
+        }
         if let Symlink = entry.kind {
             return Error(Refused("a workspace input is a symbolic link"))
         }
@@ -182,21 +206,18 @@ fn request_at(
     ))
 }
 
-fn ask_engine(
-    mut r: Repo,
-    take request: analysis.main.Request,
-) -> Result[Bytes, lash.Fault] waits {
+fn ask_engine(mut r: Repo, take request: analysis.main.Request) -> Result[Bytes, lash.Fault] waits {
     let callee = analysis.main.analyze_entry()
     let replied = runner.client.call(mut r.client, callee, take request, int.truncate(REPO_MS))
         ?=> |_| Unavailable
     let runner.client.Replied(answer: Returned(take answer), ..) = take replied else {
         return Error(Unavailable)
     }
-    let format: std.json.Format[Result[List[analysis.Answer], analysis.Failure]] =
-        std.json.typed() ?=> |_| Unavailable
+    let format: std.json.Format[
+        Result[List[analysis.Answer], analysis.Failure],
+    ] = std.json.typed() ?=> |_| Unavailable
     let mut out = string.new()
-    let mut scratch: Bytes = list.new()
-    std.json.push_typed(mut out, format, answer, mut scratch) ?=> |_| Unavailable
+    std.json.push_typed(mut out, format, answer) ?=> |_| Unavailable
     if string.byte_len(out) > 65536u64 {
         return Error(TooLarge)
     }
@@ -208,8 +229,12 @@ fn workspace_query(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] wait
     let rev = digest_arg(parsed.rev)?
     let q = question(parsed)?
     let a = access(g)?
-    let Some(project) = view a.project else { return Error(Refused("no project for this turn")) }
-    let Some(service) = view project.compiler else { return Error(Refused("no compiler for this project")) }
+    let Some(project) = view a.project else {
+        return Error(Refused("no project for this turn"))
+    }
+    let Some(service) = view project.compiler else {
+        return Error(Refused("no compiler for this project"))
+    }
     let mut repo = project_link(g, a)?
     let result = request_at(mut repo, rev, parsed.workspace, take q)
     close(take repo)
@@ -227,8 +252,7 @@ fn add_workspace_tool(mut a: lash.Agent[Grants, Tables]) {
         mut a.tools,
         lash.outside(
             "workspace_query",
-            "Ask the compiler at a saved tree revision. Workspace is the directory containing hirsel.lock, or . for the root. Definition takes a workspace-relative path and zero-based UTF-8 byte offset. References, dependents and authority take a symbol. Check coverage and dropped rows before reporting absence.",
-            "{\"type\":\"object\",\"properties\":{\"rev\":\(REV),\"workspace\":{\"type\":\"string\"},\"operation\":{\"enum\":[\"diagnostics\",\"definition\",\"references\",\"dependents\",\"authority\"]},\"symbol\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"},\"offset\":{\"type\":\"integer\",\"minimum\":0},\"transitive\":{\"type\":\"boolean\"}},\"required\":[\"rev\",\"workspace\",\"operation\"],\"additionalProperties\":false}",
+            "Ask the compiler at a saved tree revision. Workspace is the directory containing hirsel.lock, or . for the root. Definition takes a workspace-relative path and zero-based UTF-8 byte offset. References, dependents and authority take a symbol. Check coverage and dropped rows before reporting absence.", "{\"type\":\"object\",\"properties\":{\"rev\":\(REV),\"workspace\":{\"type\":\"string\"},\"operation\":{\"enum\":[\"diagnostics\",\"definition\",\"references\",\"dependents\",\"authority\"]},\"symbol\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"},\"offset\":{\"type\":\"integer\",\"minimum\":0},\"transitive\":{\"type\":\"boolean\"}},\"required\":[\"rev\",\"workspace\",\"operation\"],\"additionalProperties\":false}",
             Repeatable(2u64),
             code.describe(workspace_query),
         ),

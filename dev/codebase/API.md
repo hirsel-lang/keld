@@ -198,7 +198,7 @@ Bind the library and call the entries with `runner.client`. The library exposes
 types and callees only; `Tables` is opaque and no table handle or transaction body
 is public.
 
-```hcfg
+```hdata
 ("codebase", Inherit)
 ```
 

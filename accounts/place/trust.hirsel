@@ -1,7 +1,10 @@
 pub const ISSUER_JWKS: String = "{\"keys\":[]}"
+
 pub const SESSION_JWKS: String = "{\"keys\":[]}"
 
-pub fn origins() -> List[String] { [] }
+pub fn origins() -> List[String] {
+    []
+}
 
 pub fn browser_origin(seed: places.Seed) -> Result[std.http_origin.OriginPolicy, Exit] {
     let raw = places.seed_bytes(seed)

@@ -42,7 +42,7 @@ export function decodeStatus(raw) {
 }
 
 export const actions = {
-  allow: (model, calls) => ({tag: "Allow", values: [model, BigInt(calls)]}),
+  allow: (model, calls) => ({tag: "Allow", value: {model, calls: BigInt(calls)}}),
   pause: () => ({tag: "Pause"}),
   resume: () => ({tag: "Resume"}),
   disconnect: () => ({tag: "Disconnect"}),

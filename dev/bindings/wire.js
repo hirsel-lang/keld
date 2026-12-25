@@ -74,7 +74,7 @@ function refusal(reason) {
       return problem("forbidden", "This credential does not permit the operation.");
     case "Invalid": return problem("invalid", "Invalid request" + (reason.value ? " (" + reason.value + ")." : "."));
     case "Absent": case "Missing": case "NotFound": return problem("missing", "This item is unavailable.");
-    case "Exists": return problem("exists", "That name is already in use.");
+    case "Exists": case "Taken": return problem("exists", "That name is already in use.");
     case "Conflict": return problem("stale", "Another operation changed this session.");
     case "Stale": return problem("stale", "The reviewed change is no longer current.");
     case "Moved": return problem("moved", "The revision moved.", ref(reason.value));

@@ -7,7 +7,7 @@ fn library() -> analysis.Member {
         directory: "lib",
         files: [
             analysis.File(
-                path: "hirsel.hcfg",
+                path: "hirsel.hdata",
                 content: b"pkg_v1.Package(name: \"dev.example/lib\", version: \"1.0.0\", min_hirsel: \"0.6.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"lib\")], dependencies: [])\n",
             ),
             analysis.File(path: "main.hirsel", content: b"pub fn entry_point() -> u64 { 7u64 }\n"),
@@ -20,7 +20,7 @@ fn consumer(take text: Bytes) -> analysis.Member {
         directory: "caller",
         files: [
             analysis.File(
-                path: "hirsel.hcfg",
+                path: "hirsel.hdata",
                 content: b"pkg_v1.Package(name: \"local/caller\", version: \"1.0.0\", min_hirsel: \"0.6.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"caller\")], dependencies: [(\"api\", Path(package: \"dev.example/lib\", major: 1, path: \"../lib\", authority: []))])\n",
             ),
             analysis.File(path: "main.hirsel", content: take text),
@@ -58,15 +58,14 @@ fn covered(member: analysis.MemberResult) -> bool {
 
 fn payload(rows: List[analysis.Answer]) -> String {
     let mut line = string.new()
-    let mut scratch: Bytes = list.new()
     let format: std.json.Format[List[analysis.Answer]] = result.unwrap(std.json.typed())
-    result.unwrap(std.json.push_typed(mut line, format, rows, mut scratch))
+    result.unwrap(std.json.push_typed(mut line, format, rows))
     take line
 }
 
-fn complete(c: Compiler, request: analysis.Request) -> List[analysis.Answer] waits {
-    let Ok(take answers) = engine.run(c, request) else {
-        fail("compiler did not answer the workspace request")
+fn complete(tools: engine.Toolchain, request: analysis.Request) -> List[analysis.Answer] {
+    let Ok(take answers) = engine.run(tools, request) else {
+        fail("analysis did not answer the workspace request")
     }
     assert(list.len(answers) == list.len(request.queries))
     for answer in answers {
@@ -89,7 +88,8 @@ fn complete(c: Compiler, request: analysis.Request) -> List[analysis.Answer] wai
 }
 
 @test
-fn semantic_edits(c: Compiler) waits {
+fn semantic_edits(_source: Dir, _packages: Dir, toolchain: Dir) waits {
+    let c = result.unwrap(read_toolchain(toolchain, []))
     let mut before = fixture([library()], [])
     before.queries = [References("entry_point")]
     let early = complete(c, before)
@@ -168,7 +168,7 @@ fn semantic_edits(c: Compiler) waits {
         ],
     )
     let Error(Invalid(_)) = engine.run(c, conflict) else {
-        fail("the compiler accepted two edits of one file in a batch")
+        fail("analysis accepted two edits of one file in a batch")
     }
 }
 
@@ -206,13 +206,14 @@ fn incomplete(answer: analysis.Answer, damage: Damage) {
 }
 
 @test
-fn independent_reviews(c: Compiler) waits {
+fn independent_reviews(_source: Dir, _packages: Dir, toolchain: Dir) waits {
+    let c = result.unwrap(read_toolchain(toolchain, []))
     let source = consumer(client_source())
     let reviewed = fixture([library(), clone(source)], [])
     let original = match engine.open(c, reviewed) {
         Ok(take snapshot) => take snapshot,
-        Error(Unavailable(reason)) => fail("Compiler unavailable: \(reason)"),
-        Error(_) => fail("Compiler refused the reviewed workspace"),
+        Error(Unavailable(reason)) => fail("analysis unavailable: \(reason)"),
+        Error(_) => fail("analysis refused the reviewed workspace"),
     }
     let references: analysis.Question = References("entry_point")
     let before = result.unwrap(engine.ask(original, references, 100))
@@ -227,15 +228,12 @@ fn independent_reviews(c: Compiler) waits {
     assert(before.revision != later.revision && list.is_empty(later.sites))
     assert(list.len(later.members) == 2 && covered(later.members[0]) && covered(later.members[1]))
     let missing = result
-        .unwrap(engine.edit(edited, [Delete(directory: "caller", path: "hirsel.hcfg")]))
+        .unwrap(engine.edit(edited, [Delete(directory: "caller", path: "hirsel.hdata")]))
     let partial = result.unwrap(engine.ask(missing, references, 100))
+    // Like `hirsel check`, a member whose sibling lacks its manifest is unavailable.
     assert(list.len(partial.members) == 2)
     for member in partial.members {
-        if member.directory == "caller" {
-            assert(!covered(member))
-        } else {
-            assert(member.directory == "lib" && covered(member))
-        }
+        assert((member.directory == "caller" || member.directory == "lib") && !covered(member))
     }
     let retained = result.unwrap(engine.ask(original, references, 100))
     let reopened = result.unwrap(engine.open(c, fixture([clone(source), library()], [])))

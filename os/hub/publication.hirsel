@@ -51,24 +51,14 @@ type Finish: codec + send {
     upload: places.Upload
 }
 
-fn authorized(g: Grant, caller: runner.Caller) -> Option[places.Places] {
-    if !administrator(caller) {
-        return None
-    }
-    match view g {
-        Operate(apps, _) => Some(apps),
-        Verify(_) | Publisher(_) => None,
-    }
-}
-
 type Receipt: codec + send {
-    ticket: Bytes
+    intent: places.Intent
 }
 
-// The caller knows the operation before sending. The trigger retains the exact
+// The caller knows the intent before sending. The trigger retains the exact
 // ordered tree, including the finished asset handle, across process restarts.
 type Build: codec + send {
-    operation: Bytes,
+    intent: places.Intent,
     tree: places.Tree
 }
 
@@ -81,6 +71,13 @@ type Handles: shareable + send {
     requests: store.Table[Bytes, Reservation],
     latest: store.Table[u64, runner.triggers.Id],
     attempts: runner.triggers.Tables
+}
+
+fn receipt_key(intent: places.Intent) -> Result[Bytes, Refusal] {
+    let codec: std.codec.Codec[places.Intent] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    std.codec.encode(codec, mut raw, intent) ?=> |_| Invalid
+    Ok(take raw)
 }
 
 fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
@@ -96,7 +93,7 @@ fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
 fn publication_entries() -> runner.triggers.Entries {
     let mut entries = runner.triggers.empty_entries()
     let target = result.unwrap(runner.triggers.granted_attempt(code.describe(admit)))
-    result.unwrap(runner.triggers.allow(mut entries, take target))
+    result.unwrap(runner.triggers.allow(mut entries, target))
     take entries
 }
 
@@ -105,16 +102,20 @@ fn publish(
     h: Handles,
     caller: runner.Caller,
     take build: Build,
-) -> Result[Bytes, Refusal] {
-    if !administrator(caller) { return Error(Denied) }
-    if list.len(build.operation) != 16u64 { return Error(Invalid) }
+) -> Result[(), Refusal] {
+    if !administrator(caller) {
+        return Error(Denied)
+    }
+    let key = receipt_key(build.intent)?
     let mut raw: Bytes = list.new()
     let codec: std.codec.Codec[places.Tree] = std.codec.of()
     std.codec.encode(codec, mut raw, build.tree) ?=> |_| Invalid
     let digest = std.sha256.hash(raw)
-    if let Some(old) = store.fetch(tx, h.requests, build.operation) ?=> |_| Storage {
-        if old.digest != digest { return Error(Conflict) }
-        return Ok(clone(build.operation))
+    if let Some(old) = store.fetch(tx, h.requests, key) ?=> |_| Storage {
+        if old.digest != digest {
+            return Error(Conflict)
+        }
+        return Ok(())
     }
     if let Some(last) = store.fetch(tx, h.latest, 0u64) ?=> |_| Storage {
         if option.is_some(runner.triggers.fetch_pending(tx, h.attempts, last) ?=> |_| Storage) {
@@ -123,11 +124,17 @@ fn publish(
     }
     let target = runner.triggers.granted_attempt(code.describe(admit)) ?=> |_| Storage
     let trigger = runner.triggers.write(
-        mut tx, h.attempts, publication_entries(), target, build, AfterCommit,
-    ) ?=> |_| Storage
-    store.put(mut tx, h.requests, build.operation, Reservation(digest, trigger)) ?=> |_| Storage
+        mut tx,
+        h.attempts,
+        publication_entries(),
+        target,
+        build,
+        AfterCommit,
+    )
+        ?=> |_| Storage
+    store.put(mut tx, h.requests, key, Reservation(digest, trigger)) ?=> |_| Storage
     store.put(mut tx, h.latest, 0u64, trigger) ?=> |_| Storage
-    Ok(clone(build.operation))
+    Ok(())
 }
 
 fn publication(
@@ -136,9 +143,10 @@ fn publication(
     caller: runner.Caller,
     take input: Receipt,
 ) -> Result[Option[Publication], Refusal] {
-    if !administrator(caller) { return Error(Denied) }
-    if list.len(input.ticket) != 16u64 { return Error(Invalid) }
-    let Some(row) = store.fetch(tx, h.requests, input.ticket) ?=> |_| Storage else {
+    if !administrator(caller) {
+        return Error(Denied)
+    }
+    let Some(row) = store.fetch(tx, h.requests, receipt_key(input.intent)?) ?=> |_| Storage else {
         return Error(InDoubt)
     }
     match runner.triggers.fetch_outcome(tx, h.attempts, row.trigger) ?=> |_| Storage {
@@ -149,7 +157,9 @@ fn publication(
         },
         Some(_) => Error(InDoubt),
         None => {
-            let Some(p) = runner.triggers.fetch_pending(tx, h.attempts, row.trigger) ?=> |_| Storage else {
+            let Some(
+                p,
+            ) = runner.triggers.fetch_pending(tx, h.attempts, row.trigger) ?=> |_| Storage else {
                 return Error(InDoubt)
             }
             if runner.triggers.cancelling(p) || option.is_some(runner.triggers.parked_by(p)) {
@@ -166,15 +176,19 @@ fn admit(
     _caller: runner.Caller,
     take build: Build,
 ) -> Result[Result[Publication, Refusal], Capacity] waits {
-    let Publisher(apps) = view g else { return Ok(Error(Denied)) }
-    if let Error(_) = runner.trigger_boundary(ctx) { return Ok(Error(InDoubt)) }
+    let Publisher(apps) = view g else {
+        return Ok(Error(Denied))
+    }
+    if let Error(_) = runner.trigger_boundary(ctx) {
+        return Ok(Error(InDoubt))
+    }
     // This is the owner's open class. Installed releases require separate review.
-    let answer = places.publish(apps, build.tree, build.operation, None)
+    let answer = places.publish(apps, build.tree, None, build.intent)
     Ok(resolve_admission(
-        build.operation,
+        build.intent,
         take answer,
-        scoped fn(ticket: Bytes) -> Result[places.Published, places.PublishRefused] waits {
-            places.publication(apps, ticket)
+        scoped fn(intent: places.Intent) -> Result[places.Published, places.PublishRefused] waits {
+            places.publication(apps, intent)
         },
     ))
 }
@@ -182,12 +196,12 @@ fn admit(
 // Runner can report Unavailable when the relay loses the host reply. Only
 // consult the receipt. Submitting the tree again could start another build.
 fn resolve_admission(
-    operation: Bytes,
+    intent: places.Intent,
     take answer: Result[places.Published, places.PublishRefused],
-    read: scoped fn(Bytes) -> Result[places.Published, places.PublishRefused] waits,
+    read: scoped fn(places.Intent) -> Result[places.Published, places.PublishRefused] waits,
 ) -> Result[Publication, Refusal] waits {
     match take answer {
-        Error(InDoubt) | Error(Unavailable) => host_receipt(read(operation)),
+        Error(InDoubt) | Error(Unavailable) => host_receipt(read(intent)),
         take other => describe_publication(take other),
     }
 }
@@ -203,19 +217,16 @@ fn host_receipt(
 }
 
 // The covered Store read cannot consult Places once an attempt is parked
-// or has recorded an uncertain result. This entry only reads the host ticket.
+// or has recorded an uncertain result. This entry only reads the host receipt.
 fn publication_status(
     g: Grant,
     caller: runner.Caller,
     take input: Receipt,
 ) -> Result[Result[Publication, Refusal], Capacity] waits {
-    let Some(apps) = authorized(g, caller) else {
+    let Ok(apps) = applications(g, caller) else {
         return Ok(Error(Denied))
     }
-    if list.len(input.ticket) != 16u64 {
-        return Ok(Error(Invalid))
-    }
-    Ok(host_receipt(places.publication(apps, input.ticket)))
+    Ok(host_receipt(places.publication(apps, input.intent)))
 }
 
 fn describe_publication(
@@ -245,7 +256,7 @@ fn begin_assets(
     caller: runner.Caller,
     take input: Assets,
 ) -> Result[Result[places.Upload, places.PublishRefused], Capacity] waits {
-    let Some(apps) = authorized(g, caller) else {
+    let Ok(apps) = applications(g, caller) else {
         return Ok(Error(Denied("administrator required")))
     }
     let mut files: List[places.AssetFile] = list.new()
@@ -257,6 +268,7 @@ fn begin_assets(
     }
     Ok(places.begin_assets(
         apps,
+        places.generation(apps),
         places.AssetManifest(roots: clone(input.roots), files: take files),
     ))
 }
@@ -266,7 +278,7 @@ fn begin_packages(
     caller: runner.Caller,
     take input: Packages,
 ) -> Result[Result[places.Upload, places.PublishRefused], Capacity] waits {
-    let Some(apps) = authorized(g, caller) else {
+    let Ok(apps) = applications(g, caller) else {
         return Ok(Error(Denied("administrator required")))
     }
     let mut roots: List[places.PackageRoot] = list.new()
@@ -276,7 +288,7 @@ fn begin_packages(
         }
         list.push(mut roots, places.PackageRoot(root, len: package.len))
     }
-    Ok(places.begin_packages(apps, roots))
+    Ok(places.begin_packages(apps, places.generation(apps), roots))
 }
 
 fn need(
@@ -284,7 +296,7 @@ fn need(
     caller: runner.Caller,
     take input: Need,
 ) -> Result[Result[Needed, places.PublishRefused], Capacity] waits {
-    let Some(apps) = authorized(g, caller) else {
+    let Ok(apps) = applications(g, caller) else {
         return Ok(Error(Denied("administrator required")))
     }
     match places.need(apps, input.upload, input.cursor) {
@@ -304,7 +316,7 @@ fn put(
     caller: runner.Caller,
     take input: Put,
 ) -> Result[Result[(), places.PublishRefused], Capacity] waits {
-    let Some(apps) = authorized(g, caller) else {
+    let Ok(apps) = applications(g, caller) else {
         return Ok(Error(Denied("administrator required")))
     }
     let Some(digest) = (inline.from_bytes(input.digest) : Option[Inline[u8, 32]]) else {
@@ -318,7 +330,7 @@ fn finish_assets(
     caller: runner.Caller,
     take input: Finish,
 ) -> Result[Result[places.AssetSet, places.PublishRefused], Capacity] waits {
-    let Some(apps) = authorized(g, caller) else {
+    let Ok(apps) = applications(g, caller) else {
         return Ok(Error(Denied("administrator required")))
     }
     Ok(places.finish_assets(apps, input.upload))
@@ -329,7 +341,7 @@ fn finish_packages(
     caller: runner.Caller,
     take input: Finish,
 ) -> Result[Result[(), places.PublishRefused], Capacity] waits {
-    let Some(apps) = authorized(g, caller) else {
+    let Ok(apps) = applications(g, caller) else {
         return Ok(Error(Denied("administrator required")))
     }
     Ok(places.finish_packages(apps, input.upload))

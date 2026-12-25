@@ -26,33 +26,17 @@ fn allowed(aud: String, sub: String, output: Output) -> bool {
     aud == "mosaic" && sub == "artist"
 }
 
-fn session_subject(name: String, birth: String) -> Option[String] {
+// An agent is its name, which its owner never uses for another.
+fn agent_name(name: String) -> bool {
     if string.byte_len(name) == 0 || string.byte_len(name) > 64 {
-        return None
+        return false
     }
     for c in string.as_bytes(name) {
         if !(c >= b'a' && c <= b'z') && !int.is_ascii_digit(c) && c != b'_' && c != b'-' {
-            return None
+            return false
         }
     }
-    if string.byte_len(birth) == 0 || string.byte_len(birth) > 256 {
-        return None
-    }
-    for c in string.as_bytes(birth) {
-        if c < 33 || c > 126 {
-            return None
-        }
-    }
-    let hash = std.sha256.hash(string.as_bytes("personal\n\(name)\n\(birth)"))
-    let mut subject: Bytes = list.new()
-    std.hex.append_from(
-        mut subject,
-        32,
-        scoped fn(i: u64) -> u8 {
-            hash[i]
-        },
-    )
-    Some(result.unwrap(string.from_utf8(take subject)))
+    true
 }
 
 fn parse(words: List[String]) -> Option[Request] {
@@ -74,10 +58,6 @@ fn parse(words: List[String]) -> Option[Request] {
         }
         return None
     }
-    if words[0] == "hex" && aud == "agent-mcp" && count == 4 {
-        let subject = session_subject(words[2], words[3])?
-        return Some(Request(output: Hex, audience: "agent-mcp", subject: take subject))
-    }
     if count != 3 || (words[0] != "compact" && words[0] != "hex") {
         return None
     }
@@ -86,7 +66,12 @@ fn parse(words: List[String]) -> Option[Request] {
     } else {
         Compact
     }
-    if !allowed(aud, words[2], output) {
+    let permitted = if aud == "agent-mcp" {
+        output == Hex && agent_name(words[2])
+    } else {
+        allowed(aud, words[2], output)
+    }
+    if !permitted {
         return None
     }
     Some(Request(output, audience: clone(aud), subject: clone(words[2])))
@@ -101,7 +86,12 @@ fn jwks(public: Bytes) -> String {
     take text
 }
 
-fn render(request: Request, seed: Secret, clock: Clock, random: Random) -> Result[String, String] {
+fn render(
+    request: Request,
+    seed: Secret[Bytes],
+    clock: Clock,
+    random: Random,
+) -> Result[String, String] {
     let mut public: Bytes = list.with_capacity(32)
     let key = secret.sign_key_from_seed(Ed25519, seed, "sign(ed25519)", mut public)
         ?=> |_| "Expected an Ed25519 seed of exactly 32 bytes."
@@ -157,7 +147,7 @@ fn run(
     }
     let Some(request) = parse(words) else {
         return Error(
-            "Usage: jwks SERVICE | hex AUDIENCE SUBJECT | compact AUDIENCE SUBJECT | hex agent-mcp NAME BIRTH | profile VIEW ORIGIN WIRE [WIRE] [--project NAME] [--surface ORIGIN] [--conversation ORIGIN] [--accounts ORIGIN]",
+            "Usage: jwks SERVICE | hex AUDIENCE SUBJECT | compact AUDIENCE SUBJECT | hex agent-mcp NAME | profile VIEW ORIGIN WIRE [WIRE] [--project NAME] [--surface ORIGIN] [--conversation ORIGIN] [--accounts ORIGIN]",
         )
     }
     if request.output != Jwks && stdout.is_terminal(out) {
@@ -169,7 +159,7 @@ fn run(
     let prompt = if request.output == Jwks {
         "Show public JWKS for \(request.audience)."
     } else if request.audience == "agent-mcp" {
-        "Issue a 15-minute agent-mcp credential for \(words[2]) at birth \(words[3]) using the agent key."
+        "Issue a 15-minute agent-mcp credential for the agent \(request.subject) using the agent key."
     } else {
         "Issue a 15-minute \(request.audience) credential for \(request.subject)."
     }

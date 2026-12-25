@@ -1,0 +1,256 @@
+// What an agent asks of the owner's other agents. The caller is the agent that signed the
+// request, and every agent here is the personal owner's.
+fn agent_fault(e: Failure) -> lash.Fault {
+    match e {
+        Busy | InDoubt | Unavailable(_) => Unavailable,
+        Unauthorized => Refused("not allowed"),
+        NotFound => Refused("there is no agent with that name"),
+        Taken => Refused("that name is taken, or was; choose another"),
+        Conflict => Refused("this request does not match the one it repeats"),
+        TooLarge => Refused("too large"),
+        Invalid(why) => Refused(clone(why)),
+    }
+}
+
+fn serve_agent(
+    g: Manager,
+    caller: runner.Caller,
+    take ask: session.agent.AgentsAsk,
+) -> Result[String, Failure] waits {
+    let tenant = tenant_of(auth.personal())?
+    let from = string.from_utf8(clone(caller.subject)) ?=> |_| Unauthorized
+    let session.agent.AgentsAsk(key: take key, offer: take offer, scope, call: take call) = take ask
+    let made = "a/\(from)/\(key)"
+    match take call {
+        Reply(take reply) => {
+            deliver(g, tenant, from, take reply)?
+            Ok("")
+        },
+        Request(CreateAgent(take n)) => {
+            let lash.NewAgent(
+                name: take name,
+                instructions: take instructions,
+                message: take message,
+                reply: take reply,
+            ) = take n
+            let system = match take instructions {
+                Some(take s) => take s,
+                None => string.from(SYSTEM),
+            }
+            let maker = Maker(made: clone(made), by: Some(clone(from)))
+            make(g, tenant, name, take system, offer.model, take maker)?
+            let Some(text) = take message else {
+                return Ok("created \(name)")
+            }
+            let owed = reply == Some(true)
+            let to = answer_to(from, key, owed)
+            let _ = tell(g, tenant, from, name, take made, text, take offer, scope, take to)?
+            Ok(
+                if owed {
+                    "created \(name); its answer will come to you as a message"
+                } else {
+                    "created \(name); it has started on your message"
+                },
+            )
+        },
+        Request(SendAgent(take m)) => {
+            let placed = tell(g, tenant, from, m.name, take made, m.text, take offer, scope, None)?
+            Ok("sent to \(m.name)\(waiting(placed))")
+        },
+        Request(AskAgent(take m)) => {
+            let to = answer_to(from, key, true)
+            let placed = tell(
+                g,
+                tenant,
+                from,
+                m.name,
+                take made,
+                m.text,
+                take offer,
+                scope,
+                take to,
+            )?
+            Ok("asked \(m.name)\(waiting(placed)); its answer will come to you as a message")
+        },
+        Request(ReadAgent(take p)) => read_agent(g, tenant, p.name, p.before),
+        Request(ListAgents(take p)) => {
+            let page = names(g, tenant, p.after)?
+            let mut out = string.new()
+            for name in page {
+                string.push(mut out, "\(name)\n")
+            }
+            let full: u64 = int.widen(LIST_PAGE)
+            if list.len(page) == full {
+                string.push(mut out, "(there may be more, after \(page[full - 1u64]))\n")
+            } else if list.is_empty(page) {
+                string.push(mut out, "(no more agents)\n")
+            }
+            Ok(take out)
+        },
+        Request(StopAgent(take n)) => {
+            let stopped = relay(g, tenant, n.name, session.main.cancel_entry(), None)?
+            Ok(
+                if option.is_some(stopped) {
+                    "stopped \(n.name)"
+                } else {
+                    "\(n.name) was not working"
+                },
+            )
+        },
+        Request(ForkAgent(take f)) => {
+            branch(g, tenant, f.from, f.name, Maker(made: take made, by: Some(clone(from))))?
+            Ok("created \(f.name) with a copy of \(f.from)'s conversation")
+        },
+    }
+}
+
+fn answer_to(from: String, key: String, owed: bool) -> Option[lash.ReplyTo] {
+    if !owed {
+        return None
+    }
+    Some(lash.ReplyTo(agent: clone(from), ask: clone(key)))
+}
+
+fn waiting(placed: session.agent.Placed) -> String {
+    match placed {
+        Started(_) => "",
+        Queued => ", which takes it up when its current turn ends",
+    }
+}
+
+// The offer names the asker's allowance; the agent that is told keeps its own model.
+fn tell(
+    g: Manager,
+    tenant: Bytes,
+    from: String,
+    name: String,
+    take key: String,
+    text: String,
+    take offer: inference.main.Offer,
+    scope: session.agent.Scope,
+    take reply: Option[lash.ReplyTo],
+) -> Result[session.agent.Placed, Failure] waits {
+    valid_name(name)?
+    let Some(reach) = find(g, tenant, name)? else {
+        return Error(NotFound)
+    }
+    let s = relay_at(g, tenant, reach, session.main.status_entry(), ())?
+    let mut using = take offer
+    using.model = clone(s.model)
+    let m = session.agent.Message(
+        client_key: take key,
+        text: lash.message_text(from, text),
+        rights: Fresh(turn_access(g.services, take using, scope)?),
+        reply: take reply,
+    )
+    relay_at(g, tenant, reach, session.main.submit_entry(), take m)
+}
+
+// The question's key starts with the run that asked, whose access the answer's turn has.
+fn deliver(
+    g: Manager,
+    tenant: Bytes,
+    from: String,
+    take reply: lash.AgentReply,
+) -> Result[(), Failure] waits {
+    let Some(dot) = string.find(reply.to.ask, 0u64, ".") else {
+        return Error(Invalid("reply key"))
+    }
+    let Ok(run) = int.parse_uint(string.slice(reply.to.ask, 0u64, dot), 10) else {
+        return Error(Invalid("reply key"))
+    }
+    let m = session.agent.Message(
+        client_key: lash.reply_key(reply.to),
+        text: lash.reply_text(from, reply),
+        rights: Run(run),
+        reply: None,
+    )
+    let _ = relay(g, tenant, reply.to.agent, session.main.submit_entry(), take m)?
+    Ok(())
+}
+
+fn read_agent(
+    g: Manager,
+    tenant: Bytes,
+    name: String,
+    before: Option[u64],
+) -> Result[String, Failure] waits {
+    valid_name(name)?
+    let Some(reach) = find(g, tenant, name)? else {
+        return Error(NotFound)
+    }
+    let s = relay_at(g, tenant, reach, session.main.status_entry(), ())?
+    let end = match before {
+        Some(at) => order.min(at, s.next_pos),
+        None => s.next_pos,
+    }
+    let start = end - order.min(end, READ_ENTRIES)
+    let window = session.agent.Window(from: start, limit: end - start)
+    let page = relay_at(g, tenant, reach, session.main.transcript_entry(), take window)?
+    Ok(shown(name, s, page, start))
+}
+
+// The newest entries that fit, oldest first.
+fn shown(name: String, s: session.agent.Status, page: session.agent.Page, start: u64) -> String {
+    let state = if option.is_some(s.active) {
+        "working"
+    } else {
+        "idle"
+    }
+    let mut head = "\(name) is \(state)"
+    if s.waiting > 0u64 {
+        string.push(mut head, ", with \(s.waiting) messages waiting")
+    }
+    let mut rows: List[String] = list.new()
+    let mut size = 0u64
+    let mut first = start
+    let mut i = list.len(page.entries)
+    while i > 0u64 {
+        i -= 1u64
+        let (at, entry) = view page.entries[i]
+        let Some(text) = entry_text(entry) else {
+            continue
+        }
+        let row = "[\(at)] \(lash.truncate_middle(text, READ_ENTRY_BYTES))"
+        if size + string.byte_len(row) > READ_BYTES {
+            first = at + 1u64
+            break
+        }
+        size += string.byte_len(row)
+        list.push(mut rows, take row)
+    }
+    let mut out = "\(head).\n"
+    if first > 0u64 {
+        string.push(mut out, "(earlier entries: read before \(first))\n")
+    }
+    let mut n = list.len(rows)
+    while n > 0u64 {
+        n -= 1u64
+        string.push(mut out, "\n\(rows[n])\n")
+    }
+    take out
+}
+
+fn entry_text(e: lash.Entry) -> Option[String] {
+    match e {
+        User(text) | Inform(text) => Some("user: \(text)"),
+        Assistant(a) => {
+            let mut out = "agent: \(a.text)"
+            for c in a.calls {
+                string.push(mut out, "\n(uses \(c.name))")
+            }
+            Some(take out)
+        },
+        ToolResult(_, outcome, _) => Some(
+            match outcome {
+                Returned(Inline(raw)) => match string.from_utf8(clone(raw)) {
+                    Ok(take text) => "tool: \(text)",
+                    Error(_) => "tool: (binary result)",
+                },
+                Returned(_) => "tool: (large result)",
+                _ => "tool: failed",
+            },
+        ),
+        _ => None,
+    }
+}

@@ -92,14 +92,24 @@ pub opaque type Tables: shareable + send {
 pub fn schema(mut d: store.Declare) -> Result[Tables, store.Error] {
     let boards: store.TableDecl[String, Board] = store.declare_table(mut d, "boards")?
     let boards = store.finish(mut d, take boards)?
-    let strokes: store.TableDecl[u64, Stroke] =
-        store.declare_seq_table(mut d, "strokes", std.codec.of())?
+    let strokes: store.TableDecl[
+        u64,
+        Stroke,
+    ] = store.declare_seq_table(mut d, "strokes", std.codec.of())?
     let strokes = store.finish_seq(mut d, take strokes)?
     let requests: store.TableDecl[Bytes, u64] = store.declare_table(mut d, "requests")?
     let requests = store.finish(mut d, take requests)?
-    let receipts: store.TableDecl[String, AgentReceipt] = store.declare_table(mut d, "agent_receipts")?
+    let receipts: store.TableDecl[
+        String,
+        AgentReceipt,
+    ] = store.declare_table(mut d, "agent_receipts")?
     let receipts = store.finish(mut d, take receipts)?
-    Ok(Tables(boards: take boards, strokes: take strokes, requests: take requests, receipts: take receipts))
+    Ok(Tables(
+        boards: take boards,
+        strokes: take strokes,
+        requests: take requests,
+        receipts: take receipts,
+    ))
 }
 
 pub fn is_artist(caller: runner.Caller) -> bool {
@@ -189,7 +199,9 @@ fn replayed(
     let Some(stroke) = store.seq_fetch(tx, t.strokes, id) ?=> |_| Store else {
         return Error(Store)
     }
-    if stroke.artist != string.as_bytes(SUBJECT) || stroke.device != device || stroke.undoes != undoes
+    if stroke.artist != string.as_bytes(SUBJECT)
+        || stroke.device != device
+        || stroke.undoes != undoes
         || (undoes == None && stroke.pixels != pixels) {
         return Error(Invalid("request id already used for a different stroke"))
     }
@@ -264,7 +276,9 @@ fn paint(
         return Ok(Clashed(Clash(version: board.version, cells: take stale)))
     }
     let Paint(request: take request, device: take device, pixels: take pixels) = take p
-    Ok(Applied(commit(mut tx, t, caller, take board, take request, take device, take pixels, None)?))
+    Ok(Applied(
+        commit(mut tx, t, caller, take board, take request, take device, take pixels, None)?,
+    ))
 }
 
 // Undo writes the inverse stroke, and only while every cell still shows what the
@@ -302,14 +316,28 @@ fn undo(
         return Ok(Clashed(Clash(version: board.version, cells: take stale)))
     }
     let Undo(request: take request, device: take device, stroke: undone) = take u
-    let receipt = commit(mut tx, t, caller, take board, take request, take device, take inverse, Some(undone))?
+    let receipt = commit(
+        mut tx,
+        t,
+        caller,
+        take board,
+        take request,
+        take device,
+        take inverse,
+        Some(undone),
+    )?
     let restored = target.undoes
     let marked = take target with { undone_by: Some(receipt.stroke) }
     let _ = store.seq_replace(mut tx, t.strokes, undone, marked) ?=> |_| Store
     if let Some(original) = restored {
         if let Some(prior) = store.seq_fetch(tx, t.strokes, original) ?=> |_| Store {
             if prior.undone_by == Some(undone) {
-                let _ = store.seq_replace(mut tx, t.strokes, original, take prior with { undone_by: None })
+                let _ = store.seq_replace(
+                    mut tx,
+                    t.strokes,
+                    original,
+                    take prior with { undone_by: None },
+                )
                     ?=> |_| Store
             }
         }
@@ -351,7 +379,10 @@ fn strokes(
     if !is_artist(caller) {
         return Ok(runner.Answer(value: Refused, covers: take selected))
     }
-    covered(runner.cover_seq(mut selected, "strokes", t.strokes, Unbounded, Unbounded), take selected)
+    covered(
+        runner.cover_seq(mut selected, "strokes", t.strokes, Unbounded, Unbounded),
+        take selected,
+    )
 }
 
 fn board_table(t: Tables) -> store.Table[String, Board] {
@@ -365,7 +396,12 @@ fn strokes_table(t: Tables) -> store.SeqTable[Stroke] {
 pub fn register(mut r: runner.Registry[Keys, Tables]) -> Result[(), runner.RegisterError] {
     runner.transact_recovered(mut r, code.describe(paint), WRITE_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut r, code.describe(undo), WRITE_BYTES, runner.DEFAULT_STEPS)?
-    runner.transact_recovered(mut r, code.describe(agent_action), WRITE_BYTES, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(
+        mut r,
+        code.describe(agent_action),
+        WRITE_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
     runner.query_as(
         mut r,
         code.describe(board),

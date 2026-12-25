@@ -1,17 +1,18 @@
 # Agents
 
-A named agent keeps a Lash transcript, a plan, a model and its app permissions
-in its own Store. Native turns and external MCP clients use the same approved app
-tools. Neither needs a project. Creating, reading and removing agents work with a
-disconnected account. Hosts that support forks can also branch a conversation
-without using a model. A model request needs a reviewed allowance in
-[Accounts](../accounts/README.md).
+An agent has a name, and that name is its whole address. The Conversation page, an
+MCP client and the owner's other agents all use it. Each agent keeps a Lash
+transcript, a plan, a model and its app permissions in its own Store. Its turns and
+external MCP clients use the same approved app tools. Neither needs a project.
+Creating, reading and removing agents work with a disconnected account. A model
+request needs a reviewed allowance in [Accounts](../accounts/README.md).
 
-[manager](manager/main.hirsel) owns the session class delegated by the
-[Hub composition](../app.hirsel). Each session runs the [session program](session/main.hirsel).
-Use a fresh deployment and Store for this session schema and manager seed.
+[manager](manager/main.hirsel) creates each agent's own Place, a right given by the
+[composition](../app.hirsel), and passes messages between agents. Each agent runs the
+[session program](session/main.hirsel). Use a fresh deployment and Store for this
+session schema and manager seed.
 
-The [workspace](../hirsel.hcfg) pins [Lash 2 at revision `f571f30f934d`](../vendor/README.md#lash),
+The [workspace](../hirsel.hdata) pins [Lash 2 at revision `a7f3c3c4f87d`](../vendor/README.md#lash),
 [Codebase](../dev/codebase/lib), [Analysis](../dev/analysis/lib) and
 [Inference](../accounts/lib). Enrollment uses the `agents@1` profile and no plan
 credential. The Accounts service owns the model transport.
@@ -24,28 +25,64 @@ Accounts connection. The generated SDK exposes the following entries in module
 
 | Entry | Argument | Success |
 | --- | --- | --- |
-| `create` | `{name, system: Option[String], model}` | `{name, place}` |
-| `inspect` | session name | `places.Inspection` |
-| `fork` | `{from, name, expected_source, version, request_id, model}` | `{name, place, cut}` |
-| `remove` | `Instance{name, expected}` | `()` |
-| `sessions` | `()` | `List[String]` |
-| `permissions` | `Instance` | `Catalog` |
-| `consent` | `{session: Instance, choice: {app, birth, key, expected, allow}}` | `Catalog` |
-| `submit` | `{session: Instance, client_key, text, offer: {generation, model}, scope}` | `{run, before, user_pos}` |
-| `status` | `Instance` | `{model, scope, version, next_pos, active, last, plan}` |
-| `transcript` | `{session: Instance, from, limit}` | `{entries, next_pos}` |
-| `cancel` | `{session: Instance, run}` | `lash.Finish` |
+| `create` | `{name, system: Option[String], model, key}` | `()` |
+| `fork` | `{from, name, key}` | `()` |
+| `remove` | agent name | `()` |
+| `sessions` | `{after: Option[String]}` | up to 64 names |
+| `submit` | `{name, key, text, offer: {generation, model}, scope}` | `Started(turn)` or `Queued` |
+| `status` | agent name | `{model, made_by, scope, version, next_pos, active, waiting, last, plan}` |
+| `transcript` | `{name, from, limit}` | `{entries, next_pos}` |
+| `cancel` | `{name, run: Option[u64]}` | `Option[lash.Finish]` |
+| `permissions` | agent name | `Catalog` |
+| `consent` | `{name, choice: {app, birth, key, expected, allow}}` | `Catalog` |
 
-A name has 1–64 lowercase letters, digits, underscores or hyphens. Names belong to a
-single caller. `expected` and `expected_source` are the birth returned by inspection.
-A reused name cannot retarget an outstanding request. The manager requests just the
-typed entry it needs on each short-lived connection. Transcript pages hold up to
-64 entries. The browser checks the birth again before accepting a new page.
+A name has 1–64 lowercase letters, digits, underscores or hyphens and is unique to its
+owner. A deleted agent's name is never used again: `create` and `fork` answer `Taken` for
+a name that is, or was, another agent's. Every entry that changes something can be
+repeated. `create`, `fork` and `submit` take a `key` the caller picks before the first
+attempt. The same request under the same key is the same agent or message, and a
+different request under that key returns `Conflict` or `Taken`. `remove` answers
+`NotFound` once the agent is gone.
 
-The development host issues a loopback origin for each birth. The manager
+`sessions` lists shorter names first. For the next page, pass the last name as `after`.
+A page with fewer than 64 names is the last. A message to a busy agent is `Queued` and
+starts when the current turn ends. `status.waiting` counts such messages, and
+`status.made_by` names the agent that created this one, if any. Transcript pages hold up
+to 64 entries. `cancel` without a run stops whichever is running. The manager requests
+just the typed entry it needs on each short-lived connection.
+
+In Conversation, `#agent=NAME` after the page's address opens that agent. The page keeps
+its own address up to date, so copy it to share a link to the open agent.
+
+The development host issues a loopback origin for each Place. The manager
 accepts a direct loopback connection only for the exact `<birth>.localhost`
-address returned by its session class. It keeps the HTTP authority for Front
+address its `sessions` grant returned. It keeps the HTTP authority for Front
 routing. Other addresses go through Runner's checked Place route.
+
+### Agents working together
+
+Every agent has these tools and can use them on all of its owner's agents.
+
+| Tool | Effect |
+| --- | --- |
+| `agent_create` | Creates an agent, with optional instructions and a first message |
+| `agent_send` | Sends a message and expects no answer |
+| `agent_ask` | Sends a question and returns at once; the answer arrives later as a message that starts a turn |
+| `agent_read` | Reads the newest part of an agent's conversation, or the part before a position |
+| `agent_list` | Lists the owner's agents |
+| `agent_stop` | Stops an agent's current turn and keeps the agent |
+| `agent_fork` | Creates an agent with a copy of another's conversation |
+
+An agent that another agent created is an ordinary agent. Stopping or deleting its
+creator leaves it running. There is no limit on how many agents an agent creates or which
+it reaches. To set one, ask an agent to change
+[the rule in the manager](manager/agents.hirsel), then review and land its proposal like
+any other change. No agent tool deletes an agent, and no agent reaches another user's
+agents.
+
+A turn that another agent starts has no more project access or model allowance than the
+turn that asked for it. The receiving agent keeps its own model and app permissions. A
+crash or lost reply never makes a second agent, message or answer.
 
 ### Instructions and drafts
 
@@ -62,21 +99,20 @@ and its allowance are still the ones the user reviewed.
 
 ### Forks
 
-A fork uses the parent's model, a retained Store version from `status.version` or
-`Turn.before` and a fresh 16-byte request ID. Preserve both names, model, original
-birth, version and ID if a reply is lost. A retry resolves the same retained cut,
-including after a parent was removed. A fork starts without app grants or
+A fork copies the conversation and plan as of the last finished reply, and uses the same
+model. A retry with the same key finds the fork the first attempt made, even if the
+original has since moved on or was removed. A fork starts without app grants or
 permission to edit or spend. App receipts and grants are bound to the Store
 that created them. Removing a conversation leaves proposals intact.
 
 ### App permissions
 
-Only the `personal` owner can read or change the catalog. Pass the session name
-and inspected session birth in `Instance`. A `Catalog` contains the following fields.
+Only the `personal` owner can read or change the catalog. A `Catalog` contains the
+following fields.
 
 | Field | Meaning |
 | --- | --- |
-| `version` | Session permission version, a `u64` represented as `bigint` in the browser SDK |
+| `version` | The agent's permission version, a `u64` represented as `bigint` in the browser SDK |
 | `available` | Reviewed `Permission` rows for installed apps |
 | `allowed` | Saved `{permission, grant, active}` rows, including inactive grants for review and revocation |
 
@@ -114,10 +150,9 @@ grant IDs.
 
 Use the [native owner and MCP commands](../docs/agent-mcp.md) on the trusted
 host. Expose only the two granted entries below. The manager independently enforces the same restriction. The operator signs a
-15-minute `hirsel-os` JWT for `agent-mcp` with the agent key. The subject is
-the lowercase hex SHA-256 digest of UTF-8 `personal\nNAME\nBIRTH` with literal
-line feeds and no final newline. The manager resolves that exact personal
-session on each call. Reusing the name after removal invalidates the old token.
+15-minute `hirsel-os` JWT for `agent-mcp` with the agent key. The subject is the
+agent's name. The manager resolves that agent on each call. Removing the agent
+ends the credential's use, since its name is never given to another.
 
 | Entry | Argument | Success |
 | --- | --- | --- |
@@ -149,8 +184,8 @@ chosen scope and the reviewed model and generation. The manager selects the
 project, Accounts and installed app routes. The session binds all fields to the
 submit key in its own Store and binds the resulting access to that run.
 Repeating an exact request returns its original turn. Reusing the key with a different message,
-access choice or allowance returns `Conflict`. A second turn must wait for the
-first to finish. Only the owner can land a reviewed proposal in Surface.
+access choice or allowance returns `Conflict`. Turns of one agent run one at a time, in
+the order their messages arrived. Only the owner can land a reviewed proposal in Surface.
 
 Surface and the [optional Dev tools](../dev/web/API.md) can open a draft with
 a saved change, revision and optional byte range. The user can discard this hint.
@@ -197,15 +232,20 @@ Each browser has its own approved origin. Native callers omit Origin.
 The checked-in trust files contain no usable public key.
 
 The manager derives one reader per tenant from sealed `agents_manager_key` and
-the canonical caller key. A child admits its exact opening before normal calls.
-Hub delegation permits Ensure, List, Fork and Remove at depth one, with eight
-children in the class. The manager cannot publish new session programs.
+the canonical caller key. A session admits its exact opening before normal calls.
+The composition lets the manager create sessions and list, fork and remove them. A
+composition must state how many a host may hold, and this one says 4,096. The manager
+cannot publish new session programs.
 
 A session signs short-lived tickets with sealed `agents_session_seed` as
 `hirsel-agents`. For an app, a 60-second ticket targets `hirsel-app-<app>`.
 The subject binds the exact encoded app, birth, key, action, grant ID,
 request ID and argument text by SHA-256. The receiving app authenticates this
 tuple, enforces its key semantics and deduplicates the request ID.
+To reach another agent, a session signs a ticket for the audience `agents` with its own
+name as the subject. The manager checks it against `SESSION_JWKS` in
+[manager trust](manager/trust.hirsel), so provision that with the public half of
+`agents_session_seed`. An empty key set turns the tools above off.
 For Dev and Accounts, subjects include 40 lowercase hex digits derived from
 the Store ID.
 Codebase accepts a 60-second `reader:` or `agent:` ticket for that project role.
@@ -240,8 +280,8 @@ charge automatically. See [installation](../README.md#install-agents).
 
 ## Tests
 
-`hirsel test agents/manager --frozen` checks signed audience and tenant
-separation, session birth binding, trusted provisioning, active tool selection
+`hirsel test --all agents/manager --frozen` checks signed audience and tenant
+separation, agent names, trusted provisioning, active tool selection
 and granted entry registration. It uses ephemeral signing keys and no model.
 
 The [session tests](session/tests.hirsel) exercise a scripted Lash turn
@@ -265,6 +305,6 @@ fixture and an independent review receipt.
 
 The installed MCP acceptance case requires a clean Hub, an explicitly
 pinned Mosaic birth and a separate artist reader. Withdraw full paint,
-retain small strokes, then reopen the same stores. Verify the session
-births, surviving consent and request replay, reapproval and name reuse.
+retain small strokes, then reopen the same stores. Verify surviving consent and
+request replay, reapproval, and that a deleted agent's name is refused.
 Check all cells and stroke history independently. No provider is needed.

@@ -7,7 +7,7 @@ function revision(files) {
 }
 const project = revision({"menu.js": source});
 export const tip = project.rev;
-const draftProject = revision({"hirsel.hcfg": "menu manifest", "hirsel.lock": "menu pins", "menu.hirsel": "fn menu() {}\n"});
+const draftProject = revision({"hirsel.hdata": "menu manifest", "hirsel.lock": "menu pins", "menu.hirsel": "fn menu() {}\n"});
 
 export const projectSDK = `
 import {digest, encoder, hex, option} from "/bindings/wire.js";

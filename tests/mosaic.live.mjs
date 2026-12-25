@@ -7,12 +7,15 @@
 //   hirsel sdk ts DIR/ws/place --frozen --browser-only --output DIR/web/sdk/mosaic
 //   hirsel dev DIR/ws/place --port PORT --no-reload
 //   node tests/mosaic.live.mjs drive DIR ws://127.0.0.1:PORT/hirsel OUTPUT_DIR
+//   After restarting the same Place on the same store:
+//     node tests/mosaic.live.mjs verify DIR ws://127.0.0.1:PORT/hirsel
 //
+// Drive and verify record the acknowledged board in DIR/kept.json, and verify requires it.
 // The drive step expects a fresh store and starts one sandboxed Chrome with two contexts.
 import assert from "node:assert/strict";
 import {createPrivateKey, generateKeyPairSync, sign} from "node:crypto";
 import {existsSync} from "node:fs";
-import {cp, mkdir, readFile, writeFile} from "node:fs/promises";
+import {cp, mkdir, readFile, rename, writeFile} from "node:fs/promises";
 import {homedir} from "node:os";
 import {join, resolve} from "node:path";
 import {pathToFileURL} from "node:url";
@@ -44,9 +47,8 @@ if (mode === "stage" && dir) {
   await cp(join(repo, "dev/bindings/wire.js"), join(dir, "web/bindings/wire.js"));
   process.exit(0);
 }
-assert.ok(mode === "drive" && dir && url && output, "Usage: node tests/mosaic.live.mjs stage DIR | drive DIR URL OUTPUT_DIR");
-await mkdir(output, {recursive: true});
-const {chromium} = await import("playwright-core");
+assert.ok(dir && url && (mode === "drive" ? output : mode === "verify" && !output),
+  "Usage: node tests/mosaic.live.mjs stage DIR | drive DIR URL OUTPUT_DIR | verify DIR URL");
 const priv = createPrivateKey({key: JSON.parse(await readFile(join(dir, "key.json"), "utf8")), format: "jwk"});
 const b64 = s => Buffer.from(s).toString("base64url");
 function token(sub = "artist") {
@@ -74,11 +76,42 @@ function until(what, check, ms = 15000) {
   });
 }
 
+const sdk = await import(pathToFileURL(join(sdkDir, "mosaic/entries.js")));
+const {connect} = await import(pathToFileURL(join(web, "bindings/wire.js")));
+const {Session} = await import(pathToFileURL(join(repo, "mosaic/web/model.js")));
+const open = async device => new Session(await connect(sdk, "mosaic", url, token()), {device}).open();
+async function keep(record) {
+  await writeFile(join(dir, "kept.json.part"), JSON.stringify(record));
+  await rename(join(dir, "kept.json.part"), join(dir, "kept.json"));
+}
+
+if (mode === "verify") {
+  const kept = JSON.parse(await readFile(join(dir, "kept.json"), "utf8"));
+  const session = await open("Returning");
+  assert.equal(session.version, kept.version);
+  assert.deepEqual([...session.display().entries()].filter(([, colour]) => colour !== 0), kept.painted);
+  assert.deepEqual(session.strokes.map(s => [s.version, s.device, s.undoneBy !== null]), kept.strokes);
+  await assert.rejects(connect(sdk, "mosaic", url, token("owner")), {code: "unavailable"});
+
+  // The board still accepts strokes, and the next start must show this one too.
+  const at = 200 + kept.version;
+  assert.equal(session.display()[at], 0);
+  session.paint([{at, from: 0, to: 7}]);
+  await until("the stroke after restart", () => !session.pending() && session.version === kept.version + 1);
+  assert.equal(session.display()[at], 7);
+  await keep({
+    version: kept.version + 1,
+    painted: [...kept.painted, [at, 7]].sort(([a], [b]) => a - b),
+    strokes: [...kept.strokes, [kept.version + 1, "Returning", false]],
+  });
+  await session.close();
+  console.log("Mosaic restart: the board, its history and the refused subject survived");
+  process.exit(0);
+}
+await mkdir(output, {recursive: true});
+const {chromium} = await import("playwright-core");
+
 try {
-  const sdk = await import(pathToFileURL(join(sdkDir, "mosaic/entries.js")));
-  const {connect} = await import(pathToFileURL(join(web, "bindings/wire.js")));
-  const {Session} = await import(pathToFileURL(join(repo, "mosaic/web/model.js")));
-  const open = async device => new Session(await connect(sdk, "mosaic", url, token()), {device}).open();
 
   // A device whose view lags paints over a cell another device just changed. The Place
   // refuses that cell, keeps the other device's colour, and the rest of the stroke lands.
@@ -191,6 +224,11 @@ try {
   assert.equal(await owner.locator(".mz-grid").count(), 0);
   const refusals = faults.filter(f => f.startsWith("owner: "));
   assert.deepEqual(faults.filter(f => !refusals.includes(f)), []);
+  await keep({
+    version: 5,
+    painted: [[0, 9], [1, 5], [2, 9], [9 * W + 10, 8]],
+    strokes: [[1, "Quick", false], [2, "Lagging", false], [3, "Desk", true], [4, "Phone", false], [5, "Phone", false]],
+  });
   console.log("Mosaic live: guarded clash, live arrival, cross-device undo, rewind, touch paint and refusal passed");
 } catch (error) {
   for (const [name, page] of pages) {

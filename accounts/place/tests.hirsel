@@ -23,37 +23,63 @@ fn attempt(status: inference.main.Status, n: u8) -> inference.main.Command {
 fn allowance_survives_reopen(dir: Dir) waits {
     let initial = result.unwrap(decide(dir, Read))
     assert(initial.state == Disconnected)
-    let Error(Disabled) = decide(dir, attempt(initial, 0)) else { fail("silent enrollment") }
+    let Error(Disabled) = decide(dir, attempt(initial, 0)) else {
+        fail("silent enrollment")
+    }
     for model in ["", "model", "vendor/", "/model", "org/name/tag", "org/anything?x=1"] {
-        let Error(Invalid(_)) = decide(dir, change(0, Allow(model: clone(model), calls: 1))) else { fail("model name") }
+        let Error(Invalid(_)) = decide(dir, change(0, Allow(model: clone(model), calls: 1))) else {
+            fail("model name")
+        }
     }
     for n in [0u64, 1001u64] {
-        let Error(Invalid(_)) = decide(dir, change(0, Allow(model: "org/test", calls: n))) else { fail("invalid allowance") }
+        let Error(Invalid(_)) = decide(dir, change(0, Allow(model: "org/test", calls: n))) else {
+            fail("invalid allowance")
+        }
     }
     let linked = result.unwrap(decide(dir, change(0, Allow(model: "org/test", calls: 2))))
     assert(linked.state == Enabled && linked.used == 0 && linked.limit == 2)
     assert(linked.offer.generation == 1 && linked.offer.model == "org/test")
-    let Error(Conflict) = decide(dir, change(0, Disconnect)) else { fail("stale edit") }
-    let Error(Conflict) = decide(dir, attempt(initial, 1)) else { fail("stale grant") }
+    let Error(Conflict) = decide(dir, change(0, Disconnect)) else {
+        fail("stale edit")
+    }
+    let Error(Conflict) = decide(dir, attempt(initial, 1)) else {
+        fail("stale grant")
+    }
     let mut other = clone(linked)
     other.offer.model = "other/test"
-    let Error(Conflict) = decide(dir, attempt(other, 1)) else { fail("substituted payer") }
+    let Error(Conflict) = decide(dir, attempt(other, 1)) else {
+        fail("substituted payer")
+    }
     let spent = result.unwrap(decide(dir, attempt(linked, 1)))
     assert(spent.used == 1)
-    let Error(Duplicate) = decide(dir, attempt(linked, 1)) else { fail("repeat reserved twice") }
+    let Error(Duplicate) = decide(dir, attempt(linked, 1)) else {
+        fail("repeat reserved twice")
+    }
     let paused = result.unwrap(decide(dir, change(1, Pause)))
     assert(paused.state == Paused && paused.used == 1)
-    let Error(Disabled) = decide(dir, attempt(paused, 2)) else { fail("paused") }
+    let Error(Disabled) = decide(dir, attempt(paused, 2)) else {
+        fail("paused")
+    }
     let resumed = result.unwrap(decide(dir, change(2, Resume)))
-    let Error(Conflict) = decide(dir, attempt(linked, 2)) else { fail("old grant revived") }
-    let Error(Duplicate) = decide(dir, attempt(resumed, 1)) else { fail("resume lost a reservation") }
+    let Error(Conflict) = decide(dir, attempt(linked, 2)) else {
+        fail("old grant revived")
+    }
+    let Error(Duplicate) = decide(dir, attempt(resumed, 1)) else {
+        fail("resume lost a reservation")
+    }
     assert(result.unwrap(decide(dir, attempt(resumed, 2))).used == 2)
-    let Error(Exhausted) = decide(dir, attempt(resumed, 3)) else { fail("allowed over limit") }
+    let Error(Exhausted) = decide(dir, attempt(resumed, 3)) else {
+        fail("allowed over limit")
+    }
     let off = result.unwrap(decide(dir, change(3, Disconnect)))
     assert(off.state == Disconnected && off.limit == 0)
-    let Error(Conflict) = decide(dir, attempt(resumed, 4)) else { fail("old registration") }
+    let Error(Conflict) = decide(dir, attempt(resumed, 4)) else {
+        fail("old registration")
+    }
     result.unwrap(std.file.replace(dir, FILE, b"damaged"))
-    let Error(Unavailable(_)) = decide(dir, Read) else { fail("corruption reset the allowance") }
+    let Error(Unavailable(_)) = decide(dir, Read) else {
+        fail("corruption reset the allowance")
+    }
 }
 
 fn same_status(actual: inference.main.Status, expected: inference.main.Status) {
@@ -68,7 +94,9 @@ fn delayed_allowance_edits_under_power_cuts(tasks: Tasks) waits {
     let (clock, _) = provide.clock(0, 0)
     for first in 0u64 .. 3u64 {
         for second in 0u64 .. 3u64 {
-            if first == second { continue }
+            if first == second {
+                continue
+            }
             let mut image = std.sim.fs.new()
             let mut original = clone(empty().status)
             let mut current = clone(original)
@@ -80,27 +108,44 @@ fn delayed_allowance_edits_under_power_cuts(tasks: Tasks) waits {
                 let (d, server) = std.sim.fs.mount(tasks, clock, take image, 262144, bytes 4194304)
                 same_status(result.unwrap(decide(d, Read)), current)
                 if op == 3 {
-                    original = result.unwrap(decide(d, change(0, Allow(model: "org/old", calls: 2))))
+                    original = result
+                        .unwrap(decide(d, change(0, Allow(model: "org/old", calls: 2))))
                     current = clone(original)
                 } else if op == 0 {
                     let claim = decide(d, attempt(original, 1))
                     if first == 0 {
                         current = result.unwrap(take claim)
                         reserved = true
-                        let Error(Duplicate) = decide(d, attempt(original, 1)) else { fail("duplicate") }
+                        let Error(Duplicate) = decide(d, attempt(original, 1)) else {
+                            fail("duplicate")
+                        }
                     } else {
-                        let Error(Conflict) = claim else { fail("stale claim") }
+                        let Error(Conflict) = claim else {
+                            fail("stale claim")
+                        }
                     }
                 } else if op == 4 {
-                    let Error(Conflict) = decide(d, attempt(original, 2)) else { fail("old generation") }
+                    let Error(Conflict) = decide(d, attempt(original, 2)) else {
+                        fail("old generation")
+                    }
                     if replaced {
-                        let Error(Duplicate) = decide(d, attempt(current, 9)) else { fail("lost reservation") }
-                        let Error(Exhausted) = decide(d, attempt(current, 8)) else { fail("over cap") }
+                        let Error(Duplicate) = decide(d, attempt(current, 9)) else {
+                            fail("lost reservation")
+                        }
+                        let Error(Exhausted) = decide(d, attempt(current, 8)) else {
+                            fail("over cap")
+                        }
                     } else {
-                        let Error(Disabled) = decide(d, attempt(current, 9)) else { fail("pause lost") }
+                        let Error(Disabled) = decide(d, attempt(current, 9)) else {
+                            fail("pause lost")
+                        }
                     }
                 } else {
-                    let edit: inference.main.Action = if op == 1 { Allow(model: "org/new", calls: 1) } else { Pause }
+                    let edit: inference.main.Action = if op == 1 {
+                        Allow(model: "org/new", calls: 1)
+                    } else {
+                        Pause
+                    }
                     let reply = decide(d, change(1, take edit))
                     if current.offer.generation == 1 {
                         current = result.unwrap(take reply)
@@ -110,15 +155,31 @@ fn delayed_allowance_edits_under_power_cuts(tasks: Tasks) waits {
                             replaced = true
                         }
                     } else {
-                        let Error(Conflict) = reply else { fail("stale edit reset usage") }
+                        let Error(Conflict) = reply else {
+                            fail("stale edit reset usage")
+                        }
                     }
                 }
                 same_status(result.unwrap(decide(d, Read)), current)
                 drop(take d)
-                image = result.unwrap(std.sim.fs.power_cut(take server, std.sim.world.plan(first * 9 + second * 3 + op)))
+                image = result
+                    .unwrap(std.sim.fs.power_cut(
+                    take server,
+                    std.sim.world.plan(first * 9 + second * 3 + op),
+                ))
             }
             assert(replaced == (first == 1 || first == 0 && second == 1))
-            assert(current.offer.generation == 2 && current.used == (if replaced || reserved { 1u64 } else { 0u64 }))
+            assert(
+                current.offer.generation == 2
+                    && current.used
+                        == (
+                            if replaced || reserved {
+                                1u64
+                            } else {
+                                0u64
+                            }
+                        ),
+            )
         }
     }
 }
@@ -126,27 +187,51 @@ fn delayed_allowance_edits_under_power_cuts(tasks: Tasks) waits {
 @test
 fn review_cannot_enable_replace_or_reset_usage(dir: Dir) waits {
     let initial = result.unwrap(decide(dir, Read))
-    let selection = inference.main.Change(expected: 0, action: Allow(model: "first/model", calls: 2))
+    let selection = inference.main.Change(
+        expected: 0,
+        action: Allow(model: "first/model", calls: 2),
+    )
     result.unwrap(check_change(initial, selection))
-    let Error(Disabled) = decide(dir, attempt(initial, 1)) else { fail("review enabled spending") }
+    let Error(Disabled) = decide(dir, attempt(initial, 1)) else {
+        fail("review enabled spending")
+    }
     let enabled = result.unwrap(decide(dir, Edit(selection)))
     let spent = result.unwrap(decide(dir, attempt(enabled, 1)))
-    let replacement = inference.main.Change(expected: 1, action: Allow(model: "second/model", calls: 7))
+    let replacement = inference.main.Change(
+        expected: 1,
+        action: Allow(model: "second/model", calls: 7),
+    )
     result.unwrap(check_change(spent, replacement))
     let current = result.unwrap(decide(dir, Read))
     assert(current.offer == enabled.offer && current.limit == 2 && current.used == 1)
-    let Error(Duplicate) = decide(dir, attempt(current, 1)) else { fail("review cleared reservations") }
+    let Error(Duplicate) = decide(dir, attempt(current, 1)) else {
+        fail("review cleared reservations")
+    }
     let paused = result.unwrap(decide(dir, change(1, Pause)))
-    let Error(Conflict) = check_change(paused, replacement) else { fail("stale review") }
-    let Error(Conflict) = decide(dir, Edit(replacement)) else { fail("stale confirmation") }
+    let Error(Conflict) = check_change(paused, replacement) else {
+        fail("stale review")
+    }
+    let Error(Conflict) = decide(dir, Edit(replacement)) else {
+        fail("stale confirmation")
+    }
     let next = result.unwrap(decide(dir, change(2, Allow(model: "second/model", calls: 7))))
-    assert(next.state == Enabled && next.offer.model == "second/model" && next.limit == 7 && next.used == 0)
-    let Error(Conflict) = decide(dir, attempt(enabled, 2)) else { fail("old selection still usable") }
+    assert(
+        next.state == Enabled
+            && next.offer.model == "second/model"
+            && next.limit == 7
+            && next.used == 0,
+    )
+    let Error(Conflict) = decide(dir, attempt(enabled, 2)) else {
+        fail("old selection still usable")
+    }
 }
 
 @test
 fn review_and_configuration_require_owner_and_provider() waits {
-    let (take send, _inbox): (Sender[inference.main.Work], Receiver[inference.main.Work]) = channel.new(1u64)
+    let (
+        take send,
+        _inbox,
+    ): (Sender[inference.main.Work], Receiver[inference.main.Work]) = channel.new(1u64)
     let g: inference.main.Grant = Inspect(take send)
     let selection = inference.main.Change(expected: 0, action: Allow(model: "org/test", calls: 10))
     for caller in [
@@ -154,18 +239,28 @@ fn review_and_configuration_require_owner_and_provider() waits {
         store.Caller(issuer: 3u8, subject: b"owner"),
         store.Caller(issuer: 3u8, subject: b"agent:0011223344556677889900112233445566778899"),
     ] {
-        let Ok(Error(Unauthorized)) = review(g, caller, clone(selection)) else { fail("review authority") }
-        let Ok(Error(Unauthorized)) = inference.main.configure(g, caller, clone(selection)) else { fail("edit authority") }
+        let Ok(Error(Unauthorized)) = review(g, caller, clone(selection)) else {
+            fail("review authority")
+        }
+        let Ok(Error(Unauthorized)) = inference.main.configure(g, caller, clone(selection)) else {
+            fail("edit authority")
+        }
     }
     let owner = store.Caller(issuer: 2u8, subject: b"owner")
-    let Ok(Error(Disabled)) = review(g, owner, clone(selection)) else { fail("offline review") }
-    let Ok(Error(Disabled)) = inference.main.configure(g, owner, take selection) else { fail("offline edit") }
+    let Ok(Error(Disabled)) = review(g, owner, clone(selection)) else {
+        fail("offline review")
+    }
+    let Ok(Error(Disabled)) = inference.main.configure(g, owner, take selection) else {
+        fail("offline edit")
+    }
 }
 
 fn signer(random: Random) -> (String, std.jwt.Signer) {
     let mut public: Bytes = list.with_capacity(32u64)
     let key = result.unwrap(secret.sign_key(Ed25519, random, "sign(ed25519)", mut public))
-    let mut keys = string.from("{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",\"x\":\"")
+    let mut keys = string.from(
+        "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",\"x\":\"",
+    )
     std.base64.encode_url(mut keys, public, false)
     string.push(mut keys, "\"}]}")
     (take keys, std.jwt.signer(EdDsa, random, take key))
@@ -184,7 +279,10 @@ fn session_issuer_cannot_manage_the_account(clock: Clock, random: Random) {
     let (b, agent) = signer(random)
     let owner = result.unwrap(verifier(clock, "hirsel-os", 2u8, a))
     let delegate = result.unwrap(verifier(clock, "hirsel-agents", 3u8, b))
-    let g: inference.main.Grant = Verify(jwtbind.public_grant(owner), jwtbind.public_grant(delegate))
+    let g: inference.main.Grant = Verify(
+        jwtbind.public_grant(owner),
+        jwtbind.public_grant(delegate),
+    )
     let end = host.wall_ms(clock) / 1000 + 60
     let writer = "agent:0011223344556677889900112233445566778899"
     for credential in [
@@ -195,9 +293,15 @@ fn session_issuer_cannot_manage_the_account(clock: Clock, random: Random) {
         ticket(agent, "hirsel-agents", "agent:dev", end),
         ticket(agent, "hirsel-agents", "agent:001122334455667788990011223344556677889x", end),
     ] {
-        let Error(Rejected) = verify(g, credential) else { fail("credential crossed roles") }
+        let Error(Rejected) = verify(g, credential) else {
+            fail("credential crossed roles")
+        }
     }
-    let Ok(Named(payer)) = verify(g, ticket(admin, "hirsel-os", "owner", end)) else { fail("owner") }
-    let Ok(Named(user)) = verify(g, ticket(agent, "hirsel-agents", writer, end)) else { fail("session") }
+    let Ok(Named(payer)) = verify(g, ticket(admin, "hirsel-os", "owner", end)) else {
+        fail("owner")
+    }
+    let Ok(Named(user)) = verify(g, ticket(agent, "hirsel-agents", writer, end)) else {
+        fail("session")
+    }
     assert(payer.caller.issuer == 2u8 && user.caller.issuer == 3u8)
 }

@@ -29,13 +29,13 @@ export function start(mount) {
       {tag: "Inform", value: "I added a search field above the list and kept keyboard focus order intact."},
     ], plan: [{text: "Read home.js", status: {tag: "Done"}}, {text: "Add the search field", status: {tag: "Active"}},
       {text: "Check narrow layout", status: {tag: "Pending"}}]});
-    manager.places.get("menu").last = [0n, {tag: "Finished", value: {tag: "Answered"}}];
+    manager.agents.get("menu").last = [0n, {tag: "Finished", value: {tag: "Answered"}}];
     manager.seed("old-model", {model: "acme/retired-0", entries: [{tag: "User", value: "Summarize last week's notes"}]});
   } else if (q.get("seed") === "doubt") {
     manager.seed("in-doubt", {entries: [{tag: "User", value: "Check the billing draft"}]});
-    manager.places.get("in-doubt").last = [0n, {tag: "Finished", value: {tag: "Stopped", value: "model call in doubt"}}];
+    manager.agents.get("in-doubt").last = [0n, {tag: "Finished", value: {tag: "Stopped", value: "model call in doubt"}}];
     manager.seed("known-fail", {entries: [{tag: "User", value: "Check the release notes"}]});
-    manager.places.get("known-fail").last = [0n, {tag: "Finished", value: {tag: "Stopped", value: "model failed"}}];
+    manager.agents.get("known-fail").last = [0n, {tag: "Finished", value: {tag: "Stopped", value: "model failed"}}];
   }
   if (q.get("seed") === "work") {
     // Results as agents/session/repo.hirsel words them; arguments are inline JSON bytes.
@@ -53,7 +53,7 @@ export function start(mount) {
       {tag: "ToolResult", values: ["w2", {tag: "Failed", value: "change not found"}, {text: "change not found", error: true}]},
       {tag: "Inform", value: "Proposed menu-search. The docs change couldn't be written."},
     ]});
-    manager.places.get("search").last = [0n, {tag: "Finished", value: {tag: "Answered"}}];
+    manager.agents.get("search").last = [0n, {tag: "Finished", value: {tag: "Answered"}}];
   }
   if (q.has("wire")) {
     manager.listen = fn => { window.wireState = fn; fn("open"); return () => {}; };
@@ -97,7 +97,7 @@ const entries = {
   analyze:({members,changes,include_tests,queries}) => {
     const text = f => new TextDecoder().decode(f.content);
     window.checks.push({base:members[0].files.map(text), include_tests, query:queries[0].tag,
-      edits:changes.map(c => [c.tag,c.values[0],c.values[1].path,text(c.values[1])])});
+      edits:changes.map(c => [c.tag,c.value.directory,c.value.file.path,text(c.value.file)])});
     const diagnostics = window.checks.at(-1).edits[0][3].startsWith("fn damaged(")
       ? [{at:{file:"ws/menu.hirsel",line:1n,column:13n,end_line:1n,end_column:14n},
           rule:"syntax",message:"Expected a parameter",related:[],fixes:[]}] : [];
@@ -277,9 +277,15 @@ async function conversations() {
     assert.equal(await p.locator(".chips .chip").count(), 0);
 
     await p.locator(".head").getByText("Working").waitFor();
+    await p.locator(".scope", {hasText: "No project"}).click();
+    await p.getByRole("textbox", {name: "Message"}).fill("Then summarize it");
+    await p.getByRole("button", {name: "Send", exact: true}).click();
+    await p.locator(".facts .waiting").getByText("1 message waiting").waitFor();
     await p.evaluate(() => window.doubles.manager.answer("menu", "Done. The clear button resets the query.",
       [{text: "Add the search field", status: {tag: "Done"}}]));
     await p.locator(".log").getByText("The clear button resets the query.").waitFor();
+    await p.locator(".msg.user", {hasText: "Then summarize it"}).waitFor();
+    assert.equal(await p.locator(".facts .waiting").count(), 0);
 
     await p.locator(".ticket", {hasText: "Summarize last week"}).click();
     await p.getByRole("textbox", {name: "Message"}).fill("Continue");
@@ -291,7 +297,6 @@ async function conversations() {
     assert.ok(await p.getByRole("button", {name: /^Send/}).isDisabled());
     const [fork] = await calls(p, "fork");
     assert.equal(fork.from, "old-model");
-    assert.equal(fork.model, "acme/retired-0");
 
     await p.locator(".head").getByRole("button", {name: "Remove"}).click();
     await p.locator("dialog").getByRole("button", {name: "Remove"}).click();
@@ -338,7 +343,7 @@ async function conversations() {
     await p.getByRole("button", {name: "Create agent"}).click();
     await head.getByText("Reading list", {exact: true}).waitFor();
     const reading = await p.locator(".ticket[aria-current=true]").getAttribute("data-name");
-    assert.match(reading, /^reading-list-[0-9a-f]{20}$/);
+    assert.equal(reading, "reading-list");
     await message.fill("Draft for the reading list");
     await message.evaluate(node => {
       node.setSelectionRange(6, 9);
@@ -378,11 +383,9 @@ async function conversations() {
     assert.ok(await scope("Chat"));
     const [fork] = await calls(p, "fork");
     assert.equal(fork.from, reading);
-    assert.match(fork.name, /^reading-list-2-[0-9a-f]{20}$/);
-    assert.equal(fork.model, "acme/large-1");
+    assert.equal(fork.name, "reading-list-2");
     const tickets = await p.locator(".ticket").evaluateAll(t => t.map(n => [n.dataset.name, n.querySelector(".title").textContent]));
     assert.deepEqual(tickets.map(([, title]) => title), ["Agent", "Reading list", "Reading list 2"]);
-    assert.ok(tickets.every(([name]) => /^[a-z0-9_-]{1,64}$/.test(name)));
     await shot(p, "desktop-names");
 
     // Start with a ready allowance sends once.
@@ -540,7 +543,7 @@ async function conversations() {
     await p.locator(".head .facts .state.working").getByText("Working", {exact: true}).waitFor();
     assert.equal((await calls(p, "submit")).length, 1);
     await p.evaluate(() => {
-      const s = window.doubles.manager.places.get("known-fail");
+      const s = window.doubles.manager.agents.get("known-fail");
       s.last = [BigInt(s.active), {tag: "Finished", value: {tag: "Stopped", value: "model call in doubt"}}];
       s.active = null;
       s.version++;
@@ -603,36 +606,19 @@ async function conversations() {
     assert.deepEqual((await calls(p, "consent")).map(c => c.choice.allow), [true, false]);
     assert.deepEqual(await calls(p, "submit"), []);
 
-    // The MCP command sits below the grants, names this agent's current birth,
-    // and a same-name replacement never leaves the old command on screen.
+    // The MCP command sits below the grants and names this agent.
     const mcp = dialog.locator("details.mcp");
     assert.equal(await mcp.getAttribute("open"), null);
     assert.ok(await dialog.locator(".app").last().evaluate((app, d) => app.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING,
       await mcp.elementHandle()));
     await mcp.getByText("Use from an MCP client").click();
-    const birth = await p.evaluate(() => window.doubles.manager.places.get("menu").birth);
-    const command = mcp.locator(".command");
-    assert.equal(await command.textContent(), 'AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp menu ' + birth + ')" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call');
+    const command = 'AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp menu)" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call';
+    assert.equal(await mcp.locator(".command").textContent(), command);
     await mcp.getByText(/15 minutes/).waitFor();
     await mcp.getByRole("button", {name: "Copy command"}).click();
     await mcp.getByRole("status").getByText(/^Copied/).waitFor();
-    assert.equal(await p.evaluate(() => navigator.clipboard.readText()), 'AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp menu ' + birth + ')" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call');
+    assert.equal(await p.evaluate(() => navigator.clipboard.readText()), command);
     await shot(p, label + "-access-mcp");
-    await p.evaluate(() => {
-      const m = window.doubles.manager;
-      m.places.delete("menu");
-      m.seed("menu", {entries: [{tag: "User", value: "A new menu agent"}]});
-      window.dispatchEvent(new Event("focus"));
-    });
-    await dialog.waitFor({state: "hidden"});
-    const reborn = await p.evaluate(() => window.doubles.manager.places.get("menu").birth);
-    assert.notEqual(reborn, birth);
-    await p.locator(".head .first").getByText("A new menu agent").waitFor();
-    assert.equal(await p.getByRole("textbox", {name: "Message"}).inputValue(), "");
-    await p.locator(".facts .permissions").click();
-    await dialog.locator("details.mcp summary").click();
-    assert.equal(await dialog.locator(".command").textContent(), 'AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp menu ' + reborn + ')" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call');
-    assert.equal(await dialog.locator(".copy-note").textContent(), "");
     await dialog.getByRole("button", {name: "Close"}).click();
 
     // Two installations can share a long birth prefix and two keys can
@@ -655,24 +641,34 @@ async function conversations() {
     await twin.locator(".perm[data-key=paint-small] .badge.on").waitFor();
     assert.equal(await dialog.locator(".badge.on").count(), 1);
     const chosen = (await calls(p, "consent")).at(-1);
-    assert.deepEqual(chosen.choice, {app: "mosaic", birth: twinBirth, key: "paint-small", expected: "0n", allow: true});
-    assert.equal(chosen.session.expected.text, reborn);
+    assert.deepEqual(chosen.choice, {app: "mosaic", birth: twinBirth, key: "paint-small", expected: "2n", allow: true});
+    assert.equal(chosen.name, "menu");
     await dialog.getByRole("button", {name: "Close"}).click();
 
-    // A birth that isn't a canonical Place key gets no command at all.
-    await p.evaluate(() => {
-      const m = window.doubles.manager;
-      m.places.delete("menu");
-      m.seed("menu", {entries: [{tag: "User", value: "Odd birth"}]});
-      m.places.get("menu").birth = "x; rm -rf ~";
-      window.dispatchEvent(new Event("focus"));
-    });
-    await p.locator(".head .first").getByText("Odd birth").waitFor();
+    // An agent removed on another device closes its open dialog.
     await p.locator(".facts .permissions").click();
-    await dialog.locator("details.mcp summary").click();
-    await dialog.getByText(/no command is offered/).waitFor();
-    assert.equal(await dialog.locator(".command").count(), 0);
+    await dialog.waitFor();
+    await p.evaluate(() => { window.doubles.manager.remove("menu"); window.dispatchEvent(new Event("focus")); });
+    await dialog.waitFor({state: "hidden"});
     assert.deepEqual(await calls(p, "submit"), []);
+    await p.context().close();
+  }
+
+  // An agent's link opens it, follows the open agent, and never opens another.
+  {
+    const p = await page({width: 1280, height: 800});
+    const hash = () => p.evaluate(() => location.hash);
+    await p.goto("http://conversation.localhost/?seed=1#agent=old-model");
+    await p.getByRole("heading", {level: 1, name: "Old model"}).waitFor();
+    await p.locator(".ticket[data-name=menu]").click();
+    assert.equal(await hash(), "#agent=menu");
+    await p.evaluate(() => { window.doubles.manager.seed("helper"); location.hash = "#agent=helper"; });
+    await p.getByRole("heading", {level: 1, name: "Helper"}).waitFor();
+    await p.evaluate(() => { location.hash = "#agent=gone"; });
+    await p.locator(".toast").getByText(/no agent with that name/).waitFor();
+    assert.equal(await hash(), "#agent=helper");
+    await p.evaluate(() => { window.doubles.manager.remove("helper"); window.dispatchEvent(new Event("focus")); });
+    await p.waitForFunction(() => location.hash === "");
     await p.context().close();
   }
 
@@ -687,7 +683,7 @@ async function conversations() {
     await message.fill("Typing while it updates");
     await message.evaluate(node => node.setSelectionRange(3, 9));
     await p.evaluate(() => {
-      const s = window.doubles.manager.places.get("menu");
+      const s = window.doubles.manager.agents.get("menu");
       s.entries.push({tag: "Inform", value: "Reply written on the phone."});
       s.version++;
       window.doubles.manager.seed("new", {entries: [{tag: "User", value: "Started on the phone"}]});

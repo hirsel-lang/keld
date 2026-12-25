@@ -5,17 +5,15 @@
 using the [frozen setup](../README.md#frozen-inputs). It includes the
 Desktop assets library and the Lash harness. Its embedded lock must match
 the workspace lock byte for byte. Keep all package frames out of web assets.
-The archive SHA-256 is `f3e24d352ffff524dd78677eb8e2de85523c83f852a88ec6b5507aa0ae9a1232`.
+The archive SHA-256 is `a0b53b82bae66c6bb3ddc91beefe469074a26dda6e757e90f4ff30bca8d477a6`.
 
 ## Lash
 
-The workspace uses the source revision
-`f571f30f934d417bfbaeb57a43f51d6e3c162cb4` of `hirsel.ai/lash@2`.
-It includes public main `d836328af92f909c3ac6e93b0c81e066f47e2718` and
-the local change that binds publication and upgrade to the same request.
-Both report version 2.0.0. The expected package root is
-`sha256:44fdcd2f0e5b6a13af1174503a5252f356f14d428ab9cec89a3a08c9a84c58b4`.
-The frame must match the canonical export from the reviewed checkout.
+The workspace uses public Lash revision
+`a7f3c3c4f87dd433749d80a8b6895bb4e110295c` of `hirsel.ai/lash@2`, version
+2.0.0. The expected package root is
+`sha256:dc1e66a358af139646cff81629583b67c06bb39baabf7b24c2bbbcbf6bcb4cb1`.
+The frame must match the canonical export from that revision.
 
 ## Updating
 
@@ -25,6 +23,9 @@ frames for any new packages. For Lash, pack the reviewed harness revision
 with Hirsel and update its root in the workspace manifest. Check dependency
 and license changes. Refresh both workspaces and the test selection with
 the same toolchain, then export at the workspace root.
+
+Locking and vendoring look in the store for the libraries that Hirsel itself
+ships. Copy the toolchain's `core-packages/vendor` frames into it first.
 
 ```sh
 hirsel lock . --offline --package-store "$STORE"
@@ -40,7 +41,7 @@ and installed services require their own qualification.
 ## Licenses
 
 [LICENSE](LICENSE) covers the Lash harness and analytics, assets, h2, h3,
-http_wire, multipath, path_keys, quic, search, unicode and MCP's router,
+http_wire, mime, multipath, path_keys, quic, search, unicode and MCP's router,
 bearer admission, session registry and raw JSON-RPC helpers.
 [LICENSE-HIRSEL](LICENSE-HIRSEL) covers aws_sigv4, bitpack, jsonschema,
 regex and s3. Both are MIT notices. The closure also includes the MCP

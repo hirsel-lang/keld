@@ -1,29 +1,37 @@
 pub fn compose() -> app.App {
     let hub = app.place_entry("hub", "os/hub", "main.headless")
-    let ceiling = app.template("application", "os/ceiling")
+    let apps = app.configuration("apps")
     app.new(
         "os",
         [
-            app.host(hub),
+            app.host(hub, app.Process),
             http.publish(http.site("hub.os.test", hub)),
-            http.publish(http.site("*.apps.os.test", hub)),
-            app.limits(hub, 1073741824u64),
-            app.class(
+            app.memory(hub, 1073741824u64),
+            app.create(hub, apps, 8u64),
+            app.manage(
                 hub,
-                "apps",
-                app.published(ceiling, 16u64),
-                app.ClassPolicy(
-                    children: 8u64,
-                    memory: 805306368u64,
-                    retire: app.Keep,
-                    room: app.Process,
-                    fork: false,
-                    origin: Some(app.Suffix("*.apps.os.test")),
-                    asset_bytes: 16777216u64,
-                    net_allowances: None,
-                    delegation: None,
-                ),
+                apps,
+                [
+                    app.List,
+                    app.Remove,
+                    app.Upgrade,
+                    app.Grant,
+                    app.End,
+                    app.Status,
+                    app.Control,
+                    app.Link,
+                    app.Refer,
+                ],
             ),
+            app.publish(hub, apps, 16u64),
+            app.rooms(apps, [app.Packed]),
+            app.memory(apps, 805306368u64),
+            app.grants(
+                apps,
+                ["Dir(\".\")", "ReadOnlyDir(\"web\")", "Clock", "Random", "Tasks", "Stderr"],
+            ),
+            app.asset_bytes(apps, 16777216u64),
+            http.publish(http.site("*.apps.os.test", apps)),
         ],
     )
 }

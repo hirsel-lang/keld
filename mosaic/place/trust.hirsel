@@ -3,6 +3,7 @@
 // Native clients that send no Origin are always admitted; list only the exact origin
 // the Mosaic UI is served from.
 pub const ISSUER_JWKS: String = "{\"keys\":[]}"
+
 pub const SESSION_JWKS: String = "{\"keys\":[]}"
 
 pub fn trusted_origins() -> List[String] {

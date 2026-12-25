@@ -2,14 +2,13 @@
 // `manager.call(name, argument)` and `accounts.call(name, argument)` follow
 // bindings/wire.js: they answer the Ok value or throw {code, message}.
 import {
-  INSTRUCTIONS_MAX, allowance, blocked, bytes, catalog, compose, fault, hex, inDoubt, newName, project, projectWork, sameCatalog, slug, some, validModel, validName,
+  INSTRUCTIONS_MAX, allowance, blocked, bytes, catalog, compose, fault, hex, inDoubt, project, projectWork, sameCatalog, slug, some, validModel, validName,
 } from "./model.js";
 
 const PAGE = 64;
 const FOLLOW_MS = 900;
 const TITLE_SCAN = 16;
-
-const instance = row => ({name: row.name, expected: {text: row.birth}});
+const READERS = 8;
 
 export class Agents {
   constructor({manager, accounts, random, projectScopes = false}) {
@@ -21,6 +20,9 @@ export class Agents {
     this.account = accounts ? {status: null} : {error: fault("unavailable", "Accounts is not connected.")};
     // In-doubt create and fork requests, kept with every field they were sent with.
     this.unconfirmed = [];
+    // Names the service refused. A deleted agent's name is never used again,
+    // and the list can't show it.
+    this.taken = new Set();
     this.listed = false;
     this.listError = null;
     this.listeners = new Set();
@@ -58,30 +60,29 @@ export class Agents {
     return this.account;
   }
 
-  track(name, birth) {
+  // One owner's agents are told apart by name alone, and a name is never reused.
+  track(name) {
     const prior = this.rows.get(name);
-    if (prior && prior.birth === birth) return prior;
-    if (prior) clearTimeout(prior.timer);
+    if (prior) return prior;
     const row = {
-      name, birth, status: null, model: null, title: null, messages: [], work: [], from: 0, tools: new Map(),
+      name, status: null, model: null, title: null, messages: [], work: [], from: 0, tools: new Map(),
       loaded: false, error: null, pendingSend: null, timer: null, reading: null,
       access: null, accessError: null, accessReading: null, accessWriting: null,
-      replaced: Boolean(prior?.birth && birth),
     };
     this.rows.set(name, row);
     return row;
   }
 
-  async inspect(name) {
-    const found = await this.manager.call("inspect", name);
-    const birth = found?.place?.text;
-    if (typeof birth !== "string" || !birth) throw fault("unavailable", "The agent service did not identify this agent.");
-    return birth;
+  drop(row) {
+    clearTimeout(row.timer);
+    if (this.rows.get(row.name) === row) this.rows.delete(row.name);
   }
 
+  names() { return [...this.rows.keys(), ...this.taken]; }
+
   async status(row) {
-    const status = await this.manager.call("status", instance(row));
-    if (typeof status?.version !== "bigint" || typeof status.next_pos !== "bigint") {
+    const status = await this.manager.call("status", row.name);
+    if (typeof status?.version !== "bigint" || typeof status.next_pos !== "bigint" || typeof status.waiting !== "bigint") {
       throw fault("unavailable", "The agent service sent an unreadable status.");
     }
     row.status = status;
@@ -89,10 +90,7 @@ export class Agents {
     return status;
   }
 
-  // Bring one name up to date. A reused name gets a fresh row.
-  async sync(name) {
-    const birth = await this.inspect(name);
-    const row = this.track(name, birth);
+  async sync(row) {
     try {
       await this.status(row);
       row.error = null;
@@ -100,7 +98,6 @@ export class Agents {
     } catch (error) {
       row.error = error;
     }
-    return row;
   }
 
   async titleOf(row) {
@@ -110,34 +107,39 @@ export class Agents {
     }
     const end = Number(row.status.next_pos);
     if (!end) { row.title = ""; return; }
-    const page = await this.manager.call("transcript", {session: instance(row), from: 0n, limit: BigInt(Math.min(end, TITLE_SCAN))});
+    const page = await this.manager.call("transcript", {name: row.name, from: 0n, limit: BigInt(Math.min(end, TITLE_SCAN))});
     const first = page.entries.map(([pos, entry]) => project(Number(pos), entry, new Map())).find(m => m?.role === "user");
     row.title = first ? first.text.split("\n")[0].slice(0, 80) : "";
+  }
+
+  async inventory() {
+    const names = [];
+    for (;;) {
+      const page = await this.manager.call("sessions", {after: names.length ? {tag: "Some", value: names.at(-1)} : {tag: "None"}});
+      if (!Array.isArray(page) || !page.every(validName)) throw fault("unavailable", "The agent service sent an unreadable list.");
+      names.push(...page);
+      if (page.length < PAGE) return names;
+    }
   }
 
   async list() {
     let names;
     try {
-      names = await this.manager.call("sessions", undefined);
-      if (!Array.isArray(names)) throw fault("unavailable", "The agent service sent an unreadable list.");
+      names = await this.inventory();
     } catch (error) {
       this.listError = error;
       this.emit();
       throw error;
     }
-    const valid = names.filter(validName);
-    await Promise.all(valid.map(async name => {
-      try { await this.sync(name); }
-      catch (error) {
-        (this.rows.get(name) ?? this.track(name, null)).error = error;
-      }
+    const waiting = names.map(name => this.track(name));
+    await Promise.all(Array.from({length: READERS}, async () => {
+      for (let row; (row = waiting.pop());) await this.sync(row);
     }));
-    for (const [name, row] of this.rows) {
-      if (!valid.includes(name)) { clearTimeout(row.timer); this.rows.delete(name); }
-    }
+    const listed = new Set(names);
+    for (const row of this.rows.values()) if (!listed.has(row.name)) this.drop(row);
     this.listed = true;
     this.listError = null;
-    for (const row of this.rows.values()) if (row.status && some(row.status.active) != null) this.follow(row);
+    for (const row of this.rows.values()) if (busy(row.status)) this.follow(row);
     this.emit();
     return [...this.rows.values()];
   }
@@ -165,16 +167,13 @@ export class Agents {
     row.accessReading ??= (async () => {
       try {
         if (row.accessWriting) await row.accessWriting.catch(() => {});
-        const value = catalog(await this.manager.call("permissions", instance(row)));
+        const value = catalog(await this.manager.call("permissions", row.name));
         if (this.rows.get(row.name) !== row) return row.access;
         if (!sameCatalog(row.access, value)) row.access = value;
         row.accessError = null;
       } catch (error) {
         row.access = null;
         row.accessError = error;
-        if (error?.code === "stale" && this.rows.get(row.name) === row) {
-          try { await this.sync(row.name); } catch { /* the list reports it */ }
-        }
       } finally {
         row.accessReading = null;
         this.emit();
@@ -195,7 +194,7 @@ export class Agents {
     const choice = {app, birth, key, expected: reviewed.version, allow: Boolean(allow)};
     let value;
     try {
-      row.accessWriting = this.manager.call("consent", {session: instance(row), choice});
+      row.accessWriting = this.manager.call("consent", {name: row.name, choice});
       value = catalog(await row.accessWriting);
     } catch (error) {
       if (error?.code !== "stale" && !inDoubt(error)) throw error;
@@ -219,22 +218,7 @@ export class Agents {
     return row.reading;
   }
 
-  // Any relay answers Conflict once the name has a new birth. Re-identify
-  // the name so the replacement opens as a new agent with its own history.
   async read(row) {
-    try {
-      return await this.readOnce(row);
-    } catch (error) {
-      if (error?.code !== "stale" || this.rows.get(row.name) !== row) throw error;
-      try { await this.sync(row.name); } catch { throw error; }
-      if (this.rows.get(row.name) === row) throw error;
-      this.emit();
-      throw fault("stale", "This name now belongs to a different agent.");
-    }
-  }
-
-  async readOnce(row) {
-    if (!row.birth) row.birth = await this.inspect(row.name);
     const status = await this.status(row);
     const end = Number(status.next_pos);
     if (end < row.from) throw fault("stale", "This agent's history changed. Refresh the list.");
@@ -242,7 +226,7 @@ export class Agents {
     let from = row.from;
     while (from < end) {
       const limit = Math.min(end - from, PAGE);
-      const page = await this.manager.call("transcript", {session: instance(row), from: BigInt(from), limit: BigInt(limit)});
+      const page = await this.manager.call("transcript", {name: row.name, from: BigInt(from), limit: BigInt(limit)});
       if (Number(page.next_pos) < end) throw fault("stale", "This agent's history moved backwards.");
       let previous = from - 1;
       for (const [pos, entry] of page.entries) {
@@ -254,10 +238,6 @@ export class Agents {
       }
       from += limit;
     }
-    // Commit only while the same birth still owns the name.
-    if (await this.inspect(row.name) !== row.birth || this.rows.get(row.name) !== row) {
-      throw fault("stale", "This agent changed while loading.");
-    }
     row.from = from;
     row.tools = tools;
     row.messages.push(...delta);
@@ -266,7 +246,7 @@ export class Agents {
     row.error = null;
     if (!row.title) row.title = row.messages.find(m => m.role === "user")?.text.split("\n")[0].slice(0, 80) ?? "";
     this.emit();
-    if (some(status.active) != null) this.follow(row);
+    if (busy(status)) this.follow(row);
     return row;
   }
 
@@ -276,7 +256,7 @@ export class Agents {
     row.timer = setTimeout(async () => {
       try {
         await this.load(row);
-        if (some(row.status.active) == null) await this.refreshAccount();
+        if (!busy(row.status)) await this.refreshAccount();
       } catch (error) {
         if (this.closed || this.rows.get(row.name) !== row) return;
         row.error = error;
@@ -285,16 +265,17 @@ export class Agents {
     }, FOLLOW_MS);
   }
 
-  name(base) {
-    const name = newName(base, this.random);
-    if (!base || slug(base) !== base || !validName(name)) throw fault("invalid", "Use letters, numbers or dashes in the name.");
+  // Identifies one request. A retry sends the same key, so it can't run twice.
+  key() { return "m-" + hex(this.random(16)); }
+
+  name(name) {
+    if (slug(name) !== name || !validName(name)) throw fault("invalid", "Use letters, numbers or dashes in the name.");
     return name;
   }
 
   // Creating costs nothing and needs no account, so it never waits on Accounts.
-  // `base` is a slug; the name gets a generated suffix. An unconfirmed create
-  // is retried exactly, whatever was typed since.
-  async create({model, base = "agent", instructions = ""}) {
+  // An unconfirmed create is retried exactly, whatever was typed since.
+  async create({model, name, instructions = ""}) {
     let request = this.unconfirmed.find(u => u.kind === "create");
     if (!request) {
       if (!validModel(model)) throw fault("invalid", "Enter a model such as provider/model-name.");
@@ -302,33 +283,14 @@ export class Agents {
         throw fault("invalid", "Instructions must fit in 64 KiB of UTF-8 text.");
       }
       const system = instructions.trim() ? {tag: "Some", value: instructions} : {tag: "None"};
-      request = {kind: "create", argument: {name: this.name(base), system, model}};
+      request = {kind: "create", argument: {name: this.name(name), system, model, key: this.key()}};
     }
-    return this.retryCreate(request);
-  }
-
-  async retryCreate(request) {
-    let opened;
-    try {
-      opened = await this.manager.call("create", request.argument);
-      if (opened?.name !== request.argument.name || typeof opened.place !== "string" || !opened.place) {
-        throw fault("unknown_outcome", "The agent service did not confirm this agent.");
-      }
-    } catch (error) {
-      this.hold(request, error);
-      throw error;
-    }
-    this.release(request);
-    const row = this.track(opened.name, opened.place);
-    row.title = "";
-    row.model = request.argument.model;
-    try { await this.load(row); } catch (error) { row.error = error; }
-    this.emit();
-    return row;
+    return this.retry(request);
   }
 
   hold(request, error) {
-    // A session can be registered before its first connection succeeds.
+    if (error?.code === "exists") this.taken.add(request.argument.name);
+    // An agent can be registered before its first connection succeeds.
     if (inDoubt(error) || (error?.code === "unavailable" && error.message !== "session limit reached")) {
       request.error = error;
       if (!this.unconfirmed.includes(request)) this.unconfirmed.push(request);
@@ -343,8 +305,21 @@ export class Agents {
     this.emit();
   }
 
-  retry(request) {
-    return request.kind === "create" ? this.retryCreate(request) : this.retryFork(request);
+  // Sends a create or fork, again if needed, and opens the agent it made.
+  async retry(request) {
+    const {name, model} = request.argument;
+    try {
+      await this.manager.call(request.kind, request.argument);
+    } catch (error) {
+      this.hold(request, error);
+      throw error;
+    }
+    this.release(request);
+    const row = this.track(name);
+    if (request.kind === "create") { row.title = ""; row.model = model; }
+    try { await this.load(row); } catch (error) { row.error = error; }
+    this.emit();
+    return row;
   }
 
   // A send names the payer's reviewed offer and the chosen scope. Every field
@@ -356,8 +331,8 @@ export class Agents {
     row.pendingSend = {
       shown: {text, context, scope},
       request: {
-        session: instance(row),
-        client_key: "m-" + hex(this.random(16)),
+        name: row.name,
+        key: this.key(),
         text: compose(text, context),
         offer: {model: a.model, generation: a.generation},
         scope: {tag: scope},
@@ -373,9 +348,9 @@ export class Agents {
     pending.state = "sending";
     pending.error = null;
     this.emit();
-    let turn;
+    let placed;
     try {
-      turn = await this.manager.call("submit", pending.request);
+      placed = await this.manager.call("submit", pending.request);
     } catch (error) {
       if (row.pendingSend === pending) {
         if (inDoubt(error)) Object.assign(pending, {state: "doubt", error});
@@ -385,10 +360,9 @@ export class Agents {
       throw error;
     }
     if (row.pendingSend === pending) row.pendingSend = null;
-    row.lastTurn = turn;
     this.emit();
     try { await this.load(row); } catch (error) { row.error = error; this.emit(); }
-    return turn;
+    return placed;
   }
 
   discard(row) {
@@ -396,66 +370,28 @@ export class Agents {
     this.emit();
   }
 
+  // Stops the run on screen. A message already waiting then starts.
   async stop(row) {
     const status = await this.status(row);
-    const run = some(status.active);
-    if (run != null) await this.manager.call("cancel", {session: instance(row), run});
+    if (some(status.active) != null) await this.manager.call("cancel", {name: row.name, run: status.active});
     await this.load(row);
   }
 
-  // An exact fork names the source birth and a retained version. The fork
-  // gets its own Store, so it can't spend or edit until its own send.
-  async fork(row, {base = "fork"} = {}) {
-    if (!row.status || !validModel(row.status.model)) throw fault("stale", "Refresh this agent before forking.");
-    const model = row.status.model;
-    const name = this.name(base);
-    const id = this.random(16);
-    const request = {
-      kind: "fork",
-      argument: {
-        from: row.name, name, expected_source: {text: row.birth},
-        version: row.status.version, request_id: id, model,
-      },
-    };
-    return this.retryFork(request);
+  // The copy starts from the newest version with no turn running. It gets its
+  // own Store, so it can't spend or edit until its own send.
+  async fork(row, name) {
+    return this.retry({kind: "fork", argument: {from: row.name, name: this.name(name), key: this.key()}});
   }
 
-  async retryFork(request) {
-    let branch;
-    const {name, expected_source} = request.argument;
-    try {
-      branch = await this.manager.call("fork", request.argument);
-      if (branch?.name !== name || typeof branch.place !== "string" || !branch.place
-          || branch.place === expected_source.text || !(branch.cut instanceof Uint8Array) || !branch.cut.length) {
-        throw fault("unknown_outcome", "The agent service did not confirm this fork.");
-      }
-    } catch (error) {
-      this.hold(request, error);
-      throw error;
-    }
-    this.release(request);
-    const row = this.track(name, branch.place);
-    row.model = request.argument.model;
-    try { await this.load(row); } catch (error) { row.error = error; }
-    this.emit();
-    return row;
-  }
-
-  // Guarded by birth: a replacement under the same name is never removed.
   async remove(row) {
-    if (!row.birth) throw fault("stale", "Refresh before removing this agent.");
-    try {
-      await this.manager.call("remove", instance(row));
-    } catch (error) {
-      if (error?.code === "stale") {
-        try { await this.sync(row.name); } catch { /* the list refresh reports it */ }
-        this.emit();
-        throw fault("stale", "This name now belongs to a different agent. Nothing was removed.");
-      }
-      throw error;
-    }
-    clearTimeout(row.timer);
-    if (this.rows.get(row.name) === row) this.rows.delete(row.name);
+    // Already gone is what was asked, as when an earlier reply was lost.
+    try { await this.manager.call("remove", row.name); }
+    catch (error) { if (error?.code !== "missing") throw error; }
+    this.taken.add(row.name);
+    this.drop(row);
     this.emit();
   }
 }
+
+// A waiting message starts by itself once the current reply ends.
+const busy = status => Boolean(status) && (some(status.active) != null || status.waiting > 0n);

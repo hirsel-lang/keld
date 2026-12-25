@@ -1,0 +1,98 @@
+// The installer deposits the toolchain inputs analysis needs: the `std@1`
+// capture and the archive of each other `<package>@1` a workspace binds.
+// An input is verified whole before it atomically replaces the stored one.
+const TOOLCHAIN_LIMIT: u64 = 33554432u64
+
+const TOOLCHAIN_SET_LIMIT: u64 = 100663296u64
+
+fn valid_id(id: String) -> bool {
+    let Some(name) = string.strip_suffix(id, "@1") else {
+        return false
+    }
+    if string.byte_len(name) == 0 || string.byte_len(name) > 64 {
+        return false
+    }
+    for c in string.as_bytes(name) {
+        if !(c >= b'a' && c <= b'z') && !(c >= b'0' && c <= b'9') && c != b'_' {
+            return false
+        }
+    }
+    true
+}
+
+fn sha256_hex(content: Bytes) -> String {
+    let hash = std.sha256.hash(content)
+    let mut digits: Bytes = list.new()
+    std.hex.append_from(
+        mut digits,
+        32u64,
+        scoped fn(i: u64) -> u8 {
+            hash[i]
+        },
+    )
+    result.unwrap(string.from_utf8(take digits))
+}
+
+fn toolchain_dir(data: Dir) -> Result[Dir, Exit] waits {
+    match std.dir.create_dir(data, "toolchain") {
+        Ok(()) | Error(Exists) => (),
+        Error(_) => return Error(Exit(status: 2u8)),
+    }
+    Ok(std.dir.narrow(data, "toolchain") ?=> |_| Exit(status: 2u8))
+}
+
+fn accept_toolchain(
+    d: Dir,
+    item: analysis.main.ToolchainChunk,
+) -> Result[bool, analysis.Failure] waits {
+    if !valid_id(item.id)
+        || !valid_root(item.digest)
+        || item.total > TOOLCHAIN_LIMIT
+        || item.offset >= item.total
+        || item.offset % CHUNK != 0
+        || list.len(item.part) != order.min(CHUNK, item.total - item.offset) {
+        return Error(Invalid("Invalid toolchain chunk."))
+    }
+    let pending = "receiving-\(item.id)"
+    let mode: OpenMode = if item.offset == 0 {
+        Write
+    } else {
+        ReadWrite
+    }
+    let mut f = std.file.open(d, pending, mode) ?=> |_| Unavailable("Cannot open upload.")
+    std.file.write_at(mut f, item.offset, item.part) ?=> |_| Unavailable("Cannot write upload.")
+    std.file.close(take f) ?=> |_| Unavailable("Cannot finish upload.")
+    if item.offset + list.len(item.part) < item.total {
+        return Ok(false)
+    }
+    let mut content: Bytes = list.new()
+    let read = std.file.read_bounded(d, mut content, pending, item.total)
+    let _ = std.file.remove(d, pending)
+    read ?=> |_| Unavailable("Cannot read upload.")
+    if list.len(content) != item.total || sha256_hex(content) != item.digest {
+        return Error(Invalid("The uploaded toolchain input does not match its digest."))
+    }
+    engine.check_input(item.id, content)?
+    std.file.replace(d, item.id, content) ?=> |_| Unavailable("Cannot store toolchain input.")
+    Ok(true)
+}
+
+// Every stored input, verified again as it is applied.
+fn load_toolchain(d: Dir) -> Result[engine.Toolchain, analysis.Failure] waits {
+    let mut room = TOOLCHAIN_SET_LIMIT
+    let mut inputs: List[(String, Bytes)] = list.new()
+    let mut walk = std.dir.walk(d, None)
+    while let Some(
+        entry,
+    ) = (std.dir.next(mut walk) ?=> |_| Unavailable("Cannot list the toolchain.")) {
+        if !valid_id(entry.name) {
+            continue
+        }
+        let mut content: Bytes = list.new()
+        std.file.read_bounded(d, mut content, entry.name, order.min(room, TOOLCHAIN_LIMIT))
+            ?=> |_| Unavailable("Missing or oversized toolchain input \(entry.name).")
+        room -= list.len(content)
+        list.push(mut inputs, (clone(entry.name), take content))
+    }
+    engine.toolchain(inputs)
+}

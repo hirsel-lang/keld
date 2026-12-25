@@ -108,7 +108,7 @@ fn start_owner[P: send](
 type Configured: send {
     net: Net,
     clock: Clock,
-    key: Secret,
+    key: Secret[Bytes],
     address: Option[Addr],
 }
 

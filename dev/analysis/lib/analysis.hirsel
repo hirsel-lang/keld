@@ -1,4 +1,4 @@
-// Wire data is inert. Only the serving code owns a Compiler or a Snapshot.
+// Wire data is inert. Only the serving code holds a toolchain or a Snapshot.
 pub type File: codec + send {
     path: String,
     content: Bytes

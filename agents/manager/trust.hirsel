@@ -1,5 +1,8 @@
 pub const ISSUER_JWKS: String = "{\"keys\":[]}"
 
+// The key the sessions sign with.
+pub const SESSION_JWKS: String = "{\"keys\":[]}"
+
 type Pin: codec {
     app: String,
     birth: String,
@@ -16,32 +19,58 @@ type Links: codec {
 pub type Services: send {
     origin: String,
     accounts: String,
+    // This Place, as its sessions reach it.
+    agents: String,
     project: Option[session.agent.Project],
     apps: Arc[List[session.agent.Installed]]
 }
 
 pub fn share(s: Services) -> Services {
-    Services(origin: clone(s.origin), accounts: clone(s.accounts), project: clone(s.project),
-        apps: arc.share(s.apps))
+    Services(
+        origin: clone(s.origin),
+        accounts: clone(s.accounts),
+        agents: clone(s.agents),
+        project: clone(s.project),
+        apps: arc.share(s.apps),
+    )
 }
 
-pub fn services(take raw: Bytes) -> Result[Services, Exit] {
-    provision(take raw, offers.reviewed())
+pub fn services(take raw: Bytes, birth: String) -> Result[Services, Exit] {
+    provision(take raw, offers.reviewed(), birth)
 }
 
-pub fn provision(take raw: Bytes, rows: List[offers.Offer]) -> Result[Services, Exit] {
+// A Place is not told its own address. Every Place of one host has the same one but for its
+// birth, so this is where Accounts is, with our birth in place of its.
+fn own_address(accounts: String, birth: String) -> Option[String] {
+    let rest = string.strip_prefix(accounts, "ws://")?
+    let dot = string.find(rest, 0u64, ".localhost:")?
+    let host = string.slice(rest, dot, string.byte_len(rest))
+    Some("ws://\(birth)\(host)")
+}
+
+pub fn provision(
+    take raw: Bytes,
+    rows: List[offers.Offer],
+    birth: String,
+) -> Result[Services, Exit] {
     let bad = Exit(status: 2u8)
     let format: std.json.Format[Links] = std.json.interop(RejectUnknown) ?=> |_| bad
     let links = std.json.decode_typed(format, take raw, 65536) ?=> |_| bad
     if !session.agent.local(links.accounts) {
         return Error(bad)
     }
+    let Some(agents) = own_address(links.accounts, birth) else {
+        return Error(bad)
+    }
+    if !session.agent.local(agents) || agents == links.accounts {
+        return Error(bad)
+    }
     if let Some(p) = view links.project {
-        if !session.agent.local(p.url) || p.url == links.accounts {
+        if !session.agent.local(p.url) || p.url == links.accounts || p.url == agents {
             return Error(bad)
         }
         if let Some(url) = view p.compiler {
-            if !session.agent.local(url) || url == links.accounts || url == p.url {
+            if !session.agent.local(url) || url == links.accounts || url == p.url || url == agents {
                 return Error(bad)
             }
         }
@@ -55,7 +84,7 @@ pub fn provision(take raw: Bytes, rows: List[offers.Offer]) -> Result[Services, 
                 return Error(bad)
             }
         }
-        if pin.url == links.accounts {
+        if pin.url == links.accounts || pin.url == agents {
             return Error(bad)
         }
         if let Some(p) = view links.project {
@@ -67,13 +96,23 @@ pub fn provision(take raw: Bytes, rows: List[offers.Offer]) -> Result[Services, 
         for row in rows {
             if row.app == pin.app {
                 let permission = session.agent.Permission(
-                    app: clone(pin.app), birth: clone(pin.birth), key: clone(row.key),
-                    action: clone(row.action), name: clone(row.name), description: clone(row.description),
-                    tool: clone(row.tool), input: clone(row.input),
+                    app: clone(pin.app),
+                    birth: clone(pin.birth),
+                    key: clone(row.key),
+                    action: clone(row.action),
+                    name: clone(row.name),
+                    description: clone(row.description),
+                    tool: clone(row.tool),
+                    input: clone(row.input),
                 )
-                list.push(mut apps, session.agent.Installed(
-                    url: clone(pin.url), entry: clone(row.entry), permission: take permission,
-                ))
+                list.push(
+                    mut apps,
+                    session.agent.Installed(
+                        url: clone(pin.url),
+                        entry: clone(row.entry),
+                        permission: take permission,
+                    ),
+                )
             }
         }
         if list.len(apps) == before {
@@ -83,8 +122,13 @@ pub fn provision(take raw: Bytes, rows: List[offers.Offer]) -> Result[Services, 
     if !session.agent.valid_apps(apps) {
         return Error(bad)
     }
-    Ok(Services(origin: clone(links.origin), accounts: clone(links.accounts),
-        project: clone(links.project), apps: arc.new(take apps)))
+    Ok(Services(
+        origin: clone(links.origin),
+        accounts: clone(links.accounts),
+        agents: take agents,
+        project: clone(links.project),
+        apps: arc.new(take apps),
+    ))
 }
 
 pub fn browser_origin(links: Services) -> Result[std.http_origin.OriginPolicy, Exit] {

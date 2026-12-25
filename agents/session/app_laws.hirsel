@@ -14,15 +14,23 @@ fn counter_schema(mut d: store.Declare) -> Result[Counter, store.Error] {
 }
 
 fn increment(
-    mut tx: store.Tx, t: Counter, caller: store.Caller, take call: Action,
+    mut tx: store.Tx,
+    t: Counter,
+    caller: store.Caller,
+    take call: Action,
 ) -> Result[String, String] {
     let raw = encoded(call) ?=> |_| "encoding"
-    if caller.issuer != 3 || caller.subject != string.as_bytes(hex(codebase.digest_of(raw)))
-        || call.0 != "counter" || call.1 != "birth" || call.3 != "increment"
-        || string.byte_len(call.4) != 64 || string.byte_len(call.5) != 64 {
+    if caller.issuer != 3
+        || caller.subject != string.as_bytes(hex(codebase.digest_of(raw)))
+        || call.0 != "counter"
+        || call.1 != "birth"
+        || call.3 != "increment"
+        || string.byte_len(call.4) != 64
+        || string.byte_len(call.5) != 64 {
         return Error("wrong context")
     }
-    let amount: Increment = args(string.as_bytes(call.6), 16384, "increment") ?=> |_| "typed arguments"
+    let amount: Increment = args(string.as_bytes(call.6), 16384, "increment")
+        ?=> |_| "typed arguments"
     if call.2 == "one" && amount.amount != 1 || call.2 != "one" && call.2 != "many" {
         return Error("wrong permission")
     }
@@ -35,44 +43,98 @@ fn increment(
     Ok("\(call.2):\(next)")
 }
 
-fn counter_place(mut r: runner.Registry[jwtbind.PublicGrant, Counter]) -> Result[(), runner.RegisterError] {
+fn counter_place(
+    mut r: runner.Registry[jwtbind.PublicGrant, Counter],
+) -> Result[(), runner.RegisterError] {
     runner.transact_recovered(mut r, code.describe(increment), 1048576u64, runner.DEFAULT_STEPS)
 }
 
 fn counter_bind(
-    g: jwtbind.PublicGrant, credential: Bytes,
+    g: jwtbind.PublicGrant,
+    credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     let auth = jwtbind.verify_public(g, credential)?
-    Ok(Named(runner.BoundCaller(origin: None, caller: clone(auth.caller), expires_at_ms: Some(auth.expires_at_ms))))
+    Ok(Named(runner.BoundCaller(
+        origin: None,
+        caller: clone(auth.caller),
+        expires_at_ms: Some(auth.expires_at_ms),
+    )))
 }
 
-fn counter_mint(seed: jwtbind.PublicGrant, _h: Counter, _input: ()) -> Result[jwtbind.PublicGrant, Capacity] {
+fn counter_mint(
+    seed: jwtbind.PublicGrant,
+    _h: Counter,
+    _input: (),
+) -> Result[jwtbind.PublicGrant, Capacity] {
     Ok(jwtbind.share_public(seed))
 }
 
 fn start_counter(
-    net: Net, tasks: Tasks, clock: Clock, random: Random, telemetry: Telemetry, keys: String,
+    net: Net,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    telemetry: Telemetry,
+    keys: String,
 ) -> Result[runner.fixture.Fixture, String] waits {
-    let mut issuer = jwtbind.issuer_defaults("hirsel-agents", "hirsel-app-counter", 3u8, std.jwt.allow(EdDsa))
+    let mut issuer = jwtbind.issuer_defaults(
+        "hirsel-agents",
+        "hirsel-app-counter",
+        3u8,
+        std.jwt.allow(EdDsa),
+    )
     issuer.leeway_s = 0u64
     issuer.max_life_s = 60u64
     let verifier = jwtbind.static_verifier(take issuer, keys, clock) ?=> |_| "counter verifier"
-    let setup: runner.PlaceSetup[jwtbind.PublicGrant, Counter, ()] = runner.PlaceSetup(
-        backing: runner.memory_backing(), sizes: store.default_settings(), selection: Current(0u64),
-        place: code.describe(counter_place), n_place: 1048576u64, schema: code.describe(counter_schema),
+    let setup: runner.PlaceSetup[
+        jwtbind.PublicGrant,
+        Counter,
+        (),
+    ] = runner.PlaceSetup(
+        backing: runner.memory_backing(),
+        sizes: store.default_settings(),
+        selection: Current(0u64),
+        place: code.describe(counter_place),
+        n_place: 1048576u64,
+        schema: code.describe(counter_schema),
         session: runner.wire_defaults(1048576u64, std.http_origin.native_origin()),
-        max_sessions: 8u64, proxies: list.new(), publisher_bytes: Some(1048576u64),
-        listen: Network(std.net.localhost(0u16)), net, tasks, clock, random, telemetry,
+        max_sessions: 8u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)),
+        net,
+        tasks,
+        clock,
+        random,
+        telemetry,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-        trigger_entries: runner.triggers.empty_entries(), idle: None, http: None, members: None,
+        trigger_entries: runner.triggers.empty_entries(),
+        idle: None,
+        http: None,
+        members: None,
     )
-    let grants: runner.Grants[jwtbind.PublicGrant, Counter, jwtbind.PublicGrant] = runner.Grants(
-        attempt: None, call: None, claim: None,
-        bind: Some(runner.Mint(seed: jwtbind.public_grant(verifier), mint: counter_mint,
-            mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)),
+    let grants: runner.Grants[
+        jwtbind.PublicGrant,
+        Counter,
+        jwtbind.PublicGrant,
+    ] = runner.Grants(
+        attempt: None,
+        call: None,
+        claim: None,
+        bind: Some(runner.Mint(
+            seed: jwtbind.public_grant(verifier),
+            mint: counter_mint,
+            mint_bytes: 65536u64,
+            mint_steps: runner.DEFAULT_STEPS,
+        )),
     )
-    let wire = runner.wire(code.describe(counter_bind), 2u64 * jwtbind.BIND_BYTES, 2u64 * jwtbind.BIND_STEPS)
-    let config = runner.place_config(take setup, Some(wire), Some(take grants), None) ?=> |_| "counter config"
+    let wire = runner.wire(
+        code.describe(counter_bind),
+        2u64 * jwtbind.BIND_BYTES,
+        2u64 * jwtbind.BIND_STEPS,
+    )
+    let config = runner.place_config(take setup, Some(wire), Some(take grants), None)
+        ?=> |_| "counter config"
     Ok(runner.fixture.start(take config, 5000u64) ?=> |_| "counter start")
 }
 
@@ -83,41 +145,77 @@ fn install_counter(port: u16, key: String) -> Installed {
     Installed(
         url: "ws://birth.localhost:\(port)/hirsel",
         entry: result.unwrap(string.from_utf8(clone(code.identity(code.describe(increment))))),
-        permission: Permission(app: "counter", birth: "birth", key: clone(key), action: "increment",
-            name: "Increment", description: "Increment by \(key)", tool: "app_\(key)", input: COUNT_SCHEMA),
+        permission: Permission(
+            app: "counter",
+            birth: "birth",
+            key: clone(key),
+            action: "increment",
+            name: "Increment",
+            description: "Increment by \(key)",
+            tool: "app_\(key)",
+            input: COUNT_SCHEMA,
+        ),
     )
 }
 
 fn edit(apps: List[Installed], key: String, expected: u64, allow: bool) -> Change {
-    Change(installed: clone(apps),
-        choice: Consent(app: "counter", birth: "birth", key: clone(key), expected, allow))
+    Change(
+        installed: clone(apps),
+        choice: Consent(app: "counter", birth: "birth", key: clone(key), expected, allow),
+    )
 }
 
 fn increment_call(request: String, tool: String, grant: u64, amount: u64) -> Invocation {
-    Invocation(request: clone(request), tool: clone(tool), grant, arguments: "{\"amount\":\(amount)}")
+    Invocation(
+        request: clone(request),
+        tool: clone(tool),
+        grant,
+        arguments: "{\"amount\":\(amount)}",
+    )
 }
 
 fn ask_counter(
-    mut tx: store.Tx, h: Handles, reader: store.Caller, apps: List[Installed], take call: Invocation,
+    mut tx: store.Tx,
+    h: Handles,
+    reader: store.Caller,
+    apps: List[Installed],
+    take call: Invocation,
 ) -> Result[Outcome, lash.Refused] {
     invoke(mut tx, h, reader, (take call, clone(apps)))
 }
 
 fn counter_script(r: lash.Request, revoked: bool) -> Result[(List[lash.Call], String), String] {
-    if list.len(r.tools) != 1 || r.tools[0].name != "app_one"
-        || r.tools[0].input != COUNT_SCHEMA || r.tools[0].about != "Increment by one" {
+    let mut offered = 0u64
+    for t in r.tools {
+        if string.starts_with(t.name, "agent_") {
+            continue
+        }
+        offered += 1u64
+        if t.name != "app_one" || t.input != COUNT_SCHEMA || t.about != "Increment by one" {
+            return Error("wrong app catalog")
+        }
+    }
+    if offered != 1u64 {
         return Error("wrong app catalog")
     }
     let mut current = false
     for msg in r.messages {
         if let User(prompt) = msg {
-            current = if revoked { prompt == "revoke" } else { prompt == "count" }
+            current = if revoked {
+                prompt == "revoke"
+            } else {
+                prompt == "count"
+            }
         }
-        if !current { continue }
+        if !current {
+            continue
+        }
         if let ToolResult(id, result, _) = msg {
             if id == "counter-call" {
                 match result {
-                    Returned(Inline(text)) if !revoked && text == b"one:1" => return Ok(([], "counted")),
+                    Returned(
+                        Inline(text),
+                    ) if !revoked && text == b"one:1" => return Ok(([], "counted")),
                     Failed(_) if revoked => return Ok(([], "revoked")),
                     _ => return Error("wrong app result"),
                 }
@@ -128,55 +226,109 @@ fn counter_script(r: lash.Request, revoked: bool) -> Result[(List[lash.Call], St
 }
 
 fn counter_phase(
-    mut tx: store.Tx, h: Handles, child: lash.ClassSession, apps: List[Installed], phase: u64,
+    mut tx: store.Tx,
+    h: Handles,
+    child: lash.PlaceSession,
+    apps: List[Installed],
+    phase: u64,
 ) -> Result[(), lash.Refused] {
-    let owner = lash.class_reader(child)
+    let owner = lash.session_reader(child)
     let other = store.Caller(issuer: 2u8, subject: b"other")
     let normal = increment_call("same", "app_one", 1, 1)
     let wrong = increment_call("wrong", "app_one", 1, 2)
     if phase == 0 {
-        lash.start_class_session(mut tx, h.harness, child)?
-        let Error(NotAllowed) = consent(mut tx, h, other, edit(apps, "one", 0, true)) else { fail("stranger consent") }
-        let Error(NotAllowed) = permissions(mut tx, h, other, clone(apps)) else { fail("stranger read") }
-        let Error(NotAllowed) = ask_counter(mut tx, h, owner, apps, clone(normal)) else { fail("implicit grant") }
+        lash.start_session(mut tx, h.harness, child)?
+        let Error(NotAllowed) = consent(mut tx, h, other, edit(apps, "one", 0, true)) else {
+            fail("stranger consent")
+        }
+        let Error(NotAllowed) = permissions(mut tx, h, other, clone(apps)) else {
+            fail("stranger read")
+        }
+        let Error(NotAllowed) = ask_counter(mut tx, h, owner, apps, clone(normal)) else {
+            fail("implicit grant")
+        }
         let initial = consent(mut tx, h, owner, edit(apps, "one", 0, true))?
         assert(initial.version == 1 && list.len(initial.allowed) == 1 && initial.allowed[0].active)
-        let Error(Conflict) = consent(mut tx, h, owner, edit(apps, "one", 0, false)) else { fail("stale edit") }
-        let Error(NotAllowed) = ask_counter(mut tx, h, other, apps, clone(normal)) else { fail("stranger invoke") }
-        let Error(NotAllowed) = ask_counter(mut tx, h, owner, apps, increment_call("x", "app_many", 1, 1)) else { fail("sibling key") }
+        let Error(Conflict) = consent(mut tx, h, owner, edit(apps, "one", 0, false)) else {
+            fail("stale edit")
+        }
+        let Error(NotAllowed) = ask_counter(mut tx, h, other, apps, clone(normal)) else {
+            fail("stranger invoke")
+        }
+        let Error(
+            NotAllowed,
+        ) = ask_counter(mut tx, h, owner, apps, increment_call("x", "app_many", 1, 1)) else {
+            fail("sibling key")
+        }
         let mut moved = clone(apps)
         for i in 0u64 .. list.len(moved) {
             moved[i].url = "ws://birth.localhost:1/hirsel"
         }
         let stale = permissions(mut tx, h, owner, clone(moved))?
         assert(!stale.allowed[0].active)
-        let Error(NotAllowed) = ask_counter(mut tx, h, owner, moved, clone(normal)) else { fail("retarget") }
+        let Error(NotAllowed) = ask_counter(mut tx, h, owner, moved, clone(normal)) else {
+            fail("retarget")
+        }
         let _ = consent(mut tx, h, owner, edit(apps, "many", 1, true))?
-        let Waiting = ask_counter(mut tx, h, owner, apps, increment_call("queued", "app_many", 2, 100))? else { fail("queued") }
+        let Waiting = ask_counter(
+            mut tx,
+            h,
+            owner,
+            apps,
+            increment_call("queued", "app_many", 2, 100),
+        )? else {
+            fail("queued")
+        }
         let _ = consent(mut tx, h, owner, edit(apps, "many", 2, false))?
     }
     if phase == 1 || phase == 3 {
         let state = status(mut tx, h, owner)?
-        let Some((_, Finished(Answered))) = view state.last else { fail("incomplete app round") }
+        let Some((_, Finished(Answered))) = view state.last else {
+            fail("incomplete app round")
+        }
         let page = transcript(tx, h, owner, Window(from: 0, limit: 64))?
         let mut answer = string.new()
         for (_, msg) in page.entries {
-            if let Assistant(a) = msg { answer = clone(a.text) }
+            if let Assistant(a) = msg {
+                answer = clone(a.text)
+            }
         }
         if phase == 3 {
             assert(answer == "revoked")
-            let Error(NotAllowed) = ask_counter(mut tx, h, owner, apps, clone(normal)) else { fail("revoked replay") }
-            let Error(Conflict) = ask_counter(mut tx, h, owner, apps, increment_call("same", "app_one", 5, 1)) else { fail("regrant replay") }
-            let Waiting = ask_counter(mut tx, h, owner, apps, increment_call("next", "app_one", 5, 1))? else { fail("new request") }
+            let Error(NotAllowed) = ask_counter(mut tx, h, owner, apps, clone(normal)) else {
+                fail("revoked replay")
+            }
+            let Error(
+                Conflict,
+            ) = ask_counter(mut tx, h, owner, apps, increment_call("same", "app_one", 5, 1)) else {
+                fail("regrant replay")
+            }
+            let Waiting = ask_counter(
+                mut tx,
+                h,
+                owner,
+                apps,
+                increment_call("next", "app_one", 5, 1),
+            )? else {
+                fail("new request")
+            }
             return Ok(())
         }
         assert(answer == "counted")
-        let Waiting = ask_counter(mut tx, h, owner, apps, clone(normal))? else { fail("first submit") }
-        let Waiting = ask_counter(mut tx, h, owner, apps, clone(normal))? else { fail("duplicate submit") }
-        let Waiting = ask_counter(mut tx, h, owner, apps, clone(wrong))? else { fail("well-typed request") }
+        let Waiting = ask_counter(mut tx, h, owner, apps, clone(normal))? else {
+            fail("first submit")
+        }
+        let Waiting = ask_counter(mut tx, h, owner, apps, clone(normal))? else {
+            fail("duplicate submit")
+        }
+        let Waiting = ask_counter(mut tx, h, owner, apps, clone(wrong))? else {
+            fail("well-typed request")
+        }
         let mut bad = increment_call("invalid", "app_one", 1, 1)
         bad.arguments = "{\"amount\":1,\"key\":\"many\"}"
-        let Waiting = ask_counter(mut tx, h, owner, apps, take bad)? else { fail("app validation") }
+        let Waiting = ask_counter(mut tx, h, owner, apps, take bad)? else {
+            fail("app validation")
+        }
         let mut ambiguous = increment_call("ambiguous", "app_one", 1, 1)
         ambiguous.arguments = "{\"amount\":1,\"extra\":{\"a\":1,\"a\":2}}"
         let Error(Malformed(_)) = ask_counter(mut tx, h, owner, apps, take ambiguous) else {
@@ -185,26 +337,56 @@ fn counter_phase(
         return Ok(())
     }
     if phase == 2 {
-        let Returned(answer) = ask_counter(mut tx, h, owner, apps, clone(normal))? else { fail("missing receipt") }
+        let Returned(answer) = ask_counter(mut tx, h, owner, apps, clone(normal))? else {
+            fail("missing receipt")
+        }
         assert(answer == "one:2")
-        let Error(Conflict) = ask_counter(mut tx, h, owner, apps, increment_call("same", "app_one", 1, 2)) else { fail("changed request") }
-        let Denied(why) = ask_counter(mut tx, h, owner, apps, clone(wrong))? else { fail("app permission") }
+        let Error(
+            Conflict,
+        ) = ask_counter(mut tx, h, owner, apps, increment_call("same", "app_one", 1, 2)) else {
+            fail("changed request")
+        }
+        let Denied(why) = ask_counter(mut tx, h, owner, apps, clone(wrong))? else {
+            fail("app permission")
+        }
         assert(why == "wrong permission")
         let mut bad = increment_call("invalid", "app_one", 1, 1)
         bad.arguments = "{\"amount\":1,\"key\":\"many\"}"
-        let Denied(why) = ask_counter(mut tx, h, owner, apps, take bad)? else { fail("app typing") }
+        let Denied(why) = ask_counter(mut tx, h, owner, apps, take bad)? else {
+            fail("app typing")
+        }
         assert(why == "typed arguments")
     }
     if phase == 4 {
-        let Returned(answer) = ask_counter(mut tx, h, owner, apps, increment_call("next", "app_one", 5, 1))? else { fail("regrant") }
+        let Returned(
+            answer,
+        ) = ask_counter(mut tx, h, owner, apps, increment_call("next", "app_one", 5, 1))? else {
+            fail("regrant")
+        }
         assert(answer == "one:3")
         return Ok(())
     }
-    let access = Access(accounts: "ws://accounts.localhost:1/hirsel",
-        offer: inference.main.Offer(generation: 1u64, model: lash.class_model(child)),
-        scope: Chat, project: None, apps: clone(apps))
-    let prompt = if phase == 0 { "count" } else { "revoke" }
-    let _ = submit(mut tx, h, test_agent(h.tables), test_wired()?, owner, message(prompt, prompt, access))?
+    let access = Access(
+        accounts: "ws://accounts.localhost:1/hirsel",
+        agents: "ws://manager.localhost:1/hirsel",
+        offer: inference.main.Offer(generation: 1u64, model: lash.session_model(child)),
+        scope: Chat,
+        project: None,
+        apps: clone(apps),
+    )
+    let prompt = if phase == 0 {
+        "count"
+    } else {
+        "revoke"
+    }
+    let _ = submit(
+        mut tx,
+        h,
+        test_agent(h.tables),
+        test_wired()?,
+        owner,
+        message(prompt, prompt, access),
+    )?
     if phase == 2 {
         let _ = consent(mut tx, h, owner, edit(apps, "one", 3, false))?
         let _ = consent(mut tx, h, owner, edit(apps, "one", 4, true))?
@@ -214,27 +396,56 @@ fn counter_phase(
 
 @test
 fn app_permissions_round(
-    parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net, telemetry: Telemetry, seed: places.Seed,
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    telemetry: Telemetry,
+    seed: places.Seed,
 ) -> Result[(), String] waits {
     let (keys, key) = test_key(random, Some("local"))
     let served = start_counter(net, tasks, clock, random, telemetry, keys)?
     let address = option.unwrap(runner.fixture.status(served).addr)
-    let apps: List[Installed] = [install_counter(address.port, "one"), install_counter(address.port, "many")]
+    let apps: List[
+        Installed,
+    ] = [install_counter(address.port, "one"), install_counter(address.port, "many")]
     assert(valid_apps(apps))
-    assert(runner.client.entry_key(action_entry(apps[0].entry))
-        == runner.client.entry_key(runner.client.transact_entry(code.describe(increment))))
-    let child = lash.class_session(seed) ?=> |_| "class seed"
+    assert(
+        runner.client.entry_key(action_entry(apps[0].entry))
+            == runner.client.entry_key(runner.client.transact_entry(code.describe(increment))),
+    )
+    let child = lash.place_session(seed) ?=> |_| "session seed"
     let mut name = string.with_capacity(32u64)
     let dir = host.mkdtemp(parent, mut name) ?=> |_| "session directory"
     for phase in 0u64 .. 5u64 {
-        let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options()) ?=> |_| "open"
-        let h = store.bind_declaration(mut db, if phase == 0 { Migrate } else { Open }, schema) ?=> |_| "schema"
-        let outcome = store.run(mut db, None, (store.copy_env(h), clone(child), clone(apps), phase),
-            fn(mut tx: store.Tx, env: (Handles, lash.ClassSession, List[Installed], u64)) -> Result[(), lash.Refused] {
+        let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options())
+            ?=> |_| "open"
+        let h = store.bind_declaration(
+            mut db,
+            if phase == 0 {
+                Migrate
+            } else {
+                Open
+            },
+            schema,
+        )
+            ?=> |_| "schema"
+        let outcome = store.run(
+            mut db,
+            None,
+            (store.copy_env(h), clone(child), clone(apps), phase),
+            fn(
+                mut tx: store.Tx,
+                env: (Handles, lash.PlaceSession, List[Installed], u64),
+            ) -> Result[(), lash.Refused] {
                 counter_phase(mut tx, env.0, env.1, env.2, env.3)
             },
-        ) ?=> |_| "counter transaction"
-        let Committed(saved) = take outcome else { return Error("counter phase \(phase) refused") }
+        )
+            ?=> |_| "counter transaction"
+        let Committed(saved) = take outcome else {
+            return Error("counter phase \(phase) refused")
+        }
         store.durable(mut db, saved.ticket) ?=> |_| "durable"
         store.close(take db) ?=> |_| "close"
         if phase < 4 {
@@ -242,7 +453,9 @@ fn app_permissions_round(
         }
     }
     std.dir.remove_all(parent, name) ?=> |_| "remove session directory"
-    let Ok(Stopped(None)) = runner.fixture.end(take served, 5000u64) else { return Error("counter stop") }
+    let Ok(Stopped(None)) = runner.fixture.end(take served, 5000u64) else {
+        return Error("counter stop")
+    }
     Ok(())
 }
 
@@ -253,7 +466,9 @@ fn whole_key_consent() {
     second.permission.action = "another"
     second.permission.tool = "app_another"
     let sibling = install_counter(31248, "many")
-    let tools: List[Binding] = [
+    let tools: List[
+        Binding,
+    ] = [
         Binding(installed: clone(a), grant: 1),
         Binding(installed: clone(second), grant: 1),
         Binding(installed: clone(sibling), grant: 2),
@@ -283,10 +498,15 @@ fn app_admission_and_uncertain_reply() {
     bad.permission.input = "{\"type\":\"object\",\"type\":\"array\"}"
     assert(!valid_apps([take bad]))
     let mut bad = clone(a)
-    bad.permission.input = "{\"type\":\"object\",\"properties\":{\"amount\":{\"type\":\"integer\",\"type\":\"string\"}}}"
+    bad
+        .permission
+        .input =
+        "{\"type\":\"object\",\"properties\":{\"amount\":{\"type\":\"integer\",\"type\":\"string\"}}}"
     assert(!valid_apps([take bad]))
     let mut bad = clone(a)
-    bad.permission.input = "{\"type\":\"object\",\"anyOf\":[{\"type\":\"object\",\"type\":\"array\"}]}"
+    bad
+        .permission
+        .input = "{\"type\":\"object\",\"anyOf\":[{\"type\":\"object\",\"type\":\"array\"}]}"
     assert(!valid_apps([take bad]))
     assert(!object("{\"nested\":{\"a\":1,\"a\":2}}", false))
     assert(!object("{\"items\":[{\"a\":1,\"a\":2}]}", false))
@@ -297,11 +517,23 @@ fn app_admission_and_uncertain_reply() {
     string.push(mut changed.entry, "other")
     let first = Binding(installed: clone(a), grant: 1)
     assert(!approved(first, [clone(first)], [take changed]))
-    let mut request = lash.Request(route: "accounts", system: [], tools: [],
-        messages: [User("act"), ToolResult("a", InDoubt, lash.Presented(text: "unknown", error: true))],
-        key: b"", stream: false, warm: false)
+    let mut request = lash.Request(
+        route: "accounts",
+        system: [],
+        tools: [],
+        messages: [
+            User("act"),
+            ToolResult("a", InDoubt, lash.Presented(text: "unknown", error: true)),
+        ],
+        key: b"",
+        stream: false,
+        warm: false,
+    )
     assert(uncertain(request))
-    list.push(mut request.messages, ToolResult("b", Returned(Inline(b"ok")), lash.Presented(text: "ok", error: false)))
+    list.push(
+        mut request.messages,
+        ToolResult("b", Returned(Inline(b"ok")), lash.Presented(text: "ok", error: false)),
+    )
     assert(uncertain(request))
     list.push(mut request.messages, User("after review"))
     assert(!uncertain(request))
