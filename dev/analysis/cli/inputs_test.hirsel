@@ -4,7 +4,7 @@ fn verify(root: Dir, packages: Dir, kit: Dir, out: Stdout, label: String) -> u64
         fail("invalid lock in \(label)")
     }
     let workspace = result.unwrap(collect(root, packages, scope))
-    let tools = match read_toolchain(kit, workspace.members) {
+    let tools = match read_toolchain(kit, workspace.members, workspace.pins) {
         Ok(take loaded) => take loaded,
         Error(reason) => fail("toolchain for \(label): \(reason)"),
     }

@@ -94,6 +94,7 @@ fn collect(
 fn read_toolchain(
     kit: Dir,
     members: List[analysis.Member],
+    pins: List[analysis.Pin],
 ) -> Result[engine.Toolchain, String] waits {
     let capture = read_file(kit, "libexec/hirsel/toolchain/std@1.capture", 67108864)?
     let digest = read_file(kit, "libexec/hirsel/toolchain/std@1.sha256", 128)?
@@ -111,7 +112,7 @@ fn read_toolchain(
         return Error("std@1 capture does not match its digest")
     }
     let mut inputs: List[(String, Bytes)] = [("std@1", take capture)]
-    for id in engine.required_toolchain(members) {
+    for id in engine.required_toolchain(members, pins) {
         let Some(name) = string.strip_suffix(id, "@1") else {
             return Error("unsupported toolchain package \(id)")
         }

@@ -39,8 +39,12 @@ pub fn check_input(id: String, raw: Bytes) -> Result[(), analysis.Failure] {
     Ok(())
 }
 
-// The toolchain packages the supplied manifests bind, with std@1 first.
-pub fn required_toolchain(members: List[analysis.Member]) -> List[String] {
+// The toolchain packages the supplied manifests and pinned archives bind,
+// with std@1 first.
+pub fn required_toolchain(
+    members: List[analysis.Member],
+    pins: List[analysis.Pin],
+) -> List[String] {
     let root = workspace_manifest(members)
     let mut ids: List[String] = ["std@1"]
     for m in members {
@@ -62,6 +66,22 @@ pub fn required_toolchain(members: List[analysis.Member]) -> List[String] {
                 if let ToolchainDep = edge.kind {
                     if !list.contains(ids, edge.id) {
                         list.push(mut ids, clone(edge.id))
+                    }
+                }
+            }
+        }
+    }
+    if !list.is_empty(pins) {
+        let mut content: List[(String, Bytes)] = list.new()
+        for pin in pins {
+            list.push(mut content, ("sha256:\(pin.root)", clone(pin.content)))
+        }
+        let mut ws = workspace_analysis.workspace.new()
+        if let Ok(()) = workspace_analysis.workspace.set_published_content(mut ws, content) {
+            for a in ws.published {
+                for (_, tgt) in a.aliases {
+                    if !string.contains(tgt, "/") && !list.contains(ids, tgt) {
+                        list.push(mut ids, clone(tgt))
                     }
                 }
             }

@@ -31,7 +31,7 @@ fn analyze(
     let scope = std.lock.inventory(raw, inventory.limits())
         ?=> |_| Invalid("Invalid workspace lock.")
     let inputs = collect(source, packages, scope) ?=> |why| Invalid(clone(why))
-    let tools = read_toolchain(kit, inputs.members) ?=> |why| Unavailable(clone(why))
+    let tools = read_toolchain(kit, inputs.members, inputs.pins) ?=> |why| Unavailable(clone(why))
     let snapshot = engine.open(tools, inputs)?
     let mut answers: List[analysis.Answer] = list.new()
     for q in questions {
