@@ -1,0 +1,178 @@
+type Device {
+    root: Dir,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    exec: HostExec,
+    hirsel: String,
+    out: Stdout,
+    err: Stderr
+}
+
+fn commit_cut[T](
+    mut db: store.Db,
+    take outcome: store.Outcome[T, String],
+) -> Result[T, String] waits {
+    match take outcome {
+        Committed(store.Done(value: take value, ticket: ticket, ..)) => {
+            store.durable(mut db, ticket) ?=> |_| "durability"
+            Ok(take value)
+        },
+        Aborted(store.Undone(value: take why, ..)) => Error(take why),
+        _ => Error("transaction-not-committed"),
+    }
+}
+
+fn opening() -> store.Opening {
+    let mut options = store.writer_opening(Directory, 536870912, store.default_settings())
+    options.settings.resident_limit = Some(16777216)
+    options
+}
+
+fn prepare_source(d: Device, source: Dir) -> Result[Cut, String] waits {
+    let mut db = store.open(d.tasks, source, d.clock, d.random, opening()) ?=> |_| "open-source"
+    let tables = store.bind_declaration(mut db, Migrate, recovery_schema) ?=> |_| "create-schema"
+    let outcome = store.run(
+        mut db,
+        None,
+        (store.copy_env(tables), store.restore_attempt(d.random)),
+        fn(mut tx: store.Tx, env: (Data, Inline[u8, 16])) -> Result[Cut, String] {
+            seed_cut(mut tx, env.0, env.1)
+        },
+    )
+        ?=> |_| "create-transaction"
+    let cut = commit_cut(mut db, take outcome)?
+    store.close(take db) ?=> |_| "close-source"
+    Ok(take cut)
+}
+
+fn capture_cut(
+    mut db: store.Db,
+    d: Device,
+    backup: Dir,
+    parent: store.StoreId,
+) -> Result[store.RestorePoint, String] waits {
+    let nonce = store.restore_attempt(d.random)
+    let attempt = clone(bytebuf.view_inline(nonce, 0, 16))
+    let job = store.begin_backup(mut db, backup, clone(attempt)) ?=> |_| "begin-backup"
+    let result = store.export_copy(take job)
+    store.release_export(mut db, attempt)
+    let copied = result ?=> |_| "export"
+    let Ok(RestorePresent(point)) = store.plan_backup_restore(backup, Latest) else {
+        return Error("backup-plan")
+    }
+    if point.token.parent != parent
+        || point.token.capture_attempt != nonce
+        || point.main_version != copied.stamp.head {
+        return Error("capture-mismatch")
+    }
+    Ok(point)
+}
+
+type Action: send = Withdraw | CheckSource | Select(store.StoreId) | CheckChild(store.StoreId)
+
+fn apply_action(mut db: store.Db, cut: Cut, action: Action) -> Result[(), String] waits {
+    let data = store.bind_declaration(mut db, Open, recovery_schema) ?=> |_| "rebind"
+    let outcome = store.run(
+        mut db,
+        None,
+        (store.copy_env(data), clone(cut), clone(action)),
+        fn(mut tx: store.Tx, env: (Data, Cut, Action)) -> Result[(), String] {
+            match env.2 {
+                Withdraw => original(mut tx, env.0, env.1, true),
+                CheckSource => original(mut tx, env.0, env.1, false),
+                Select(child) => replacement(mut tx, env.0, env.1, child, true),
+                CheckChild(child) => replacement(mut tx, env.0, env.1, child, false),
+            }
+        },
+    )
+        ?=> |_| "run"
+    commit_cut(mut db, take outcome)
+}
+
+fn reopen(d: Device, dir: Dir, cut: Cut, action: Action) -> Result[(), String] waits {
+    let mut db = store.open(d.tasks, dir, d.clock, d.random, opening()) ?=> |_| "reopen"
+    apply_action(mut db, cut, action)?
+    store.close(take db) ?=> |_| "close"
+    Ok(())
+}
+
+fn drill(
+    d: Device,
+    scratch: Dir,
+    name: String,
+    custody: Option[String],
+) -> Result[(), String] waits {
+    let source = std.dir.create_dir_all(scratch, "original") ?=> |_| "source"
+    let cut = prepare_source(d, source)?
+    let captured = if let Some(state) = custody {
+        if !std.path.is_valid(state) {
+            return Error("expected-scratch-custody")
+        }
+        let line = cli(
+            d,
+            "backup",
+            ["store", "backup", "\(name)/original", "\(name)/sealed", "--custody", clone(state)],
+        )?
+        save_capture(d, name, line, "\(cut.parent.hi:016x)\(cut.parent.lo:016x)")?
+        None
+    } else {
+        let backup = std.dir.create_dir_all(scratch, "stamped") ?=> |_| "backup"
+        let mut db = store.open(d.tasks, source, d.clock, d.random, opening())
+            ?=> |_| "open-pre-withdrawal"
+        let plan = capture_cut(mut db, d, backup, cut.parent)?
+        store.close(take db) ?=> |_| "close-captured"
+        Some((backup, plan))
+    }
+    reopen(d, source, cut, Withdraw)?
+    reopen(d, source, cut, CheckSource)?
+    let (child, id) = if let Some((backup, plan)) = captured {
+        let child = std.dir.create_dir_all(scratch, "replacement") ?=> |_| "child"
+        let attempt = store.restore_attempt(d.random)
+        let receipt = store.restore(
+            d.tasks,
+            backup,
+            child,
+            d.clock,
+            d.random,
+            opening(),
+            Boundary(plan.token),
+            attempt,
+        )
+            ?=> |_| "publish-child"
+        if receipt.point != plan || receipt.attempt != attempt || receipt.child == cut.parent {
+            return Error("restore-mismatch")
+        }
+        let check = store.open(d.tasks, child, d.clock, d.random, opening()) ?=> |_| "read-origin"
+        store.verify_restore_origin(check, receipt) ?=> |_| "restore-origin"
+        store.close(take check) ?=> |_| "close-origin"
+        (child, "\(receipt.child.hi:016x)\(receipt.child.lo:016x)")
+    } else {
+        let id = publish_child(d, name, option.unwrap(clone(custody)), "\(name)/replacement")?
+        let child = host.open_dir(scratch, "replacement") ?=> |_| "missing-child"
+        (child, take id)
+    }
+    let mut restored = store.open(d.tasks, child, d.clock, d.random, opening()) ?=> |_| "open-child"
+    let actual = store.identity(restored)
+    if id != "\(actual.hi:016x)\(actual.lo:016x)" || actual == cut.parent {
+        return Error("wrong-child")
+    }
+    apply_action(mut restored, cut, Select(actual))?
+    store.close(take restored) ?=> |_| "close-child"
+    reopen(d, child, cut, CheckChild(actual))?
+    reopen(d, source, cut, CheckSource)
+}
+
+fn guards(d: Device, custody: Option[String]) -> Result[(), String] waits {
+    let mut name = string.with_capacity(64)
+    let dir = host.mkdtemp(d.root, mut name) ?=> |_| "scratch"
+    let outcome = drill(d, dir, name, custody)
+    std.dir.remove_all(d.root, name) ?=> |_| "scratch-cleanup"
+    outcome?
+    stdout.write_line(
+        d.out,
+        "Directory Store verified. Source withdrew access at drawing 2. Child retained drawing 1 and the bound row, closed the bookmark and refused Ben before and after owner selection. Fresh Jo grant worked. Host lifecycle unverified.",
+    )
+        ?=> |_| "report"
+    Ok(())
+}

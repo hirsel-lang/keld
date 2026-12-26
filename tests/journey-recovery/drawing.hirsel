@@ -1,0 +1,22 @@
+pub fn draw(mut tx: store.Tx, t: Tables, before: u8, after: u8) -> Result[(), String] {
+    let artist = store.Caller(issuer: ISSUER, subject: b"artist")
+    let stroke = Paint(
+        request: [after; 16],
+        device: "recovery",
+        pixels: [Pixel(at: 17, from: before, to: after)],
+    )
+    let Ok(Applied(_)) = paint(mut tx, t, artist, take stroke) else {
+        return Error("stroke-refused")
+    }
+    Ok(())
+}
+
+pub fn check_drawing(tx: store.Tx, t: Tables, version: u64, colour: u8) -> Result[(), String] {
+    let found = load(tx, t) ?=> |_| "board-read"
+    let mut expected = blank()
+    expected.cells[17] = colour
+    if found.version != version || found.cells != expected.cells {
+        return Error("wrong-drawing")
+    }
+    Ok(())
+}

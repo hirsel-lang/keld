@@ -1,0 +1,159 @@
+fn compact(value: std.json.Json) -> String {
+    let mut raw = ""
+    std.json.push_json(mut raw, value)
+    take raw
+}
+
+fn member(data: std.json.Json, key: String) -> Result[String, String] {
+    let Some(value) = std.json.field(data, key) else {
+        return Error("missing-hub-field")
+    }
+    Ok(compact(value))
+}
+
+fn owner_call(
+    d: Device,
+    hub: String,
+    entry: String,
+    options: List[String],
+) -> Result[String, String] waits {
+    let mut words: List[
+        String,
+    ] = ["call", "--url", clone(hub), "--credential-env", "HUB_JWT_HEX", "--", "main/\(entry)"]
+    for word in options {
+        list.push(mut words, clone(word))
+    }
+    let raw = cli(d, entry, words)?
+    region r {
+        let reply = std.json.parse(r, raw) ?=> |_| "hub-wire"
+        let outcome = std.json.object_field(reply, "value") ?=> |_| "hub-refusal"
+        if std.json.text_field(reply, "tag") != Ok("Returned")
+            || std.json.text_field(outcome, "tag") != Ok("Ok") {
+            return Error("\(entry)-refused")
+        }
+        if entry == "save_upgrade" {
+            return Ok("")
+        }
+        member(outcome, "value")
+    }
+}
+
+type Installed {
+    birth: String,
+    generation: u64,
+    activation: u64,
+    template: String
+}
+
+fn installed(d: Device, hub: String, key: String) -> Result[Installed, String] waits {
+    let raw = owner_call(d, hub, "describe", ["--key", clone(key)])?
+    region r {
+        let description = std.json.parse(r, raw) ?=> |_| "description"
+        let current = std.json.object_field(description, "current") ?=> |_| "current"
+        let state = std.json.object_field(current, "value") ?=> |_| "home-absent"
+        let template = std.json.object_field(state, "template") ?=> |_| "home-template"
+        if std.json.text_field(current, "tag") != Ok("Some")
+            || std.json.text_field(template, "tag") != Ok("Some") {
+            return Error("home-not-installed")
+        }
+        Ok(Installed(
+            birth: member(state, "place")?,
+            generation: std.json.u64_field(description, "generation") ?=> |_| "home-generation",
+            activation: std.json.u64_field(state, "activation") ?=> |_| "home-activation",
+            template: member(template, "value")?,
+        ))
+    }
+}
+
+fn change_home(d: Device, argv: Args) -> Result[(), String] waits {
+    let hub = option.unwrap(args.get(argv, 1))
+    let key = option.unwrap(args.get(argv, 2))
+    let current = option.unwrap(args.get(argv, 3))
+    let target = option.unwrap(args.get(argv, 4))
+    if !is_hex(current, 64)
+        || !is_hex(target, 64)
+        || current == target
+        || !std.string.starts_with(hub, "wss://")
+        || string.contains(hub, "?")
+        || string.contains(hub, "#")
+        || string.contains(hub, "@")
+        || string.is_empty(key)
+        || result.is_err(std.hex.decode_string(key)) {
+        return Error("expected-trusted-hub-home-key-and-distinct-template-hashes")
+    }
+    let before = installed(d, hub, key)?
+    let wanted = "{\"hash\":\"\(target)\"}"
+    if before.template != "{\"hash\":\"\(current)\"}" {
+        return Error("different-predecessor")
+    }
+    let page: List[String] = ["--after", "{\"tag\":\"None\"}", "--limit", "16"]
+    let references_before = owner_call(d, hub, "references", page)?
+    let fates = "{\"all\":{\"tag\":\"Some\",\"value\":{\"tag\":\"Cancel\"}},\"entries\":[]}"
+    let plan = owner_call(
+        d,
+        hub,
+        "plan_upgrade",
+        [
+            "--key",
+            clone(key),
+            "--current",
+            clone(before.template),
+            "--template",
+            clone(wanted),
+            "--fates",
+            clone(fates),
+        ],
+    )?
+    region r {
+        let book = std.json.parse(r, references_before) ?=> |_| "references"
+        let identity = member(book, "hub")?
+        let request = std.json.parse(r, plan) ?=> |_| "upgrade-plan"
+        let operation = std.json.object_field(request, "intent") ?=> |_| "intent"
+        if member(request, "expected")? != before.birth
+            || std.json.u64_field(request, "activation") != Ok(before.activation)
+            || std.json.u64_field(operation, "generation") != Ok(before.generation)
+            || std.json.text_field(request, "key") != Ok(string.from(key))
+            || member(request, "template")? != wanted
+            || member(request, "fates")? != fates {
+            return Error("stale-home-plan")
+        }
+        let intent = compact(operation)
+        let _ = owner_call(d, hub, "save_upgrade", ["--hub", identity, "--request", clone(plan)])?
+        if owner_call(d, hub, "saved_upgrade", ["--intent", clone(intent)])? != plan {
+            return Error("home-plan-not-retained")
+        }
+        let result = owner_call(
+            d,
+            hub,
+            "upgrade",
+            [
+                "--key",
+                clone(key),
+                "--expected",
+                clone(before.birth),
+                "--activation", "\(before.activation)",
+                "--template",
+                clone(wanted),
+                "--fates",
+                clone(fates),
+                "--intent",
+                clone(intent),
+            ],
+        )?
+        let reply = std.json.parse(r, result) ?=> |_| "upgrade-receipt"
+        let receipt = std.json.object_field(reply, "receipt") ?=> |_| "move"
+        let serving = std.json.object_field(reply, "serving") ?=> |_| "serving"
+        let after = installed(d, hub, key)?
+        if std.json.text_field(receipt, "tag") != Ok("Moved")
+            || after.birth != before.birth
+            || after.generation != before.generation
+            || after.activation <= before.activation
+            || after.template != wanted
+            || member(serving, "place")? != after.birth
+            || std.json.u64_field(serving, "activation") != Ok(after.activation)
+            || owner_call(d, hub, "references", page)? != references_before {
+            return Error("home-readback-mismatch")
+        }
+    }
+    Ok(())
+}

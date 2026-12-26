@@ -1,0 +1,9 @@
+pub fn retained_grant(tx: store.Tx, t: Tables, receipt: Receipt) -> bool {
+    let Ok(Some(row)) = store.fetch(tx, t.entries, receipt.entry.id) else {
+        return false
+    }
+    let Bound(ben) = view row.state else {
+        return false
+    }
+    row.entry == receipt.entry && ben == receipt.claimant
+}
