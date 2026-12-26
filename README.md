@@ -54,8 +54,8 @@ remain in Conversation.
 
 ## Frozen inputs
 
-Use [Hirsel](https://github.com/hirsel-lang/hirsel/commit/f4c046c5ebbc0d4d1d2cf6432189240efed976eb)
-at `f4c046c5ebbc0d4d1d2cf6432189240efed976eb` with its matching libraries,
+Use [Hirsel](https://github.com/hirsel-lang/hirsel/commit/7b7de3c8936aa39d5423f661e6726fbd56b4a6bf)
+at `7b7de3c8936aa39d5423f661e6726fbd56b4a6bf` with its matching libraries,
 worker and runtime. Installed qualification requires a matching kit.
 The [vendor archive](vendor/README.md) contains the pinned Lash revision,
 Desktop assets and dependencies selected by the workspace lock.

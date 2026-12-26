@@ -108,8 +108,8 @@ pkg_v1.Lock(
         ("hirsel.ai/lash@2", LockRow(
             kind: Published(
                 version: "2.0.0",
-                root: "sha256:9538b149ac67a503ac03da6092aa98143a01b62d6f19fe17e1f4427c9c12cdfc",
-                source: Git(url: "https://github.com/hirsel-lang/lash", rev: "9a0a4e27f51bc35d01bb7b5110b729cacd715dbc", dir: Some("harness")),
+                root: "sha256:1e551fdd5091e619a010a8cb8a3f3538584992d22e3716ee2be26abc7cbb46ac",
+                source: Git(url: "https://github.com/hirsel-lang/lash", rev: "a0c976f484830af8db676cd1b353d7401d4f884d", dir: Some("harness")),
             ),
             edges: ["fleet_resources@1", "hirsel.ai/jsonschema@1", "hirsel.ai/mcp@2", "hirsel.ai/s3@2", "hirsel.ai/search@1", "platform@1", "runner@1", "std@1", "store@1"],
         )),
@@ -171,8 +171,8 @@ pkg_v1.Lock(
         )),
         ("hirsel.ai/s3@2", LockRow(
             kind: Published(
-                version: "2.0.6",
-                root: "sha256:96e98f3efe04596996f86bdf5e290aff9f61e25cff21a322e4a1bf1eda38346f",
+                version: "2.0.7",
+                root: "sha256:46e0c32c85cd8f76ddcbd014c033f8b71a01b6ce65b453576a3bee05d1fa391d",
                 source: Via("hirsel.ai/lash@2"),
             ),
             edges: ["hirsel.ai/aws_sigv4@1", "std@1"],
