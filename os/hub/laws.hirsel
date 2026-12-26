@@ -20,23 +20,54 @@ fn signed(signer: std.jwt.Signer, sub: String, aud: String, end: u64) -> Bytes {
     string.into_bytes(take jwt)
 }
 
-@test
-fn scoped_admin(clock: Clock, random: Random) waits {
+fn owner_key(random: Random) -> (String, std.jwt.Signer) {
     let mut public: Bytes = list.with_capacity(32u64)
     let Ok(key) = secret.sign_key(Ed25519, random, "sign(ed25519)", mut public) else {
         fail("key generation failed")
     }
     let mut jwks = string.from(
-        "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",\"x\":\"",
+        "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"local\",\"alg\":\"EdDSA\",\"x\":\"",
     )
     std.base64.encode_url(mut jwks, public, false)
     string.push(mut jwks, "\"}]}")
-    let verifier = result.unwrap(trust(jwks, clock))
-    let g: Grant = Verify(jwtbind.public_grant(verifier))
-    let signer = std.jwt.signer(EdDsa, random, take key)
+    (take jwks, std.jwt.signer_with_kid(std.jwt.signer(EdDsa, random, take key), "local"))
+}
+
+@test
+fn scoped_admin(clock: Clock, random: Random) waits {
+    let (take first, take signer) = owner_key(random)
+    let (take second, take other) = owner_key(random)
+    let bad_inputs: List[
+        List[String],
+    ] = [
+        [],
+        ["--admin-jwks"],
+        ["--admin-jwks", ""],
+        ["--admin-jwks", "invalid"],
+        ["--admin-jwks", "{\"keys\":[]}"],
+        ["--admin-jwks", clone(first), "--admin-jwks", clone(second)],
+        ["--admin-jwks", clone(first), "--admin-jwks"],
+    ]
+    for invalid in bad_inputs {
+        let Error(Exit(status: 2u8)) = admin_verifier(invalid, clock) else {
+            fail("accepted missing, invalid or ambiguous installation trust")
+        }
+    }
+    let g: Grant = Verify(result
+        .unwrap(admin_verifier(["--admin-jwks", take first, "--origin", "http://one.test"], clock)))
+    let sibling: Grant = Verify(result.unwrap(admin_verifier(["--admin-jwks", take second], clock)))
     let now = host.wall_ms(clock) / 1000u64
     let end = now + 600u64
+    let a = signed(signer, "admin", "hub", end)
+    let b = signed(other, "admin", "hub", end)
+    let Ok(Named(_)) = bind(sibling, b) else {
+        fail("refused the second owner on their own Hub")
+    }
+    let Error(Rejected) = bind(sibling, a) else {
+        fail("first owner bound on the second Hub")
+    }
     for bad in [
+        take b,
         signed(signer, "reader", "hub", end),
         signed(signer, "admin", "child", end),
         signed(signer, "admin", "hub", now - 1u64),
@@ -46,7 +77,7 @@ fn scoped_admin(clock: Clock, random: Random) waits {
             fail("accepted a credential outside the admin scope")
         }
     }
-    let Ok(Named(valid)) = bind(g, signed(signer, "admin", "hub", end)) else {
+    let Ok(Named(valid)) = bind(g, a) else {
         fail("refused the signed admin")
     }
     assert(valid.caller.subject == b"admin" && valid.caller.issuer == 2u8)

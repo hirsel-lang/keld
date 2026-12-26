@@ -61,7 +61,7 @@ fn serve(
         args,
         setup(dir, clock, random, tasks, args)?,
         code.describe(provide),
-        inputs(clock, apps, take services)?,
+        inputs(args, clock, apps, take services)?,
         None,
     )
 }
@@ -104,7 +104,7 @@ fn serve_headless(
         args,
         setup(dir, clock, random, tasks, args)?,
         code.describe(provide),
-        inputs(clock, apps, take services)?,
+        inputs(args, clock, apps, take services)?,
         None,
     )
 }

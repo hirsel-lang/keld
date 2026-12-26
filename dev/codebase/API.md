@@ -67,7 +67,7 @@ Every session binds an EdDSA JWT with `jwtbind`: issuer `keld`, audience
 key set is the constant `ISSUER_JWKS` in `place/trust.hirsel`. The checked-in set is
 empty, so a Place built from this tree refuses to serve. The operator writes the
 deployment's Ed25519 public JWK Set into the disposable workspace copy before
-publishing, as for `os/hub/trust.hirsel`. The signing key stays outside every
+publishing. The signing key stays outside every
 workspace and child. The subject decides the role:
 
 | Subject | Role | May |

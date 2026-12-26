@@ -83,8 +83,9 @@ an explicit store.
 ## Provision the supporting services
 
 The repository contains no active signing keys or usable public trust sets.
-Use a private deployment checkout. Pin the [owner's public JWKS](owner/README.md)
-in [Hub trust](os/hub/trust.hirsel), [manager trust](agents/manager/trust.hirsel),
+Pass the [owner's public JWKS](owner/README.md) to either Hub entry at launch
+with [`--admin-jwks`](os/API.md#install-owner-trust). Set the other service
+pins in a deployment checkout in [manager trust](agents/manager/trust.hirsel),
 [Accounts](accounts/place/trust.hirsel) and [Analysis](dev/analysis/place/trust.hirsel).
 Keep service keys distinct. Sessions sign with their own key: pin its public
 JWKS as `SESSION_JWKS` in the trust file of every service that admits agents.

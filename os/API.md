@@ -5,8 +5,23 @@ Use `wss://` remotely and reserve `ws://` for trusted loopback listeners. Keep
 credentials, queries and fragments out of the URL. Never take a Hub address or
 operation from a browser request.
 
-The checked-in [trust set](hub/trust.hirsel) is empty. A deployment needs its own
-Ed25519 public JWKS. Keep the signing key outside the workspace and applications.
+## Install owner trust
+
+For each installation, generate an independent owner key and use the
+[owner program](../owner/README.md) with `jwks hub` to obtain its Ed25519
+public JWKS. Keep the signing key with the owner. Pass `--admin-jwks` and
+the entire JSON document as two separate Hub launch arguments. For example,
+with the public document in `HUB_PUBLIC_JWKS`, append
+`-- --admin-jwks "$HUB_PUBLIC_JWKS"` to a single-Place `hirsel dev` invocation.
+Use only a trusted installer to set these arguments. They may be visible to
+other processes. Never put a signing key or credential in them.
+
+Both headless and full Hub read the same argument on every serving start.
+A missing or repeated flag, missing value, malformed JWKS or empty key set
+refuses serving with exit status 2. To change the pin, update the host
+arguments and restart the Hub. The same build can serve separate installations.
+Neither a browser nor a guest invitation can set the verifier.
+
 Only issuer `keld` (issuer number 2), audience `hub`, subject `admin` binds.
 Expiry is required, at most an hour ahead, with zero clock skew allowance.
 The [owner program](../owner) issues a 15-minute credential with `hex hub admin`.
@@ -358,10 +373,13 @@ display name or send a Hub credential to an application.
 
 ## Check without a running Hub
 
-With the frozen package store populated, run the focused recovery law from
-the repository root.
+With the frozen package store populated, run either focused law from the
+repository root. `scoped_admin` loads two independent owner key sets with
+the same key ID and checks both directions of the Wire binding.
 
 ```bash
+hirsel test --all os/hub --exact local/hub@1/main/scoped_admin --frozen \
+  --package-store "$STORE" --grant Clock --grant Random --grant Tasks --grant Fs
 hirsel test --all os/hub --exact local/hub@1/main/headless_recovery --frozen \
   --package-store "$STORE" --grant Clock --grant Random --grant Tasks --grant Fs
 ```

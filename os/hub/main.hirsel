@@ -260,13 +260,35 @@ fn setup(
     ))
 }
 
-fn trust(keys: String, clock: Clock) -> Result[jwtbind.PublicVerifier, Exit] {
+fn admin_verifier(words: List[String], clock: Clock) -> Result[jwtbind.PublicGrant, Exit] {
+    let refused = Exit(status: 2u8)
+    let mut at: Option[u64] = None
+    for i in 0u64 .. list.len(words) {
+        if words[i] == "--admin-jwks" {
+            if option.is_some(at) || i + 1u64 == list.len(words) {
+                return Error(refused)
+            }
+            at = Some(i + 1u64)
+        }
+    }
+    let Some(index) = at else {
+        return Error(refused)
+    }
     let mut issuer = jwtbind.issuer_defaults("keld", "hub", 2u8, std.jwt.allow(EdDsa))
     issuer.leeway_s = 0u64
-    Ok(jwtbind.static_verifier(take issuer, keys, clock) ?=> |_| Exit(status: 2u8))
+    let verifier = jwtbind.static_verifier(take issuer, words[index], clock) ?=> |_| refused
+    Ok(jwtbind.public_grant(verifier))
 }
 
-fn inputs(clock: Clock, apps: places.Places, take services: List[Service]) -> Result[Inputs, Exit] {
-    let verifier = trust(ADMIN_JWKS, clock)?
-    Ok(Inputs(verifier: jwtbind.public_grant(verifier), hub: Hub(apps, services: take services)))
+fn inputs(
+    argv: Args,
+    clock: Clock,
+    apps: places.Places,
+    take services: List[Service],
+) -> Result[Inputs, Exit] {
+    let mut words: List[String] = list.new()
+    for i in 0u64 .. args.len(argv) {
+        list.push(mut words, string.from(option.unwrap(args.get(argv, i))))
+    }
+    Ok(Inputs(verifier: admin_verifier(words, clock)?, hub: Hub(apps, services: take services)))
 }
