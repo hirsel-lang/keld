@@ -1,0 +1,190 @@
+fn snapshot(url: String, first: String, second: String) -> invitation.web.Snapshot {
+    invitation.web.Snapshot(
+        recipient: "Synthetic input",
+        url: clone(url),
+        entries: [
+            invitation.web.Entry(
+                app: "Mosaic",
+                issuer: "Input 1",
+                scope: "Draw up to 16 cells at a time.",
+                outcome: clone(first),
+                launch: "",
+            ),
+            invitation.web.Entry(
+                app: "Calendar",
+                issuer: "Input 2",
+                scope: "Read events.",
+                outcome: clone(second),
+                launch: "",
+            ),
+        ],
+    )
+}
+
+fn bounds(
+    page: invitation.web.Page,
+    role: ui_core.a11y.A11yRole,
+    label: String,
+) -> Option[ui_core.geom.Rect] {
+    for node in page.root.a11y.nodes {
+        if node.role == role && node.label == label {
+            return Some(node.bounds)
+        }
+    }
+    None
+}
+
+fn control(page: invitation.web.Page, label: String) -> ui_core.geom.Rect {
+    let Some(rect) = bounds(page, RoleButton, label) else {
+        fail("missing button \(label)")
+    }
+    assert(float.ge(rect.h, 44.0f32) && float.ge(rect.w, 44.0f32))
+    assert(float.ge(rect.x, 0.0f32) && float.le(rect.x + rect.w, page.host.width))
+    assert(float.ge(rect.y, 0.0f32) && float.le(rect.y + rect.h, page.host.height))
+    rect
+}
+
+fn press(mut page: invitation.web.Page, name: String, now: f64) -> invitation.web.Action {
+    let box = control(page, name)
+    let x = box.x + box.w * 0.5f32
+    let y = box.y + box.h * 0.5f32
+    let _ = invitation.web.step(
+        mut page,
+        [
+            EvPointerMove(x: x, y: y),
+            EvPointerDown(x: x, y: y, button: 0, mods: 0, clicks: 1),
+            EvPointerUp(x: x, y: y, button: 0, mods: 0),
+        ],
+        now,
+    )
+    let (action, _) = invitation.web.next_action(mut page)
+    take action
+}
+
+fn px(points: f32, scale: f32) -> u64 {
+    let n: Result[u64, FloatError] = float.to_int(float.round(points * scale))
+    result.unwrap(n)
+}
+
+fn pixels(mut page: invitation.web.Page, out: Stdout, n: u64) -> Result[(), Exit] waits {
+    let mut link = "https://x.test/"
+    while string.byte_len(link) < n {
+        string.push(mut link, "a")
+    }
+    invitation.web.receive(mut page, snapshot(link, "Unclaimed", "Unclaimed"))
+    let t = page.root.now * 1000.0 + 1.0
+    let frame = invitation.web.step(mut page, [], t)
+    assert(frame.rendered && frame.a11y_dirty && list.len(frame.images_le) != 0)
+    let Some(box) = bounds(page, RoleImage, "Invitation QR") else {
+        fail("missing QR")
+    }
+    assert(option.is_none(bounds(page, RoleButton, "Accept invitation")))
+    let scale = page.host.scale
+    let width = px(page.host.width, scale)
+    let height = px(page.host.height, scale)
+    let x = px(box.x, scale)
+    let y = px(box.y, scale)
+    let side = px(box.w, scale)
+    assert(side > 0 && side == px(box.h, scale) && x + side <= width && y + side <= height)
+    let fb = ui_test.raster.render_scene_with_images(
+        page.root.scene,
+        page.root.fonts.outlines,
+        page.root.images,
+        int.narrow(width),
+        int.narrow(height),
+        scale,
+        ui_core.geom.hex(0xf1f5f2),
+    )
+    stdout.write_line(out, "\(side)") ?=> |_| Exit(status: 74)
+    for row in y .. y + side {
+        let start = (row * width + x) * 4
+        stdout.write_bytes(out, list.slice(fb.pixels, start, start + side * 4))
+            ?=> |_| Exit(status: 74)
+    }
+    Ok(())
+}
+
+pub fn main(out: Stdout, fonts: Dir) -> Result[(), Exit] waits {
+    let mut page = invitation.web.open(390.0f32, 844.0f32, 2.0f32)
+    let mut slot = 0u32
+    for name in ["Geist-Regular.ttf", "Geist-SemiBold.ttf"] {
+        let mut data: Bytes = list.new()
+        std.file.read(fonts, mut data, name) ?=> |_| Exit(status: 66)
+        let _ = invitation.web.stage_font_chunk(mut page, data)
+        assert(invitation.web.commit_font(mut page, slot) != 0)
+        slot += 1
+    }
+    for n in [17u64, 106u64, 135u64, 231u64, 512u64, 1024u64, 2953u64] {
+        pixels(mut page, out, n)?
+    }
+    let _ = invitation.web.step(
+        mut page,
+        [EvResize(width: 1280.0, height: 860.0, scale: 1.0)],
+        100.0,
+    )
+    for n in [135u64, 1024u64, 2953u64] {
+        pixels(mut page, out, n)?
+    }
+    let mut over = clone(page.snapshot)
+    string.push(mut over.url, "a")
+    invitation.web.receive(mut page, take over)
+    let _ = invitation.web.step(
+        mut page,
+        [EvResize(width: 390.0, height: 844.0, scale: 2.0)],
+        120.0,
+    )
+    assert(option.is_none(bounds(page, RoleImage, "Invitation QR")))
+    invitation.web.receive(mut page, snapshot("", "Unclaimed", "Unclaimed"))
+    let _ = invitation.web.step(mut page, [], 3000.0)
+    assert(option.is_none(bounds(page, RoleImage, "Invitation QR")))
+    let Idle = press(mut page, "Not now", 3016.0) else {
+        fail("dismiss wrote")
+    }
+    let Idle = press(mut page, "Review invitation", 3032.0) else {
+        fail("review wrote")
+    }
+    let _ = invitation.web.step(
+        mut page,
+        [EvResize(width: 844.0, height: 390.0, scale: 2.0)],
+        3048.0,
+    )
+    let _ = control(page, "Accept invitation")
+    let _ = invitation.web.step(
+        mut page,
+        [EvResize(width: 390.0, height: 844.0, scale: 2.0)],
+        3064.0,
+    )
+    let Accept = press(mut page, "Accept invitation", 3080.0) else {
+        fail("missing acceptance")
+    }
+    assert(option.is_none(bounds(page, RoleButton, "Accept invitation")))
+    invitation.web.receive(mut page, snapshot("", "Accepted", "Disconnected"))
+    let _ = invitation.web.step(mut page, [], 3096.0)
+    assert(option.is_some(bounds(page, RoleStatus, "Mosaic accepted")))
+    assert(option.is_some(bounds(page, RoleStatus, "Calendar unavailable")))
+    assert(option.is_none(bounds(page, RoleButton, "Open Mosaic")))
+    let Recover = press(mut page, "Recover invitation", 3112.0) else {
+        fail("repeated acceptance")
+    }
+    invitation.web.unavailable(mut page, true)
+    let _ = invitation.web.step(mut page, [], 3128.0)
+    assert(option.is_none(bounds(page, RoleStatus, "Mosaic accepted")))
+    let Recover = press(mut page, "Recover invitation", 3144.0) else {
+        fail("repeated acceptance")
+    }
+    let mut reply = snapshot("", "Accepted", "Claimed")
+    reply.entries[0].launch = "https://x.test/board"
+    invitation.web.receive(mut page, take reply)
+    let _ = invitation.web.step(mut page, [], 3160.0)
+    assert(option.is_some(bounds(page, RoleStatus, "Calendar refused · already claimed")))
+    let OpenApp(take destination) = press(mut page, "Open Mosaic", 3176.0) else {
+        fail("no launch")
+    }
+    assert(destination == "https://x.test/board")
+    invitation.web.receive(mut page, snapshot("", "Revoked", "Accepted"))
+    let _ = invitation.web.step(mut page, [], 3192.0)
+    assert(option.is_some(bounds(page, RoleStatus, "Mosaic revoked")))
+    assert(option.is_some(bounds(page, RoleStatus, "Calendar accepted")))
+    assert(option.is_none(bounds(page, RoleButton, "Open Mosaic")))
+    Ok(())
+}

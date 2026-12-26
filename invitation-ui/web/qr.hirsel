@@ -1,0 +1,370 @@
+// QR Model 2, byte mode, level L. Each tuple is (block count, parity codewords per block).
+fn blocks(version: u64) -> (u64, u64) {
+    let rows: List[
+        (u64, u64),
+    ] = [
+        (1, 7),
+        (1, 10),
+        (1, 15),
+        (1, 20),
+        (1, 26),
+        (2, 18),
+        (2, 20),
+        (2, 24),
+        (2, 30),
+        (4, 18),
+        (4, 20),
+        (4, 24),
+        (4, 26),
+        (4, 30),
+        (6, 22),
+        (6, 24),
+        (6, 28),
+        (6, 30),
+        (7, 28),
+        (8, 28),
+        (8, 28),
+        (9, 28),
+        (9, 30),
+        (10, 30),
+        (12, 26),
+        (12, 28),
+        (12, 30),
+        (13, 30),
+        (14, 30),
+        (15, 30),
+        (16, 30),
+        (17, 30),
+        (18, 30),
+        (19, 30),
+        (19, 30),
+        (20, 30),
+        (21, 30),
+        (22, 30),
+        (24, 30),
+        (25, 30),
+    ]
+    rows[version - 1]
+}
+
+fn capacity(v: u64) -> u64 {
+    let (count, parity) = blocks(v)
+    let mut bits = (16 * v + 128) * v + 64
+    if v >= 2 {
+        let n = v / 7 + 2
+        bits -= (25 * n - 10) * n - 55
+    }
+    if v >= 7 {
+        bits -= 36
+    }
+    bits / 8 - count * parity
+}
+
+fn data_bytes(raw: Bytes, v: u64, size: u64) -> Bytes {
+    let n = list.len(raw)
+    let mut data: Bytes = [0x40u8]
+    if v >= 10 {
+        data[0] = 0x40u8 | int.truncate(n >> 12)
+        list.push(mut data, int.truncate(n >> 4))
+    } else {
+        data[0] = 0x40u8 | int.truncate(n >> 4)
+    }
+    let mut high: u8 = int.truncate(n << 4)
+    for b in raw {
+        list.push(mut data, high | (b >> 4))
+        high = b << 4
+    }
+    list.push(mut data, high)
+    let mut pad: u8 = 0xec
+    while list.len(data) < size {
+        list.push(mut data, pad)
+        pad = pad ^ 0xfdu8
+    }
+    data
+}
+
+fn product(a: u8, b: u8) -> u8 {
+    let mut value: u8 = 0
+    for i in 0u8 .. 8u8 {
+        let top = value >> 7
+        value = (value << 1) ^ (top * 0x1du8)
+        if ((b >> (7u8 - i)) & 1u8) != 0 {
+            value = value ^ a
+        }
+    }
+    value
+}
+
+fn generator(n: u64) -> Bytes {
+    let mut g: Bytes = list.new()
+    list.fill(mut g, n, 0u8)
+    g[n - 1] = 1u8
+    let mut root: u8 = 1
+    for _ in 0 .. n {
+        for j in 0 .. n {
+            let next = if j + 1 == n {
+                0u8
+            } else {
+                g[j + 1]
+            }
+            g[j] = product(g[j], root) ^ next
+        }
+        root = product(root, 2u8)
+    }
+    g
+}
+
+fn interleave(data: Bytes, v: u64) -> Bytes {
+    let (count, ec) = blocks(v)
+    let g = generator(ec)
+    let size = list.len(data)
+    let short = size / count
+    let small = count - size % count
+    let mut out: Bytes = list.new()
+    list.fill(mut out, size + count * ec, 0u8)
+    let mut at: u64 = 0
+    for block in 0 .. count {
+        let mut rem: Bytes = list.new()
+        list.fill(mut rem, ec, 0u8)
+        let n = if block < small {
+            short
+        } else {
+            short + 1
+        }
+        for i in 0 .. n {
+            let b = data[at]
+            at += 1
+            let pos = if i < short {
+                i * count + block
+            } else {
+                short * count + block - small
+            }
+            out[pos] = b
+            let factor = b ^ rem[0]
+            for j in 0 .. ec {
+                let next = if j + 1 < ec {
+                    rem[j + 1]
+                } else {
+                    0u8
+                }
+                rem[j] = next ^ product(factor, g[j])
+            }
+        }
+        for j in 0 .. ec {
+            out[size + j * count + block] = rem[j]
+        }
+    }
+    out
+}
+
+type Matrix {
+    n: u64,
+    cells: Bytes,
+}
+
+fn bit(on: bool) -> u8 {
+    if on {
+        1u8
+    } else {
+        0u8
+    }
+}
+
+fn delta(a: u64, b: u64) -> u64 {
+    if a < b {
+        b - a
+    } else {
+        a - b
+    }
+}
+
+fn target(mut m: Matrix, x: u64, y: u64, finder: bool) {
+    let radius = if finder {
+        4u64
+    } else {
+        2u64
+    }
+    for j in 0 .. 2 * radius + 1 {
+        for i in 0 .. 2 * radius + 1 {
+            if x + i < radius || y + j < radius {
+                continue
+            }
+            let col = x + i - radius
+            let row = y + j - radius
+            if col < m.n && row < m.n {
+                let d = std.order.max(delta(i, radius), delta(j, radius))
+                m.cells[row * m.n + col] = bit(
+                    if finder {
+                        d != 2 && d != 4
+                    } else {
+                        d != 1
+                    },
+                )
+            }
+        }
+    }
+}
+
+fn alignment(v: u64, i: u64, count: u64) -> u64 {
+    if i == 0 {
+        return 6
+    }
+    let stride = if v == 32 {
+        26u64
+    } else {
+        (v * 4 + count * 2 + 1) / (count * 2 - 2) * 2
+    }
+    10 + 4 * v - (count - 1 - i) * stride
+}
+
+fn fixed(v: u64) -> Matrix {
+    let n = v * 4 + 17
+    let mut m = Matrix(n: n, cells: list.new())
+    list.fill(mut m.cells, n * n, 2u8)
+    for i in 0 .. n {
+        m.cells[6 * n + i] = bit(i % 2 == 0)
+        m.cells[i * n + 6] = bit(i % 2 == 0)
+    }
+    target(mut m, 3, 3, true)
+    target(mut m, n - 4, 3, true)
+    target(mut m, 3, n - 4, true)
+    if v >= 2 {
+        let count = v / 7 + 2
+        for y in 0 .. count {
+            for x in 0 .. count {
+                if (y == 0 && (x == 0 || x + 1 == count)) || (x == 0 && y + 1 == count) {
+                    continue
+                }
+                target(mut m, alignment(v, x, count), alignment(v, y, count), false)
+            }
+        }
+    }
+    if v >= 7 {
+        let mut rem = v
+        for _ in 0u64 .. 12u64 {
+            rem = (rem << 1) ^ ((rem >> 11) * 0x1f25u64)
+        }
+        let version = (v << 12) | rem
+        for i in 0u64 .. 18u64 {
+            let x = n - 11 + i % 3
+            let y = i / 3
+            let b: u8 = int.narrow((version >> i) & 1)
+            m.cells[y * n + x] = b
+            m.cells[x * n + y] = b
+        }
+    }
+    // Both copies of the BCH format word for level L, mask 0.
+    for i in 0u64 .. 15u64 {
+        let b: u8 = int.narrow((0x77c4u64 >> i) & 1)
+        if i < 8 {
+            let y = if i < 6 {
+                i
+            } else {
+                i + 1
+            }
+            m.cells[y * n + 8] = b
+            m.cells[8 * n + n - 1 - i] = b
+        } else {
+            let x = if i == 8 {
+                7u64
+            } else {
+                14 - i
+            }
+            m.cells[8 * n + x] = b
+            m.cells[(n - 15 + i) * n + 8] = b
+        }
+    }
+    m.cells[(n - 8) * n + 8] = 1u8
+    m
+}
+
+fn place(mut m: Matrix, codewords: Bytes) {
+    let mut index: u64 = 0
+    let mut right = m.n - 1
+    let mut up = true
+    while right > 0 {
+        if right == 6 {
+            right = 5
+        }
+        for row in 0 .. m.n {
+            let y = if up {
+                m.n - row - 1
+            } else {
+                row
+            }
+            for side in 0u64 .. 2u64 {
+                let x = right - side
+                let pos = y * m.n + x
+                if m.cells[pos] == 2u8 {
+                    let mut b: u8 = 0
+                    if index / 8 < list.len(codewords) {
+                        let shift: u8 = int.narrow(7 - index % 8)
+                        b = (codewords[index / 8] >> shift) & 1u8
+                    }
+                    m.cells[pos] = b ^ bit((x + y) % 2 == 0)
+                    index += 1
+                }
+            }
+        }
+        if right == 1 {
+            break
+        }
+        right -= 2
+        up = !up
+    }
+}
+
+pub fn render(mut images: ui_core.image.ImageStore, url: String) -> (u32, u64) {
+    let raw = string.as_bytes(url)
+    let mut v: u64 = 1
+    while v <= 40 {
+        let overhead = if v >= 10 {
+            3u64
+        } else {
+            2u64
+        }
+        // jsQR 1.4 places one version 23 alignment centre at 74 instead of 78.
+        if v != 23 && capacity(v) >= list.len(raw) + overhead {
+            break
+        }
+        v += 1
+    }
+    if v > 40 || list.len(raw) == 0 {
+        return (0, 0)
+    }
+    let mut m = fixed(v)
+    place(mut m, interleave(data_bytes(raw, v, capacity(v)), v))
+    let width = m.n + 8
+    let repeat = 4u64
+    let mut pixels: Bytes = list.new()
+    for row in 0 .. width * repeat {
+        let y = row / repeat
+        for col in 0 .. width * repeat {
+            let x = col / repeat
+            let dark = x >= 4
+                && y >= 4
+                && x < m.n + 4
+                && y < m.n + 4
+                && m.cells[(y - 4) * m.n + x - 4] == 1u8
+            let value = if dark {
+                0u8
+            } else {
+                255u8
+            }
+            list.push(mut pixels, value)
+            list.push(mut pixels, value)
+            list.push(mut pixels, value)
+            list.push(mut pixels, 255u8)
+        }
+    }
+    let id = ui_core.image.register_rgba8(
+        mut images,
+        int.narrow(width * repeat),
+        int.narrow(width * repeat),
+        pixels,
+    )
+    match id {
+        Ok(image) => (image, width),
+        Error(_) => (0, 0),
+    }
+}

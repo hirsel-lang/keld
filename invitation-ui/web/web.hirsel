@@ -1,0 +1,498 @@
+pub type Entry: codec {
+    issuer: String,
+    app: String,
+    scope: String,
+    outcome: String,
+    launch: String,
+}
+
+pub type Snapshot: codec {
+    recipient: String,
+    url: String,
+    entries: List[Entry],
+}
+
+pub type Action: codec = Idle | Accept | Recover | OpenApp(String)
+
+pub type Msg: plain = Join(u64) | Later | Review | Check | Launch(u64, u64)
+
+pub type Page {
+    host: ui_host_web.protocol.WebHostState,
+    root: ui_core.root.RenderRoot[Msg],
+    regular: u32,
+    semi: u32,
+    snapshot: Snapshot,
+    image: u32,
+    modules: u64,
+    busy: bool,
+    offline: bool,
+    bound: bool,
+    revision: u64,
+    dismissed: bool,
+    action: Action,
+    dirty: bool,
+}
+
+pub fn open(width: f32, height: f32, scale: f32) -> Page {
+    let host = ui_host_web.protocol.host_new(width, height, scale, "Invitation · Keld")
+    let root: ui_core.root.RenderRoot[
+        Msg,
+    ] = ui_core.root.root_new(host.width, host.height, host.scale)
+    Page(
+        host: take host,
+        root: take root,
+        regular: 0,
+        semi: 0,
+        snapshot: Snapshot(recipient: "", url: "", entries: list.new()),
+        image: 0,
+        modules: 0,
+        busy: true,
+        offline: false,
+        bound: true,
+        revision: 0,
+        dismissed: false,
+        action: Idle,
+        dirty: true,
+    )
+}
+
+pub fn stage_font_chunk(mut page: Page, chunk: Bytes) -> u64 {
+    ui_host_web.protocol.stage_font_chunk(mut page.host, chunk)
+}
+
+pub fn commit_font(mut page: Page, slot: u32) -> u32 {
+    let raw = ui_host_web.protocol.take_staged_font(mut page.host)
+    let Ok(id) = ui_text.text.register_ttf(mut page.root.fonts, take raw) else {
+        return 0
+    }
+    if slot == 0 {
+        page.regular = id
+    } else {
+        page.semi = id
+    }
+    page.dirty = true
+    id
+}
+
+pub fn unavailable(mut page: Page, bound: bool) {
+    page.bound = bound
+    page.revision += 1
+    page.offline = true
+    page.busy = false
+    page.dirty = true
+}
+
+pub fn receive(mut page: Page, take snapshot: Snapshot) {
+    if snapshot.recipient == "" || list.len(snapshot.entries) == 0 {
+        unavailable(mut page, true)
+        return
+    }
+    for entry in snapshot.entries {
+        if entry.issuer == "" || entry.app == "" || entry.scope == "" {
+            unavailable(mut page, true)
+            return
+        }
+    }
+    if snapshot.url != page.snapshot.url {
+        let mut images = ui_core.image.store_new()
+        let (image, modules) = qr.render(mut images, snapshot.url)
+        ui_core.image.store_replace(mut page.root.images, take images)
+        page.image = image
+        page.modules = modules
+    }
+    page.bound = true
+    page.revision += 1
+    page.snapshot = take snapshot
+    page.busy = false
+    page.offline = false
+    page.dirty = true
+}
+
+fn offered(page: Page) -> bool {
+    if page.snapshot.url != "" || page.offline {
+        return false
+    }
+    for row in page.snapshot.entries {
+        if row.outcome == "Unclaimed" {
+            return true
+        }
+    }
+    false
+}
+
+fn can_open(page: Page, entry: Entry) -> bool {
+    page.snapshot.url == ""
+        && !page.offline
+        && !page.busy
+        && entry.outcome == "Accepted"
+        && entry.launch != ""
+}
+
+fn act(mut page: Page, msg: Msg) {
+    if page.busy {
+        return
+    }
+    match msg {
+        Join(revision) => {
+            if revision != page.revision || !offered(page) || page.dismissed {
+                return
+            }
+            page.busy = true
+            page.action = Accept
+        },
+        Later => {
+            page.dismissed = true
+        },
+        Review => {
+            page.dismissed = false
+        },
+        Check => {
+            page.busy = true
+            page.action = Recover
+        },
+        Launch(revision, i) => {
+            if revision == page.revision
+                && i < list.len(page.snapshot.entries)
+                && can_open(page, page.snapshot.entries[i]) {
+                page.action = OpenApp(clone(page.snapshot.entries[i].launch))
+            }
+        },
+    }
+    page.dirty = true
+}
+
+pub fn next_action(mut page: Page) -> (Action, f32) {
+    let height = match ui_core.root.rect_of_key(page.root, 1) {
+        Some(rect) => rect.h,
+        None => 0.0f32,
+    }
+    (replace(mut page.action, Idle), height)
+}
+
+const INK: u32 = 0x182c35
+
+const MUTED: u32 = 0x435f68
+
+const GREEN: u32 = 0x00614e
+
+const PAPER: u32 = 0xf1f5f2
+
+const WARM: u32 = 0x864007
+
+fn words(
+    take content: String,
+    width: f32,
+    face: u32,
+    size: f32,
+    ink: u32,
+) -> ui_core.vnode.Element[Msg] {
+    ui_core.vnode.text_v(
+        take content,
+        [
+            W(width),
+            FontId(face),
+            FontSize(size),
+            TextColor(ui_core.geom.hex(ink)),
+            LineHeight(size * 1.32f32),
+        ],
+    )
+}
+
+fn heading(page: Page, take title: String, w: f32) -> ui_core.vnode.Element[Msg] {
+    ui_core.vnode.named(
+        ui_core.vnode.box_v(
+            [W(w), SemRole(RoleHeading)],
+            [words(clone(title), w, page.semi, 28.0f32, INK)],
+        ),
+        take title,
+    )
+}
+
+fn button(
+    page: Page,
+    key: u64,
+    take name: String,
+    w: f32,
+    primary: bool,
+    msg: Msg,
+) -> ui_core.vnode.Element[Msg] {
+    let (paper, ink, hover) = if primary {
+        (GREEN, 0xffffffu32, 0x004b3cu32)
+    } else {
+        (0xffffffu32, GREEN, 0xe7f3ecu32)
+    }
+    ui_core.vnode.button(
+        ui_core.vnode.key_indexed(name, (page.revision << 32) | key),
+        take name,
+        [
+            W(w),
+            MinH(48.0),
+            PadXY(x: 8.0, y: 12.0),
+            AlignItems(AlignCenter),
+            JustifyContent(JustifyCenter),
+            FontId(page.semi),
+            FontSize(16.0),
+            Radius(12.0),
+            Bg(ui_core.geom.hex(paper)),
+            TextColor(ui_core.geom.hex(ink)),
+            Border(width: 1.0, color: ui_core.geom.hex(GREEN)),
+            Cursor(CursorPointer),
+        ],
+        [Bg(ui_core.geom.hex(hover))],
+        msg,
+    )
+}
+
+fn status(row: Entry) -> (String, u32) {
+    let value = view row.outcome
+    if value == "Accepted" {
+        return ("accepted", GREEN)
+    }
+    if value == "Unclaimed" {
+        return ("offered", MUTED)
+    }
+    if value == "Pairing" {
+        return ("awaiting issuer approval", WARM)
+    }
+    if value == "Withdrawing" {
+        return ("revocation pending", WARM)
+    }
+    if value == "Revoked" {
+        return ("revoked", WARM)
+    }
+    if value == "Claimed" {
+        return ("refused · already claimed", WARM)
+    }
+    if value == "Expired" {
+        return ("refused · invitation expired", WARM)
+    }
+    if value == "Reselect" {
+        return ("refused · request a new invitation", WARM)
+    }
+    if value == "WrongRecipient" {
+        return ("refused · another recipient", WARM)
+    }
+    if value == "Refused" || value == "Conflict" || value == "Invalid" || value == "Unknown" {
+        return ("refused", WARM)
+    }
+    ("unavailable", WARM)
+}
+
+fn entry_card(page: Page, row: Entry, i: u64, width: f32) -> ui_core.vnode.Element[Msg] {
+    let w = width - 32.0f32
+    let (detail, color) = status(row)
+    let note = if page.offline {
+        "unavailable · last seen \(detail)"
+    } else {
+        clone(detail)
+    }
+    let tone = if page.offline {
+        WARM
+    } else {
+        color
+    }
+    let mut body: List[
+        ui_core.vnode.Element[Msg],
+    ] = [
+        words("\(row.app) · \(row.issuer)", w, page.semi, 19.0f32, INK),
+        words(clone(row.scope), w, page.regular, 16.0f32, MUTED),
+        ui_core.vnode.named(
+            ui_core.vnode.row(
+                [W(w), Gap(8.0), AlignItems(AlignCenter), SemRole(RoleStatus)],
+                [
+                    ui_core.vnode.box_v(
+                        [W(8.0), H(8.0), Radius(4.0), Bg(ui_core.geom.hex(tone)), SemHidden],
+                        [],
+                    ),
+                    words(clone(note), w - 16.0f32, page.semi, 15.0f32, tone),
+                ],
+            ), "\(row.app) \(note)",
+        ),
+    ]
+    if can_open(page, row) {
+        list.push(
+            mut body,
+            button(page, 100 + i, "Open \(row.app)", w, true, Launch(page.revision, i)),
+        )
+    }
+    ui_core.vnode.col(
+        [
+            W(width),
+            Pad(16.0),
+            Gap(6.0),
+            Radius(16.0),
+            Bg(ui_core.geom.hex(0xffffff)),
+            Border(width: 1.0, color: ui_core.geom.hex(0xdce5e0)),
+        ],
+        take body,
+    )
+}
+
+fn choices(page: Page, width: f32) -> ui_core.vnode.Element[Msg] {
+    let mut rows: List[ui_core.vnode.Element[Msg]] = list.new()
+    for i in 0 .. list.len(page.snapshot.entries) {
+        list.push(mut rows, entry_card(page, page.snapshot.entries[i], i, width))
+    }
+    if page.busy {
+        list.push(mut rows, words("Checking with the issuers…", width, page.semi, 16.0f32, MUTED))
+    } else if offered(page) {
+        let half = (width - 10.0f32) * 0.5f32
+        list.push(mut rows, button(page, 2, "Accept invitation", width, true, Join(page.revision)))
+        list.push(
+            mut rows,
+            ui_core.vnode.row(
+                [W(width), Gap(10.0)],
+                [
+                    button(page, 3, "Not now", half, false, Later),
+                    button(page, 4, "Refresh", half, false, Check),
+                ],
+            ),
+        )
+    } else {
+        let label = if page.snapshot.url != "" || list.len(page.snapshot.entries) == 0 {
+            "Refresh"
+        } else {
+            "Recover invitation"
+        }
+        list.push(mut rows, button(page, 5, take label, width, false, Check))
+    }
+    ui_core.vnode.col([W(width), Gap(12.0)], take rows)
+}
+
+fn introduction(page: Page, w: f32) -> ui_core.vnode.Element[Msg] {
+    let snap = view page.snapshot
+    let issuing = snap.url != ""
+    let mut title = "Access for \(snap.recipient)"
+    let mut summary = "Each issuer decides separately. Recover to check for updates."
+    if page.offline {
+        title = "Invitation unavailable"
+        summary = "Reconnect and check again to see what the issuers confirmed."
+    } else if issuing {
+        title = "Invite \(snap.recipient)"
+        summary = "Scan with the recipient’s device to review access."
+    } else if offered(page) {
+        title = "Join as \(snap.recipient)"
+        summary = "Review each offer before accepting. Each issuer decides separately."
+    }
+    let mut items: List[
+        ui_core.vnode.Element[Msg],
+    ] = [
+        words("KELD    /    INVITATION", w, page.semi, 13.0f32, GREEN),
+        heading(page, take title, w),
+        words(take summary, w, page.regular, 16.0f32, MUTED),
+    ]
+    if issuing && !page.offline {
+        if page.image != 0 {
+            let modules: f32 = float.from_int(page.modules)
+            let target = std.float.max_f32(340.0f32, modules * 3.0f32 / page.host.scale)
+            let side = float.floor(std.float.min_f32(w, target) * page.host.scale / modules)
+                * modules
+                / page.host.scale
+            list.push(
+                mut items,
+                ui_core.vnode.named(
+                    ui_core.vnode.image(6, page.image, [W(side), H(side)]),
+                    "Invitation QR",
+                ),
+            )
+        } else {
+            list.push(
+                mut items,
+                words(
+                    "This link is too long for a QR code. Request a shorter link.",
+                    w,
+                    page.semi,
+                    16.0f32,
+                    WARM,
+                ),
+            )
+        }
+    }
+    ui_core.vnode.col([W(w), Gap(12.0), AlignItems(AlignCenter)], take items)
+}
+
+fn screen(page: Page) -> ui_core.vnode.Element[Msg] {
+    let wide = float.gt(page.host.width, 740.0f32)
+    let w = std.float.min_f32(
+        page.host.width - 40.0f32,
+        if wide && page.modules > 113 {
+            1142.0f32
+        } else if wide {
+            880.0f32
+        } else {
+            500.0f32
+        },
+    )
+    let mut body: List[ui_core.vnode.Element[Msg]] = list.new()
+    if page.dismissed {
+        list.push(mut body, heading(page, "Invitation set aside", w))
+        list.push(
+            mut body,
+            words(
+                "You can review the invitation again before accepting.",
+                w,
+                page.regular,
+                16.0f32,
+                MUTED,
+            ),
+        )
+        list.push(mut body, button(page, 7, "Review invitation", w, false, Review))
+    } else if !page.bound {
+        list.push(mut body, heading(page, "Invitation unavailable", w))
+        list.push(
+            mut body,
+            words(
+                "Open this page through the host that issued your invitation.",
+                w,
+                page.regular,
+                16.0f32,
+                MUTED,
+            ),
+        )
+    } else if page.busy && list.len(page.snapshot.entries) == 0 {
+        list.push(mut body, heading(page, "Opening invitation…", w))
+    } else if wide {
+        let half = (w - 32.0f32) / 2.0f32
+        list.push(
+            mut body,
+            ui_core.vnode.row(
+                [W(w), Gap(32.0), AlignItems(AlignStart)],
+                [introduction(page, half), choices(page, half)],
+            ),
+        )
+    } else {
+        list.push(mut body, introduction(page, w))
+        list.push(mut body, choices(page, w))
+    }
+    ui_core.vnode.col(
+        [Grow, AlignItems(AlignCenter), JustifyContent(JustifyCenter)],
+        [ui_core.vnode.keyed_box(1, [Col, W(w), PadXY(x: 0.0, y: 20.0), Gap(20.0)], take body)],
+    )
+}
+
+pub fn step(
+    mut page: Page,
+    take events: List[ui_host_web.protocol.WebEvent],
+    now_ms: f64,
+) -> ui_host_web.protocol.WebFrame {
+    ui_core.root.tick(mut page.root, now_ms / 1000.0)
+    for take event in take events {
+        if let EvResize(..) = view event {
+            page.dirty = true
+        }
+        let _ = ui_host_web.protocol.dispatch_event(mut page.host, mut page.root, take event)
+    }
+    for take signal in ui_core.root.drain_signals(mut page.root) {
+        match take signal {
+            SigAction(msg) => act(mut page, msg),
+            take other => ui_host_web.protocol.handle_host_signal(mut page.host, take other),
+        }
+    }
+    if page.dirty || page.root.view_due {
+        let tree = screen(page)
+        ui_core.root.set_view(mut page.root, take tree)
+        page.dirty = false
+    }
+    let more = ui_core.root.in_motion(page.root) || list.len(page.root.signals) > 0
+    ui_host_web.protocol.build_frame(mut page.host, mut page.root, ui_core.geom.hex(PAPER), more)
+}
