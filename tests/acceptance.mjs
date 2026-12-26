@@ -12,7 +12,10 @@ const hirsel = process.env.HIRSEL || "hirsel";
 const env = {...process.env, HIRSEL: hirsel, HIRSEL_MAX_JOBS: process.env.HIRSEL_MAX_JOBS || "2"};
 
 async function journey(args) {
-  const child = spawn(join(repo, "out/keld-journey"), args, {cwd: repo, env, stdio: "inherit"});
+  const hosts = join(repo, "out/journey-hosts");
+  const child = spawn(join(repo, "out/keld-journey"), args, {
+    cwd: repo, stdio: "inherit", env: existsSync(hosts) ? {KELD_HOSTS: hosts, ...env} : env,
+  });
   try {
     const [code, signal] = await once(child, "close");
     return code ?? 128 + constants.signals[signal];

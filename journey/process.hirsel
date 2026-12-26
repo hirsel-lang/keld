@@ -40,7 +40,11 @@ fn launch(
         cwd: clone(cwd),
         stdin: take input,
         stdout: Pipe,
-        stderr: Null,
+        stderr: if program == d.hosts {
+            Inherited
+        } else {
+            Null
+        },
         foreground: false,
     )
     if string.contains(program, "/") {

@@ -32,7 +32,11 @@ out/keld-journey reduce < out/draw.ndjson > out/reduced.ndjson
 ```
 
 `node tests/acceptance.mjs` runs `out/keld-journey run` by default, inheriting
-stdin, stdout and stderr and returning the native exit status. It also forwards
+stdin, stdout and stderr and returning the native exit status. It picks up
+`out/journey-hosts` automatically unless `KELD_HOSTS` is set. The native driver
+records the adapter binary and lock digests alongside its own. The adapter
+writes installation diagnostics separately to stderr. Keep this stream
+separate from the NDJSON receipt. The dispatcher also forwards
 `run`, `scene`, `replay`, `reduce` and `probe`. A named scene starts fresh
 and runs its prerequisites through the selected scene. The optional unsigned
 32-bit seed defaults to 1. Exit 0 requires the requested observations and

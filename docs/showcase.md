@@ -8,7 +8,7 @@ mobile browser behavior without a physical phone.
 ## Run the journey
 
 Follow the [native setup](../journey/README.md) to install the browser
-dependencies, build the driver and set `KELD_HOSTS` to the two-host executable.
+dependencies and build the driver and two-host executable.
 From the Keld checkout, capture the complete run with
 
 ```sh
