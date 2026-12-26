@@ -28,8 +28,7 @@ signing seed. That seed must match the bytes provisioned to Agents.
 A service label identifies which seed to supply. This command has no key store.
 The same input always yields the same public key. An incorrect seed produces a
 different verifier. Compare the public output against the installed pin if in
-doubt. This tool cannot read legacy binary key files. When moving to new seeds,
-rotate the corresponding pins deliberately.
+doubt. When rotating a seed, update the corresponding pin.
 
 ## Issue one credential
 

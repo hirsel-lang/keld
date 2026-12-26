@@ -152,10 +152,9 @@ export function compose(text, context) {
 
 export function decompose(text) {
   const end = text.indexOf("\n");
-  const prefix = [CONTEXT_PREFIX, "Hirsel Dev saved context "].find(value => text.startsWith(value));
-  if (prefix && end > 0) {
+  if (text.startsWith(CONTEXT_PREFIX) && end > 0) {
     try {
-      const saved = JSON.parse(text.slice(prefix.length, end));
+      const saved = JSON.parse(text.slice(CONTEXT_PREFIX.length, end));
       if (typeof saved?.change === "string" && typeof saved.tip === "string" && Array.isArray(saved.selections)) {
         const [rev, generation] = saved.tip.split(":");
         return {text: text.slice(end + 1), context: {change: saved.change, tip: {rev, generation}, selections: saved.selections}};

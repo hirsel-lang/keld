@@ -114,14 +114,8 @@ export class Workspace {
     try { if (this.storage) this.storage.setItem(`keld-dev:${key}`, value); } catch { /* storage may be unavailable */ }
   }
   recall(key) {
-    if (!this.storage) return null;
-    try {
-      const current = this.storage.getItem(`keld-dev:${key}`);
-      if (current !== null) return current;
-      const previous = this.storage.getItem(`hirsel-dev:${key}`);
-      if (previous !== null) this.remember(key, previous);
-      return previous;
-    } catch { return null; }
+    try { return this.storage?.getItem(`keld-dev:${key}`) ?? null; }
+    catch { return null; }
   }
 
   // ── boot and lists ─────────────────────────────────────────────────────

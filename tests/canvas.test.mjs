@@ -115,19 +115,22 @@ async function canvasWindow(t, catalog) {
   return win;
 }
 
-test("Keld Canvas keeps the saved view and moves only layout coordinates to current Essentials links", async t => {
+test("Keld Canvas restores the saved viewport and positions for Essentials links", async t => {
   const links = ["conversation", "inbox", "surface"].map(name => ({name, view: `https://${name}.keld.test/`}));
   const win = await canvasWindow(t, () => ({hub: {apps: [], services: []}, links}));
   const view = {x: 17, y: -81, z: 1.25};
-  const items = Object.fromEntries(links.map(({name}, i) => [`link/https://${name}.os.test/`, {x: i * 400, y: 29}]));
-  const previous = JSON.stringify({view, items});
-  win.localStorage.setItem("hirsel-os.canvas", previous);
-  await import("../home/canvas/canvas.js?migration");
+  const items = Object.fromEntries(links.map(({view}, i) => ["link/" + view, {x: i * 400, y: 29}]));
+  win.localStorage.setItem("keld.canvas", JSON.stringify({view, items}));
+  await import("../home/canvas/canvas.js?restore");
   await new Promise(resolve => setTimeout(resolve, 220));
-  assert.equal(win.localStorage.getItem("hirsel-os.canvas"), previous);
   const saved = JSON.parse(win.localStorage.getItem("keld.canvas"));
   assert.deepEqual(saved.view, view);
-  assert.deepEqual(saved.items, Object.fromEntries(links.map(({view}, i) => ["link/" + view, {x: i * 400, y: 29}])));
+  assert.deepEqual(saved.items, items);
+  assert.equal(win.document.getElementById("world").style.transform, "translate(17px, -81px) scale(1.25)");
+  for (const tile of win.document.querySelectorAll(".tile")) {
+    const {x, y} = items[tile.dataset.id];
+    assert.equal(tile.style.transform, `translate(${x}px, ${y}px)`);
+  }
   assert.deepEqual([...win.document.querySelectorAll(".tile a")].map(a => a.href), links.map(row => row.view));
 });
 
@@ -141,7 +144,6 @@ test("The page shows real catalog items only, isolates every launch and drops ol
   let pending = {hub, links};
   const win = await canvasWindow(t, () => pending);
   const doc = win.document;
-  win.localStorage.setItem("hirsel-os.canvas", JSON.stringify({view: {x: 99, y: 21, z: 2}}));
   win.localStorage.setItem("keld.canvas", JSON.stringify({view: {x: "1px;background:url(x)", y: 0, z: 1},
     items: {"link/https://gone.example.test/": {x: 10, y: 10}}}));
   await import("../home/canvas/canvas.js");
@@ -167,7 +169,7 @@ test("The page shows real catalog items only, isolates every launch and drops ol
 
   // A complete read forgets layout for items that are gone and stores numbers only.
   const stored = JSON.parse(win.localStorage.getItem("keld.canvas"));
-  assert.notEqual(stored.view.z, 2, "A previous layout replaced the current one");
+  assert.ok(Object.values(stored.view).every(Number.isFinite));
   assert.deepEqual(Object.keys(stored.items).sort(), tiles().map(n => n.dataset.id).sort());
   assert.ok(Object.values(stored.items).every(at => Number.isInteger(at.x) && Number.isInteger(at.y)));
 

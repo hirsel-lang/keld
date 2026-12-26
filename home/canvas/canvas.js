@@ -11,17 +11,8 @@ let rows = [], online = false, available = false, selected = null, touched = fal
 let view = {x: 0, y: 0, z: 1}, positions = new Map(), flight = 0, saveTimer = 0;
 const tiles = new Map();
 const saved = (() => {
-  try {
-    const current = localStorage.getItem(STORE);
-    if (current !== null) return readLayout(current);
-    const previous = readLayout(localStorage.getItem("hirsel-os.canvas"));
-    for (const app of ["conversation", "inbox", "surface"]) {
-      const at = previous.items.get(`link/https://${app}.os.test/`);
-      const id = `link/https://${app}.keld.test/`;
-      if (at && !previous.items.has(id)) previous.items.set(id, at);
-    }
-    return previous;
-  } catch { return readLayout(null); }
+  try { return readLayout(localStorage.getItem(STORE)); }
+  catch { return readLayout(null); }
 })();
 if (saved.view) { view = saved.view; touched = true; }
 

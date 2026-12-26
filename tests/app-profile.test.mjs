@@ -28,7 +28,7 @@ test("Agents can see the allowance, never administer it or receive a project tok
   for (const edit of [
     p => {p.accounts.token = issue("accounts", "owner");},
     p => {p.agent.token = issue("accounts", "viewer");},
-    p => {p.agent.access = "legacy";},
+    p => {p.agent.access = "owner";},
     p => {p.forkReady = "true";},
     p => {p.codebase = p.agent;},
     p => {p.agent.url = p.accounts.url;},

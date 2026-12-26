@@ -35,7 +35,7 @@ async function boot(opts, { change = "fix-parser", setup, conversationView, revi
 test("Keld Dev restores saved preferences and respects later choices including a closed change", async () => {
   const values = {theme: "dark", "nav-w": "320", "side-w": "460", change: "fix-parser"};
   const {el, app} = await boot({}, {setup() {
-    for (const [key, value] of Object.entries(values)) win.localStorage.setItem("hirsel-dev:" + key, value);
+    for (const [key, value] of Object.entries(values)) win.localStorage.setItem("keld-dev:" + key, value);
   }});
   const root = el.querySelector(".hd");
   assert.equal(root.dataset.theme, "dark");
@@ -44,13 +44,10 @@ test("Keld Dev restores saved preferences and respects later choices including a
   assert.equal(el.querySelector(".deck-name").textContent, "fix-parser");
   for (const [key, value] of Object.entries(values)) {
     assert.equal(win.localStorage.getItem("keld-dev:" + key), value);
-    assert.equal(win.localStorage.getItem("hirsel-dev:" + key), value);
   }
   app.unmount();
   const next = await boot({}, {setup() {
-    win.localStorage.setItem("hirsel-dev:change", "fix-parser");
     win.localStorage.setItem("keld-dev:change", "");
-    win.localStorage.setItem("hirsel-dev:theme", "dark");
     win.localStorage.setItem("keld-dev:theme", "light");
   }});
   assert.equal(next.el.querySelector(".hd").dataset.theme, "light");
