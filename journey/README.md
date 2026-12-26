@@ -29,13 +29,15 @@ out/keld-journey replay < out/receipt.ndjson
 out/keld-journey reduce < out/draw.ndjson > out/reduced.ndjson
 ```
 
-`node tests/acceptance.mjs` accepts the same subcommands. Without arguments
-it runs this journey and the standalone checks. A named scene starts fresh
+`node tests/acceptance.mjs` runs `out/keld-journey run` by default, inheriting
+stdin, stdout and stderr and returning the native exit status. It also forwards
+`run`, `scene`, `replay`, `reduce` and `probe`. A named scene starts fresh
 and runs its prerequisites through the selected scene. The optional unsigned
 32-bit seed defaults to 1. Exit 0 requires the requested observations and
 successful cleanup. Exit 1 means failed, unavailable or blocked, including a
 successfully reproduced failure. Exit 2 covers usage, invalid evidence and
-replay divergence.
+replay divergence. The [frozen and customization checks](../docs/showcase.md#independent-checks)
+run only when named individually.
 
 If the live install or join is unavailable, runs reaching Join still invoke
 `out/keld-journey probe` internally. It uses the real issuer Store law with
