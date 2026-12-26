@@ -1,5 +1,6 @@
 // Conversation in a sandboxed Chromium against local doubles of both wires.
 // Usage: node tests/conversation-ui-browser.mjs OUTPUT_DIR
+import {activate, control, fill, frame, graphicsArgs, role, textbox} from "../essentials-ui/playwright.mjs";
 import assert from "node:assert/strict";
 import {mkdir} from "node:fs/promises";
 import {homedir} from "node:os";
@@ -129,14 +130,13 @@ function devRoute(route, path) {
 await mkdir(output, {recursive: true});
 const browser = await chromium.launch({
   headless: true, chromiumSandbox: true,
-  // This DOM-only suite shares the consumer's 128-task budget with Chrome.
-  args: ["--disable-gpu", "--disable-software-rasterizer", "--num-raster-threads=1", "--renderer-process-limit=2"],
+  args: graphicsArgs,
   executablePath: process.env.CHROME || resolve(homedir(), ".local/share/hirsel-browser/current/chrome"),
 });
 const faults = [];
 
 async function page(viewport, colorScheme = "light") {
-  const ctx = await browser.newContext({viewport, colorScheme});
+  const ctx = await browser.newContext({viewport, colorScheme, hasTouch:viewport.width === 390, deviceScaleFactor:viewport.width === 390 ? 2 : 1});
   await ctx.grantPermissions(["clipboard-read", "clipboard-write"], {origin: "http://conversation.localhost"});
   const p = await ctx.newPage();
   p.setDefaultTimeout(8000);
@@ -147,7 +147,7 @@ async function page(viewport, colorScheme = "light") {
     if (url.origin === "https://dev.example.test") return devRoute(route, url.pathname);
     if (url.origin !== "http://conversation.localhost") { faults.push("external " + url.href); return route.abort(); }
     const file = url.pathname.slice(1) || "index.html";
-    if (["web/lib/review.js", "web/lib/digest.js"].includes(file)) {
+    if (file === "essentials-ui/host.js" || file.startsWith("essentials-ui/dist/") || ["web/lib/review.js", "web/lib/digest.js"].includes(file)) {
       return route.fulfill({path: resolve(import.meta.dirname, "..", file)});
     }
     if (file === "bindings/start.js") return route.fulfill({contentType: "text/javascript", body: start});
@@ -167,535 +167,376 @@ async function shot(p, label) {
 const calls = (p, op) => p.evaluate(op => JSON.stringify(window.doubles.manager.calls.filter(c => c[0] === op).map(c => c[1]),
   (_, v) => typeof v === "bigint" ? v.toString() + "n" : v), op).then(JSON.parse);
 
+const status = (p, name) => role(p, "status", name).waitFor();
+const heading = (p, name) => role(p, "heading", name).waitFor();
+const field = (p, name) => textbox(p, name).textContent();
+const viewports = [["desktop", {width:1280, height:800}], ["phone", {width:390, height:844}]];
+async function open(viewport, query, dark = false) {
+  const p = await page(viewport, dark ? "dark" : "light");
+  await p.goto("http://conversation.localhost/" + query);
+  await role(p, "application", "Conversation").waitFor();
+  return p;
+}
+
 async function conversations() {
+  const desktop = viewports[0][1], phone = viewports[1][1];
   {
-    const p = await page({width: 1280, height: 800});
-    await p.goto("http://conversation.localhost/");
-    assert.equal(await p.title(), "Conversation · Keld");
-    await p.locator(".account .dot.enabled").waitFor();
-    const message = p.getByRole("textbox", {name: "Message"});
-    await message.fill("Help me plan the launch");
-    assert.ok(await p.locator(".scopes").isHidden());
-    assert.ok(await p.locator(".instructions").isHidden());
+    const p = await open(desktop, "");
+    await status(p, /calls left/);
+    await fill(p, "Message", "Help me plan the launch");
+    assert.equal(await p.getByRole("radiogroup").count(), 0);
+    assert.equal(await textbox(p, "Instructions").count(), 0);
     assert.deepEqual(await calls(p, "create"), []);
     assert.deepEqual(await calls(p, "submit"), []);
     await shot(p, "desktop-first-draft");
-    await p.getByRole("button", {name: "Start", exact: true}).click();
-    await p.locator(".head").getByText("Working").waitFor();
-    assert.deepEqual((await calls(p, "create")).map(c => c.system), [{tag: "None"}]);
-    assert.deepEqual((await calls(p, "submit")).map(c => [c.text, c.scope.tag]), [["Help me plan the launch", "Chat"]]);
+    await activate(p, "Start");
+    await status(p, "Working");
+    assert.deepEqual((await calls(p, "create")).map(c => c.system), [{tag:"None"}]);
+    assert.deepEqual((await calls(p, "submit")).map(c => [c.text, c.scope.tag]), [["Help me plan the launch","Chat"]]);
     await p.context().close();
   }
   {
-    const p = await page({width: 1280, height: 800});
-    await p.goto("http://conversation.localhost/?unavailable");
-    await p.getByText("Connecting…", {exact: true}).waitFor();
-    const create = p.getByRole("button", {name: "New agent", exact: true});
-    assert.ok(await create.isDisabled());
+    const p = await open(desktop, "?unavailable");
+    await status(p, "Connecting…");
+    assert.equal(await control(p, "New agent").count(), 0);
     await p.evaluate(() => window.rejectConnection());
-    await p.getByText("Can't reach the agent service").waitFor();
-    assert.ok(await create.isDisabled());
-    await p.setViewportSize({width: 390, height: 844});
-    await p.getByRole("button", {name: "Reconnect"}).waitFor();
+    await heading(p, "Can't reach the agent service");
+    await p.setViewportSize(phone);
     await p.evaluate(() => history.replaceState(null, "", "/"));
-    await p.getByRole("button", {name: "Reconnect"}).click();
+    await activate(p, "Reconnect");
     await p.getByText("No agents yet.").waitFor();
-    assert.ok(await create.isEnabled());
+    assert.ok(await control(p, "New agent").isEnabled());
     await p.context().close();
   }
-  // 1. Phone, nothing yet, no connected account: creating is free and sends nothing.
   {
-    const p = await page({width: 390, height: 844});
-    await p.goto("http://conversation.localhost/?account=Disconnected&fork=off");
-    await p.locator(".rail").getByText("No agents yet.").waitFor();
-    assert.ok(await p.locator(".pane").isHidden());
-    await p.locator(".account").getByText("Model off").waitFor();
-    assert.doesNotMatch(await p.locator(".account").innerText(), /false|null|undefined|acme/);
-    await shot(p, "phone-empty");
-    await p.locator(".rail").getByRole("button", {name: "New agent"}).click();
-    assert.equal(await p.locator(".offer").count(), 0);
-    assert.ok(await p.getByRole("textbox", {name: "Instructions"}).isHidden());
-    await p.getByText("Agent instructions", {exact: true}).click();
-    await p.getByRole("button", {name: "Planner", exact: true}).click();
-    const instructions = p.getByRole("textbox", {name: "Instructions"});
-    assert.match(await instructions.inputValue(), /^Turn my goal/);
-    assert.equal(await p.getByRole("textbox", {name: "Name"}).inputValue(), "Planner");
-    await instructions.fill("Separate must-reads from suggestions.");
-    assert.ok(await p.getByRole("button", {name: "Reviewer", exact: true}).isHidden());
-    await p.getByRole("textbox", {name: "Message"}).fill("Plan a reading list");
-    const create = p.getByRole("button", {name: "Create agent"});
-    await create.waitFor();
-    await p.locator(".reason").getByText(/No model account is connected/).waitFor();
-    await shot(p, "phone-draft");
-    await create.click();
-    await p.locator(".facts").getByText("acme/large-1").waitFor();
-    assert.equal((await calls(p, "create")).length, 1);
-    assert.deepEqual((await calls(p, "create"))[0].system, {tag: "Some", value: "Separate must-reads from suggestions."});
-    assert.equal(await p.getByRole("button", {name: "Fork", exact: true}).count(), 0);
-    assert.equal((await calls(p, "submit")).length, 0);
-    assert.equal(await p.getByRole("textbox", {name: "Message"}).inputValue(), "Plan a reading list");
-    assert.ok(await p.getByRole("button", {name: "Send"}).isDisabled());
+    const p = await open(phone, "?account=Disconnected&fork=off");
+    await status(p, "Model off");
+    assert.equal(await textbox(p, "Message").count(), 0);
+    await activate(p, "New agent");
+    await activate(p, "Agent instructions");
+    await activate(p, "Planner");
+    assert.match(await field(p, "Instructions"), /^Turn my goal/);
+    assert.equal(await field(p, "Name"), "Planner");
+    assert.equal(await control(p, "Reviewer").count(), 0);
+    await fill(p, "Instructions", "Separate must-reads from suggestions.");
+    await fill(p, "Message", "Plan a reading list");
+    await status(p, /No model account/);
+    await activate(p, "Create agent");
+    await heading(p, "Planner");
+    assert.ok(await control(p, "Send").isDisabled());
+    assert.equal(await control(p, "Fork").count(), 0);
+    assert.equal(await field(p, "Message"), "Plan a reading list");
+    assert.deepEqual((await calls(p, "create")).map(c => c.system), [{tag:"Some", value:"Separate must-reads from suggestions."}]);
+    assert.deepEqual(await calls(p, "submit"), []);
     await shot(p, "phone-created");
-    await p.getByRole("button", {name: "All agents"}).click();
-    await p.locator(".ticket").first().waitFor();
+    await activate(p, "All agents");
+    await control(p, "Planner").waitFor();
     await p.context().close();
   }
-
-  // 2. Desktop with Dev context and a project: context is shown, never sent by itself.
   {
-    const p = await page({width: 1280, height: 800});
     const hash = "#context=" + encodeURIComponent(JSON.stringify(context));
-    await p.goto("http://conversation.localhost/?seed=1&project=Home" + hash);
+    const p = await open(desktop, "?seed=1&project=Home" + hash);
     await p.getByText("Saved context · home-menu @ c0ffee00 · 1 selection").waitFor();
     assert.equal(await p.evaluate(() => location.hash), "");
-    assert.equal((await calls(p, "submit")).length, 0);
-    await p.locator(".ticket", {hasText: "Make the app menu searchable"}).click();
-    await p.locator(".log").getByText("I added a search field").waitFor();
-    const projectWork = p.getByRole("button", {name: "Plan and changes"});
-    assert.equal(await projectWork.getAttribute("aria-expanded"), "false");
-    assert.ok(await p.locator(".plan").isHidden());
-    await projectWork.click();
-    await p.locator(".plan").getByText("Plan · 1/3").waitFor();
-    await projectWork.click();
-    assert.ok(await p.locator(".plan").isHidden());
-    await shot(p, "desktop-session");
-
-    await p.locator(".scope", {hasText: "Propose changes"}).click();
-    await p.getByRole("textbox", {name: "Message"}).fill("Also add a clear button");
-    await p.evaluate(() => window.doubles.manager.drop("submit"));
-    await p.getByRole("button", {name: "Send · Propose changes"}).click();
-    await p.getByRole("button", {name: "Retry exactly"}).waitFor();
-    await p.locator(".toast").first().waitFor();
-    await shot(p, "desktop-unconfirmed");
-    await p.getByRole("button", {name: "Retry exactly"}).click();
-    await p.locator(".msg.user", {hasText: "Also add a clear button"}).locator(".chip").getByText(/home-menu/).waitFor();
-    const [first, second] = await calls(p, "submit");
-    assert.deepEqual(second, first);
-    assert.deepEqual(first.scope, {tag: "Propose"});
-    assert.deepEqual(first.offer, {generation: "3n", model: "acme/large-1"});
-    assert.ok(first.text.startsWith("Keld Dev saved context {\"change\":\"home-menu\",\"tip\":\"" + REV + ":7\""));
-    assert.equal(await p.locator(".chips .chip").count(), 0);
-
-    await p.locator(".head").getByText("Working").waitFor();
-    await p.locator(".scope", {hasText: "No project"}).click();
-    await p.getByRole("textbox", {name: "Message"}).fill("Then summarize it");
-    await p.getByRole("button", {name: "Send", exact: true}).click();
-    await p.locator(".facts .waiting").getByText("1 message waiting").waitFor();
-    await p.evaluate(() => window.doubles.manager.answer("menu", "Done. The clear button resets the query.",
-      [{text: "Add the search field", status: {tag: "Done"}}]));
-    await p.locator(".log").getByText("The clear button resets the query.").waitFor();
-    await p.locator(".msg.user", {hasText: "Then summarize it"}).waitFor();
-    assert.equal(await p.locator(".facts .waiting").count(), 0);
-
-    await p.locator(".ticket", {hasText: "Summarize last week"}).click();
-    await p.getByRole("textbox", {name: "Message"}).fill("Continue");
-    await p.locator(".reason").getByText(/uses acme\/retired-0.*Start a new agent/).waitFor();
-    assert.ok(await p.getByRole("button", {name: /^Send/}).isDisabled());
-    await p.locator(".head").getByRole("button", {name: "Fork"}).click();
-    await p.locator("dialog").getByRole("button", {name: "Fork"}).click();
-    await p.locator(".facts").getByText("acme/retired-0").waitFor();
-    assert.ok(await p.getByRole("button", {name: /^Send/}).isDisabled());
-    const [fork] = await calls(p, "fork");
-    assert.equal(fork.from, "old-model");
-
-    await p.locator(".head").getByRole("button", {name: "Remove"}).click();
-    await p.locator("dialog").getByRole("button", {name: "Remove"}).click();
-    await p.locator(".ticket", {hasText: "Summarize last week"}).waitFor();
-    assert.equal(await p.locator(".ticket").count(), 2);
-    const storage = await p.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie]);
-    assert.deepEqual(storage, [0, 0, ""]);
-    await p.context().close();
-  }
-
-  // 3. Phone, dark, a seeded session.
-  {
-    const p = await page({width: 390, height: 844}, "dark");
-    await p.goto("http://conversation.localhost/?seed=1&project=Home");
-    await p.locator(".ticket", {hasText: "Make the app menu"}).click();
-    await p.locator(".log").getByText("I added a search field").waitFor();
-    await shot(p, "phone-dark-session");
-    await p.context().close();
-  }
-
-  // 4. Desktop: named agents and forks read apart; each keeps its own draft and
-  // access; a create never sends because Accounts revived or changed meanwhile.
-  {
-    const p = await page({width: 1280, height: 800});
-    await p.goto("http://conversation.localhost/?project=Home");
-    await p.locator(".rail").getByText("No agents yet.").waitFor();
-    const message = p.getByRole("textbox", {name: "Message"});
-    const head = p.locator(".head h1");
-    await head.getByText("New conversation", {exact: true}).waitFor();
-    assert.ok(await message.isVisible());
-    assert.ok(await p.getByRole("textbox", {name: "Instructions"}).isHidden());
-    assert.deepEqual(await calls(p, "create"), []);
     assert.deepEqual(await calls(p, "submit"), []);
-    const scope = value => p.locator(`.scope[data-scope=${value}] input`).isChecked();
-    const newAgent = async name => {
-      await p.locator(".rail").getByRole("button", {name: "New agent"}).click();
-      assert.equal(await message.inputValue(), "");
-      assert.ok(await scope("Chat"));
-      assert.equal(await p.locator(".chips .chip").count(), 0);
-      if (name) await p.getByRole("textbox", {name: "Name"}).fill(name);
-    };
-
-    await newAgent("Reading list");
-    await p.getByRole("button", {name: "Create agent"}).click();
-    await head.getByText("Reading list", {exact: true}).waitFor();
-    const reading = await p.locator(".ticket[aria-current=true]").getAttribute("data-name");
-    assert.equal(reading, "reading-list");
-    await message.fill("Draft for the reading list");
-    await message.evaluate(node => {
-      node.setSelectionRange(6, 9);
-      window.doubles.accounts.value.state = {tag: "Paused"};
-      window.dispatchEvent(new Event("focus"));
-    });
-    await p.locator(".account").getByText("Paused", {exact: true}).waitFor();
-    assert.deepEqual(await message.evaluate(node => [
-      node === document.activeElement, node.selectionStart, node.selectionEnd,
-    ]), [true, 6, 9]);
-    await p.evaluate(() => {
-      window.doubles.accounts.value.state = {tag: "Enabled"};
-      window.dispatchEvent(new Event("focus"));
-    });
-    await p.locator(".account .dot.enabled").waitFor();
-    await p.locator(".scope", {hasText: "Propose changes"}).click();
+    await activate(p, "Menu");
+    await p.getByText("I added a search field").waitFor();
+    assert.equal(await control(p, "Plan and changes").getAttribute("aria-expanded"), "false");
+    await activate(p, "Plan and changes");
+    await heading(p, "Plan · 1/3");
+    await activate(p, "Plan and changes");
+    assert.equal(await role(p, "heading", "Plan · 1/3").count(), 0);
+    await shot(p, "desktop-session");
+    await activate(p, "Propose changes", "radio");
+    await fill(p, "Message", "Also add a clear button");
+    await p.evaluate(() => window.doubles.manager.drop("submit"));
+    await activate(p, "Send · Propose changes");
+    await control(p, "Retry exactly").waitFor();
+    await shot(p, "desktop-unconfirmed");
+    await activate(p, "Retry exactly");
+    await p.getByText(/Context · home-menu/).waitFor();
+    const [first, second] = await calls(p, "submit");
+    assert.deepEqual(first, second);
+    assert.equal(first.scope.tag, "Propose");
+    assert.deepEqual(first.offer, {generation:"3n", model:"acme/large-1"});
+    assert.ok(first.text.startsWith('Keld Dev saved context {"change":"home-menu","tip":"' + REV + ':7"'));
+    assert.equal(await control(p, "Remove context").count(), 0);
+    await activate(p, "No project", "radio");
+    await fill(p, "Message", "Then summarize it");
+    await activate(p, "Send");
+    await p.getByText("1 message waiting").waitFor();
+    await p.evaluate(() => window.doubles.manager.answer("menu", "The clear button resets the query."));
+    await p.getByText("The clear button resets the query.").waitFor();
+    await p.getByText("Then summarize it").waitFor();
+    assert.equal(await p.getByText("1 message waiting").count(), 0);
+    await activate(p, "Old model");
+    await fill(p, "Message", "Continue");
+    await status(p, /uses acme\/retired-0.*Start a new agent/);
+    assert.ok(await control(p, "Send").isDisabled());
+    await activate(p, "Fork");
+    await p.getByRole("dialog").waitFor();
+    await activate(p, "Fork");
+    await heading(p, "Old model 2");
+    assert.equal((await calls(p, "fork"))[0].from, "old-model");
+    await activate(p, "Remove");
+    await p.getByRole("dialog").waitFor();
+    await activate(p, "Remove");
+    await heading(p, "New conversation");
+    assert.deepEqual(await p.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie]), [0,0,""]);
+    await p.context().close();
+  }
+  {
+    const p = await open(desktop, "?project=Home");
+    await fill(p, "Name", "Reading list");
+    await p.keyboard.press("Enter");
+    await frame(p);
+    assert.deepEqual(await calls(p, "create"), []);
+    await activate(p, "Create agent");
+    await heading(p, "Reading list");
+    assert.equal((await calls(p, "create"))[0].name, "reading-list");
+    await fill(p, "Message", "Draft for the reading list");
+    await p.keyboard.press("Shift+ArrowLeft");
+    await p.evaluate(() => { window.doubles.accounts.value.state = {tag:"Paused"}; window.dispatchEvent(new Event("focus")); });
+    await status(p, "Paused");
+    await p.keyboard.type("T");
+    await frame(p);
+    assert.equal(await field(p, "Message"), "Draft for the reading lisT");
+    await p.keyboard.press("Backspace");
+    await p.keyboard.type("t");
+    await p.evaluate(() => { window.doubles.accounts.value.state = {tag:"Enabled"}; window.dispatchEvent(new Event("focus")); });
+    await status(p, /calls left/);
+    await activate(p, "Propose changes", "radio");
     await p.evaluate(h => { location.hash = h; }, "#context=" + encodeURIComponent(JSON.stringify(context)));
-    await p.locator(".chips .chip").getByText(/home-menu/).waitFor();
-
-    await newAgent(null);
-    assert.equal(await p.getByRole("textbox", {name: "Name"}).getAttribute("placeholder"), "Agent");
-    await p.getByRole("button", {name: "Create agent"}).click();
-    await head.getByText("Agent", {exact: true}).waitFor();
-    assert.equal(await message.inputValue(), "");
-    assert.ok(await scope("Chat"));
-
-    await p.locator(`.ticket[data-name="${reading}"]`).click();
-    assert.equal(await message.inputValue(), "Draft for the reading list");
-    assert.ok(await scope("Propose"));
-    assert.equal(await p.locator(".chips .chip").count(), 1);
-    await p.locator(".head").getByRole("button", {name: "Fork"}).click();
-    assert.equal(await p.locator("dialog").getByRole("textbox", {name: "Name"}).getAttribute("placeholder"), "Reading list 2");
-    await p.locator("dialog").getByRole("button", {name: "Fork"}).click();
-    await head.getByText("Reading list 2", {exact: true}).waitFor();
-    assert.equal(await p.locator(".chips .chip").count(), 0);
-    assert.equal(await message.inputValue(), "");
-    assert.ok(await scope("Chat"));
+    await control(p, "Remove context").waitFor();
+    await activate(p, "New agent");
+    assert.equal(await field(p, "Message"), "");
+    assert.equal(await control(p, "Remove context").count(), 0);
+    assert.equal(await role(p, "radio", "No project").getAttribute("aria-checked"), "true");
+    await activate(p, "Create agent");
+    await heading(p, "Agent");
+    await activate(p, "Reading list");
+    assert.equal(await field(p, "Message"), "Draft for the reading list");
+    assert.equal(await role(p, "radio", "Propose changes").getAttribute("aria-checked"), "true");
+    await control(p, "Remove context").waitFor();
+    await activate(p, "Fork");
+    await textbox(p, "Name (optional)").waitFor();
+    await p.keyboard.press("Enter");
+    await heading(p, "Reading list 2");
     const [fork] = await calls(p, "fork");
-    assert.equal(fork.from, reading);
+    assert.equal(fork.from, "reading-list");
     assert.equal(fork.name, "reading-list-2");
-    const tickets = await p.locator(".ticket").evaluateAll(t => t.map(n => [n.dataset.name, n.querySelector(".title").textContent]));
-    assert.deepEqual(tickets.map(([, title]) => title), ["Agent", "Reading list", "Reading list 2"]);
+    assert.equal(await field(p, "Message"), "");
+    assert.equal(await control(p, "Remove context").count(), 0);
+    assert.equal(await role(p, "radio", "No project").getAttribute("aria-checked"), "true");
     await shot(p, "desktop-names");
-
-    // Start with a ready allowance sends once.
-    await newAgent("Quick question");
-    await message.fill("What is a fork?");
-    await p.getByRole("button", {name: "Start"}).click();
-    await p.locator(".msg.user", {hasText: "What is a fork?"}).waitFor();
-    assert.equal((await calls(p, "submit")).length, 1);
-
-    // The allowance changes while the agent is created: nothing is sent.
-    await newAgent("Later");
-    await message.fill("Hold this one");
+    await activate(p, "New agent");
+    await fill(p, "Name", "Later");
+    await fill(p, "Message", "Hold this one");
     await p.evaluate(() => { window.release = window.doubles.manager.pause("create"); });
-    await p.getByRole("button", {name: "Start"}).click();
-    await p.locator(".hint").getByText("Creating…").waitFor();
+    await activate(p, "Start");
+    await status(p, "Creating…");
     const checks = await p.evaluate(() => window.doubles.accounts.calls.length);
     await p.evaluate(() => { window.doubles.accounts.value.offer.generation = 9n; window.dispatchEvent(new Event("focus")); });
     await p.waitForFunction(n => window.doubles.accounts.calls.length > n, checks);
     await p.evaluate(() => window.release());
-    await head.getByText("Later", {exact: true}).waitFor();
-    await p.locator(".toast").getByText(/wasn't sent/).waitFor();
+    await heading(p, "Later");
+    await status(p, /wasn't sent/);
+    assert.equal(await field(p, "Message"), "Hold this one");
+    assert.deepEqual(await calls(p, "submit"), []);
+    await activate(p, "Send");
+    await status(p, "Working");
+    assert.deepEqual((await calls(p, "submit")).map(c => c.offer.generation), ["9n"]);
+    await p.evaluate(() => { window.doubles.accounts.value.state = {tag:"Disconnected"}; window.dispatchEvent(new Event("focus")); });
+    await status(p, "Model off");
+    await activate(p, "New agent");
+    await fill(p, "Name", "Offline");
+    await fill(p, "Message", "Send when I say");
+    await activate(p, "Create agent");
+    await heading(p, "Offline");
+    await p.evaluate(() => { window.doubles.accounts.value.state = {tag:"Enabled"}; window.dispatchEvent(new Event("focus")); });
+    await status(p, /calls left/);
+    assert.equal(await field(p, "Message"), "Send when I say");
+    assert.ok(await control(p, "Send").isEnabled());
     assert.equal((await calls(p, "submit")).length, 1);
-    assert.equal(await message.inputValue(), "Hold this one");
-    await p.getByRole("button", {name: "Send"}).click();
-    await p.locator(".msg.user", {hasText: "Hold this one"}).waitFor();
-    const sent = await calls(p, "submit");
-    assert.equal(sent.length, 2);
-    assert.equal(sent[1].offer.generation, "9n");
-
-    // Created while disconnected: the message waits and Accounts reviving sends nothing.
-    await p.evaluate(() => { window.doubles.accounts.value.state = {tag: "Disconnected"}; window.dispatchEvent(new Event("focus")); });
-    await p.locator(".account").getByText("Model off").waitFor();
-    await newAgent("Offline");
-    await message.fill("Send when I say");
-    await p.getByRole("button", {name: "Create agent"}).click();
-    await head.getByText("Offline", {exact: true}).waitFor();
-    assert.equal(await message.inputValue(), "Send when I say");
-    await p.evaluate(() => { window.doubles.accounts.value.state = {tag: "Enabled"}; window.dispatchEvent(new Event("focus")); });
-    await p.locator(".account").getByText(/calls left/).waitFor();
-    assert.equal((await calls(p, "submit")).length, 2);
-    assert.equal(await message.inputValue(), "Send when I say");
-    assert.ok(await p.getByRole("button", {name: "Send"}).isEnabled());
-    const storage = await p.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie]);
-    assert.deepEqual(storage, [0, 0, ""]);
+    assert.deepEqual(await p.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie]), [0,0,""]);
     await p.context().close();
   }
-
-  // 5. Reload: names come back from the manager alone, the first message stays visible.
   {
-    const p = await page({width: 390, height: 844});
-    await p.goto("http://conversation.localhost/?seed=1");
-    await p.locator(".ticket[data-name=menu]").getByText("Make the app menu searchable").waitFor();
-    assert.equal(await p.locator(".ticket[data-name=menu] .title").textContent(), "Menu");
-    await p.locator(".ticket[data-name=old-model]").click();
-    await p.locator(".head h1").getByText("Old model", {exact: true}).waitFor();
-    await p.locator(".head .first").getByText("Summarize last week's notes").waitFor();
+    const p = await open(phone, "?seed=1", true);
+    await control(p, "Menu").waitFor();
+    await p.reload();
+    await control(p, "Menu").waitFor();
+    assert.match(await control(p, "Menu").evaluate(node => node.hirselNode.value), /Make the app menu searchable/);
+    await activate(p, "Old model");
+    await heading(p, "Old model");
+    await p.getByText("Summarize last week's notes").first().waitFor();
     await shot(p, "phone-named-session");
     await p.context().close();
   }
-  for (const width of [390, 1280]) {
-    const p = await page({width, height: 844});
-    await p.goto("http://conversation.localhost/");
-    await p.locator(".rail").getByRole("button", {name: "New agent"}).click();
-    const message = p.getByRole("textbox", {name: "Message"});
-    const name = p.getByRole("textbox", {name: "Name"});
-    await name.fill("Atlas");
-    await p.getByText("Agent instructions", {exact: true}).click();
-    const instructions = p.getByRole("textbox", {name: "Instructions"});
-    await instructions.fill("é".repeat(32769));
-    assert.ok(await p.locator(".send").isDisabled());
-    await p.locator(".reason").getByText(/64 KiB/).waitFor();
-    await instructions.fill("Check the claims against the source.");
-    await shot(p, "instructions-" + width);
-    await message.fill("Keep this draft");
+  for (const [label, viewport] of viewports) {
+    const p = await open(viewport, "", label === "phone");
+    await activate(p, "New agent");
+    await fill(p, "Name", "Atlas");
+    await activate(p, "Agent instructions");
+    await fill(p, "Instructions", "é".repeat(32769));
+    await status(p, /64 KiB/);
+    assert.ok(await control(p, "Create agent").isDisabled());
+    await fill(p, "Instructions", "Check the claims against the source.");
+    await fill(p, "Message", "Keep this draft");
     await p.evaluate(() => window.doubles.manager.drop("create"));
-    await p.getByRole("button", {name: "Start", exact: true}).click();
-    const retry = p.locator(".composer").getByRole("button", {name: "Retry exactly"});
-    await retry.waitFor();
-    assert.ok(await name.isDisabled());
-    assert.ok(await instructions.isDisabled());
-    await message.fill("Still a draft");
-    await shot(p, "retry-create-" + width);
-    await retry.click();
-    await p.locator(".head h1").getByText("Atlas", {exact: true}).waitFor();
+    await activate(p, "Start");
+    await control(p, "Retry exactly").waitFor();
+    assert.ok(await textbox(p, "Name").isDisabled());
+    assert.ok(await textbox(p, "Instructions").isDisabled());
+    await fill(p, "Message", "Still a draft");
+    await shot(p, label + "-retry-create");
+    await activate(p, "Retry exactly");
+    await heading(p, "Atlas");
     const [first, second] = await calls(p, "create");
     assert.deepEqual(first, second);
-    assert.deepEqual(first.system, {tag: "Some", value: "Check the claims against the source."});
-    assert.equal(await message.inputValue(), "Still a draft");
+    assert.deepEqual(first.system, {tag:"Some", value:"Check the claims against the source."});
+    assert.equal(await field(p, "Message"), "Still a draft");
     assert.deepEqual(await calls(p, "submit"), []);
     await p.evaluate(() => window.doubles.manager.drop("fork"));
-    await p.locator(".head").getByRole("button", {name: "Fork"}).click();
-    await p.locator("dialog").getByRole("button", {name: "Fork"}).click();
-    await p.locator(".head").getByRole("button", {name: "Retry fork"}).click();
-    await p.locator(".head h1").getByText("Atlas 2", {exact: true}).waitFor();
+    await activate(p, "Fork");
+    await p.getByRole("dialog").waitFor();
+    await activate(p, "Fork");
+    await activate(p, "Retry fork");
+    await heading(p, "Atlas 2");
     const forks = await calls(p, "fork");
     assert.equal(forks.length, 2);
     assert.deepEqual(forks[0], forks[1]);
-    assert.equal(await message.inputValue(), "");
-    if (width === 390) await p.getByRole("button", {name: "All agents"}).click();
-    await p.locator(".rail").getByRole("button", {name: "New agent"}).click();
-    await p.getByText("Agent instructions", {exact: true}).click();
-    assert.equal(await instructions.inputValue(), "");
-    assert.equal(await name.inputValue(), "");
-    await name.fill("Proof");
-    await p.getByRole("button", {name: "Reviewer", exact: true}).click();
-    assert.equal(await name.inputValue(), "Proof");
+    assert.equal(await field(p, "Message"), "");
+    if (label === "phone") await activate(p, "All agents");
+    await activate(p, "New agent");
+    await activate(p, "Agent instructions");
+    assert.equal(await field(p, "Instructions"), "");
+    assert.equal(await field(p, "Name"), "");
+    await fill(p, "Name", "Proof");
+    await activate(p, "Reviewer");
+    assert.equal(await field(p, "Name"), "Proof");
     assert.equal((await calls(p, "create")).length, 2);
     assert.deepEqual(await calls(p, "submit"), []);
     await p.context().close();
   }
-
-  // 6. Desktop and phone: Finished(Stopped("model call in doubt")) renders as
-  // Outcome unknown with its warning, distinct from ordinary model failed,
-  // with no horizontal overflow and no automatic resend.
-  for (const [label, viewport] of [["desktop", {width: 1280, height: 800}], ["phone", {width: 390, height: 844}]]) {
-    const p = await page(viewport);
-    await p.goto("http://conversation.localhost/?seed=doubt");
-    const doubtTicket = p.locator(".ticket[data-name=in-doubt]");
-    const failTicket = p.locator(".ticket[data-name=known-fail]");
-    await doubtTicket.getByText("Outcome unknown").waitFor();
-    await failTicket.getByText("Failed").waitFor();
-    assert.ok(await doubtTicket.evaluate(n => n.classList.contains("unsure") && !n.classList.contains("failed")));
-    assert.doesNotMatch(await doubtTicket.locator(".meta").innerText(), /\bFailed\b/);
-    assert.ok(await failTicket.evaluate(n => n.classList.contains("failed") && !n.classList.contains("unsure")));
-    assert.doesNotMatch(await failTicket.locator(".meta").innerText(), /Outcome unknown/);
-
-    await doubtTicket.click();
-    await p.locator(".head .facts .state.unsure").getByText("Outcome unknown", {exact: true}).waitFor();
-    assert.equal(await p.locator(".head .facts .state.failed").count(), 0);
-    const doubtBanner = p.locator(".conversation .banner.warn[role=note]");
-    await doubtBanner.waitFor();
-    assert.equal(await p.locator(".conversation .banner.warn").count(), 1);
-    const doubtText = await doubtBanner.innerText();
-    assert.match(doubtText, /^Outcome unknown\./);
-    assert.match(doubtText, /The provider may have processed this model call\. Check the conversation first, because a new message may cost another request\./);
-    assert.doesNotMatch(doubtText, /The last run stopped:/);
+  for (const [label, viewport] of viewports) {
+    const p = await open(viewport, "?seed=doubt");
+    const ticket = name => control(p, name).evaluate(node => node.hirselNode.value);
+    assert.match(await ticket("In doubt"), /Outcome unknown/);
+    assert.doesNotMatch(await ticket("In doubt"), /Failed/);
+    assert.match(await ticket("Known fail"), /Failed/);
+    assert.doesNotMatch(await ticket("Known fail"), /Outcome unknown/);
+    await activate(p, "In doubt");
+    await status(p, "Outcome unknown");
+    await role(p, "alert", /provider may have processed.*may cost another request/).waitFor();
+    assert.equal(await role(p, "alert", /last run stopped/).count(), 0);
     assert.deepEqual(await calls(p, "submit"), []);
     await shot(p, label + "-model-doubt");
-
-    if (label === "phone") await p.getByRole("button", {name: "All agents"}).click();
-    await failTicket.click();
-    await p.locator(".head .facts .state.failed").getByText("Failed", {exact: true}).waitFor();
-    assert.equal(await p.locator(".head .facts .state.unsure").count(), 0);
-    assert.equal(await p.locator(".conversation .banner.warn[role=note]").count(), 0);
-    assert.equal(await p.locator(".conversation .banner.warn").count(), 1);
-    const failText = await p.locator(".conversation .banner.warn").innerText();
-    assert.equal(failText, "The last run stopped: model failed");
-    assert.doesNotMatch(failText, /Outcome unknown|may have processed|cost another request/);
+    if (label === "phone") await activate(p, "All agents");
+    await activate(p, "Known fail");
+    await status(p, "Failed");
+    await role(p, "alert", /last run stopped: model failed/).waitFor();
+    assert.equal(await role(p, "alert", /provider may have processed/).count(), 0);
     assert.deepEqual(await calls(p, "submit"), []);
-    await shot(p, label + "-model-failed");
-
-    // Live run settling into model call in doubt flips to Outcome unknown + warning without any automatic resend.
-    await p.getByRole("textbox", {name: "Message"}).fill("Try once more");
-    await p.getByRole("button", {name: "Send", exact: true}).click();
-    await p.locator(".head .facts .state.working").getByText("Working", {exact: true}).waitFor();
-    assert.equal((await calls(p, "submit")).length, 1);
+    await fill(p, "Message", "Try once more");
+    await activate(p, "Send");
+    await status(p, "Working");
     await p.evaluate(() => {
       const s = window.doubles.manager.agents.get("known-fail");
-      s.last = [BigInt(s.active), {tag: "Finished", value: {tag: "Stopped", value: "model call in doubt"}}];
+      s.last = [BigInt(s.active), {tag:"Finished", value:{tag:"Stopped", value:"model call in doubt"}}];
       s.active = null;
       s.version++;
     });
-    await p.locator(".head .facts .state.unsure").getByText("Outcome unknown", {exact: true}).waitFor();
-    await p.locator(".conversation .banner.warn[role=note]").getByText(/The provider may have processed this model call/).waitFor();
-    assert.equal(await p.locator(".conversation .banner.warn").count(), 1);
-    const statusCalls = await p.evaluate(() => window.doubles.manager.calls.filter(c => c[0] === "status").length);
-    await p.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await p.waitForFunction(n => window.doubles.manager.calls.filter(c => c[0] === "status").length > n, statusCalls);
+    await status(p, "Outcome unknown");
     assert.equal((await calls(p, "submit")).length, 1);
-    await shot(p, label + "-live-doubt");
     await p.context().close();
   }
-  // 7. App access: nothing is allowed until confirmed, two keys over one
-  // action are separate, revocation is immediate and the summary follows.
-  for (const [label, viewport] of [["desktop", {width: 1280, height: 800}], ["phone", {width: 390, height: 844}]]) {
-    const p = await page(viewport);
-    await p.goto("http://conversation.localhost/?seed=1&apps=1");
-    await p.locator(".ticket[data-name=menu]").click();
-    await p.locator(".facts").getByRole("button", {name: "No app access"}).waitFor();
-    await p.getByRole("textbox", {name: "Message"}).fill("Only for this agent");
-    await p.locator(".facts .permissions").click();
-    const dialog = p.locator("dialog.access");
-    await dialog.getByRole("heading", {name: "Mosaic"}).waitFor();
-    await dialog.getByRole("heading", {name: "Notes"}).waitFor();
-    assert.equal(await dialog.locator(".badge.on").count(), 0);
-    await dialog.locator(".perm[data-key=paint_small]").getByText(/Separate from Paint large/).waitFor();
-    await shot(p, label + "-access-off");
-    await dialog.getByRole("button", {name: "Allow Mosaic Paint small"}).click();
+  for (const [label, viewport] of viewports) {
+    const p = await open(viewport, "?seed=1&apps=1");
+    await activate(p, "Menu");
+    await activate(p, "No app access");
+    await heading(p, "Notes");
+    await p.getByText(/Separate from Paint large/).waitFor();
+    assert.equal(await control(p, /^Revoke /).count(), 0);
+    await activate(p, "Allow Mosaic Paint small");
+    const confirm = role(p, "group", "Confirm Paint small");
+    await confirm.waitFor();
     assert.deepEqual(await calls(p, "consent"), []);
-    const confirmSmall = dialog.getByRole("group", {name: "Confirm Paint small"});
-    await confirmSmall.waitFor();
     await p.evaluate(() => {
       window.doubles.manager.apps[0].description = "Change up to 6 tiles at once.";
       window.dispatchEvent(new Event("focus"));
     });
-    await dialog.getByText("Change up to 6 tiles at once.").waitFor();
-    assert.equal(await confirmSmall.count(), 0);
+    await confirm.waitFor({state:"detached"});
+    await p.getByText("Change up to 6 tiles at once.").waitFor();
     assert.deepEqual(await calls(p, "consent"), []);
-    await dialog.getByRole("button", {name: "Allow Mosaic Paint small"}).click();
-    await confirmSmall.getByRole("button", {name: "Allow", exact: true}).click();
-    await dialog.locator(".perm[data-key=paint_small] .badge.on").waitFor();
-    assert.equal(await dialog.locator(".perm[data-key=paint_large] .badge.on").count(), 0);
+    await activate(p, "Allow Mosaic Paint small");
+    await activate(p, "Allow");
+    await control(p, "Revoke Mosaic Paint small").waitFor();
+    assert.equal(await control(p, "Revoke Mosaic Paint large").count(), 0);
+    await activate(p, "Close");
+    await control(p, "Apps: Mosaic").waitFor();
+    await control(p, "Apps on: Mosaic").waitFor();
     const [grant] = await calls(p, "consent");
-    assert.deepEqual(grant.choice, {app: "mosaic", birth: "mosaic-birth-1", key: "paint_small", expected: "0n", allow: true});
-    await shot(p, label + "-access-on");
-    await dialog.getByRole("button", {name: "Close"}).click();
-    await p.locator(".facts").getByRole("button", {name: "Apps: Mosaic"}).waitFor();
-    await p.locator(".composer").getByText("Apps on: Mosaic").waitFor();
-    // The operator changes the key: it stays listed for revocation but is off.
+    assert.deepEqual(grant.choice, {app:"mosaic", birth:"mosaic-birth-1", key:"paint_small", expected:"0n", allow:true});
     await p.evaluate(() => { window.doubles.manager.apps[0].description = "Change up to 9 tiles."; window.dispatchEvent(new Event("focus")); });
-    await p.locator(".facts").getByRole("button", {name: "No app access"}).waitFor();
-    await p.locator(".facts").getByRole("button", {name: "No app access"}).click();
-    await dialog.locator(".perm[data-key=paint_small] .badge.review").waitFor();
-    await dialog.getByText(/Revoke the old permission/).waitFor();
-    assert.equal(await dialog.locator(".perm[data-key=paint_small] button").count(), 1);
-    await dialog.getByRole("button", {name: "Revoke Mosaic Paint small"}).click();
-    await dialog.locator(".perm[data-key=paint_small] .badge.off").waitFor();
+    await activate(p, "No app access");
+    await role(p, "alert", /Revoke the old permission/).waitFor();
+    assert.equal(await control(p, "Allow Mosaic Paint small").count(), 0);
+    await activate(p, "Revoke Mosaic Paint small");
+    await control(p, "Allow Mosaic Paint small").waitFor();
+    assert.equal(await control(p, "Use from an MCP client").getAttribute("aria-expanded"), "false");
+    await activate(p, "Use from an MCP client");
     assert.deepEqual((await calls(p, "consent")).map(c => c.choice.allow), [true, false]);
-    assert.deepEqual(await calls(p, "submit"), []);
-
-    // The MCP command sits below the grants and names this agent.
-    const mcp = dialog.locator("details.mcp");
-    assert.equal(await mcp.getAttribute("open"), null);
-    assert.ok(await dialog.locator(".app").last().evaluate((app, d) => app.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING,
-      await mcp.elementHandle()));
-    await mcp.getByText("Use from an MCP client").click();
+    await p.getByText(/15 minutes/).waitFor();
     const command = 'AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp menu)" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call';
-    assert.equal(await mcp.locator(".command").textContent(), command);
-    await mcp.getByText(/15 minutes/).waitFor();
-    await mcp.getByRole("button", {name: "Copy command"}).click();
-    await mcp.getByRole("status").getByText(/^Copied/).waitFor();
+    await p.getByText(command, {exact:true}).waitFor();
+    await activate(p, "Copy command");
+    await status(p, /^Copied/);
     assert.equal(await p.evaluate(() => navigator.clipboard.readText()), command);
     await shot(p, label + "-access-mcp");
-    await dialog.getByRole("button", {name: "Close"}).click();
-
-    // Two installations can share a long birth prefix and two keys can
-    // have the same display text. Confirm the exact selection on both sizes.
-    const twinBirth = "mosaic-birth-" + "a".repeat(50);
+    await activate(p, "Close");
+    const birth = "mosaic-birth-" + "a".repeat(50);
     await p.evaluate(birth => {
-      const m = window.doubles.manager;
-      const paint = m.apps[0];
-      m.apps.push({...paint, birth, tool: "app_other_paint"},
-        {...paint, birth, key: "paint-small", tool: "app_other_dashed"});
-    }, twinBirth);
-    await p.locator(".facts .permissions").click();
-    const twinLabel = "Mosaic · mosaic / " + twinBirth;
-    const twin = dialog.getByRole("region", {name: twinLabel, exact: true});
-    await twin.getByRole("button", {name: "Allow " + twinLabel + " Paint small · paint-small", exact: true}).click();
-    const review = twin.getByRole("group", {name: "Confirm Paint small · paint-small", exact: true});
-    assert.ok((await review.innerText()).includes(twinLabel));
-    assert.ok(await dialog.locator(".access-body").evaluate(n => n.scrollWidth <= n.clientWidth));
-    await review.getByRole("button", {name: "Allow", exact: true}).click();
-    await twin.locator(".perm[data-key=paint-small] .badge.on").waitFor();
-    assert.equal(await dialog.locator(".badge.on").count(), 1);
-    const chosen = (await calls(p, "consent")).at(-1);
-    assert.deepEqual(chosen.choice, {app: "mosaic", birth: twinBirth, key: "paint-small", expected: "2n", allow: true});
-    assert.equal(chosen.name, "menu");
-    await dialog.getByRole("button", {name: "Close"}).click();
-
-    // An agent removed on another device closes its open dialog.
-    await p.locator(".facts .permissions").click();
-    await dialog.waitFor();
+      const apps = window.doubles.manager.apps;
+      apps.push({...apps[0], birth, tool:"app_other_paint"}, {...apps[0], birth, key:"paint-small", tool:"app_other_dashed"});
+    }, birth);
+    await activate(p, "No app access");
+    await activate(p, "Allow Mosaic · mosaic / " + birth + " Paint small · paint-small");
+    await role(p, "group", "Confirm Paint small · paint-small").getByText("Mosaic · mosaic / " + birth).waitFor();
+    await activate(p, "Allow");
+    await control(p, "Revoke Mosaic · mosaic / " + birth + " Paint small · paint-small").waitFor();
+    assert.equal(await control(p, /^Revoke /).count(), 1);
+    assert.equal((await calls(p, "consent")).at(-1).name, "menu");
+    assert.deepEqual((await calls(p, "consent")).at(-1).choice, {app:"mosaic", birth, key:"paint-small", expected:"2n", allow:true});
     await p.evaluate(() => { window.doubles.manager.remove("menu"); window.dispatchEvent(new Event("focus")); });
-    await dialog.waitFor({state: "hidden"});
+    await p.getByRole("dialog").waitFor({state:"detached"});
     assert.deepEqual(await calls(p, "submit"), []);
     await p.context().close();
   }
-
-  // An agent's link opens it, follows the open agent, and never opens another.
   {
-    const p = await page({width: 1280, height: 800});
-    const hash = () => p.evaluate(() => location.hash);
-    await p.goto("http://conversation.localhost/?seed=1#agent=old-model");
-    await p.getByRole("heading", {level: 1, name: "Old model"}).waitFor();
-    await p.locator(".ticket[data-name=menu]").click();
-    assert.equal(await hash(), "#agent=menu");
-    await p.evaluate(() => { window.doubles.manager.seed("helper"); location.hash = "#agent=helper"; });
-    await p.getByRole("heading", {level: 1, name: "Helper"}).waitFor();
-    await p.evaluate(() => { location.hash = "#agent=gone"; });
-    await p.locator(".toast").getByText(/no agent with that name/).waitFor();
-    assert.equal(await hash(), "#agent=helper");
-    await p.evaluate(() => { window.doubles.manager.remove("helper"); window.dispatchEvent(new Event("focus")); });
-    await p.waitForFunction(() => location.hash === "");
-    await p.context().close();
-  }
-
-  // 8. Freshness: another device's reply shows up on the visible page without
-  // a reload, and the draft, focus and selection being typed are untouched.
-  {
-    const p = await page({width: 1280, height: 800});
-    await p.goto("http://conversation.localhost/?seed=1&refresh=400");
-    await p.locator(".ticket[data-name=menu]").click();
-    await p.locator(".log").getByText("I added a search field").waitFor();
-    const message = p.getByRole("textbox", {name: "Message"});
-    await message.fill("Typing while it updates");
-    await message.evaluate(node => node.setSelectionRange(3, 9));
+    const p = await open(desktop, "?seed=1&refresh=400#agent=old-model");
+    await heading(p, "Old model");
+    await activate(p, "Menu");
+    assert.equal(await p.evaluate(() => location.hash), "#agent=menu");
+    await fill(p, "Message", "Typing while it updates");
+    await p.keyboard.press("Shift+ArrowLeft");
     await p.evaluate(() => {
       const s = window.doubles.manager.agents.get("menu");
-      s.entries.push({tag: "Inform", value: "Reply written on the phone."});
+      s.entries.push({tag:"Inform", value:"Reply written on the phone."});
       s.version++;
-      window.doubles.manager.seed("new", {entries: [{tag: "User", value: "Started on the phone"}]});
+      window.doubles.manager.seed("new", {entries:[{tag:"User", value:"Started on the phone"}]});
     });
-    await p.locator(".log").getByText("Reply written on the phone.").waitFor();
-    const other = p.locator(".ticket[data-name=new]");
-    await other.waitFor();
-    assert.deepEqual(await message.evaluate(node => [node.value, node === document.activeElement, node.selectionStart, node.selectionEnd]),
-      ["Typing while it updates", true, 3, 9]);
-    await other.click();
-    await p.locator(".log").getByText("Started on the phone").waitFor();
-    assert.equal(await message.inputValue(), "");
+    await p.getByText("Reply written on the phone.").waitFor();
+    assert.equal(await field(p, "Message"), "Typing while it updates");
+    await p.keyboard.type("d");
+    await frame(p);
+    assert.equal(await field(p, "Message"), "Typing while it updated");
+    await activate(p, "New");
+    await p.evaluate(() => { window.doubles.manager.seed("helper"); location.hash = "#agent=helper"; });
+    await heading(p, "Helper");
+    await p.evaluate(() => { location.hash = "#agent=gone"; });
+    await status(p, /no agent with that name/);
+    assert.equal(await p.evaluate(() => location.hash), "#agent=helper");
     assert.deepEqual(await calls(p, "submit"), []);
     await p.context().close();
   }
@@ -703,45 +544,34 @@ async function conversations() {
 
 try {
   if (!process.argv.includes("--handoff-only")) await conversations();
-  // 9. From a session's project work to review in Surface, on both sizes, and a
-  // closed agent service that turns sending off until it is back.
-  for (const [label, viewport] of [["desktop", {width: 1280, height: 800}], ["phone", {width: 390, height: 844}]]) {
-    const p = await page(viewport);
-    await p.goto("http://conversation.localhost/?seed=work&project=Home&wire=1");
-    await p.locator(".ticket[data-name=search]").click();
-    await p.locator(".log").getByText("Proposed menu-search as #12").waitFor();
-    assert.ok(await p.locator(".plan").isHidden());
-    await p.getByRole("link", {name: "Review menu-search in Surface"}).waitFor();
-    await p.getByRole("button", {name: "Plan and changes"}).click();
-    const work = p.getByRole("region", {name: "Project work"});
-    await work.locator(".change.proposed[data-change=menu-search]").getByText("Proposed #12").waitFor();
-    await work.locator(".change.failed[data-change=menu-docs]").getByText("Last step: change not found").waitFor();
-    assert.equal(await work.locator(".change[data-change=menu-docs] a").count(), 0);
-    assert.equal(await p.locator(".ticket[data-name=search] .ready").textContent(), "Proposal #12 ready to review");
+  for (const [label, viewport] of viewports) {
+    const p = await open(viewport, "?seed=work&project=Home&wire=1");
+    await activate(p, "Search");
+    const head = role(p, "link", "Review menu-search in Surface");
+    await head.waitFor();
+    await activate(p, "Plan and changes");
+    await role(p, "group", "menu-search").getByText("Proposed #12").waitFor();
+    await role(p, "alert", "Last step: change not found").waitFor();
+    assert.equal(await role(p, "group", "menu-docs").getByRole("link").count(), 0);
     const expected = "https://surface.example.test/#review=" + encodeURIComponent(JSON.stringify(
-      {change: "menu-search", tip: {rev: tip, generation: "5"}, proposal: 12}));
-    const head = p.locator(".head").getByRole("link", {name: "Review menu-search in Surface"});
-    assert.equal(await head.getAttribute("href"), expected);
-    assert.equal(await head.getAttribute("target"), "_blank");
-    assert.equal(await head.getAttribute("rel"), "noopener noreferrer");
-    assert.equal(await work.getByRole("link", {name: /Review and land in Surface/}).getAttribute("href"), expected);
+      {change:"menu-search", tip:{rev:tip,generation:"5"}, proposal:12}));
+    assert.equal(await head.getAttribute("data-href"), expected);
+    assert.equal(await role(p,"link","Review and land in Surface").getAttribute("data-href"), expected);
     await shot(p, label + "-project-work");
-
-    const message = p.getByRole("textbox", {name: "Message"});
-    await message.fill("Now fix the docs change");
-    const send = p.getByRole("button", {name: /^Send/});
+    await fill(p, "Message", "Now fix the docs change");
+    const send = control(p, /^Send/);
     assert.ok(await send.isEnabled());
     const listed = (await calls(p, "sessions")).length;
     await p.evaluate(() => window.wireState("closed"));
-    await p.locator(".conn").getByText("The agent service is disconnected").waitFor();
-    await p.locator(".conn").getByRole("button", {name: "Reload"}).waitFor();
-    await p.locator(".reason").getByText(/disconnected. Copy your draft/).waitFor();
+    await role(p,"alert","The agent service is disconnected").waitFor();
+    await control(p, "Reload").waitFor();
+    await status(p, /disconnected. Copy your draft/);
     assert.ok(await send.isDisabled());
     await shot(p, label + "-offline");
     await p.evaluate(() => { window.wireState("reconnecting"); window.wireState("open"); });
-    await p.locator(".conn").waitFor({state: "hidden"});
+    await control(p, "Reload").waitFor({state:"detached"});
     assert.ok(await send.isEnabled());
-    assert.equal(await message.inputValue(), "Now fix the docs change");
+    assert.equal(await field(p,"Message"), "Now fix the docs change");
     await p.waitForFunction(n => window.doubles.manager.calls.filter(c => c[0] === "sessions").length > n, listed);
     assert.deepEqual(await calls(p, "submit"), []);
 

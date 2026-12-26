@@ -1,33 +1,24 @@
-import {test, before, after} from "node:test";
+import {test} from "node:test";
 import assert from "node:assert/strict";
-import {Window} from "happy-dom";
+import {probe} from "../essentials-ui/probe.mjs";
 import {mount} from "../surface/web/app.js";
 import {makeClient} from "../dev/web/test/fixture.js";
 import {parseContext} from "../conversation/web/model.js";
 import {reviewLink} from "../web/lib/review.js";
 
-let window;
-before(() => {
-  window = new Window({url: "https://surface.example.test/"});
-  globalThis.document = window.document;
-  globalThis.Node = window.Node;
-});
-after(() => window.happyDOM.close());
-
+let ui;
 const settle = () => new Promise(resolve => setImmediate(resolve));
-const button = name => [...document.querySelectorAll("button")].find(b => b.textContent === name);
+const button = name => ui.find(name);
 const select = async (label, value) => {
-  const input = document.querySelector('select[aria-label="' + label + '"]');
-  input.value = value;
-  input.dispatchEvent(new window.Event("change"));
+  ui.press(label);
+  ui.press(value || "Original version");
   await settle();
 };
 const open = async path => {
-  const file = [...document.querySelectorAll("details.file")].find(f => f.querySelector("bdi").textContent === path);
-  file.open = true;
-  file.dispatchEvent(new window.Event("toggle"));
+  const part = ui.role("Disclosure").find(p => p.name.endsWith(" " + path));
+  ui.press(part.name);
   await settle();
-  return file;
+  return ui.groups().find(g => g.kind.tag === "Diff" && g.label === path).parts.map(p => p.text);
 };
 
 async function boot(t, setup, options = {}) {
@@ -43,8 +34,9 @@ async function boot(t, setup, options = {}) {
   cb.proposals.set(0, {id: 0, change: c.name, target: "main", tip, base: c.base, proposer: "agent:a", state: "pending"});
   const item = {change: c.name, tip: {rev: tip.rev, generation: String(tip.generation)}, proposal: 0};
   setup?.({cb, item, client});
-  const review = new URL(reviewLink(window.location.origin, item)).hash;
-  const app = mount(document.body, client, {review, conversationView: "https://talk.example.test/"});
+  const review = new URL(reviewLink("https://surface.example.test", item)).hash;
+  ui = probe("surface");
+  const app = mount(null, client, {ui, review, conversationView: "https://talk.example.test/"});
   t.after(() => app.unmount());
   await settle();
   return {cb, app, client, item, lands: () => cb.calls.filter(([method]) => method === "land").map(([, request]) => request)};
@@ -52,17 +44,16 @@ async function boot(t, setup, options = {}) {
 
 test("Surface opens a saved proposal, shows only inert verified document text and links a saved context", async t => {
   const {cb, item, lands} = await boot(t);
-  assert.match(document.body.textContent, /Proposal #0 by agent:a/);
-  assert.match(document.body.textContent, /1 added · 1 modified · 1 removed/);
+  assert.match(ui.all(), /Proposal #0 by agent:a/);
+  assert.match(ui.all(), /1 added · 1 modified · 1 removed/);
   assert.equal(cb.calls.some(([k]) => k === "file"), false);
   const doc = await open("brief.md");
-  assert.deepEqual([...doc.querySelectorAll("pre")].map(node => node.textContent), ["Original", '<img src="x" onerror="alert(1)">']);
-  assert.equal(document.querySelector("img"), null);
-  assert.match((await open("logo")).textContent, /Absent.*Binary content/);
-  assert.match((await open("old")).textContent, /gone.*Absent/);
-  const link = document.querySelector("a");
+  assert.deepEqual(doc.map(s => s.split("\n").slice(3).join("\n")), ["Original", '<img src="x" onerror="alert(1)">']);
+  assert.equal(ui.role("Link").length, 1);
+  assert.match((await open("logo")).join(" ").replaceAll("\n", " "), /Absent.*Binary content/);
+  assert.match((await open("old")).join(" ").replaceAll("\n", " "), /gone.*Absent/);
+  const link = ui.find("Discuss ↗");
   assert.deepEqual(parseContext(new URL(link.href).hash), {change: item.change, tip: item.tip, selections: []});
-  assert.equal(link.rel, "noopener noreferrer");
   assert.deepEqual(lands(), []);
 });
 
@@ -74,21 +65,21 @@ test("alternative comparison pins both revisions and withholds landing until the
   await select("Compare with", "shorter");
   assert.equal(button("Land proposal…"), undefined);
   const file = await open("brief.md");
-  assert.equal(file.querySelector("pre").textContent, "Short");
+  assert.equal(file[0].split("\n").at(-1), "Short");
   await select("Compare with", "");
   assert.ok(button("Land proposal…"));
   await select("Compare with", "shorter");
   cb.foreignWrite("shorter", [{path: "brief.md", bytes: "Later"}]);
   await settle();
-  assert.match(document.body.textContent, /revision changed/);
-  assert.equal(document.querySelector("details"), null);
+  assert.match(ui.all(), /revision changed/);
+  assert.equal(ui.find("Modified brief.md"), undefined);
 });
 
 test("only owner confirmation lands exactly the reviewed pending proposal once", async t => {
   const {cb, lands, item} = await boot(t);
   const expected = cb.targets.get("main").head;
   button("Land proposal…").click();
-  assert.equal(document.activeElement, button("Cancel"));
+  assert.equal(ui.focus(), "Cancel");
   assert.deepEqual(lands(), []);
   const confirm = button("Confirm landing");
   confirm.click();
@@ -97,13 +88,13 @@ test("only owner confirmation lands exactly the reviewed pending proposal once",
   assert.equal(lands().length, 1);
   assert.deepEqual(lands()[0], {expected, target: "main", proposal: 0, requestId: lands()[0].requestId});
   assert.equal(cb.targets.get("main").head.rev, item.tip.rev);
-  assert.match(document.querySelector("[role=status]").textContent, /Landed on main/);
+  assert.match(ui.role("Status")[0].text, /Landed on main/);
   assert.equal(button("Land proposal…"), undefined);
 });
 
 test("forged reader operations cannot authorize a landing", async t => {
   const {lands} = await boot(t, null, {principal: "reader:dev", operations: ["codebase.read", "codebase.land"]});
-  assert.ok(document.querySelector("details"));
+  assert.ok(ui.find("Modified brief.md"));
   assert.equal(button("Land proposal…"), undefined);
   assert.deepEqual(lands(), []);
 });
@@ -112,7 +103,7 @@ test("outdated proposal and mismatched base links do not select even a same-name
   for (const edit of [({item}) => item.tip.generation = "5", ({item}) => item.proposal = 1,
     ({cb}) => cb.proposals.get(0).base = {rev: cb.targets.get("main").head.rev, generation: 9}]) {
     const {app, cb} = await boot(t, edit);
-    assert.match(document.body.textContent, /out of date/);
+    assert.match(ui.all(), /out of date/);
     assert.ok(!cb.calls.some(([method]) => ["revision", "land"].includes(method)));
     app.unmount();
   }
@@ -138,7 +129,7 @@ test("a moved target, changed proposer, replaced change or closed connection inv
 
 test("read failures and late replies never open a landing", async t => {
   const {cb, app} = await boot(t, ({cb}) => { cb.faults.revision = [{code: "unavailable"}]; });
-  assert.match(document.body.textContent, /Could not verify/);
+  assert.match(ui.all(), /Could not verify/);
   assert.equal(button("Land proposal…"), undefined);
   let release;
   cb.faults.revision = [() => new Promise(resolve => { release = resolve; })];
@@ -147,7 +138,7 @@ test("read failures and late replies never open a landing", async t => {
   app.unmount();
   release();
   await settle();
-  assert.equal(document.body.textContent, "");
+  assert.equal(ui.all(), "");
 });
 
 test("lost landing reply reconciles from Codebase with no automatic resubmission", async t => {
@@ -159,7 +150,7 @@ test("lost landing reply reconciles from Codebase with no automatic resubmission
     await settle();
     button("Refresh").click();
     await settle();
-    assert.match(document.body.textContent, fault === "apply-then-lose" ? /Landed on main/ : /unconfirmed/);
+    assert.match(ui.all(), fault === "apply-then-lose" ? /Landed on main/ : /unconfirmed/);
     assert.equal(button("Land proposal…"), undefined);
     assert.equal(lands().length, 1);
     app.unmount();
@@ -176,18 +167,18 @@ test("a confirmed reply with lagging subscriptions cannot offer the same landing
   button("Land proposal…").click();
   button("Confirm landing").click();
   await settle();
-  assert.match(document.body.textContent, /Landed on main/);
+  assert.match(ui.all(), /Landed on main/);
   assert.equal(button("Land proposal…"), undefined);
   assert.equal(count, 1);
 });
 
 test("a refused subscription drops the selected review and a retry is read-only", async t => {
   const {lands} = await boot(t, ({cb}) => { cb.faults.proposals = [{code: "forbidden"}]; });
-  assert.match(document.body.textContent, /Could not read the project/);
+  assert.match(ui.all(), /Could not read the project/);
   assert.equal(button("Land proposal…"), undefined);
   button("Try again").click();
   await settle();
-  assert.equal(document.querySelector("[role=alert]").textContent, "");
-  assert.match(document.body.textContent, /Proposal #0/);
+  assert.deepEqual(ui.role("Alert"), []);
+  assert.match(ui.all(), /Proposal #0/);
   assert.deepEqual(lands(), []);
 });

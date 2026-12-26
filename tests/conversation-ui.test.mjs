@@ -1,6 +1,9 @@
 // Conversation view logic against local doubles of the manager and Accounts wires.
 import {after, test} from "node:test";
 import assert from "node:assert/strict";
+import {mount} from "../conversation/web/app.js";
+import {probe} from "../essentials-ui/probe.mjs";
+import {Window} from "happy-dom";
 import {Agents} from "../conversation/web/client.js";
 import {
   accessGroups, activeApps, allowance, blocked, compose, decompose, explain, labels, mcpCommand, parseContext, phase, reviewLink, slug,
@@ -511,4 +514,114 @@ test("The Surface review link carries exactly the agreed fields, or nothing", ()
     ["https://surface.example.test/", {change: "two words", tip, proposal: null}],
   ];
   for (const [view, item] of no) assert.equal(reviewLink(view, item), null, JSON.stringify([view, item]));
+});
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+async function openView(t) {
+  const win = new Window({url:"https://chat.keld.test/"});
+  for (const key of ["window", "document", "history", "location"]) globalThis[key] = win[key];
+  const ui = probe("Conversation");
+  const manager = new Manager(), accounts = new Accounts();
+  const part = {url:"wss://service.keld.test/", token:"fixture"};
+  const app = await mount(null, {agent:part, accounts:part, project:"Mosaic", forkReady:true},
+    {agent:manager, accounts}, {ui, connect:async value => value, random});
+  t.after(async () => {
+    await app.unmount();
+    await win.happyDOM.close();
+    for (const key of ["window", "document", "history", "location"]) delete globalThis[key];
+  });
+  return {ui, manager, accounts};
+}
+
+test("Conversation controls bind a reviewed allowance, a separate draft and a single exact retry", async t => {
+  const {ui, manager, accounts} = await openView(t);
+  ui.press("New agent");
+  ui.press("Agent instructions");
+  ui.press("Planner");
+  ui.find("Instructions").edit("Use an accessible palette.");
+  ui.find("Message").edit("Add the grid.");
+  ui.press("Propose changes");
+  const release = manager.pause("create");
+  ui.press("Start");
+  accounts.value.offer.generation++;
+  ui.press("Check allowance");
+  await settle();
+  release();
+  await settle();
+  assert.equal(ops(manager, "create")[0].system.value, "Use an accessible palette.");
+  assert.equal(ops(manager, "submit").length, 0);
+  assert.match(ui.all(), /allowance changed/);
+  assert.equal(ui.find("Message").value, "Add the grid.");
+  manager.drop("submit");
+  ui.press("Send · Propose changes");
+  await settle();
+  const retry = ui.find("Retry exactly");
+  retry.click();
+  retry.click();
+  await settle();
+  const sends = ops(manager, "submit");
+  assert.equal(sends.length, 2);
+  assert.deepEqual(sends[0], sends[1]);
+  assert.equal(sends[0].scope.tag, "Propose");
+  ui.find("Message").edit("Later");
+  ui.press("New agent");
+  assert.equal(ui.find("Message").value, "");
+  ui.press("Planner");
+  assert.equal(ui.find("Message").value, "Later");
+  assert.equal(ui.find("Propose changes").active, true);
+});
+
+test("Enter confirms only the reviewed fork and never creates from the agent name field", async t => {
+  const {ui, manager} = await openView(t);
+  ui.find("Name").edit("Reader");
+  ui.press("Name");
+  assert.deepEqual(ops(manager, "create"), []);
+  ui.press("Create agent");
+  await settle();
+  ui.find("Message").edit("Keep this draft");
+  ui.press("Fork");
+  const old = ui.find("Name (optional)");
+  assert.equal(ui.focus(), old.name);
+  ui.press("Cancel");
+  ui.press("Fork");
+  old.click();
+  assert.deepEqual(ops(manager, "fork"), []);
+  ui.find("Name (optional)").edit("Other reader");
+  ui.press("Name (optional)");
+  await settle();
+  assert.deepEqual(ops(manager, "fork").map(({from, name}) => [from,name]), [["reader","other-reader"]]);
+  assert.equal(ui.find("Message").value, "");
+  ui.press("Reader");
+  assert.equal(ui.find("Message").value, "Keep this draft");
+  assert.deepEqual(ops(manager, "submit"), []);
+});
+
+test("Changed permissions and late UI actions cannot approve a replacement grant", async t => {
+  const {ui, manager} = await openView(t);
+  manager.apps = [perm("paint_small", "paint", "app_mosaic_small", "Paint")];
+  ui.find("Name").edit("Ben");
+  ui.press("Create agent");
+  await settle();
+  ui.press("No app access");
+  await settle();
+  ui.press("Allow Mosaic Paint small");
+  const allow = ui.find("Allow");
+  manager.apps[0].description = "Different offer";
+  window.dispatchEvent(new window.Event("focus"));
+  await settle();
+  allow.click();
+  assert.equal(ui.find("Allow"), undefined);
+  assert.deepEqual(ops(manager, "consent"), []);
+  ui.press("Allow Mosaic Paint small");
+  ui.press("Allow");
+  await settle();
+  assert.equal(ops(manager, "consent")[0].choice.allow, true);
+  ui.press("Revoke Mosaic Paint small");
+  await settle();
+  assert.equal(ops(manager, "consent")[1].choice.allow, false);
+  ui.press("Close");
+  ui.press("Remove");
+  ui.press("Cancel");
+  assert.equal(ops(manager, "remove").length, 0);
 });

@@ -80,10 +80,14 @@ fn plan(view_name: String) -> Result[Plan, String] {
 
 fn shared(app: String) -> List[String] {
     match app {
-        "conversation" => ["web/lib/digest.js", "web/lib/review.js"],
-        "inbox" => ["web/lib/digest.js", "web/lib/review.js", "web/lib/dom.js"],
-        "surface"
-            | "dev" => [
+        "conversation" | "inbox" => ["web/lib/digest.js", "web/lib/review.js"],
+        "surface" => [
+            "web/lib/digest.js",
+            "web/lib/review.js",
+            "web/lib/comparison.js",
+            "web/lib/text.js",
+        ],
+        "dev" => [
             "web/lib/digest.js",
             "web/lib/review.js",
             "web/lib/dom.js",

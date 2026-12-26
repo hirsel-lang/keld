@@ -1,0 +1,231 @@
+fn part(kind: web.Kind, key: u32, name: String, disabled: bool) -> web.Part {
+    web.Part(
+        kind: kind,
+        key: key,
+        text: clone(name),
+        name: clone(name),
+        value: "",
+        active: false,
+        disabled: disabled,
+    )
+}
+
+fn screen(revision: u32, disabled: bool) -> web.Screen {
+    web.Screen(
+        title: "Conversation",
+        side: [],
+        main: [
+            web.Group(
+                kind: Stack,
+                label: "",
+                parts: [
+                    part(Heading, 9, "New conversation", false),
+                    part(Message, 10, "Message", false),
+                ],
+            ),
+            web.Group(
+                kind: Actions,
+                label: "",
+                parts: [part(Primary, 11, "Start", disabled), part(Link, 12, "Review", false)],
+            ),
+        ],
+        dialog: "",
+        list_open: false,
+        dark: false,
+        focus: 10,
+        revision: revision,
+    )
+}
+
+fn click(mut page: web.Page, key: u64) {
+    let r = option.unwrap(ui_core.root.rect_of_key(page.root, key))
+    let x = r.x + r.w / 2.0f32
+    let y = r.y + r.h / 2.0f32
+    assert(float.gt(r.h, 40.0f32) && float.gt(x, 0.0f32) && float.lt(x, page.host.width))
+    let _ = web.step(
+        mut page,
+        [
+            EvPointerDown(x: x, y: y, button: 0, mods: 0, clicks: 1),
+            EvPointerUp(x: x, y: y, button: 0, mods: 0),
+        ],
+        page.root.now * 1000.0 + 1.0,
+    )
+}
+
+@test
+fn rendered_edit_actions(fonts: Dir) waits {
+    for width in [390.0f32, 1280.0f32] {
+        let mut page = web.open(width, 844.0, 2.0)
+        for (face, slot) in [("Geist-Regular.ttf", 0u32), ("Geist-SemiBold.ttf", 1u32)] {
+            let mut raw: Bytes = list.new()
+            result.unwrap(std.file.read(fonts, mut raw, face))
+            let _ = web.stage_font_chunk(mut page, raw)
+            let _ = web.commit_font(mut page, slot)
+        }
+        web.present(mut page, screen(1, true))
+        let frame = web.step(mut page, [], 0.0)
+        assert(frame.rendered && frame.instance_count > 0 && list.len(frame.a11y_nodes_le) > 0)
+        assert(ui_core.root.focused_key(page.root) == 10)
+        let _ = web.step(mut page, [EvPaste(text: "Add a grid")], 5.0)
+        let edits = web.activated(mut page)
+        assert(
+            list.len(edits) == 1
+                && edits[0].key == 10
+                && option.unwrap(clone(edits[0].text)) == "Add a grid",
+        )
+        click(mut page, 11)
+        assert(list.len(web.activated(mut page)) == 0)
+        web.present(mut page, screen(2, false))
+        let _ = web.step(mut page, [], 15.0)
+        let _ = web.step(mut page, [EvKeyDown(codepoint: 13, key_code: 13, mods: 2)], 17.0)
+        let sent = web.activated(mut page)
+        assert(list.len(sent) == 1 && sent[0].key == 10 && !option.is_some(sent[0].text))
+        let r = option.unwrap(ui_core.root.rect_of_key(page.root, 11))
+        let fb = ui_test.raster.render_scene_with_images(
+            page.root.scene,
+            page.root.fonts.outlines,
+            page.root.images,
+            2560,
+            1688,
+            2.0,
+            ui_core.geom.hex(0xFFFFFF),
+        )
+        let px: Result[u32, FloatError] = float.to_int(2.0f32 * (r.x + 7.0f32))
+        let py: Result[u32, FloatError] = float.to_int(2.0f32 * (r.y + 14.0f32))
+        let (
+            red,
+            green,
+            blue,
+            _,
+        ) = ui_test.raster.fb_pixel_at(fb, result.unwrap(px), result.unwrap(py))
+        assert(green > red && green > blue)
+        for key in [11u32, 12u32] {
+            click(mut page, int.widen(key))
+            let actions = web.activated(mut page)
+            assert(list.len(actions) == 1 && actions[0].revision == 2 && actions[0].key == key)
+        }
+        review_flow(mut page)
+        let mut dialog = screen(7, false)
+        dialog.dialog = "Fork"
+        dialog.focus = 19
+        dialog
+            .main = [
+            web.Group(kind: Stack, label: "", parts: [part(Input, 19, "Name (optional)", false)]),
+        ]
+        web.present(mut page, take dialog)
+        let _ = web.step(mut page, [], 180.0)
+        let _ = semantic(page, "Fork", RoleDialog)
+        let _ = web.step(mut page, [EvKeyDown(codepoint: 13, key_code: 13, mods: 0)], 200.0)
+        let fork = web.activated(mut page)
+        assert(list.len(fork) == 1 && fork[0].key == 19 && !option.is_some(fork[0].text))
+    }
+}
+
+fn semantic(page: web.Page, name: String, role: ui_core.a11y.A11yRole) -> ui_core.geom.Rect {
+    for node in page.root.a11y.nodes {
+        if node.label == name && node.role == role {
+            let r = node.bounds
+            assert(float.ge(r.x, 0.0f32) && float.gt(r.w, 0.0f32))
+            assert(float.le(r.x + r.w, page.host.width) && float.gt(r.h, 0.0f32))
+            return r
+        }
+    }
+    fail("missing \(name)")
+}
+
+fn review_flow(mut page: web.Page) {
+    let mut scene = screen(3, false)
+    scene.title = "Inbox"
+    scene.focus = 0
+    scene
+        .main = [
+        web.Group(kind: Stack, label: "", parts: [part(Heading, 0, "Needs review", false)]),
+        web.Group(
+            kind: Card,
+            label: "Proposal #12",
+            parts: [
+                part(Caption, 0, "#12 · Ben", false),
+                part(Subheading, 0, "menu-search", false),
+                part(Body, 0, "Into main · 561fee20", false),
+                part(Link, 13, "Review menu-search in Surface", false),
+            ],
+        ),
+    ]
+    web.present(mut page, clone(scene))
+    let _ = web.step(mut page, [], 48.0)
+    let _ = semantic(page, "menu-search", RoleHeading)
+    let _ = semantic(page, "Review menu-search in Surface", RoleLink)
+    click(mut page, 13)
+    let open = web.activated(mut page)
+    assert(list.len(open) == 1 && open[0].key == 13 && open[0].revision == 3)
+    scene.title = "Surface"
+    scene.revision = 4
+    scene.dark = true
+    scene
+        .main = [
+        web.Group(
+            kind: Card,
+            label: "Saved revisions",
+            parts: [
+                part(Heading, 0, "menu-search", false),
+                part(Body, 0, "Proposal #12 by Ben", false),
+            ],
+        ),
+        web.Group(
+            kind: Actions,
+            label: "",
+            parts: [part(Primary, 14, "Land proposal…", false), part(Link, 15, "Discuss ↗", false)],
+        ),
+        web.Group(kind: Stack, label: "", parts: [part(Disclosure, 16, "Modified menu.js", false)]),
+        web.Group(
+            kind: Diff,
+            label: "menu.js",
+            parts: [
+                part(Code, 0, "Original\nconst search = false", false),
+                part(Code, 0, "Proposed\nconst search = true", false),
+            ],
+        ),
+    ]
+    web.present(mut page, clone(scene))
+    let _ = web.step(mut page, [], 80.0)
+    let _ = semantic(page, "menu.js", RoleGroup)
+    let left = semantic(page, "Original\nconst search = false", RoleLabel)
+    let right = semantic(page, "Proposed\nconst search = true", RoleLabel)
+    if float.lt(page.host.width, 730.0f32) {
+        assert(float.ge(right.y, left.y + left.h))
+    } else {
+        assert(float.ge(right.x, left.x + left.w))
+    }
+    click(mut page, 14)
+    let land = web.activated(mut page)
+    assert(list.len(land) == 1 && land[0].key == 14)
+    scene.revision = 5
+    scene.focus = 17
+    scene
+        .main = [
+        web.Group(
+            kind: Card,
+            label: "Confirm proposal",
+            parts: [
+                part(Subheading, 0, "Land #12 by Ben on main?", false),
+                part(Button, 17, "Cancel", false),
+                part(Primary, 18, "Confirm landing", false),
+            ],
+        ),
+    ]
+    web.present(mut page, clone(scene))
+    let _ = web.step(mut page, [], 112.0)
+    assert(ui_core.root.focused_key(page.root) == 17)
+    let r = semantic(page, "Confirm landing", RoleButton)
+    let x = r.x + 8.0f32
+    let y = r.y + 8.0f32
+    let _ = web.step(mut page, [EvPointerDown(x: x, y: y, button: 0, mods: 0, clicks: 1)], 128.0)
+    scene.revision = 6
+    scene.focus = 0
+    scene.main = [web.Group(kind: Stack, label: "", parts: [part(Alert, 0, "Target moved", false)])]
+    web.present(mut page, take scene)
+    let _ = web.step(mut page, [], 144.0)
+    let _ = web.step(mut page, [EvPointerUp(x: x, y: y, button: 0, mods: 0)], 160.0)
+    let _ = semantic(page, "Target moved", RoleAlert)
+    assert(list.len(web.activated(mut page)) == 0)
+}

@@ -1,4 +1,4 @@
-import {h, swap} from "../../web/lib/dom.js";
+import {actions, browser, button, caption, card, heading, link, stack, text} from "../../essentials-ui/host.js";
 import {short, sameRef} from "../../web/lib/digest.js";
 import {matchesProposal, reviewLink} from "../../web/lib/review.js";
 
@@ -10,35 +10,33 @@ function decision(proposal, change, target, surfaceView) {
     tip: {rev: proposal.tip.rev, generation: String(proposal.tip.generation)},
     proposal: proposal.id,
   });
-  const action = href
-    ? h("a", {href, rel: "noopener noreferrer", target: "_blank",
-        dataset: {focusKey: String(proposal.id)}, "aria-label": "Review " + proposal.change + " in Surface"},
-        moved ? "Inspect ↗" : "Review ↗")
-    : h("span", {class: "note"}, valid ? "Surface link unavailable" : "Awaiting current revision");
-  return h("li", {},
-    h("div", {},
-      h("span", {class: "meta"}, "#" + proposal.id + " · ", h("bdi", {}, proposal.proposer)),
-      h("h2", {}, h("bdi", {}, proposal.change)),
-      h("span", {class: "detail"}, "Into ", h("bdi", {}, proposal.target), " · ", short(proposal.tip.rev)),
-      moved && h("p", {class: "warning"}, "Target moved. A new proposal is needed.")),
-    action);
+  return card("Proposal #" + proposal.id,
+    caption("#" + proposal.id + " · " + proposal.proposer),
+    text(proposal.change, "Subheading"),
+    text("Into " + proposal.target + " · " + short(proposal.tip.rev)),
+    moved && text("Target moved. A new proposal is needed.", "Alert"),
+    href ? link(moved ? "Inspect ↗" : "Review ↗", href, "Review " + proposal.change + " in Surface")
+      : caption(valid ? "Surface link unavailable" : "Awaiting current revision"));
 }
 
-export function mount(root, client, {home, surfaceView} = {}) {
-  const project = h("span", {class: "project"});
-  const status = h("p", {role: "status"}, "Reading proposals…");
-  const list = h("ol", {"aria-label": "Pending proposals"});
-  const reload = h("button", {type: "button", onClick: () => location.reload()}, "Reconnect");
-  const retry = h("button", {type: "button", onClick: refresh}, "Try again");
-  const notice = h("div", {});
+export function mount(root, client, {home, surfaceView, ui = browser(root, "Inbox")} = {}) {
   const lifetime = new AbortController();
   const options = {signal: lifetime.signal};
-  let version = 0;
-  root.replaceChildren(
-    h("header", {}, h("strong", {}, "Inbox"), project,
-      home && h("a", {href: home, target: "_blank", rel: "noopener noreferrer"}, "Home ↗")),
-    h("h1", {}, "Needs review"), status, notice, list);
-
+  let version = 0, project = "", offset = 0;
+  let decisions = [];
+  function draw(status, retry) {
+    const page = 24;
+    if (offset >= decisions.length) offset = Math.max(0, Math.floor((decisions.length - 1) / page) * page);
+    const move = by => { offset += by; draw(status); };
+    ui.draw({main:[
+      actions(text("Inbox", "Subheading"), caption(project), link("Home ↗", home)),
+      stack(heading("Needs review"), text(status, retry ? "Alert" : "Status"), retry),
+      decisions.length > page && actions(button("Previous", () => move(-page), {disabled: !offset}),
+        caption((offset + 1) + "–" + Math.min(offset + page, decisions.length)),
+        button("Next", () => move(page), {disabled:offset + page >= decisions.length})),
+      ...decisions.slice(offset, offset + page),
+    ]});
+  }
   async function refresh() {
     const id = ++version;
     try {
@@ -49,26 +47,25 @@ export function mount(root, client, {home, surfaceView} = {}) {
       const changes = new Map(cs.map(c => [c.name, c]));
       const targets = new Map(ts.map(t => [t.name, t]));
       const pending = ps.filter(p => p.state === "pending").sort((a, b) => a.id - b.id);
-      project.textContent = session.project;
-      notice.replaceChildren();
-      swap(list, ...pending.map(p => decision(p, changes.get(p.change), targets.get(p.target), surfaceView)));
-      status.textContent = pending.length === 0 ? "You’re caught up. New proposals will appear here."
-        : pending.length === 1 ? "1 proposal" : pending.length + " proposals · oldest first";
+      project = session.project;
+      decisions = pending.map(p => decision(p, changes.get(p.change), targets.get(p.target), surfaceView));
+      draw(pending.length === 0 ? "You’re caught up. New proposals will appear here."
+        : pending.length === 1 ? "1 proposal" : pending.length + " proposals · oldest first");
     } catch {
       if (id !== version) return;
-      list.replaceChildren();
-      status.textContent = "Could not read the pending proposals.";
-      notice.replaceChildren(retry);
+      decisions = [];
+      draw("Could not read the pending proposals.", button("Try again", refresh));
     }
   }
 
+  draw("Reading proposals…");
   const unsubscribe = client.subscribe(event => {
     if (event.type === "connection" && event.state !== "open") {
       version++;
-      list.replaceChildren();
+      decisions = [];
       const closed = event.state === "closed";
-      status.textContent = closed ? "Connection lost. Reopen Inbox to check for decisions." : "Reconnecting…";
-      notice.replaceChildren(...(closed ? [reload] : []));
+      draw(closed ? "Connection lost. Reopen Inbox to check for decisions." : "Reconnecting…",
+        closed && button("Reconnect", () => location.reload()));
     } else if (event.type !== "conflict") {
       refresh();
     }
@@ -78,6 +75,6 @@ export function mount(root, client, {home, surfaceView} = {}) {
     version++;
     lifetime.abort();
     unsubscribe();
-    root.replaceChildren();
+    ui.close();
   }};
 }

@@ -1,0 +1,43 @@
+pkg_v1.Package(
+    name: "local/accounts",
+    version: "1.0.0",
+    min_hirsel: "0.6.0",
+    charge: ChargeV1,
+    sources: [
+        ("main.hirsel", "main"),
+        ("limits.hirsel", "main"),
+        ("provider.hirsel", "main"),
+        ("local.hirsel", "main"),
+        ("model.hirsel", "main"),
+        ("trust.hirsel", "trust"),
+    ],
+    dependencies: [
+        ("lash", Inherit),
+        (
+            "inference",
+            Path(
+                package: "hirsel.ai/inference",
+                major: 1,
+                path: "../lib",
+                authority: [Dir, Net, Clock, Random, Telemetry, Tasks, Secret, Cred, Places, Seed],
+            ),
+        ),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("store", Toolchain(package: "store", major: 1, authority: [])),
+        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+        ("jwtbind", Toolchain(package: "jwtbind", major: 1, authority: [])),
+    ],
+    program: Some(Program(
+        module: Some("main"),
+        function: Some("local_accounts"),
+        grants: Some([Dir("."), Clock, Random, Tasks]),
+    )),
+    build: Some(Build(root_limit: Some(805306368))),
+    place: Some(Place(n_place: Some(1048576))),
+    tests: Some(Tests(
+        sources: [("local_test.hirsel", "main")],
+        root_limit: Some(134217728),
+        grants: [Dir("."), Tasks],
+        runs: [],
+    )),
+)

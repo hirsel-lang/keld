@@ -1,4 +1,5 @@
 // Load the emitted app and SDK modules. Keep connections and replies in memory.
+import {activate, graphicsArgs, role} from "../essentials-ui/playwright.mjs";
 import assert from "node:assert/strict";
 import {readdir, readFile, stat} from "node:fs/promises";
 import {homedir} from "node:os";
@@ -16,6 +17,9 @@ for (const row of rows) {
   assert.equal(row.view, "https://" + name + ".keld.test/");
   const path = resolve(root, name, "web");
   const routes = new Set((await readFile(resolve(path, "routes"), "utf8")).split("|"));
+  for (const asset of ["host.js", "dist/sdk/compute.wasm", "dist/ui_host_web/web/host.js"]) {
+    assert.ok(routes.has("essentials-ui/" + asset), name + " missing " + asset);
+  }
   assert.ok(![...routes].some(file => /editor|workspace|analysis|compiler/.test(file)));
   const components = name === "conversation" ? ["accounts", "agent", "client"] : ["client", "codebase"];
   assert.deepEqual((await readdir(resolve(path, "sdk"))).sort(), components);
@@ -47,7 +51,7 @@ if (process.argv[3]) {
 
 const browser = await chromium.launch({
   headless: true, chromiumSandbox: true,
-  args: ["--disable-gpu", "--disable-software-rasterizer", "--num-raster-threads=1", "--renderer-process-limit=1", "--disable-extensions"],
+  args: graphicsArgs,
   executablePath: resolve(homedir(), ".local/share/hirsel-browser/current/chrome"),
 });
 const faults = [];
@@ -86,21 +90,19 @@ async function signIn(page, app, fields) {
   const profile = {app, browser, project:"Home", version:1, ...fields};
   await input.setInputFiles({name:app+".json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(profile))});
 }
-async function follow(page, selector) {
-  const link = page.locator(selector);
-  assert.equal(await link.getAttribute("target"), "_blank");
-  assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
-  const url = await link.getAttribute("href");
+async function follow(page, name) {
+  const link = role(page, "link", name);
+  const url = await link.getAttribute("data-href");
   assert.ok(decodeURIComponent(url).includes(tip));
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  const [next] = await Promise.all([page.waitForEvent("popup"), link.click()]);
+  const [next] = await Promise.all([page.context().waitForEvent("page"), activate(page, name, "link")]);
   await next.waitForLoadState("domcontentloaded");
   await page.close();
   return next;
 }
 try {
   for (const width of [1280, 390]) {
-    const context = await browser.newContext({viewport:{width,height:820}, colorScheme:width === 390 ? "dark" : "light"});
+    const context = await browser.newContext({viewport:{width,height:820}, hasTouch:width === 390, deviceScaleFactor:width === 390 ? 2 : 1, colorScheme:width === 390 ? "dark" : "light"});
     context.setDefaultTimeout(8000);
     context.on("page", page => page.on("pageerror", e => faults.push(e.message)));
     await context.route("**/*", async route => {
@@ -119,25 +121,25 @@ try {
         return route.fulfill({contentType:"text/javascript", body});
       }
       return route.fulfill({path, headers:{"Content-Security-Policy":
-        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"}});
+        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"}});
     });
     const inbox = await context.newPage();
     await inbox.goto(rows[1].view);
     await signIn(inbox, "inbox", {codebase:service("codebase", "reader:dev"), surfaceView:rows[2].view});
-    await inbox.getByText("menu-search", {exact:true}).waitFor();
+    await role(inbox, "heading", "menu-search").waitFor();
     assert.deepEqual(await inbox.evaluate(() => window.writes), []);
-    const surface = await follow(inbox, "li a");
+    const surface = await follow(inbox, "Review menu-search in Surface");
     await signIn(surface, "surface", {codebase:service("codebase", "owner"), conversationView:rows[0].view});
     await surface.getByRole("heading", {name:"menu-search"}).waitFor();
     assert.equal(surface.url(), rows[2].view);
-    await surface.locator("details.file > summary").click();
-    await surface.getByText(source.trim(), {exact:true}).waitFor();
-    await surface.getByRole("button", {name:"Land proposal…"}).click();
-    await surface.getByRole("button", {name:"Cancel"}).click();
+    await activate(surface, "Added menu.js");
+    await role(surface, "group", "menu.js").getByText(source.trim()).waitFor();
+    await activate(surface, "Land proposal…");
+    await activate(surface, "Cancel");
     assert.deepEqual(await surface.evaluate(() => window.writes), []);
-    const chat = await follow(surface, ".actions a");
+    const chat = await follow(surface, "Discuss ↗");
     await signIn(chat, "conversation", {agent:service("agent","personal"), accounts:service("accounts","viewer"), surfaceView:rows[2].view});
-    await chat.locator(".chip.attach").filter({hasText:"menu-search"}).waitFor().catch(async error => {
+    await chat.getByText(/Saved context · menu-search/).waitFor().catch(async error => {
       console.error({width, faults, text:await chat.locator("body").innerText()});
       throw error;
     });
@@ -147,7 +149,7 @@ try {
     await context.close();
   }
   assert.deepEqual(faults, []);
-  console.log("Essentials passed on desktop and phone. No writes or automatic sends.");
+  console.log("Hirsel UI with simulated services passed on desktop and phone. No writes or automatic sends.");
 } finally {
   await browser.close();
 }

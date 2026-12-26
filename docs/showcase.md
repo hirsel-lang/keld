@@ -23,6 +23,14 @@ the dependent scenes. For example, if the adapter is missing, Install is
 unavailable and the driver reports the independent invitation probe separately.
 Even a successful probe leaves the journey exit status at 1.
 
+## Edit an installed project
+
+The [edit driver](../tests/journey-edit/README.md) exercises the installed
+Conversation, Inbox and Surface views with a deterministic local model.
+It needs authorized sessions, a real proposal and an isolated preview.
+The [bundle instructions](../bundle/README.md) build the three Hirsel UI
+views. An independent source review leaves deployment checks outstanding.
+
 ## Diagnose a scene
 
 Run through Draw on fresh installations with seed 42, then replay its

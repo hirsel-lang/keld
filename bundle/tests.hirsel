@@ -364,6 +364,7 @@ fn essentials_are_separate_and_installed_together(dir: Dir) waits {
         let routes = result.unwrap(string.from_utf8(result.unwrap(read(root, "routes", 4096))))
         assert(string.contains(routes, "|web/lib/review.js|"))
         assert(!string.contains(routes, "editor.js"))
+        assert(!string.contains(routes, "|web/lib/dom.js|"))
         assert(string.contains(routes, "|essentials-ui/host.js|"))
         assert(string.contains(routes, "|essentials-ui/dist/sdk/compute.wasm|"))
         assert(
