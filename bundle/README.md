@@ -117,7 +117,7 @@ copy of the shared client so the assembler can check exact byte agreement.
 
 [sdk.hirsel](sdk.hirsel) checks the reviewed browser module inventory, the
 version 2 manifest and its component-specific entry identity. The copy of the
-manifest in the generated `codec.js`, which `entries.js` reads, must match. Mosaic requires the full agent identity and
+manifest in the generated `codec.js`, which `entries.js` reads, must match. Mosaic requires its board query and
 uses the artist subject. Review the inventory and `codec.js` format when upgrading
 Hirsel. Limits are 16 KiB per module list, 2 MiB per SDK manifest, 8 MiB per
 other file and 32 MiB for the assembled tree. Inputs must be nonempty UTF-8

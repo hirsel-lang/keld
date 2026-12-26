@@ -5,7 +5,6 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [("main.hirsel", "main"), ("views.hirsel", "main"), ("sdk.hirsel", "main")],
     dependencies: [
-        ("offers", Inherit),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
     ],
     program: Some(Program(grants: Some([ReadOnlyDir("input"), Dir("out"), Stdout, Stderr]))),

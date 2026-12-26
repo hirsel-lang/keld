@@ -11,9 +11,10 @@ pub type Permission: key + shareable + codec + send {
     input: String
 }
 
+pub type AppRoute: key + shareable + codec + send = Signed(String, String) | Hosted(Bytes)
+
 pub type Installed: key + shareable + codec + send {
-    url: String,
-    entry: String,
+    route: AppRoute,
     permission: Permission
 }
 
@@ -166,13 +167,24 @@ pub fn valid_apps(apps: List[Installed]) -> bool {
     for i in 0u64 .. list.len(apps) {
         let row = view apps[i]
         let p = view row.permission
-        let Some(peer) = codebase_endpoint(row.url) else {
-            return false
+        match row.route {
+            Signed(url, entry) => {
+                let Some(peer) = codebase_endpoint(url) else {
+                    return false
+                }
+                if peer.port == 0
+                    || string.byte_len(url) > REPO_URL_MAX
+                    || !string.starts_with(peer.host, "\(p.birth).")
+                    || string.byte_len(entry) < 2
+                    || string.as_bytes(entry)[0] != 3u8 {
+                    return false
+                }
+            },
+            Hosted(selection) => if list.is_empty(selection) {
+                return false
+            },
         }
-        if peer.port == 0
-            || string.byte_len(row.url) > REPO_URL_MAX
-            || !identifier(p.birth)
-            || !string.starts_with(peer.host, "\(p.birth).")
+        if !identifier(p.birth)
             || !identifier(p.app)
             || !identifier(p.key)
             || !identifier(p.action)
@@ -180,9 +192,7 @@ pub fn valid_apps(apps: List[Installed]) -> bool {
             || !string.starts_with(p.tool, "app_")
             || p.name == ""
             || p.description == ""
-            || !object(p.input, true)
-            || string.byte_len(row.entry) < 2
-            || string.as_bytes(row.entry)[0] != 3u8 {
+            || !object(p.input, true) {
             return false
         }
         for j in 0u64 .. i {
@@ -191,13 +201,19 @@ pub fn valid_apps(apps: List[Installed]) -> bool {
             if p.tool == q.tool {
                 return false
             }
-            if p.birth == q.birth {
-                if p.app != q.app
-                    || row.url != other.url
-                    || row.entry != other.entry
-                    || p.key == q.key && p.action == q.action {
-                    return false
+            if p.app == q.app && p.birth == q.birth && p.key == q.key && p.action == q.action {
+                return false
+            }
+            if let Hosted(_) = view row.route {
+                if let Hosted(_) = view other.route {
+                    if row.route == other.route {
+                        return false
+                    }
+                    continue
                 }
+            }
+            if p.birth == q.birth && (p.app != q.app || row.route != other.route) {
+                return false
             }
         }
     }
@@ -242,6 +258,13 @@ fn approved(b: Binding, tools: List[Binding], apps: List[Installed]) -> bool {
     held != 0 && held == offered
 }
 
+fn review_version(version: u64, apps: List[Installed]) -> u64 {
+    let raw = result.unwrap(encoded((version, clone(apps))))
+    let digest = std.sha256.hash(raw)
+    let mut at = 0u64
+    result.unwrap(std.codec.take_u64(bytebuf.view_inline(digest, 0, 32), mut at))
+}
+
 fn projected(book: Book, apps: List[Installed]) -> Permissions {
     let mut rows: List[Allowed] = list.new()
     for b in book.tools {
@@ -254,7 +277,7 @@ fn projected(book: Book, apps: List[Installed]) -> Permissions {
             ),
         )
     }
-    Permissions(version: book.version, allowed: take rows)
+    Permissions(version: review_version(book.version, apps), allowed: take rows)
 }
 
 pub fn permissions(
@@ -285,11 +308,11 @@ pub fn consent(
     let id = store.info(mut tx).id.store
     let book = current_book(tx, h, id)?
     let c = view change.choice
-    if c.expected != book.version {
-        return Error(Conflict)
-    }
     if !valid_apps(change.installed) {
         return Error(Malformed("installed apps"))
+    }
+    if c.expected != review_version(book.version, change.installed) {
+        return Error(Conflict)
     }
     let next = book.version + 1u64
     let mut tools: List[Binding] = list.new()
@@ -626,6 +649,9 @@ fn dispatch(
     request: String,
     args: String,
 ) -> Outcome waits {
+    let Signed(url, identity) = view b.installed.route else {
+        return Denied("hosted App permission exchange unavailable")
+    }
     let Some(link) = view g.link else {
         return Denied("no app signing key")
     }
@@ -655,8 +681,8 @@ fn dispatch(
     let Ok(token) = sign_ticket(g, link, "keld-app-\(p.app)", sub) else {
         return Denied("cannot sign app call")
     }
-    let entry = action_entry(b.installed.entry)
-    let Ok(take opened) = dial(g, b.installed.url, token, [runner.client.entry_key(entry)]) else {
+    let entry = action_entry(identity)
+    let Ok(take opened) = dial(g, url, token, [runner.client.entry_key(entry)]) else {
         return Denied("app did not admit this session")
     }
     let mut peer = take opened

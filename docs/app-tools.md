@@ -1,182 +1,86 @@
 # Opening an app to agents
 
-An installed Keld app can offer actions to Agents. The owner sees one
-catalog of permissions per agent session and allows or revokes each one. Native
-agent turns and [external MCP clients](agent-mcp.md) use the same grants and
-the same dispatch path. There is no second registry. An app never registers
-tools with an MCP server, the browser or the model.
+An owner chooses which checked App operations to offer to a Keld agent.
+[Manager provisioning](../agents/manager/trust.hirsel) builds the inventory
+from installation data. The owner then grants access per session in Agents.
+Neither the conversation nor an MCP tool call can supply an entry point,
+a grant or a schema.
 
-[Reviewed offers](../agents/offers/offers.hirsel) define the available tools.
-[Manager trust](../agents/manager/trust.hirsel) joins each definition to a
-specific installed birth. [Session dispatch](../agents/session/apps.hirsel)
-checks grants. [Mosaic](../mosaic/place/agent.hirsel) enforces each key’s
-limits on the receiving side. See the [manager API](../agents/API.md#app-permissions).
+## Installation input
 
-## Six fields, six jobs
+The manager's trusted birth seed has `origin`, `accounts`, optional
+`project` and `apps`. Use `apps: []` for no app access. Each element of
+`apps` is an [offers.Pin](../agents/offers/offers.hirsel) with three fields.
 
-Each reviewed offer joins a permission key to one action and gives it a tool
-name. Keep the roles apart.
+| Field | Source |
+| --- | --- |
+| `page` | The installed host's `platform.operator.AppPermissions` for the member, including current scope and permission projection |
+| `describe` | The encoded Runner Describe of the same admitted release, the source of the SDK's entry identities and codec schemas |
+| `selected` | The owner's nonempty list of exact `platform.operator.AppSelection` values from that page |
 
-| Field | Who reads it | What it is |
-| --- | --- | --- |
-| `action` | The app | Names the typed callable the app runs. The model never sees it. |
-| `key` | Owner, Keld, app | The unit of consent and revocation. Agents titles the card with the humanized key. |
-| `tool` | Model, MCP client | The name the model calls. It starts with `app_` and is unique across every selected app. |
-| `input` | Model, MCP client | JSON Schema object describing the arguments. Guidance for the model, not enforcement. |
-| `name` | Owner | Label for the row under its key card in Agents. |
-| `description` | Owner, model | Shown under the name in Agents and sent as the tool description. |
+Use the typed JSON interop format with unknown fields rejected. The trusted
+installer must supply a current page and Describe. A self-consistent snapshot
+alone proves neither origin nor freshness. A replacement needs new installation
+input. No live discovery or refresh runs in the browser.
 
-All offers for an app share one `entry` field. It is the full identity of
-the app's agent entry, and every row reaches the app through it.
+Keld joins **all** declarations to the member's Describe with
+`runner.describe_permissions`. The member, executable, revision, release,
+fingerprints, operation kind, recovery and reply bound must agree. Both
+projection digests must match the reconstructed projection. Each selected
+scope must match the page in full, including installation, birth, activation
+and serving generation. Keld then matches the key, interface and full callable
+identity. A stale selection, missing export or ambiguous tool rejects the seed.
 
-Keld carries the key, the grant and the request but never interprets the
-key. It checks only that arguments are a JSON object of at most 16,384 bytes
-with no duplicate members. The app decodes the arguments against its own type,
-checks the key and action, and refuses anything outside the key.
+## What appears in a turn
 
-### One action under several keys
+The installation alias, checked key and callable name produce
+`app_<alias>_<key>_<callable>`. The card shows the interface, callable and
+review text. The tool description comes from the same review. Keld restores
+the exported argument codec, prepares its strict JSON representation and
+uses Runner's JSON Schema exporter. A unit argument appears as an empty
+object. A record preserves its field names, types and bounds. Bytes use
+padded base64. Other root shapes are unsupported.
 
-Mosaic offers `sketch_small` and `paint_full`. Both name the `paint` action
-with distinct tools, `app_mosaic_paint_small` and `app_mosaic_paint`. The owner
-allows each on its own, and Agents notes that each is separate from the other
-key that uses the same action. Mosaic maps the key to a limit of 16 cells or
-the whole board in `rule()`. A model holding only the small key that sends a
-larger stroke gets the app's refusal as a `Denied` outcome.
+Two keys for the same callable can have identical schemas. Only the receiver
+can enforce a rule such as a 16-cell limit. Selecting one key never selects
+its sibling. An owner may select several operations under one key.
 
-Export filtering cannot tell those two grants apart, which is why the app
-receives the key with every call. A key can also cover several actions by
-repeating the key on several rows.
+## Consent and change
 
-## Provisioning Mosaic
+Only the personal owner can read or edit an agent's catalog. The choice is
+`{app, birth, key, expected, allow}`. Copy the opaque `expected` value from
+the reviewed catalog's `version`. It covers both the session book revision
+and the current installation rows. A stale review returns `Conflict`.
 
-The [native definitions](../agents/offers/offers.hirsel) specify three offers.
-`board_read` reads the board. `sketch_small` permits up to 16 cells per stroke.
-`paint_full` permits up to 432. A write requires the expected color of every
-cell. The two paint tools use different schemas and the same action.
+One grant covers the selected operations under that key. The session saves
+the exact serialized host selections with the reviewed rows. A changed
+selection deactivates the saved grant even if every displayed field stays
+the same. Revoke the old key and approve the replacement. The grant number
+changes on reapproval. A fork starts without the source session's grants.
 
-The owner checks the complete entry identity including the leading version
-byte. [Bundle validation](../bundle/sdk.hirsel) checks the identity against
-the generated SDK manifest and entries. It uses the same constant as the
-manager. A browser file cannot add a route or change the allowed actions.
+[Session tools](../agents/session/apps.hirsel) use the same active grants for
+Lash and [MCP inventory](agent-mcp.md). A native turn attaches its selected
+tools when it starts. Restart reconstructs that inventory. External calls
+name only a request ID, tool and argument object. The manager resolves the
+grant and the session checks the caller and current selection again.
 
-After installation, supply the manager with the reviewed app name, exact
-birth and Wire URL in its [birth seed](../agents/API.md#provisioning).
-The service URL must carry the same birth. An empty list selects no apps.
-Staging a view, importing packages or naming a tool grants no access.
+## Execution boundary
 
-## Consent
-
-Consent happens in the manager, never in the app or the browser. `permissions`
-and `consent` accept only the `personal` owner and an agent's name. A choice in
-`consent` is `{app, birth, key, expected, allow}`, where `birth` is the app's.
-
-- `expected` must equal the current permission version, or the call returns
-  `Conflict`.
-- Allowing requires the key in the current trusted rows and grants every row
-  of that key. The grant number is the new version.
-- Revoking removes the whole key, including rows the app no longer offers.
-
-Agents shows each key as a card titled with the humanized key, listing each
-row's `name` and `description`.
-
-## Lifecycle
-
-A grant covers the exact set of actions reviewed under one key. Every row must
-match in every field, including `url`, `entry`, `birth` and `input`. Order is
-irrelevant. Adding, dropping or editing one action makes the whole grant
-inactive. Other keys stay independent, even when they share an action.
-Agents shows the changed key for revocation. Revoke it before approving a
-replacement.
-
-A native turn fixes its app tools when it is submitted, and a restart rebuilds
-the same tools. Before each call the session checks that the exact grant is
-still saved, both before dialing the app and again just before sending.
-Revoking prevents later calls, but a call already sent may have reached the
-app. A fork starts with no grants, and grants stay bound to the session's Store.
+A hosted selection requires the serving Place's authenticated App permission
+exchange. The manager can project its inventory from the installation
+snapshot. **Hosted invocation currently returns a denial** until the runtime
+exposes that exchange to serving Places. A signed seven-string Wire call
+cannot stand in for the host's permission caller or bound grant.
 
 | Limit | Value |
 | --- | --- |
 | Rows across selected apps | 32 |
 | Staged rows, encoded | 32,768 bytes |
 | `key`, `action`, `tool`, `app`, `birth` | 1–64 of `[A-Za-z0-9_-]` |
-| Arguments | JSON object, 1–16,384 UTF-8 bytes |
+| Arguments | JSON object, 1–16,384 UTF-8 bytes with unique members |
 | External request ID | 1–128 UTF-8 bytes |
-| Agent credential life | 60 s |
 
-## What the app receives
-
-The session calls `entry` at the pinned `url` with this tuple.
-
-```
-(app, birth, key, action, grant_id, request_id, arguments)
-```
-
-- `grant_id` is the lowercase hex SHA-256 of the encoded
-  `(store, grant, app, birth, key)`. It differs between keys and between
-  sessions.
-- `request_id` is the lowercase hex SHA-256 of the encoded `(store, request)`.
-  A native call's request names its Lash run, round and ordinal. An external
-  call's request is `external/` plus the client's ID.
-- `arguments` is the JSON object text from the model or client.
-
-The credential is an EdDSA JWT with issuer `keld-agents`, audience
-`keld-app-<app>`, issuer id 3 and at most 60 s of life. Its subject is the
-lowercase hex SHA-256 of `std.codec.encode` of the exact tuple, so every field
-including the arguments is authenticated.
-
-The app must do the following.
-
-- Accept the agent credential in its bind function with a verifier built from
-  `SESSION_JWKS`. An empty key set turns agents off.
-- In `agent_action`, require issuer 3 and a subject equal to the tuple's
-  digest. A browser caller fails this check.
-- Refuse agent callers in every other entry. Mosaic's other entries admit only
-  artists, and its bind admits an agent only through `is_agent`.
-- Check `app`, the shapes of `birth`, `grant_id` and `request_id`, and the
-  `(key, action)` pair.
-- Decode `arguments` strictly into a typed value and enforce the key's scope.
-- Deduplicate on `request_id`. A repeated delivery of the same call returns the
-  first result, and the same ID with a different call is refused. Mosaic stores
-  the call digest with the stroke for this.
-- Return `Ok(text)` with the tool result or `Error(text)` with a refusal.
-
-## Outcomes
-
-| App result | Session outcome | Native turn | External client |
-| --- | --- | --- | --- |
-| `Ok(text)` | `Returned(text)` | Tool result | `Returned(text)` |
-| `Error(text)` | `Denied(text)` | Refused tool call | `Denied(text)` |
-| No confirmed reply | `Unknown` | The call is left in doubt and the session asks Accounts for no further generation | `Unknown` |
-
-Refusal text reaches the model or client as written. Keep it free of secrets
-and of data outside the key. Keld also returns `Denied` when a grant is
-missing, revoked or inactive, or when the app does not admit the session.
-
-An external request is recorded with its exact fields before dispatch and runs
-at most once. Polling with identical fields returns `Waiting` until it ends.
-Changing a field for the same ID conflicts. After `Unknown`, never resend the
-action under a new ID, because it may already have taken effect. Check the app
-instead.
-
-## Native turns and external MCP
-
-Both draw on the session's single grant book and call the app through the same
-dispatch.
-
-| | Native agent turn | External MCP client |
-| --- | --- | --- |
-| Started by | Owner's message in Agents | [Scoped Keld MCP](agent-mcp.md) |
-| Tools offered | Active grants become Lash tools | `main/app_tools` lists active grants |
-| Call | The model calls the tool by name | `main/app_call({request, tool, arguments})` |
-| Request ID | Derived from the Lash effect | Chosen by the client |
-
-The stdio bridge exposes only `main/app_tools` and `main/app_call`. The app
-tools come back as data from `app_tools`. See [agent-mcp.md](agent-mcp.md).
-
-## Adding a second app
-
-Review the app entry, argument schema, authorization and durable deduplication
-together. Add the definitions to the native offers package and test unknown
-births, stale approvals, collisions, changed intent and replay. A browser view
-also needs an explicit [bundle plan](../bundle/views.hirsel), reviewed entry
-identity and checks for its SDK. Rebuild the manager after changing offers.
+The focused law `local/agent_manager@1/main/checked_tool_inventory` uses an
+offer key generated at runtime. It checks owner selection, session consent,
+stale approvals, fresh grants and the tool inventory reconstructed for a
+submitted Lash turn.

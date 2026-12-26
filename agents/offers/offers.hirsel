@@ -1,54 +1,109 @@
-// The owner reviews these definitions with the SDK identity. A birth seed
-// selects installed instances and cannot provide its own routes or schemas.
-pub type Offer: codec {
-    app: String,
-    entry: String,
+pub type Pin: codec {
+    page: platform.operator.AppPermissions,
+    describe: Bytes,
+    selected: List[platform.operator.AppSelection],
+}
+
+pub type Tool {
+    selection: Bytes,
     key: String,
     action: String,
     name: String,
     description: String,
     tool: String,
-    input: String
+    input: String,
 }
 
-pub const MOSAIC_ENTRY: String =
-    "\x03local%2Fmosaic@1/mosaic/agent_action(mut store@1/store/Tx,local%2Fmosaic@1/mosaic/Tables,store@1/store/Caller,take(core@1/core/String,core@1/core/String,core@1/core/String,core@1/core/String,core@1/core/String,core@1/core/String,core@1/core/String))->core@1/core/Result[core@1/core/String,core@1/core/String]"
-
-fn paint_input(limit: u64) -> String {
-    "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"pixels\"],\"properties\":{\"pixels\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":\(limit),\"description\":\"Cells to change in one stroke. Each cell at most once. The stroke applies whole or not at all.\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"at\",\"from\",\"to\"],\"properties\":{\"at\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":431,\"description\":\"Cell index: row * 24 + column, rows 0-17 top to bottom, columns 0-23 left to right.\"},\"from\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":12,\"description\":\"The colour the cell holds now, from read_board (0 is bare, 1-12 are colours). If any cell changed, nothing is painted.\"},\"to\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":12,\"description\":\"The new colour (0 clears the cell). Must differ from 'from'.\"}}}}}}"
+fn encoded[T: codec](value: T) -> Result[Bytes, ()] {
+    let mut raw: Bytes = []
+    std.codec.encode(std.codec.of(), mut raw, value) ?=> |_| ()
+    Ok(take raw)
 }
 
-pub fn reviewed() -> List[Offer] {
-    [
-        Offer(
-            app: "mosaic",
-            entry: MOSAIC_ENTRY,
-            key: "board_read",
-            action: "read_board",
-            name: "See the board",
-            description: "Read the shared 24 x 18 Mosaic board: its version and every cell's colour (0 bare, 1-12 colours), row by row.",
-            tool: "app_mosaic_read_board",
-            input: "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{}}",
-        ),
-        Offer(
-            app: "mosaic",
-            entry: MOSAIC_ENTRY,
-            key: "sketch_small",
-            action: "paint",
-            name: "Sketch small strokes",
-            description: "Paint one stroke of at most 16 cells on the shared Mosaic board. Name each cell's current colour; if any changed since you read the board, nothing is painted.",
-            tool: "app_mosaic_paint_small",
-            input: paint_input(16u64),
-        ),
-        Offer(
-            app: "mosaic",
-            entry: MOSAIC_ENTRY,
-            key: "paint_full",
-            action: "paint",
-            name: "Paint full strokes",
-            description: "Paint one stroke of up to all 432 cells on the shared Mosaic board. Name each cell's current colour; if any changed since you read the board, nothing is painted.",
-            tool: "app_mosaic_paint",
-            input: paint_input(432u64),
-        ),
-    ]
+type Empty: codec {}
+
+fn input_schema(args: Bytes) -> Result[String, ()] {
+    let shape = std.codec.restore_schema(args, []) ?=> |_| ()
+    let plan = if std.codec.schema_root(shape) == b"\x00" {
+        let empty: std.codec.Codec[Empty] = std.codec.of()
+        std.json.prepare_schema(std.codec.describe(empty) ?=> |_| (), Strict) ?=> |_| ()
+    } else {
+        std.json.prepare_schema(take shape, Strict) ?=> |_| ()
+    }
+    let Record(_) = plan.shapes[plan.facts[plan.root].form] else {
+        return Error(())
+    }
+    let mut schema: Bytes = []
+    runner.json_schema_export.write(plan, mut schema, []) ?=> |_| ()
+    Ok(string.from_utf8(take schema) ?=> |_| ())
+}
+
+fn tool(
+    choice: platform.operator.AppSelection,
+    checked: runner.PermissionProjection,
+    sdk: runner.Describe,
+) -> Result[Tool, ()] {
+    for offer in checked.offers {
+        if offer.key != choice.key
+            || offer.interface != choice.interface
+            || offer.identity != choice.identity {
+            continue
+        }
+        for entry in sdk.exported {
+            let d = view entry.described
+            if d.identity != offer.identity {
+                continue
+            }
+            let identity = string.view_utf8(d.identity) ?=> |_| ()
+            let (path, _) = string.split_once(identity, "(") ?=> |_| ()
+            let (_, action) = std.string.rsplit_once(path, "/") ?=> |_| ()
+            return Ok(Tool(
+                selection: encoded(choice)?,
+                key: clone(offer.key),
+                action: string.from(action),
+                name: "\(offer.interface) / \(action)",
+                description: clone(offer.review),
+                tool: "app_\(choice.scope.alias)_\(offer.key)_\(action)",
+                input: input_schema(d.args)?,
+            ))
+        }
+    }
+    Error(())
+}
+
+pub fn project(pin: Pin) -> Result[List[Tool], ()] {
+    let scope = view pin.page.scope
+    let page = view pin.page.projection
+    if pin.page.version != 1
+        || page.member.member != scope.member
+        || list.is_empty(scope.install_id)
+        || list.is_empty(scope.revision)
+        || list.is_empty(scope.root)
+        || scope.tenant == ""
+        || list.is_empty(pin.selected)
+        || list.len(pin.selected) > 32 {
+        return Error(())
+    }
+    let sdk = runner.decode_description(pin.describe) ?=> |_| ()
+    let checked = runner.describe_permissions(sdk, page.member, page.offers) ?=> |_| ()
+    if checked.version != page.version
+        || checked.digest != page.digest
+        || checked.digest != scope.digest {
+        return Error(())
+    }
+    let current = encoded(scope)?
+    let mut tools: List[Tool] = []
+    for choice in pin.selected {
+        if encoded(choice.scope)? != current {
+            return Error(())
+        }
+        let row = tool(choice, checked, sdk)?
+        for prior in tools {
+            if prior.tool == row.tool {
+                return Error(())
+            }
+        }
+        list.push(mut tools, take row)
+    }
+    Ok(take tools)
 }

@@ -267,7 +267,8 @@ fn dev_selects_compiler_explicitly(dir: Dir) waits {
 @test
 fn mosaic_requires_the_reviewed_identity_in_both_files(dir: Dir) waits {
     stage_view(dir, "mosaic")
-    stage_sdk(dir, "mosaic", offers.MOSAIC_ENTRY)
+    let board = "\x03local%2Fmosaic@1/mosaic/board()->()"
+    stage_sdk(dir, "mosaic", board)
     let line = result.unwrap(assemble(dir, dir, "mosaic", None))
     assert(string.contains(line, "mosaic"))
     assert(
@@ -279,7 +280,9 @@ fn mosaic_requires_the_reviewed_identity_in_both_files(dir: Dir) waits {
     assert(string.contains(js, "subject: \"artist\""))
     let wrong = "\x03local%2Fmosaic@1/mosaic/agent_action()->()"
     assert(!belongs("mosaic", wrong))
-    assert(!belongs("agent", offers.MOSAIC_ENTRY))
+    assert(!belongs("agent", board))
+    assert(!belongs("mosaic", "\x03local%2Fmosaic@1/mosaic/board_history()->()"))
+    assert(!belongs("mosaic", "\x03local%2Fother@1/mosaic/board()->()"))
     let sdk = result.unwrap(std.dir.narrow(dir, "clients/mosaic/sdk/mosaic"))
     let codec = result.unwrap(read(dir, "web/sdk/mosaic/codec.js", 16384u64))
     result

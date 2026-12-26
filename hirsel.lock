@@ -217,7 +217,7 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "agents/manager",
             ),
-            edges: ["hirsel.ai/inference@1", "hirsel.ai/lash@2", "jwtbind@1", "local/agent_session@1", "local/offers@1", "runner@1", "std@1", "store@1"],
+            edges: ["hirsel.ai/inference@1", "hirsel.ai/lash@2", "jwtbind@1", "local/agent_session@1", "local/offers@1", "platform@1", "runner@1", "std@1", "store@1"],
         )),
         ("local/agent_session@1", LockRow(
             kind: Member(
@@ -245,7 +245,7 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "bundle",
             ),
-            edges: ["local/offers@1", "std@1"],
+            edges: ["std@1"],
         )),
         ("local/codebase_cli@1", LockRow(
             kind: Member(
@@ -294,7 +294,7 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "agents/offers",
             ),
-            edges: [],
+            edges: ["platform@1", "runner@1", "std@1"],
         )),
         ("local/owner@1", LockRow(
             kind: Member(

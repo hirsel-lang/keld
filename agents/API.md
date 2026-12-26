@@ -134,15 +134,16 @@ dispatch under that grant. An in-flight action may already have reached the app.
 
 ### Provisioning
 
-The manager joins the [reviewed Hirsel offers](offers/offers.hirsel) to
-the installation pins in its 1,024-byte Hub seed. The seed contains
+The manager reads the [checked offers](../docs/app-tools.md) from its trusted
+installation seed. The seed contains
 `{origin, accounts, project, apps}`. Set `project` to `null` without
 Codebase or to `{url, compiler}` with an optional compiler. Each element of `apps`
-is a trusted `{app, birth, url}` pin from installation. Use `[]` when no apps are
-installed. The manager joins these pins to the reviewed rows and checks each local
-WebSocket URL for the exact birth as its first host label and `/hirsel` as its path.
-Unknown or duplicate pins, conflicting service routes and ambiguous tool names
-fail startup. The joined catalog supports 32 tools and at most 32,768 encoded
+is a `{page, describe, selected}` pin. Use `[]` when no apps are installed.
+The manager verifies the host's permission projection against the Runner
+description and checks the owner's exact selections. Duplicate aliases, stale
+selections and ambiguous tools fail startup. Hosted tool invocation remains
+unavailable until the host supplies a caller-bound exchange.
+The joined catalog supports 32 tools and at most 32,768 encoded
 bytes. The browser and model cannot provide destinations, entry identities or
 grant IDs.
 
