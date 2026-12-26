@@ -41,9 +41,9 @@ Each worker generates an Ed25519 key in memory and passes only public JWKS
 to the Hub as `--admin-jwks`. The seed identifies the scenario and never
 determines trust. The controller compares hostnames, shared kit revisions
 and public key fingerprints. Each worker imports the frozen vendor archive,
-checks the selected headless entry and attempts its recipe with the four
-unused Places grants withheld. Ben separately packs and inspects Calendar
-when present. Checking the three offers does not grant them to anyone.
+checks the selected headless entry and verifies its recipe with the four
+unused Places grants withheld. Ben must also pack Calendar and inspect its
+three offers. Checking the offers does not grant them to anyone.
 
 The live probes use `hirsel fleet dev start --nodes 1` and the installed
 `hirsel dev` host. A dev Catalog has no Fleet controller. Even a successful
@@ -56,7 +56,8 @@ content or launch URL goes into the receipt.
 
 ## Current boundary
 
-On shared kit `82051f35c545`, the installed CLI refuses both single-node
+On shared kit `ffcb0f045d6`, both Hub recipes passed verification on separate
+machines. The installed CLI still refuses both single-node
 Fleet dev startup and the App's selected `main.headless` function with exit
 75. Reproduce in a disposable, loopback-only namespace in a Keld archive
 with a fresh HOME and fresh state.
@@ -67,8 +68,7 @@ with a fresh HOME and fresh state.
 ```
 
 The first command reports that startup requires daemon ownership. The second
-reports that dev cannot serve `main.headless`. That kit also refuses a custom
-recipe entry with declared grants. The adapter tries the recipe and dev
+reports that dev cannot serve `main.headless`. The adapter tries the recipe and dev
 independently. The normal serving host requires a delegated cgroup and its
 Fleet helpers. This adapter does not install units or start a public host.
 

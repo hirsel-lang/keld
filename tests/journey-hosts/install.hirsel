@@ -118,12 +118,7 @@ fn prepare(s: System, ben: bool) -> Result[(), String] waits {
     plan(s)?
     let _ = stderr.write_line(s.err, "headless plan selects exactly main.headless")
     if ben {
-        let source = command(s, "/usr/bin/test", ["-f", "calendar/app.hirsel"], "")?
-        if source.code == 0 {
-            calendar(s)?
-        } else {
-            let _ = stderr.write_line(s.err, "no Calendar App in this revision")
-        }
+        calendar(s)?
     }
     let recipe = command(
         s,
@@ -155,14 +150,6 @@ fn prepare(s: System, ben: bool) -> Result[(), String] waits {
     region r {
         let doc = std.json.parse(r, recipe.body) ?=> |_| "invalid build response"
         if recipe.code != 0 {
-            let diagnostic = std.json.object_field(doc, "error") ?=> |_| "missing recipe error"
-            if std.json.text_field(diagnostic, "message") == Ok("program already declares grants") {
-                let _ = stderr.write_line(
-                    s.err,
-                    "custom recipe entry with manifest grants unavailable",
-                )
-                return Ok(())
-            }
             return Error("headless recipe failed")
         }
         let value = std.json.object_field(doc, "result") ?=> |_| "missing build result"

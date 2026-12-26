@@ -63,7 +63,7 @@ Exit zero applies only to the requested check. Stderr names a fresh
 `~/.cache/hirsel-scratch/keld-browser-*` directory with one JSON result per
 participant. Evidence contains no pages, QR images, URLs or browser profiles.
 
-For a short independent browser check, run
-`node tests/journey-browser/home.mjs`. It serves the checked-in Home and
-Canvas files with no Hub or catalog. It checks unavailable state, independent
+For a short independent browser check, build [Home](../../home/README.md)
+with `node home/build.mjs`, then run `node tests/journey-browser/home.mjs`.
+It serves the staged Hirsel UI Home and Canvas files with no Hub or catalog. It checks unavailable state, independent
 zoom, touch, rotation and reconnect. It cannot establish a live Mosaic result.
