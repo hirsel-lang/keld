@@ -41,6 +41,36 @@ export async function press(client, locator) {
   else await page.mouse.click(x, y);
 }
 
+export async function drag({page, name}, points) {
+  const {width, height} = page.viewportSize();
+  assert.ok(points.length >= 2 && points.every(([x, y]) => x >= 0 && x < width && y >= 0 && y < height));
+  const [first, ...rest] = points;
+  if (name !== "jo") {
+    await page.mouse.move(...first);
+    await page.mouse.down();
+    try {
+      for (const point of rest) await page.mouse.move(...point);
+    } finally {
+      await page.mouse.up();
+    }
+    return;
+  }
+  const session = await page.context().newCDPSession(page);
+  const touch = (type, point) => session.send("Input.dispatchTouchEvent", {
+    type, touchPoints: point ? [{x: point[0], y: point[1], id: 1}] : [],
+  });
+  try {
+    await touch("touchStart", first);
+    for (const point of rest) await touch("touchMove", point);
+    await touch("touchEnd");
+  } catch (error) {
+    await touch("touchCancel").catch(() => {});
+    throw error;
+  } finally {
+    await session.detach();
+  }
+}
+
 export async function reconnect(jo, during) {
   const {page, context} = jo;
   const destination = page.url();

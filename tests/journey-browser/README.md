@@ -38,11 +38,23 @@ The browser reads all 432 “Cell N colour C” buttons through the accessibilit
 mirror and uses their screen coordinates to drive the visible canvas. Ben
 enables “Grid” and “Accessible palette”. Jo taps a cell on a 390 × 844,
 DPR 2 touch-enabled Chromium viewport. The test compares the rendered colour
-and all logical cells, rotates to 844 × 390 and back, and drags a 16-cell
-stroke as Ben. Use a fresh drawing with a common unused colour on row 4,
-columns 3–18. Jo goes offline and leaves the document to close existing
+and all logical cells and rotates to 844 × 390 and back.
+
+Give Ben and Jo distinct invitations scoped to small strokes. Ben uses the
+mouse on row 4 and Jo uses a single Chromium touch contact on row 6. Each
+drags across 16 cells starting at column 3, then across 17 with another
+colour. Use a fresh board with an unused colour for each segment. Every
+view must show one new 16-tile history entry, the same version and the same
+432 cells. The longer drag must produce a new receiver alert named “Stroke
+refused: small stroke limit is 16 cells”. Silence, a generic error, or
+unchanged cells alone fail. All three views must retain the previous cells
+and version. Each attempt records a browser-local operation number, actor
+and ordered changes (index, previous colour and requested colour). Browser
+readback is separate from the host's authorized and durable checks.
+
+Jo goes offline and leaves the document to close existing
 connections. Ada paints while Jo is away. Jo returns to the same board,
-checks both earlier strokes and Ada's update, and paints again. This tests
+checks all earlier accepted strokes and Ada's update, and paints again. This tests
 browser reconnection. Host restart and loss of a committed reply are separate
 host operations.
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {centre, portrait, press, reconnect, viewport, visit} from "./devices.mjs";
+import {centre, drag, portrait, press, reconnect, viewport, visit} from "./devices.mjs";
 
 export const button = (client, name, state = {}) => client.page.getByRole("button", {name, exact: true, ...state});
 const tile = (client, index) => button(client, new RegExp("^Cell " + index + " colour [0-9]+$"));
@@ -84,12 +84,27 @@ export async function paint(client, start, colour, length = 1) {
   if (length === 1) {
     await press(client, tile(client, start));
   } else {
-    const {mouse} = client.page;
-    await mouse.move(...await centre(tile(client, start)));
-    await mouse.down();
-    await mouse.move(...await centre(tile(client, start + length - 1)), {steps: length - 1});
-    await mouse.up();
+    const path = Array.from({length}, (_, i) => centre(tile(client, start + i)));
+    await drag(client, await Promise.all(path));
   }
+}
+
+const refusal = client => client.page.getByRole("alert", {
+  name: "Stroke refused: small stroke limit is 16 cells", exact: true,
+});
+
+async function currentVersion(client) {
+  const slider = client.page.getByRole("slider", {name: "Board version", exact: true});
+  const max = await slider.getAttribute("aria-valuemax");
+  assert.match(max, /^\d+$/);
+  assert.equal(await slider.getAttribute("aria-valuenow"), max);
+  return Number(max);
+}
+
+export function pixelsFor(cells, start, length, to) {
+  const pixels = Array.from({length}, (_, i) => ({at: start + i, from: cells[start + i], to}));
+  assert.ok(pixels.every(p => p.from !== undefined && p.from !== p.to));
+  return pixels;
 }
 
 export async function draw({ada, ben, jo}, step) {
@@ -98,12 +113,31 @@ export async function draw({ada, ben, jo}, step) {
   let expected = await read(ada);
   let operation = 0;
   async function stroke(actor, connected, start, colour, length = 1) {
-    const before = expected.slice(start, start + length);
-    const next = expected.slice().fill(colour, start, start + length);
-    actor.record("attempt", {operation: ++operation, start, before, colour, input: actor === jo ? "touch" : "mouse"});
+    const pixels = pixelsFor(expected, start, length, colour);
+    const submission = {actor: actor.name, id: ++operation, pixels};
+    const oversized = length === 17;
+    const before = await currentVersion(actor);
+    for (const peer of connected) {
+      if (peer !== actor) assert.equal(await currentVersion(peer), before);
+    }
+    if (oversized) assert.equal(await refusal(actor).count(), 0);
+    actor.record("attempt", {stroke: submission, version: before, input: actor === jo ? "touch" : "mouse"});
     await paint(actor, start, colour, length);
-    await observe(connected, next, start + length - 1);
-    actor.record("observed-by-peers", {operation});
+    const next = expected.slice();
+    if (oversized) {
+      await refusal(actor).waitFor();
+      actor.record("receiver-limit-refusal", {operation});
+    } else {
+      for (const {at, to} of pixels) next[at] = to;
+    }
+    await observe(connected, next, oversized ? undefined : start + length - 1);
+    const version = oversized ? before : before + 1;
+    for (const client of connected) {
+      assert.equal(await currentVersion(client), version);
+      if (length === 16) await client.page.getByLabel(new RegExp("^Painted 16 tiles · v" + version + " · ")).waitFor();
+      client.record("view-checked", {operation, version});
+    }
+    actor.record("browser-readback", {stroke: submission, version, outcome: oversized ? "refused" : "applied", undo: 0});
     expected = next;
   }
   await observe(all, expected, undefined, false);
@@ -131,11 +165,16 @@ export async function draw({ada, ben, jo}, step) {
   await viewport(jo, portrait);
   await observe([jo], expected);
 
-  step("ben-stroke");
-  const start = 3 * 24 + 2;
-  const ink = Array.from({length: 12}, (_, i) => i + 1).find(c => !expected.slice(start, start + 16).includes(c));
-  assert.ok(ink, "Need a 16-cell row segment with a common unused colour");
-  await stroke(ben, all, start, ink, 16);
+  for (const [actor, row] of [[ben, 3], [jo, 5]]) {
+    const start = row * 24 + 2;
+    for (const length of [16, 17]) {
+      step(actor.name + "-stroke-" + length);
+      const prior = expected.slice(start, start + length);
+      const ink = Array.from({length: 12}, (_, i) => i + 1).find(c => !prior.includes(c));
+      assert.ok(ink, "Need a row segment with a common unused colour");
+      await stroke(actor, all, start, ink, length);
+    }
+  }
 
   step("jo-disconnect");
   const missed = at + 1;
