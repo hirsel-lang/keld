@@ -274,7 +274,7 @@ fn counter_phase(
         }
         let mut moved = clone(apps)
         for i in 0u64 .. list.len(moved) {
-            moved[i].route = install_counter(1, "one").route
+            moved[i].route = clone(install_counter(1, "one").route)
         }
         let stale = permissions(mut tx, h, owner, clone(moved))?
         assert(!stale.allowed[0].active)

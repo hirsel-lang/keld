@@ -45,6 +45,11 @@ fn checked_reply(
     ] = std.json.typed() ?=> |_| "answer format"
     let out = std.json.decode_typed(f, clone(string.as_bytes(text)), 1048576u64)
         ?=> |_| "typed answer"
+    if let Error(Unavailable(why)) = view out {
+        if why == "Analysis service closed." {
+            return Error("analysis service closed")
+        }
+    }
     let Ok(batch) = take out else {
         return Error("the compiler refused the edited source")
     }
@@ -135,11 +140,29 @@ fn author_requires_covered_package() {
     }
 }
 
+fn author_tool(outcome: lash.Outcome) -> String {
+    match outcome {
+        Returned(Inline(_)) => "invalid text",
+        Returned(Blob(_)) => "blob",
+        Denied(_) => "denied",
+        InDoubt => "in doubt",
+        Gone => "gone",
+        Failed(why) => match why {
+            "too large" => "too large",
+            "result too large" => "result too large",
+            "tool deadline" => "deadline",
+            "invalid workspace lock" => "invalid workspace lock",
+            "the service did not admit this session's credential" => "credential refused",
+            _ => "failed",
+        },
+    }
+}
+
 fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
     for msg in r.messages {
-        if let ToolResult(id, _, _) = msg {
+        if let ToolResult(id, outcome, _) = msg {
             if option.is_none(returned(r, id)) {
-                return Error("tool did not return inline: \(id)")
+                return Error("\(id) returned \(author_tool(outcome))")
             }
         }
     }
@@ -192,7 +215,7 @@ fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         directory,
         identity,
     ) in [
-        ("check-keld", ".", 32u64, "ws/os/hub", "local/hub@1"),
+        ("check-keld", ".", 34u64, "ws/os/hub", "local/hub@1"),
         ("check-mosaic", "mosaic", 2u64, "ws/place", "local/mosaic@1"),
     ] {
         let Some(report) = returned(r, id) else {
@@ -213,6 +236,98 @@ fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         return Ok((take calls, ""))
     }
     Ok((take calls, "checked diagnostics in two workspaces and submitted \(proposal)"))
+}
+
+fn author_fault(fault: lash.ModelFault) -> String {
+    match fault {
+        Rejected(why) => {
+            for reason in [
+                "write format",
+                "write request",
+                "answer format",
+                "typed answer",
+                "analysis service closed",
+                "the compiler refused the edited source",
+                "expected one diagnostics reply",
+                "missing analysis rows",
+                "duplicate analysis row",
+                "incomplete coverage",
+                "the compiler reported diagnostics",
+                "missing reviewed package",
+                "wrong package identity",
+                "the project moved",
+                "missing Hub source",
+                "missing desktop source",
+                "the writer lost its predecessor",
+                "model deadline",
+            ] {
+                if why == reason {
+                    return "Rejected (\(reason))"
+                }
+            }
+            for id in [
+                "head",
+                "old-keld",
+                "old-dev",
+                "open",
+                "edit",
+                "check-keld",
+                "check-mosaic",
+                "offer",
+            ] {
+                for status in [
+                    "invalid text",
+                    "blob",
+                    "denied",
+                    "in doubt",
+                    "gone",
+                    "too large",
+                    "result too large",
+                    "deadline",
+                    "invalid workspace lock",
+                    "credential refused",
+                    "failed",
+                ] {
+                    if why == "\(id) returned \(status)" {
+                        return "Rejected (\(id) returned \(status))"
+                    }
+                }
+            }
+            "Rejected (redacted)"
+        },
+        Plan(_, _) => "Plan",
+        Throttled(_, _) => "Throttled",
+        Transient(_, _) => "Transient",
+        ContextExceeded(_) => "ContextExceeded",
+        StreamDropped(_) => "StreamDropped",
+    }
+}
+
+@test
+fn author_fault_redacts_external_text() {
+    assert(author_fault(Rejected("missing analysis rows")) == "Rejected (missing analysis rows)")
+    assert(author_fault(Rejected("missing analysis rows: payload")) == "Rejected (redacted)")
+    assert(author_fault(Rejected("check-keld returned payload")) == "Rejected (redacted)")
+    assert(author_fault(Transient("payload", 1u64)) == "Transient")
+}
+
+fn author_stop(
+    r: store.Reader,
+    snap: store.Snapshot,
+    harness: lash.Handles,
+    run: u64,
+    round: u64,
+) -> String waits {
+    let key = lash.EffectKey(run, round, kind: lash.MODEL, ordinal: 0u64)
+    let effect = match lash.read_effect(r, snap, harness, key) {
+        Ok(Some(take row)) => take row,
+        Ok(None) => return "round \(round) stopped without a model effect",
+        Error(_) => return "round \(round) stopped, model effect unreadable",
+    }
+    let Settled(ModelFailed(fault)) = view effect.phase else {
+        return "round \(round) stopped without ModelFailed"
+    }
+    "round \(round) stopped, ModelFailed \(author_fault(fault))"
 }
 
 @test
@@ -286,6 +401,12 @@ fn installed_author_round(
     let snap = store.snapshot(db)
     let r = store.reader(db) ?=> |_| "reader"
     let run = store.get(r, snap, h.harness.runs, saved.value.run) ?=> |_| "run row"
+    let mut stopped = "local model stopped"
+    if let Some(done) = view run {
+        if let Finished(Stopped(_)) = view done.phase {
+            stopped = author_stop(r, snap, h.harness, saved.value.run, done.round)
+        }
+    }
     let _ = take snap
     let _ = take r
     store.close(take db) ?=> |_| "close after read"
@@ -295,7 +416,7 @@ fn installed_author_round(
     }
     match view done.phase {
         Finished(Answered) => Ok(()),
-        Finished(Stopped(why)) => Error("local model stopped: \(why)"),
+        Finished(Stopped(_)) => Error(take stopped),
         Finished(OutOfRounds) => Error("local model exceeded its round limit"),
         _ => Error("the session did not finish its proposal"),
     }
