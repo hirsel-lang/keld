@@ -1,0 +1,430 @@
+const CLI: String = "/kit/hirsel"
+
+fn emit(s: System, value: String) -> Result[(), String] waits {
+    stdout.write_line(s.out, value) ?=> |_| "cannot send observation"
+    Ok(())
+}
+
+fn info(s: System, path: String, words: List[String]) -> Result[String, String] waits {
+    let reply = command(s, path, words, "")?
+    if reply.code != 0 {
+        return Error("cannot identify host")
+    }
+    Ok(clone(string.trim(reply.body)))
+}
+
+fn plan(s: System) -> Result[(), String] waits {
+    let imported = command(
+        s,
+        CLI,
+        [
+            "vendor",
+            "import",
+            ".",
+            "--archive",
+            "vendor/keld.hpkg-set",
+            "--package-store",
+            ".hirsel/keld-store",
+        ],
+        "",
+    )?
+    if imported.code != 0 {
+        return Error("vendor import failed")
+    }
+    let reply = command(
+        s,
+        CLI,
+        [
+            "deploy",
+            "headless.hirsel",
+            "--plan",
+            "--offline",
+            "--json",
+            "--package-store",
+            ".hirsel/keld-store",
+        ],
+        "",
+    )?
+    if reply.code != 0 {
+        return Error("headless plan failed")
+    }
+    let bad = "wrong App selection"
+    region r {
+        let doc = std.json.parse(r, reply.body) ?=> |_| clone(bad)
+        let outcome = std.json.object_field(doc, "outcome") ?=> |_| clone(bad)
+        let value = std.json.object_field(doc, "result") ?=> |_| clone(bad)
+        let app = std.json.object_field(value, "app") ?=> |_| clone(bad)
+        let ship = std.json.object_field(app, "ship") ?=> |_| clone(bad)
+        let slots = std.json.array_field(ship, "slots") ?=> |_| clone(bad)
+        let Some(slot) = std.json.array_get(slots, 0) else {
+            return Error(clone(bad))
+        }
+        if std.json.text_field(outcome, "effect") != Ok("none")
+            || std.json.text_field(app, "key") != Ok("keld")
+            || std.json.array_len(slots) != Some(1u64)
+            || std.json.text_field(slot, "key") != Ok("hub")
+            || std.json.text_field(slot, "package") != Ok("os/hub")
+            || std.json.text_field(slot, "value") != Ok("main.headless") {
+            return Error(clone(bad))
+        }
+    }
+    Ok(())
+}
+
+fn calendar(s: System) -> Result[(), String] waits {
+    let made = command(
+        s,
+        CLI,
+        ["pack", "calendar/app.hirsel", "-o", "calendar.hpkg", "--frozen", "--json"],
+        "",
+    )?
+    if made.code != 0 {
+        return Error("calendar pack failed")
+    }
+    let inspected = command(s, CLI, ["inspect", "calendar.hpkg", "--json"], "")?
+    let bad = "unexpected Calendar package or offers"
+    region r {
+        let packed = std.json.parse(r, made.body) ?=> |_| clone(bad)
+        let result = std.json.object_field(packed, "result") ?=> |_| clone(bad)
+        let root = std.json.text_field(result, "root") ?=> |_| clone(bad)
+        let doc = std.json.parse(r, inspected.body) ?=> |_| clone(bad)
+        let archive = std.json.object_field(doc, "result") ?=> |_| clone(bad)
+        if inspected.code != 0 || std.json.text_field(archive, "root") != Ok(root) {
+            return Error(clone(bad))
+        }
+        let grants = std.json.object_field(archive, "permissions") ?=> |_| clone(bad)
+        let offers = std.json.array_field(grants, "calendar") ?=> |_| clone(bad)
+        let mut keys: List[String] = []
+        for i in 0u64 .. option.unwrap(std.json.array_len(offers)) {
+            let item = option.unwrap(std.json.array_get(offers, i))
+            let id = std.json.array_field(item, "identity") ?=> |_| clone(bad)
+            if std.json.text_field(item, "member") != Ok("calendar")
+                || std.json.text_field(item, "interface") != Ok("agenda")
+                || std.json.array_len(id) == Some(0u64) {
+                return Error(clone(bad))
+            }
+            list.push(mut keys, std.json.text_field(item, "key") ?=> |_| clone(bad))
+        }
+        list.sort_ordered(mut keys)
+        if keys != ["calendar.create", "calendar.read", "calendar.subscription"] {
+            return Error(clone(bad))
+        }
+    }
+    let _ = stderr.write_line(s.err, "Ben verified Calendar archive and offers")
+    Ok(())
+}
+
+fn prepare(s: System, ben: bool) -> Result[(), String] waits {
+    plan(s)?
+    let _ = stderr.write_line(s.err, "headless plan selects exactly main.headless")
+    if ben {
+        let source = command(s, "/usr/bin/test", ["-f", "calendar/app.hirsel"], "")?
+        if source.code == 0 {
+            calendar(s)?
+        } else {
+            let _ = stderr.write_line(s.err, "no Calendar App in this revision")
+        }
+    }
+    let recipe = command(
+        s,
+        CLI,
+        [
+            "build",
+            "os/hub",
+            "--entry",
+            "local/hub@1/main/headless",
+            "--emit",
+            "recipe",
+            "--frozen",
+            "--code-store",
+            ".hirsel/code",
+            "--package-store",
+            ".hirsel/keld-store",
+            "--json",
+            "--withhold",
+            "5=Places(parameter: \"agents\", class: \"agents\")",
+            "--withhold",
+            "6=Places(parameter: \"sessions\", class: \"sessions\")",
+            "--withhold",
+            "7=Places(parameter: \"compilers\", class: \"compilers\")",
+            "--withhold",
+            "8=Places(parameter: \"accounts\", class: \"accounts\")",
+        ],
+        "",
+    )?
+    region r {
+        let doc = std.json.parse(r, recipe.body) ?=> |_| "invalid build response"
+        if recipe.code != 0 {
+            let diagnostic = std.json.object_field(doc, "error") ?=> |_| "missing recipe error"
+            if std.json.text_field(diagnostic, "message") == Ok("program already declares grants") {
+                let _ = stderr.write_line(
+                    s.err,
+                    "custom recipe entry with manifest grants unavailable",
+                )
+                return Ok(())
+            }
+            return Error("headless recipe failed")
+        }
+        let value = std.json.object_field(doc, "result") ?=> |_| "missing build result"
+        let hash = std.json.text_field(value, "recipe") ?=> |_| "missing recipe"
+        if !hex(hash, 64) {
+            return Error("invalid recipe")
+        }
+        let bound = command(
+            s,
+            CLI,
+            [
+                "deploy",
+                "headless.hirsel",
+                "--plan",
+                "--offline",
+                "--json",
+                "--package-store",
+                ".hirsel/keld-store",
+                "--code-store",
+                ".hirsel/code",
+                "--recipe", "hub=\(hash)",
+            ],
+            "",
+        )?
+        let checked = std.json.parse(r, bound.body) ?=> |_| "invalid recipe plan"
+        let app = std.json.object_field(checked, "result") ?=> |_| "Hub binding refused"
+        let pending = std.json.array_field(app, "unchecked") ?=> |_| "missing recipe checks"
+        if bound.code != 0 || std.json.array_len(pending) != Some(0u64) {
+            return Error("unchecked Hub recipe")
+        }
+    }
+    let _ = stderr.write_line(s.err, "Hub recipe verified")
+    Ok(())
+}
+
+fn address(s: System, mut dev: Child) -> Result[String, String] waits {
+    let until = deadline(s, 300)
+    let mut serving = false
+    let mut address = ""
+    loop {
+        let record = line(mut dev, until)?
+        region r {
+            let doc = std.json.parse(r, record) ?=> |_| "invalid dev record"
+            let kind = std.json.text_field(doc, "kind") ?=> |_| "missing record kind"
+            let payload = std.json.object_field(doc, "payload") ?=> |_| "missing payload"
+            if kind == "end" {
+                let code = status(mut dev, until)?
+                if code == 75 && std.json.text_field(payload, "exit_class") == Ok("blocked") {
+                    let _ = stderr.write_line(s.err, "headless dev blocked (75)")
+                    return Error("unavailable")
+                }
+                return Error("dev exited without serving")
+            }
+            if kind == "refusal" && std.json.text_field(payload, "code") == Ok("unavailable") {
+                if let Ok(reason) = std.json.text_field(payload, "message") {
+                    if string.contains(reason, "does not serve the function main.headless") {
+                        let _ = stderr.write_line(s.err, "dev does not serve main.headless")
+                    }
+                }
+            }
+            if kind == "address" || kind == "event" {
+                let subject = std.json.object_field(doc, "subject") ?=> |_| "missing subject"
+                if std.json.text_field(subject, "place") != Ok("hub") {
+                    return Error("unexpected dev member")
+                }
+                if kind == "event" {
+                    if std.json.text_field(payload, "state") == Ok("Failed") {
+                        return Error("Hub failed")
+                    }
+                    if std.json.text_field(payload, "state") == Ok("Serving") {
+                        serving = true
+                    }
+                } else {
+                    let at = std.json.text_field(payload, "address") ?=> |_| "missing address"
+                    let Some(port) = string.strip_prefix(at, "127.0.0.1:") else {
+                        return Error("not loopback")
+                    }
+                    let n = std.int.parse_uint(port, 10) ?=> |_| "bad port"
+                    if n == 0
+                        || n > 65535
+                        || std.json.text_field(payload, "service") != Ok("public") {
+                        return Error("unexpected Hub listener")
+                    }
+                    address = "ws://127.0.0.1:\(n)/hirsel"
+                }
+                if serving && !string.is_empty(address) {
+                    return Ok(take address)
+                }
+            }
+        }
+    }
+}
+
+fn operator(s: System) -> Result[String, String] waits {
+    let digest = std.sha256.hex(b"keld")
+    let name = string.slice(digest, 0, 32)
+    let login = command(s, CLI, ["login", ".hirsel-dev/apps/\(name)/catalog", "--local"], "")?
+    let Some(tail) = string.strip_prefix(login.body, "Signed in to host ") else {
+        return Error("no operator context")
+    }
+    let Some((id, _)) = string.split_once(tail, " ") else {
+        return Error("missing catalog")
+    }
+    if login.code != 0 || !hex(id, 32) {
+        return Error("invalid operator context")
+    }
+    let ready = command(s, CLI, ["status", "--group", "hub", "--ready"], "")?
+    if ready.code != 0 {
+        return Error("host cannot confirm the Hub")
+    }
+    Ok(clone(id))
+}
+
+fn inventory(
+    s: System,
+    url: String,
+    credential: String,
+    entry: String,
+) -> Result[String, String] waits {
+    let mut words: List[
+        String,
+    ] = ["call", "--url", clone(url), "--credential-env", "KELD_CREDENTIAL", "--", clone(entry)]
+    if entry != "main/catalog" {
+        for arg in ["--after", "{\"tag\":\"None\"}", "--limit", "16"] {
+            list.push(mut words, clone(arg))
+        }
+    }
+    let reply = command(s, CLI, words, credential)?
+    if reply.code != 0 {
+        return Error("Hub read failed")
+    }
+    let bad = "invalid Hub reply"
+    region r {
+        let outer = std.json.parse(r, reply.body) ?=> |_| clone(bad)
+        let inner = std.json.object_field(outer, "value") ?=> |_| clone(bad)
+        let data = std.json.object_field(inner, "value") ?=> |_| clone(bad)
+        if std.json.text_field(outer, "tag") != Ok("Returned")
+            || std.json.text_field(inner, "tag") != Ok("Ok") {
+            return Error("Hub read refused")
+        }
+        if entry == "main/references" {
+            let rows = std.json.array_field(data, "rows") ?=> |_| clone(bad)
+            let id = std.json.object_field(data, "hub") ?=> |_| clone(bad)
+            let hi = std.json.u64_field(id, "hi") ?=> |_| clone(bad)
+            let lo = std.json.u64_field(id, "lo") ?=> |_| clone(bad)
+            if std.json.array_len(rows) != Some(0u64) || (hi == 0 && lo == 0) {
+                return Error("expected a fresh Hub")
+            }
+            return Ok(std.sha256.hex(string.as_bytes("\(hi)/\(lo)")))
+        }
+        let key = if entry == "main/catalog" {
+            "apps"
+        } else {
+            "children"
+        }
+        for field in [key, "services"] {
+            let rows = std.json.array_field(data, field) ?=> |_| clone(bad)
+            if std.json.array_len(rows) != Some(0u64) {
+                return Error("nonempty headless inventory")
+            }
+        }
+        if entry == "main/list_apps" {
+            let _ = std.json.u64_field(data, "generation") ?=> |_| clone(bad)
+        }
+    }
+    Ok("")
+}
+
+fn check(
+    s: System,
+    random: Random,
+    take key: Secret[Bytes],
+    mut dev: Child,
+) -> Result[(String, String), String] waits {
+    let url = address(s, mut dev)?
+    let authority = operator(s)?
+    let signer = std.jwt.signer_with_kid(std.jwt.signer(EdDsa, random, take key), "local")
+    let now = host.wall_ms(s.clock) / 1000u64
+    let exp = now + 900u64
+    let claims = "{\"iss\":\"keld\",\"aud\":\"hub\",\"sub\":\"admin\",\"iat\":\(now),\"exp\":\(exp)}"
+    let mut token = ""
+    std.jwt.sign_jwt(signer, mut token, claims) ?=> |_| "owner sign failed"
+    let credential = std.hex.encode(string.as_bytes(token))
+    let _ = inventory(s, url, credential, "main/catalog")?
+    let _ = inventory(s, url, credential, "main/list_apps")?
+    let id = inventory(s, url, credential, "main/references")?
+    Ok((authority, id))
+}
+
+fn wait_stop(input: Stdin) -> Result[(), String] waits {
+    let mut lines = std.io.lines(Stdin(input), 64)
+    let mut value = ""
+    if std.io.read_line(mut lines, mut value) ?=> |_| "remote input" {
+        if value != "stop" {
+            return Error("unexpected control")
+        }
+    }
+    Ok(())
+}
+
+fn worker(s: System, random: Random, input: Stdin, ben: bool) -> Result[(), String] waits {
+    let name = info(s, "/usr/bin/hostname", [])?
+    let rev = info(s, "/usr/bin/head", ["-1", "/kit/revision"])?
+    if !box(name) || !hex(rev, 40) || info(s, "/usr/bin/pwd", [])? != "/job/src" {
+        return Error("wrong scratch root or host")
+    }
+    let mut public: Bytes = list.with_capacity(32)
+    let key = secret.sign_key(Ed25519, random, "sign(ed25519)", mut public)
+        ?=> |_| "owner key generation"
+    let mut x = ""
+    std.base64.encode_url(mut x, public, false)
+    let jwks = "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"local\",\"alg\":\"EdDSA\",\"x\":\"\(x)\"}]}"
+    emit(s, name)?
+    emit(s, rev)?
+    emit(s, std.sha256.hex(public))?
+    let prepared = prepare(s, ben)
+    if let Error(why) = view prepared {
+        let _ = stderr.write_line(s.err, why)
+    }
+    let fleet = command(
+        s,
+        CLI,
+        ["fleet", "dev", "start", "--nodes", "1", "--state", "/job/fleet", "--json"],
+        "",
+    )?
+    let _ = stderr.write_line(s.err, "\(name) fleet dev exit=\(fleet.code)")
+    let mut dev = start(
+        s,
+        CLI,
+        ["dev", "headless.hirsel", "--no-reload", "--json", "--", "--admin-jwks", jwks],
+        false,
+        "",
+    )?
+    let checked = check(s, random, take key, mut dev)
+    if result.is_err(prepared) || (fleet.code != 0 && fleet.code != 75) {
+        emit(s, "failed")?
+    } else {
+        match checked {
+            Ok((catalog, hub)) => {
+                emit(s, "observed")?
+                emit(s, catalog)?
+                emit(s, hub)?
+            },
+            Error("unavailable") => emit(s, "unavailable")?,
+            Error(why) => {
+                let _ = stderr.write_line(s.err, why)
+                emit(s, "failed")?
+            },
+        }
+    }
+    let stopped = wait_stop(input)
+    drop(take dev)
+    if fleet.code == 0 {
+        let ended = command(
+            s,
+            CLI,
+            ["fleet", "dev", "stop", "--state", "/job/fleet", "--json"],
+            "",
+        )?
+        if ended.code != 0 {
+            return Error("Fleet shutdown failed")
+        }
+    }
+    take stopped
+}

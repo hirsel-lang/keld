@@ -1,0 +1,136 @@
+type System {
+    run: HostExec,
+    clock: Clock,
+    out: Stdout,
+    err: Stderr
+}
+
+type Child {
+    process: Proc,
+    input: Option[WriteHalf],
+    output: ReadHalf,
+    buffer: Bytes
+}
+
+type Reply {
+    code: u8,
+    body: String
+}
+
+fn start(
+    s: System,
+    path: String,
+    words: List[String],
+    pipe: bool,
+    credential: String,
+) -> Result[Child, String] waits {
+    let mut argv: List[Bytes] = []
+    for arg in words {
+        list.push(mut argv, clone(string.as_bytes(arg)))
+    }
+    let mut vars: List[(String, Bytes)] = []
+    if !string.is_empty(credential) {
+        list.push(mut vars, ("KELD_CREDENTIAL", clone(string.as_bytes(credential))))
+    }
+    let cmd = HostCommand(
+        args: take argv,
+        inherit_env: true,
+        set: take vars,
+        remove: [],
+        cwd: "",
+        stdin: if pipe {
+            Pipe
+        } else {
+            Null
+        },
+        stdout: Pipe,
+        stderr: if pipe {
+            Inherited
+        } else {
+            Null
+        },
+        foreground: false,
+    )
+    let Spawned(
+        take child,
+        take input,
+        Some(take output),
+        _,
+    ) = exec.host_path(s.run, path, cmd) ?=> |_| "cannot start child" else {
+        return Error("missing output pipe")
+    }
+    Ok(Child(process: take child, input: take input, output: take output, buffer: []))
+}
+
+fn deadline(s: System, seconds: u64) -> Until {
+    At(s.clock, host.mono_ns(s.clock) + seconds * 1000000000)
+}
+
+fn send(mut child: Child, data: Bytes, until: Until) -> Result[(), String] waits {
+    if let Some(mut input) = child.input {
+        std.net.send_all(mut input, data, b"", until) ?=> |_| "host write"
+        return Ok(())
+    }
+    Error("missing input pipe")
+}
+
+fn read_more(mut child: Child, until: Until, limit: u64) -> Result[bool, String] waits {
+    list.reserve(mut child.buffer, 16384)
+    let n = host.recv_bounded(mut child.output, mut child.buffer, 16384, until)
+        ?=> |_| "child read or timeout"
+    if list.len(child.buffer) > limit {
+        return Error("output limit")
+    }
+    Ok(n != 0)
+}
+
+fn line(mut child: Child, until: Until) -> Result[String, String] waits {
+    let mut from = 0u64
+    loop {
+        let n = list.len(child.buffer)
+        for i in from .. n {
+            if child.buffer[i] == b'\n' {
+                let b = clone(list.slice(child.buffer, 0, i))
+                list.drop_prefix(mut child.buffer, i + 1)
+                return Ok(string.from_utf8(take b) ?=> |_| "invalid text")
+            }
+        }
+        from = n
+        if !read_more(mut child, until, 4194304)? {
+            return Error("early child exit")
+        }
+    }
+}
+
+fn status(mut child: Child, until: Until) -> Result[u8, String] waits {
+    let Exited(code) = exec.wait(mut child.process, until) ?=> |_| "wait or timeout" else {
+        return Error("child signal")
+    }
+    Ok(code)
+}
+
+fn capture(
+    s: System,
+    path: String,
+    words: List[String],
+    credential: String,
+    limit: u64,
+) -> Result[(u8, Bytes), String] waits {
+    let mut child = start(s, path, words, false, credential)?
+    let until = deadline(s, 120)
+    while read_more(mut child, until, limit)? {}
+    let code = status(mut child, until)?
+    let Child(buffer: take body, ..) = take child
+    Ok((code, take body))
+}
+
+fn command(
+    s: System,
+    path: String,
+    words: List[String],
+    credential: String,
+) -> Result[Reply, String] waits {
+    let (code, take data) = capture(s, path, words, credential, 4194304)?
+    let body = string.from_utf8(take data) ?=> |_| "invalid child reply"
+    Ok(Reply(code, body: take body))
+}

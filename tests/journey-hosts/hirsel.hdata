@@ -1,0 +1,20 @@
+pkg_v1.Workspace(
+    members: [],
+    root_package: Some(Package(
+        name: "local/journey_hosts",
+        version: "1.0.0",
+        min_hirsel: "0.6.0",
+        charge: ChargeV1,
+        sources: [
+            ("main.hirsel", "main"),
+            ("process.hirsel", "main"),
+            ("install.hirsel", "main"),
+        ],
+        dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+        program: Some(Program(grants: Some([
+            Args, Clock, Random, HostExec, Stdin, Stdout, Stderr,
+            Env(["KELD_HOSTS", "KELD_REVISION"]),
+        ]))),
+        build: Some(Build(root_limit: Some(268435456))),
+    )),
+)

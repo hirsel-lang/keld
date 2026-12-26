@@ -1,0 +1,223 @@
+const PICK: String = "/workspace/code/hirsel-briefs/tools/pick-box"
+
+const BOOT: String =
+    #|set -eu
+    #|umask 077
+    #|mkdir -p "$HOME/.cache/hirsel-scratch"
+    #|cd "$HOME/.cache/hirsel-scratch"
+    #|job=$(mktemp -d keld-journey.XXXXXXXX)
+    #|trap 'rm -rf -- "$job" || exit 74' EXIT
+    #|trap 'exit 1' HUP INT TERM
+    #|mkdir "$job/home" "$job/tmp"
+    #|head -c "$size" > "$job/input.tar"
+    #|test "$(stat -c %s "$job/input.tar")" = "$size"
+    #|tar -xf "$job/input.tar" -C "$job"
+    #|rm "$job/input.tar"
+    #|bwrap --die-with-parent --new-session --unshare-net --unshare-pid \
+    #|  --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+    #|  --dev /dev --proc /proc --bind "$PWD/$job" /job --bind "$HOME/.cache/hirsel" /cache \
+    #|  --ro-bind "$(readlink -f "$HOME/.cache/hirsel/self-host")" /kit \
+    #|  --clearenv --setenv PATH /usr/bin:/bin --setenv HOME /job/home --setenv TMPDIR /job/tmp \
+    #|  --setenv HIRSEL_CACHE_DIR /cache --setenv HIRSEL_MAX_JOBS 8 --setenv XDG_CONFIG_HOME /job/home/.config \
+    #|  --chdir /job/src -- /usr/bin/timeout 1500 /job/journey-hosts --worker-"$role"
+
+fn hex(value: String, n: u64) -> bool {
+    string.byte_len(value) == n && result.is_ok(std.hex.decode_string(value))
+}
+
+fn snapshot(s: System, vars: Env) -> Result[Bytes, String] waits {
+    let Ok(Some(image)) = env.get(vars, "KELD_HOSTS") else {
+        return Error("set KELD_HOSTS to the absolute journey-hosts executable")
+    }
+    if !string.starts_with(image, "/") || !string.ends_with(image, "/journey-hosts") {
+        return Error("expected an absolute path ending in /journey-hosts")
+    }
+    let rev = match env.get(vars, "KELD_REVISION") {
+        Ok(Some(id)) if hex(id, 40) => clone(id),
+        Ok(None) | Ok(Some("")) => "HEAD",
+        _ => return Error("expected a full KELD_REVISION"),
+    }
+    let (
+        code,
+        take archive,
+    ) = capture(
+        s,
+        "/usr/bin/git",
+        ["archive", "--format=tar", "--add-file=\(image)", "--prefix=src/", rev],
+        "",
+        67108864,
+    )?
+    if code != 0 || list.is_empty(archive) {
+        return Error("cannot archive Keld")
+    }
+    Ok(take archive)
+}
+
+fn box(name: String) -> bool {
+    let Some(suffix) = string.strip_prefix(name, "bazelbox-") else {
+        return false
+    }
+    string.byte_len(suffix) == 2 && result.is_ok(std.int.parse_uint(suffix, 10))
+}
+
+fn pick(s: System) -> Result[(String, String), String] waits {
+    let picked = command(s, PICK, ["2"], "")?
+    if picked.code == 75 {
+        return Error("unavailable")
+    }
+    let Some((a, b)) = string.split_once(string.trim(picked.body), "\n") else {
+        return Error("need two hosts")
+    }
+    if picked.code != 0 || !box(a) || !box(b) || a == b {
+        return Error("invalid host pair")
+    }
+    Ok((clone(a), clone(b)))
+}
+
+fn open_box(s: System, name: String, data: Bytes, ben: bool) -> Result[Child, String] waits {
+    let role = if ben {
+        "ben"
+    } else {
+        "ada"
+    }
+    let cmd = "size=\(list.len(data))\nrole=\(role)\n\(BOOT)"
+    let mut child = start(
+        s,
+        "/usr/bin/ssh",
+        ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=12", clone(name), cmd],
+        true,
+        "",
+    )?
+    send(mut child, data, deadline(s, 75))?
+    Ok(take child)
+}
+
+type Receipt {
+    kit: String,
+    pin: String,
+    catalog: String,
+    hub: String
+}
+
+fn receipt(mut c: Child, name: String, until: Until) -> Result[Receipt, String] waits {
+    if line(mut c, until)? != name {
+        return Error("wrong host")
+    }
+    let kit = line(mut c, until)?
+    let pin = line(mut c, until)?
+    if !hex(kit, 40) || !hex(pin, 64) {
+        return Error("invalid host identity")
+    }
+    let outcome = line(mut c, until)?
+    if outcome == "failed" {
+        return Error("remote check failed")
+    }
+    if outcome == "unavailable" {
+        return Ok(Receipt(kit, pin, catalog: "", hub: ""))
+    }
+    let catalog = line(mut c, until)?
+    let hub = line(mut c, until)?
+    if outcome != "observed" || !hex(catalog, 32) || !hex(hub, 64) {
+        return Error("invalid readback")
+    }
+    Ok(Receipt(kit, pin, catalog, hub))
+}
+
+fn observe_hubs(s: System, vars: Env, mut children: List[Child]) -> Result[(), String] waits {
+    let (a, b) = pick(s)?
+    let data = snapshot(s, vars)?
+    list.push(mut children, open_box(s, a, data, false)?)
+    list.push(mut children, open_box(s, b, data, true)?)
+    let until = deadline(s, 450)
+    let left = receipt(mut children[0], a, until)
+    let right = receipt(mut children[1], b, until)
+    let ada = left?
+    let ben = right?
+    if ada.kit != ben.kit || ada.pin == ben.pin {
+        return Error("kit mismatch or shared trust")
+    }
+    let _ = stderr.write_line(s.err, "\(a) \(b) kit=\(ada.kit) distinct-owner-keys")
+    if ada.hub == "" || ben.hub == "" {
+        return Error("unavailable")
+    }
+    if ada.catalog == ben.catalog || ada.hub == ben.hub {
+        return Error("shared catalog or Hub Store")
+    }
+    Ok(())
+}
+
+fn drive(
+    s: System,
+    vars: Env,
+    input: Stdin,
+    mut children: List[Child],
+) -> Result[(), String] waits {
+    let mut lines = std.io.lines(Stdin(input), 128)
+    let mut request = ""
+    let mut used = false
+    while std.io.read_line(mut lines, mut request) ?=> |_| "driver read" {
+        if request == "stop" {
+            break
+        }
+        let mut reply = "unavailable"
+        if !used && (request == "scene install" || request == "replay install") {
+            used = true
+            match observe_hubs(s, vars, mut children) {
+                Error("unavailable") => {},
+                Error(why) => {
+                    let _ = stderr.write_line(s.err, why)
+                    reply = "failed"
+                },
+                Ok(()) => {
+                    let _ = stderr.write_line(
+                        s.err,
+                        "distinct catalogs and Hub Stores, owner pairing still required",
+                    )
+                },
+            }
+        }
+        stdout.write_line(s.out, reply) ?=> |_| "driver write"
+    }
+    Ok(())
+}
+
+pub fn main(
+    argv: Args,
+    clock: Clock,
+    random: Random,
+    run: HostExec,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+    vars: Env,
+) -> Result[(), String] waits {
+    let s = System(run, clock, out, err)
+    let Some(arg) = args.get(argv, 0) else {
+        return Error("missing journey seed")
+    }
+    if args.len(argv) != 1 {
+        return Error("expected one argument")
+    }
+    if arg == "--worker-ada" || arg == "--worker-ben" {
+        return worker(s, random, input, arg == "--worker-ben")
+    }
+    let _ = std.int.parse_uint(arg, 10) ?=> |_| "invalid journey seed"
+    let mut children: List[Child] = []
+    let driven = drive(s, vars, input, mut children)
+    let until = deadline(s, 75)
+    let mut clean = true
+    for i in 0u64 .. list.len(children) {
+        if result.is_err(send(mut children[i], b"stop\n", until)) {
+            clean = false
+        }
+    }
+    for i in 0u64 .. list.len(children) {
+        if status(mut children[i], until) != Ok(0u8) {
+            clean = false
+        }
+    }
+    if !clean {
+        return Error("host teardown failed")
+    }
+    take driven
+}

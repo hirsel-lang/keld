@@ -15,13 +15,15 @@ mkdir -p out
   --approve sha256:89f0580ce917c7d4bcf5016d76f71db490e10866ca4f0afd48a0c797dbbca957 -o "$OLDPWD/out/keld-journey")
 ```
 
-For live scenes, build the separate two-host adapter when installed. It
+For live scenes, build the [two-host adapter](../tests/journey-hosts/README.md). It
 requires the host pool selector, Git archive and SSH access to two machines.
 Use disposable installations with separate trust and storage. No live Stores,
 production installs, saved profiles or provider accounts belong in this run.
 
 ```sh
-(cd tests/journey-hosts && "$HIRSEL" build . --grant Exec=host -o "$OLDPWD/out/journey-hosts")
+(cd tests/journey-hosts && "$HIRSEL" build . --grant Exec=host \
+  --approve sha256:100c4e3d65b631ba82cfda5d711fddd78600abe56d8e1f6c822352ef4c9bb9d0 \
+  -o "$OLDPWD/out/journey-hosts")
 export KELD_HOSTS="$PWD/out/journey-hosts"
 out/keld-journey run 42 > out/receipt.ndjson
 out/keld-journey scene draw 42 > out/draw.ndjson
