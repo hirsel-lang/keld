@@ -1,0 +1,57 @@
+// Guest entry for platform@1/platform/hosted_place_host. The Catalog approves
+// after the first refusal and withdraws as soon as the transaction completes.
+pub fn hosted_permission(clock: Clock, seed: places.Seed) -> Result[(), Exit] waits {
+    let _ = host.mono_ns(clock)
+    assert(places.seed_key(seed) == b"session")
+    let exchange = scoped fn(take frame: Bytes) -> Option[Bytes] waits {
+        places.seed_hosted_exchange(seed, frame)
+    }
+    let id = store.StoreId(hi: 1, lo: 2)
+    let op = result.unwrap(hosted_operation(id, 1, "external/item"))
+    assert(list.len(op) == 16 && op == result.unwrap(hosted_operation(id, 1, "external/item")))
+    assert(op != result.unwrap(hosted_operation(id, 2, "external/item")))
+    assert(op != result.unwrap(hosted_operation(id, 1, "lash/1/0/0")))
+    let args = "\"6\""
+    let Error(Denied) = offers.invoke([], op, args, exchange) else {
+        fail("unapproved session")
+    }
+    let seen = result.unwrap(platform.hosted.observe(exchange))
+    assert(list.len(seen.offers) == 1)
+    let chosen = view seen.offers[0].selection
+    let saved = result.unwrap(encoded(chosen))
+    let mut stale = clone(chosen)
+    stale.scope.generation += 1
+    let Error(Denied) = offers.invoke(result.unwrap(encoded(stale)), op, args, exchange) else {
+        fail("a stale selection borrowed the current approval")
+    }
+    let mut first: Bytes = []
+    let mut receipt: Bytes = []
+    let mut recovered = false
+    let reply = offers.invoke(
+        saved,
+        op,
+        args,
+        scoped fn(take frame: Bytes) -> Option[Bytes] waits {
+            let ask: platform.operator.AppHostedAsk = result
+                .unwrap(std.codec.decode_at(std.codec.of(), frame, 9))
+            let answer = places.seed_hosted_exchange(seed, frame)
+            if let HostedIssue(operation, selected, raw) = view ask {
+                assert(operation == op && result.unwrap(encoded(selected)) == saved)
+                assert(raw == result.unwrap(encoded(6u64)))
+                if list.is_empty(first) {
+                    first = take frame
+                    receipt = option.unwrap(take answer)
+                    return None
+                }
+                assert(first == frame && answer == Some(clone(receipt)))
+                recovered = true
+            }
+            take answer
+        },
+    )
+    assert(recovered && result.unwrap(take reply) == "{\"ok\":\"1\"}")
+    let Error(Denied) = offers.invoke(saved, op, args, exchange) else {
+        fail("withdrawn consent authorized recovery")
+    }
+    Ok(())
+}

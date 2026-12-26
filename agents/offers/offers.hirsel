@@ -22,14 +22,18 @@ fn encoded[T: codec](value: T) -> Result[Bytes, ()] {
 
 type Empty: codec {}
 
-fn input_schema(args: Bytes) -> Result[String, ()] {
+fn input_plan(args: Bytes) -> Result[std.json.JsonPlan, ()] {
     let shape = std.codec.restore_schema(args, []) ?=> |_| ()
-    let plan = if std.codec.schema_root(shape) == b"\x00" {
+    if std.codec.schema_root(shape) == b"\x00" {
         let empty: std.codec.Codec[Empty] = std.codec.of()
-        std.json.prepare_schema(std.codec.describe(empty) ?=> |_| (), Strict) ?=> |_| ()
+        Ok(std.json.prepare_schema(std.codec.describe(empty) ?=> |_| (), Strict) ?=> |_| ())
     } else {
-        std.json.prepare_schema(take shape, Strict) ?=> |_| ()
+        Ok(std.json.prepare_schema(take shape, Strict) ?=> |_| ())
     }
+}
+
+fn input_schema(args: Bytes) -> Result[String, ()] {
+    let plan = input_plan(args)?
     let Record(_) = plan.shapes[plan.facts[plan.root].form] else {
         return Error(())
     }

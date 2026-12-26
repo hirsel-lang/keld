@@ -154,6 +154,7 @@ fn test_mint(s: TestSeed, h: Handles, ctx: runner.TriggerContext) -> Result[Gran
         context: Some(runner.share_trigger_context(ctx)),
         clock: s.clock,
         effect: None,
+        hosted: None,
         link: Some(Link(
             net: s.link.net,
             tasks: s.link.tasks,

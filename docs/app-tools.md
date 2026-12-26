@@ -73,19 +73,15 @@ grant and the session checks the caller and current selection again.
 
 ## Execution boundary
 
-**Hosted calls from Lash and MCP currently return a denial.** A checked
-tool can appear in the inventory before the host authorizes its caller.
-
-Both clients run the tool in the [session Place](../agents/session/main.hirsel).
+Lash and MCP run app calls in the [session Place](../agents/session/main.hirsel).
 The [App](../app.hirsel) gives the manager a `Places` grant to create
-sessions. A session receives its own `places.Seed`. Hirsel's
-`places.hosted_exchange` requires an existing `Places` grant narrowed
-to `Hosted`. Using the manager's grant would identify the manager as the
-caller. The session needs an exchange bound to its own serving birth
-without gaining permission to create Places.
+sessions. Each session uses its own `places.Seed` to call
+`places.seed_hosted_exchange` (Hirsel `db885134043`). The host authenticates
+that session's serving birth. The session gains no creation, listing or
+management rights.
 
-Hirsel `e58ee7476a27` lets an operator who owns both installations on
-the same host approve an exact offer on a separately installed app. Set
+An operator who owns both installations on the same host can approve
+an exact offer on a separately installed app. Set
 `AppHostedCaller.install_id` to the installation that owns the session
 Place and supply that Place's physical name and current birth. Keep the
 target app's installation ID in `AppSelection.scope.install_id`. A paired
@@ -95,6 +91,21 @@ The host checks both sides on every use, including receipt recovery.
 Withdrawing the selection, ending the session, or replacing either birth
 or activation stops pending calls and prevents further recovery. Fresh
 consent cannot revive a request made under withdrawn consent.
+
+A tool can appear in the inventory before its caller has host consent.
+For each invocation the [offer client](../agents/offers/hosted.hirsel)
+observes the approved selections and compares the entire stored selection
+byte for byte. It reads the live schema, encodes the arguments and renders
+the application result as strict typed JSON. A returned application error
+is a typed result. A host refusal is a denial. The session checks its own
+grant before every exchange and again before returning the result.
+
+The Store identity, grant number and durable Lash effect or external request
+ID determine a 16-byte operation ID. After a lost issuance reply the client
+repeats issuance once with the same operation, selection and argument bytes.
+Only a recovered transaction can repeat dispatch after an uncertain reply,
+using the same issued request. An unresolved result remains unknown.
+The session never falls back to a signed Wire call.
 
 | Limit | Value |
 | --- | --- |
@@ -108,3 +119,19 @@ The focused law `local/agent_manager@1/main/checked_tool_inventory` uses an
 offer key generated at runtime. It checks owner selection, session consent,
 stale approvals, fresh grants and the tool inventory reconstructed for a
 submitted Lash turn.
+
+The [hosted guest](../agents/session/hosted_laws.hirsel) runs with Hirsel's
+`platform@1/platform/hosted_place_host` Catalog fixture. From the Keld
+workspace, build the guest with the matching rolling kit.
+
+```sh
+hirsel test agents/session --frozen \
+  --entry local/agent_session@1/agent/hosted_permission \
+  --grant Clock --set build.root_limit=536870912 -o caller
+```
+
+Use the resulting executable as the Process caller in Hirsel's
+`tools/tests/fixtures/hosted-caller` launcher. Its nine requests cover
+initial denial, a stale selection, loss of an issuance reply, recovery
+of the original request, a single committed transaction and denial
+after withdrawal.

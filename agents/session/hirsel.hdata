@@ -15,6 +15,7 @@ pkg_v1.Package(
     ],
     dependencies: [
         ("lash", Inherit),
+        ("offers", Inherit),
         ("inference", Inherit),
         ("codebase", Inherit),
         ("analysis", Inherit),
@@ -43,11 +44,13 @@ pkg_v1.Package(
     )),
     place: Some(Place(n_place: Some(1048576))),
     tests: Some(Tests(
+        dependencies: Some([("platform", Toolchain(package: "platform", major: 1, authority: []))]),
         sources: [
             ("driver.hirsel", "agent"),
             ("author.hirsel", "agent"),
             ("tests.hirsel", "agent"),
             ("app_laws.hirsel", "agent"),
+            ("hosted_laws.hirsel", "agent"),
         ],
         root_limit: Some(1610612736),
         grants: [

@@ -240,7 +240,7 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "agents/session",
             ),
-            edges: ["hirsel.ai/analysis@1", "hirsel.ai/codebase@1", "hirsel.ai/inference@1", "hirsel.ai/lash@2", "jwtbind@1", "runner@1", "std@1", "store@1"],
+            edges: ["hirsel.ai/analysis@1", "hirsel.ai/codebase@1", "hirsel.ai/inference@1", "hirsel.ai/lash@2", "jwtbind@1", "local/offers@1", "platform@1", "runner@1", "std@1", "store@1"],
         )),
         ("local/analysis_cli@1", LockRow(
             kind: Member(

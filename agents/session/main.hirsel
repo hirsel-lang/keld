@@ -7,6 +7,7 @@ const READ_BYTES: u64 = 4194304u64
 type Seed: send {
     child: lash.PlaceSession,
     clock: Clock,
+    hosted: Option[places.Seed],
     link: Option[agent.Link]
 }
 
@@ -204,6 +205,7 @@ fn grants_of(s: Seed, h: agent.Handles, take ctx: Option[runner.TriggerContext])
         context: take ctx,
         clock: s.clock,
         effect: None,
+        hosted: s.hosted,
         link: agent.share_link(s.link),
     )
 }
@@ -315,7 +317,7 @@ fn provide(
     let mut public: Bytes = list.with_capacity(32u64)
     let key = secret.sign_key_from_seed(Ed25519, signing_seed, "sign(ed25519)", mut public)
         ?=> |_| Exit(status: 2u8)
-    let bind_seed = Seed(child: clone(child), clock, link: None)
+    let bind_seed = Seed(child: clone(child), clock, hosted: None, link: None)
     let link = agent.Link(net, tasks, random, key: take key)
     Ok(runner.StartupLive(
         wire: Some(LiveBound(
@@ -326,7 +328,7 @@ fn provide(
         triggers: Some(runner.LiveTriggers(
             author: store.Caller(issuer: 0u8, subject: list.new()),
             attempt: Some(runner.LiveMint(
-                seed: Seed(child: take child, clock, link: Some(take link)),
+                seed: Seed(child: take child, clock, hosted: Some(seed), link: Some(take link)),
                 mint: code.describe(mint),
             )),
         )),

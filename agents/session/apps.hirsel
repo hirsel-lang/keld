@@ -642,6 +642,12 @@ fn action_entry(entry: String) -> runner.client.Callee[Action, Result[String, St
     )
 }
 
+fn hosted_operation(id: store.StoreId, grant: u64, request: String) -> Result[Bytes, lash.Refused] {
+    let key = encoded(("keld.hosted.v1", id, grant, clone(request)))?
+    let digest = std.sha256.hash(key)
+    Ok(clone(bytebuf.view_inline(digest, 0, 16)))
+}
+
 fn dispatch(
     g: Grants,
     id: store.StoreId,
@@ -649,16 +655,45 @@ fn dispatch(
     request: String,
     args: String,
 ) -> Outcome waits {
-    let Signed(url, identity) = view b.installed.route else {
-        return Denied("hosted App permission exchange unavailable")
-    }
-    let Some(link) = view g.link else {
-        return Denied("no app signing key")
-    }
     if !live_grant(g, id, b) {
         return Denied("grant is inactive")
     }
     let p = view b.installed.permission
+    let (url, identity) = match view b.installed.route {
+        Hosted(selection) => {
+            let Some(seed) = g.hosted else {
+                return Denied("no serving session")
+            }
+            let Ok(operation) = hosted_operation(id, b.grant, request) else {
+                return Unknown
+            }
+            let answer = offers.invoke(
+                selection,
+                operation,
+                args,
+                scoped fn(take frame: Bytes) -> Option[Bytes] waits {
+                    if !live_grant(g, id, b) {
+                        return None
+                    }
+                    places.seed_hosted_exchange(seed, frame)
+                },
+            )
+            if !live_grant(g, id, b) {
+                return Denied("grant is inactive")
+            }
+            return match take answer {
+                Ok(take json) => Returned(take json),
+                Error(Invalid) => Denied("arguments do not match the checked offer"),
+                Error(Denied) => Denied("app permission is inactive"),
+                Error(Conflict) => Denied("app request conflicts with its original intent"),
+                Error(Uncertain) => Unknown,
+            }
+        },
+        Signed(url, identity) => (clone(url), clone(identity)),
+    }
+    let Some(link) = view g.link else {
+        return Denied("no app signing key")
+    }
     let Ok(grant) = encoded((id, b.grant, clone(p.app), clone(p.birth), clone(p.key))) else {
         return Unknown
     }

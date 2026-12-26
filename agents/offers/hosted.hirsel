@@ -1,0 +1,81 @@
+fn result_json(schema: std.codec.Schema, body: Bytes) -> Result[String, platform.hosted.Error] {
+    let mut json: Bytes = []
+    std.json.write_walked(schema, body, mut json) ?=> |_| Uncertain
+    Ok(string.from_utf8(take json) ?=> |_| Uncertain)
+}
+
+fn outcome(
+    schema: std.codec.Schema,
+    answer: runner.Outcome,
+) -> Result[String, platform.hosted.Error] {
+    match answer {
+        Returned(body) => result_json(schema, body),
+        Refused(_) => Error(Denied),
+        _ => Error(Uncertain),
+    }
+}
+
+fn returned(
+    schema: std.codec.Schema,
+    frame: runner.Frame,
+) -> Result[String, platform.hosted.Error] {
+    let Batch(_, Holder, _, groups, done, local, ..) = frame else {
+        return Error(Uncertain)
+    }
+    if list.len(done) == 1 {
+        return outcome(schema, done[0].outcome)
+    }
+    if list.len(local) == 1 {
+        return outcome(schema, local[0].outcome)
+    }
+    if list.len(groups) == 1 {
+        if let Complete(_, body, _, _) = view groups[0] {
+            return result_json(schema, body)
+        }
+    }
+    Error(Uncertain)
+}
+
+fn issued_call(
+    operation: Bytes,
+    selected: platform.operator.AppHostedOffer,
+    arguments: String,
+    exchange: scoped fn(take Bytes) -> Option[Bytes] waits,
+) -> Result[String, platform.hosted.Error] waits {
+    let checked = platform.hosted.schema(selected, exchange)?
+    let plan = input_plan(checked.args) ?=> |_| Invalid
+    let mut args: Bytes = []
+    std.json.wire_bytes(mut args, plan, arguments) ?=> |_| Invalid
+    let schema = std.codec.restore_schema(checked.result, []) ?=> |_| Invalid
+    let issued = match platform.hosted.issue(operation, selected, args, exchange) {
+        Ok(take saved) => take saved,
+        Error(Uncertain) => platform.hosted.issue(operation, selected, args, exchange)?,
+        Error(why) => return Error(why),
+    }
+    let frame = match platform.hosted.dispatch(issued, exchange) {
+        Ok(take reply) => take reply,
+        Error(
+            Uncertain,
+        ) if checked.offer.kind == Transact && checked.offer.recovery == Some(Recovered) => {
+            platform.hosted.dispatch(issued, exchange) ?=> |_| Uncertain
+        },
+        Error(why) => return Error(why),
+    }
+    returned(schema, frame)
+}
+
+pub fn invoke(
+    selection: Bytes,
+    operation: Bytes,
+    arguments: String,
+    exchange: scoped fn(take Bytes) -> Option[Bytes] waits,
+) -> Result[String, platform.hosted.Error] waits {
+    let seen = platform.hosted.observe(exchange)?
+    for selected in seen.offers {
+        let current = encoded(selected.selection) ?=> |_| Invalid
+        if selection == current {
+            return issued_call(operation, selected, arguments, exchange)
+        }
+    }
+    Error(Denied)
+}

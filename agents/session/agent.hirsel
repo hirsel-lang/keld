@@ -133,6 +133,7 @@ pub type Grants: send {
     context: Option[runner.TriggerContext],
     clock: Clock,
     effect: Option[lash.EffectKey],
+    hosted: Option[places.Seed],
     link: Option[Link]
 }
 
@@ -145,6 +146,7 @@ fn for_effect(g: Grants, ctx: runner.TriggerContext, key: lash.EffectKey) -> Gra
         context: Some(runner.share_trigger_context(ctx)),
         clock: g.clock,
         effect: Some(key),
+        hosted: g.hosted,
         link: share_link(g.link),
     )
 }
