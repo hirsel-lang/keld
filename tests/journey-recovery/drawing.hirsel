@@ -1,3 +1,216 @@
+pub fn invitation_tables(t: Tables) -> invitations.Tables {
+    clone(t.invitations)
+}
+
+fn fingerprint(raw: Bytes) -> Bytes {
+    clone(bytebuf.view_inline(std.sha256.hash(raw), 0, 32))
+}
+
+pub fn checked_offers() -> Result[runner.PermissionProjection, String] {
+    let executable = fingerprint(code.identity(code.describe(register)))
+    let revision = fingerprint(code.identity(code.describe(schema)))
+    let mut registry: runner.Registry[Keys, Tables] = runner.registry()
+    register(mut registry) ?=> |_| "register-mosaic"
+    let mut raw: Bytes = []
+    runner.describe(registry, mut raw) ?=> |_| "describe-mosaic"
+    let codec: std.codec.Codec[List[runner.Described]] = std.codec.of_list()
+    let entries = std.codec.decode(codec, raw) ?=> |_| "mosaic-description"
+    let mut exported: List[runner.Exported] = []
+    for entry in entries {
+        list.push(
+            mut exported,
+            runner.Exported(
+                args_fp: std.codec.fingerprint_of(entry.args),
+                result_fp: std.codec.fingerprint_of(entry.result),
+                described: clone(entry),
+                revision: clone(revision),
+            ),
+        )
+    }
+    let description = runner.Describe(
+        digest: clone(executable),
+        revision: clone(revision),
+        target: "fixture",
+        n_place: PLACE_BYTES,
+        exported: take exported,
+        tables: store.describe_declarations(code.describe(schema)) ?=> |_| "mosaic-tables",
+        bindings: [],
+        hooks: [],
+        host_entries: [],
+        sizing: None,
+    )
+    let member = runner.PermissionMember(
+        member: APP,
+        n_place: PLACE_BYTES,
+        executable: take executable,
+        revision: take revision,
+        release: runner.described_release(description) ?=> |_| "mosaic-release",
+    )
+    Ok(
+        runner.describe_permissions(description, member, main.app_permissions())
+            ?=> |_| "mosaic-offers",
+    )
+}
+
+pub type Scope: send {
+    projection: runner.PermissionProjection,
+    birth: u64,
+    generation: u64,
+}
+
+pub fn restored_session(tx: store.Tx, t: Tables, receipt: invitations.Receipt) -> bool {
+    let key = (clone(receipt.claimant.subject), receipt.entry.selection.offer)
+    let Ok(Some(row)) = store.fetch(tx, t.sessions, key) else {
+        return false
+    }
+    row == receipt
+}
+
+fn bind[A: codec](
+    mut tx: store.Tx,
+    scope: Scope,
+    actor: Bytes,
+    key: String,
+    request: A,
+    nonce: Inline[u8, 16],
+) -> Result[runner.Caller, String] {
+    let checked = view scope.projection
+    let install: Bytes = [9u8; 16]
+    let caller = if list.is_empty(actor) {
+        packed((platform.Key([42u8; 16]) : platform.OperatorIdentity)) ?=> |_| "operator"
+    } else {
+        let who = platform.operator.AppRecipient(authority: b"paired", subject: clone(actor))
+        let Some(take identity) = platform.operator.guest_identity(install, who) else {
+            return Error("guest-identity")
+        }
+        take identity
+    }
+    let raw = packed(request) ?=> |_| "encode-request"
+    for i in 0 .. list.len(checked.offers) {
+        let offer = view checked.offers[i]
+        if offer.key != key {
+            continue
+        }
+        let context = runner.PermissionContext(
+            checked: clone(checked),
+            offer: i,
+            operation: clone(bytebuf.view_inline(nonce, 0, 16)),
+            issuer: [7u8; 16],
+            caller: clone(caller),
+            session: [3u8; 16],
+            grant: [4u8; 16],
+            install_id: clone(install),
+            revision: clone(checked.member.revision),
+            birth: scope.birth,
+            activation: 1,
+            generation: scope.generation,
+            request: clone(bytebuf.view_inline(nonce, 0, 16)),
+            intent: fingerprint(raw),
+        )
+        if !permit(context, offer, raw) {
+            return Error("permission-refused")
+        }
+        let origin = store.GrantOrigin(
+            issuer: clone(context.issuer),
+            install_id: clone(context.install_id),
+            caller: clone(context.caller),
+            session: clone(context.session),
+            revision: clone(context.revision),
+            birth: context.birth,
+            activation: context.activation,
+            generation: context.generation,
+            projection: clone(checked.digest),
+            offer: i,
+            now_ms: store.info(mut tx).at,
+            operation: clone(context.operation),
+            grant: clone(context.grant),
+            request: clone(context.request),
+            intent: clone(context.intent),
+        )
+        store.inherit_grant(mut tx, origin)
+        return Ok(runner.permission_caller(context))
+    }
+    Error("missing-permission")
+}
+
+pub fn withdraw(
+    mut tx: store.Tx,
+    t: Tables,
+    scope: Scope,
+    entry: invitations.Invitation,
+    nonce: Inline[u8, 16],
+) -> Result[(), String] {
+    let request: Manage = Withdraw(packed(entry) ?=> |_| "encode-withdrawal")
+    let owner = bind(mut tx, scope, [], "invite_owner", request, nonce)?
+    let _ = invite_owner(mut tx, t, owner, take request) ?=> |_| "withdraw"
+    Ok(())
+}
+
+pub type Visit: send = IssueSeat | Enter(Bytes) | Read | Stroke
+
+pub type Seen: send = Link(Bytes) | Session(invitations.Receipt) | ReadBack | Painted | Rejected
+
+pub fn visit(
+    mut tx: store.Tx,
+    t: Tables,
+    scope: Scope,
+    actor: Bytes,
+    op: Visit,
+    nonce: Inline[u8, 16],
+) -> Result[Seen, String] {
+    match op {
+        IssueSeat => {
+            let request: Manage = Issue(
+                offer: KEY_SKETCH,
+                recipient: Some((b"paired", clone(actor))),
+                expires_at_ms: store.info(mut tx).at + 600000,
+            )
+            let owner = bind(mut tx, scope, [], "invite_owner", request, nonce)?
+            Ok(Link(invite_owner(mut tx, t, owner, take request) ?=> |_| "issue"))
+        },
+        Enter(raw) => {
+            let request: Join = Redeem(clone(raw))
+            let who = bind(mut tx, scope, actor, "invite_guest", request, nonce)?
+            let reply = invite_guest(mut tx, t, who, take request) ?=> |_| "redeem"
+            let receipt: invitations.Receipt = std.codec.decode(std.codec.of(), reply)
+                ?=> |_| "receipt"
+            if receipt.entry != (link(raw) ?=> |_| "bad-link")
+                || receipt.claimant != (invitations.authenticated(who) ?=> |_| "guest") {
+                return Error("wrong-receipt")
+            }
+            Ok(Session(take receipt))
+        },
+        Read => {
+            let who = bind(mut tx, scope, actor, KEY_READ, (), nonce)?
+            let answer = board_read(tx, t, who, ()) ?=> |_| "read-capacity"
+            match answer.value {
+                Ok(board) => {
+                    let actual = load(tx, t) ?=> |_| "load-board"
+                    if board.version != actual.version || board.cells != actual.cells {
+                        return Error("read-mismatch")
+                    }
+                    Ok(ReadBack)
+                },
+                Error(Forbidden) => Ok(Rejected),
+                _ => Error("read-failed"),
+            }
+        },
+        Stroke => {
+            let paint = Paint(
+                request: clone(bytebuf.view_inline(nonce, 0, 16)),
+                device: "ben",
+                pixels: [Pixel(at: 17, from: 0, to: 5)],
+            )
+            let who = bind(mut tx, scope, actor, KEY_SKETCH, paint, nonce)?
+            match sketch_small(mut tx, t, who, take paint) {
+                Ok(Applied(_)) => Ok(Painted),
+                Error(Forbidden) => Ok(Rejected),
+                _ => Error("stroke-failed"),
+            }
+        },
+    }
+}
+
 pub fn draw(mut tx: store.Tx, t: Tables, before: u8, after: u8) -> Result[(), String] {
     let artist = store.Caller(issuer: ISSUER, subject: b"artist")
     let stroke = Paint(

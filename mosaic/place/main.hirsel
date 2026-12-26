@@ -133,12 +133,12 @@ fn startup() -> FrozenBytes {
 
 fn provide(
     _plan: runner.Closed,
-    take inputs: (Clock, places.Seed),
+    take inputs: (Clock, places.Seed, String, String),
 ) -> Result[runner.StartupLive[mosaic.Keys, mosaic.Tables, mosaic.Keys, ()], Exit] {
-    let (clock, seed) = take inputs
+    let (clock, seed, artist_keys, session_keys) = take inputs
     let refused = Exit(status: 2u8)
-    let artist = verifier(trust.ISSUER_JWKS, clock) ?=> |_| refused
-    let agent = agent_verifier(trust.SESSION_JWKS, clock) ?=> |_| refused
+    let artist = verifier(artist_keys, clock) ?=> |_| refused
+    let agent = agent_verifier(session_keys, clock) ?=> |_| refused
     let keys = keys_of(artist, agent, own_birth(seed))
     Ok(runner.StartupLive(
         wire: Some(LiveBound(
@@ -204,25 +204,31 @@ pub fn main(
     )
 }
 
-// Default deny: the checked-in empty artist key set and empty origin list refuse to
-// serve any credential and admit no browser origin.
 fn serve(
     dir: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
-    args: Args,
+    argv: Args,
     seed: places.Seed,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
-    let origin = std.http_origin.origin_policy(trust.trusted_origins(), false)
-        ?=> |_| Exit(status: 2u8)
+    let mut words: List[String] = list.new()
+    for i in 0u64 .. args.len(argv) {
+        list.push(mut words, string.from(option.unwrap(args.get(argv, i))))
+    }
+    let trust.Installation(
+        artist: take artist,
+        session: take session,
+        origins: take origins,
+    ) = trust.installation(words)?
+    let origin = std.http_origin.origin_policy(take origins, false) ?=> |_| Exit(status: 2u8)
     runner.serve_checked(
         entry,
-        args,
-        hosted(dir, clock, random, tasks, args, take origin)?,
+        argv,
+        hosted(dir, clock, random, tasks, argv, take origin)?,
         code.describe(provide),
-        (clock, seed),
+        (clock, seed, take artist, take session),
         None,
     )
 }

@@ -76,11 +76,17 @@ test("the Keld lock links its own libraries directly and imports the Lash closur
   assert.throws(() => layout(bytes("// unfinished")), {code: "invalid"});
 });
 
+const invitations = "keld.hirsel.ai/invitations@1";
+const {roots: mosaicRoots, names: mosaicNames} = inspectLock(await locked("mosaic"));
+const [issuer] = mosaicRoots;
+
 test("a lock's layout survives formatting and rejects malformed graph edges", async () => {
   const lock = (await locked("mosaic")).toString();
   const reformatted = lock.replace(/^ +/gm, "");
   assert.notEqual(reformatted, lock);
-  assert.deepEqual(layout(bytes(reformatted)), {dirs: ["place"], roots: []});
+  assert.equal(mosaicRoots.length, 1);
+  assert.equal(mosaicNames.get("@" + issuer), invitations);
+  assert.deepEqual(layout(bytes(reformatted)), {dirs: ["place"], roots: [issuer]});
   const bad = lock.replace('edges: ["std@1"]', 'edges: ["missing@1"]');
   assert.notEqual(bad, lock);
   assert.throws(() => layout(bytes(bad)), {code: "invalid"});
@@ -137,6 +143,7 @@ async function fixture() {
 const member = (directory, identity = "") => ({
   directory, identity, diagnostics: [], dropped: 0n, coverage: {tag: "Complete"},
 });
+const invitationMember = () => member("@" + issuer, invitations);
 const answer = members => [{members, compiler_id: "id", revision: "snapshot", target: "test-host", include_tests: true}];
 
 test("saved workspace check preserves inputs and maps diagnostics and safe fixes", async () => {
@@ -153,7 +160,7 @@ test("saved workspace check preserves inputs and maps diagnostics and safe fixes
     const d = {at, rule: "name", message: "Invalid name", declared: option(null), required: option("identifier"),
                related: [{at, role: "use"}],
                fixes: [{applicability: {tag: "Safe"}, edits}, {applicability: {tag: "Maybe"}, edits}]};
-    return answer([member("ws"), {...member("ws/place", "local/mosaic@1"), diagnostics: [d], dropped: 1n}]);
+    return answer([member("ws"), {...member("ws/place", "local/mosaic@1"), diagnostics: [d], dropped: 1n}, invitationMember()]);
   }};
   const result = await checkRevision(client, compiler, "saved");
   assert.equal(result.rev, "saved");
@@ -176,7 +183,7 @@ test("a stopped check never reads the next workspace or returns a partial verdic
   const compiler = {async call() {
     calls++;
     controller.abort();
-    return answer([member("ws"), member("ws/place", "local/mosaic@1")]);
+    return answer([member("ws"), member("ws/place", "local/mosaic@1"), invitationMember()]);
   }};
   await assert.rejects(checkRevision(client, compiler, "saved", options), {code: "cancelled"});
   assert.deepEqual(progress, [{index: 1, total: 2, workspace: "mosaic"}]);
@@ -199,7 +206,7 @@ test("a missing member, a failed workspace or a malformed file cannot produce a 
   assert.equal(report.members.at(-1).coverage, "unavailable");
   data.set("broken/hirsel.lock", bytes("truncated"));
   const broken = await checkRevision(client, {async call() { throw new Error("Missing root"); }}, "saved");
-  assert.deepEqual(broken.members.map(m => m.package), ["mosaic/ (workspace)", "local/mosaic@1", "broken/"]);
+  assert.deepEqual(broken.members.map(m => m.package), ["mosaic/ (workspace)", "local/mosaic@1", invitations, "broken/"]);
   assert.ok(broken.members.every(m => m.coverage === "unavailable"));
   assert.ok(broken.members.some(m => m.reason === "Missing root"));
 });
@@ -210,13 +217,13 @@ test("a worker refusal retains every declared agent entry and the successful sib
   const declared = inspectLock(lock).names.size;
   data.set("agents/hirsel.lock", lock);
   const compiler = {async call(name, request) {
-    if (request.roots.length) throw new Error("Compiler limit reached (wall).");
-    return answer([member("ws"), member("ws/place", "local/mosaic@1")]);
+    if (request.roots.length !== 1) throw new Error("Compiler limit reached (wall).");
+    return answer([member("ws"), member("ws/place", "local/mosaic@1"), invitationMember()]);
   }};
   const report = await checkRevision(client, compiler, "saved");
   const unavailable = report.members.filter(row => row.coverage === "unavailable");
-  assert.equal(report.members.length, declared + 2);
-  assert.equal(report.members.filter(row => row.coverage === "complete").length, 2);
+  assert.equal(report.members.length, declared + 3);
+  assert.equal(report.members.filter(row => row.coverage === "complete").length, 3);
   assert.equal(unavailable.length, declared);
   assert.ok(unavailable.every(row => row.reason === "Compiler limit reached (wall)."));
   const names = new Set(unavailable.map(row => row.package));
@@ -232,15 +239,15 @@ test("input refusal after reading the lock cannot silently erase a member", asyn
   let attempts = 0;
   const report = await checkRevision(client, {async call() { attempts++; }}, "saved");
   assert.equal(attempts, 0);
-  assert.equal(report.members.length, 2);
+  assert.equal(report.members.length, 3);
   assert.ok(report.members.every(m => m.coverage === "unavailable" && /call limit/.test(m.reason)));
 });
 
 test("a complete directory with the wrong identity cannot yield a clean verdict", async () => {
   const {client} = await fixture();
   const report = await checkRevision(client, {call: async () =>
-    answer([member("ws"), member("ws/place", "other/hub@1")])}, "saved");
-  assert.equal(report.members.length, 2);
+    answer([member("ws"), member("ws/place", "other/hub@1"), invitationMember()])}, "saved");
+  assert.equal(report.members.length, 3);
   assert.ok(report.members.every(m => m.coverage === "unavailable" && /identity/.test(m.reason)));
 });
 
@@ -248,9 +255,9 @@ test("unexpected and duplicate coverage rows cannot yield a clean verdict", asyn
   const {client} = await fixture();
   for (const extra of ["ws/outside", "ws/place"]) {
     const report = await checkRevision(client, {call: async () => answer([
-      member("ws"), member("ws/place", "local/mosaic@1"), member(extra),
+      member("ws"), member("ws/place", "local/mosaic@1"), invitationMember(), member(extra),
     ])}, "saved");
-    assert.equal(report.members.length, 2);
+    assert.equal(report.members.length, 3);
     assert.ok(report.members.every(row => row.coverage === "unavailable"));
   }
 });
@@ -265,10 +272,10 @@ test("symbol queries use the nearest saved lock and preserve native site byte of
     assert.equal(method, "analyze");
     assert.equal(request.include_tests, true);
     assert.deepEqual(request.changes, []);
-    assert.deepEqual(request.roots, []);
+    assert.deepEqual(request.roots, [issuer]);
     assert.deepEqual(request.members.map(m => m.directory), ["ws", "ws/place"]);
     calls.push(...request.queries);
-    return [{...answer([member("ws"), member("ws/place", "local/mosaic@1")])[0],
+    return [{...answer([member("ws"), member("ws/place", "local/mosaic@1"), invitationMember()])[0],
       resolution: {tag: "Resolved"}, definition: option(name),
       sites: [{path: "ws/place/main.hirsel", start: 3n, end: 5n, definition: name},
               {path: "@inert/lib.hirsel", start: 0n, end: 1n, definition: name}],
@@ -284,7 +291,7 @@ test("symbol queries use the nearest saved lock and preserve native site byte of
     assert.deepEqual(report.authority, {kinds: ["Clock"], unresolved: null});
     assert.deepEqual(report.sites[0], {path, definition: name, start: 3, end: 5, external: false});
     assert.equal(report.sites[1].external, true);
-    assert.equal(report.members.length, 2);
+    assert.equal(report.members.length, 3);
   }
   assert.deepEqual(calls, [
     {tag: "Definition", value: {path: "ws/place/main.hirsel", offset: 3n}},
@@ -338,14 +345,14 @@ test("a failed Keld workspace leaves both sibling inventories complete", async (
   data.set("other/hirsel.lock", await locked("mosaic"));
   const compiler = {async call(method, request) {
     if (request.roots.length === roots.length) throw new Error("Compiler limit reached (wall).");
-    assert.equal(request.roots.length, 0);
-    return answer([member("ws"), member("ws/place", "local/mosaic@1")]);
+    assert.deepEqual(request.roots, [issuer]);
+    return answer([member("ws"), member("ws/place", "local/mosaic@1"), invitationMember()]);
   }};
   const {members} = await checkRevision(client, compiler, "saved");
-  assert.equal(members.length, names.size + 4);
+  assert.equal(members.length, names.size + 6);
   assert.equal(members.filter(m => m.workspace === "." && m.coverage === "unavailable").length, names.size);
-  assert.equal(members.filter(m => m.workspace === "mosaic" && m.coverage === "complete").length, 2);
-  assert.equal(members.filter(m => m.workspace === "other" && m.coverage === "complete").length, 2);
+  assert.equal(members.filter(m => m.workspace === "mosaic" && m.coverage === "complete").length, 3);
+  assert.equal(members.filter(m => m.workspace === "other" && m.coverage === "complete").length, 3);
 });
 
 test("a draft check applies unsaved puts and deletions over the saved snapshot and maps ranges onto the edited bytes", async () => {
@@ -361,7 +368,7 @@ test("a draft check applies unsaved puts and deletions over the saved snapshot a
     const at = {file: "ws/place/main.hirsel", line: 2n, column: 4n, end_line: 2n, end_column: 5n};
     const d = {at, rule: "name", message: "Invalid name", declared: option(null), required: option(null),
                related: [], fixes: [{applicability: {tag: "Safe"}, edits: [{at, text: "y"}]}]};
-    return answer([member("ws"), {...member("ws/place", "local/mosaic@1"), diagnostics: [d]}]);
+    return answer([member("ws"), {...member("ws/place", "local/mosaic@1"), diagnostics: [d]}, invitationMember()]);
   }};
   const result = await checkDraft(client, compiler, "saved", [
     {path: "mosaic/place/main.hirsel", kind: "file", bytes: edited},
@@ -380,7 +387,7 @@ test("a draft check applies unsaved puts and deletions over the saved snapshot a
   ]);
   assert.deepEqual(request.queries, [{tag: "Diagnostics"}]);
   assert.equal(result.rev, "saved");
-  assert.deepEqual(result.members.map(m => [m.workspace, m.coverage]), [["mosaic", "complete"], ["mosaic", "complete"]]);
+  assert.deepEqual(result.members.map(m => [m.workspace, m.coverage]), Array(3).fill(["mosaic", "complete"]));
   const [d] = result.diagnostics;
   // Line 2, columns 4..5 of the edited text, not of the saved one.
   assert.deepEqual([d.path, d.start, d.end], ["mosaic/place/main.hirsel", 11, 12]);
@@ -394,7 +401,7 @@ test("draft bytes are pinned before reads and a broken sibling stays visible wit
   const calls = [];
   const checking = checkDraft(client, {async call(name, request) {
     calls.push(request.changes);
-    return answer([member("ws"), member("ws/place", "local/mosaic@1")]);
+    return answer([member("ws"), member("ws/place", "local/mosaic@1"), invitationMember()]);
   }}, "saved", [
     {path: "mosaic/place/main.hirsel", kind: "file", bytes: edits},
     {path: "broken/main.hirsel", kind: "file", bytes: bytes("fn broken()")},
@@ -402,14 +409,14 @@ test("draft bytes are pinned before reads and a broken sibling stays visible wit
   edits.fill(0);
   const report = await checking;
   assert.deepEqual(calls, [[{tag: "Put", value: {directory: "ws/place", file: {path: "main.hirsel", content: bytes("fn selected()")}}}]]);
-  assert.deepEqual(report.members.map(m => m.coverage), ["complete", "complete", "unavailable"]);
+  assert.deepEqual(report.members.map(m => m.coverage), ["complete", "complete", "complete", "unavailable"]);
 });
 
 test("a draft the saved inventory cannot answer is refused before the compiler sees it", async () => {
   const {client, data} = await fixture();
   data.set("mosaic/stray.hirsel", bytes("fn stray()"));
   let calls = 0;
-  const compiler = {async call() { calls++; return answer([member("ws"), member("ws/place", "local/mosaic@1")]); }};
+  const compiler = {async call() { calls++; return answer([member("ws"), member("ws/place", "local/mosaic@1"), invitationMember()]); }};
   const put = (path, extra) => ({path, kind: "file", bytes: bytes("fn x()"), ...extra});
   const refusals = [
     [[put("mosaic/hirsel.lock")], /lock/],
@@ -442,9 +449,9 @@ test("Dev advertises draft checks only with a compiler and never writes to the C
   const wire = {state: () => "open", async call(name) { throw new Error("unexpected Codebase call " + name); },
                 async close() {}};
   const compiler = {async call(name, request) {
-    if (name === "inspect_lock") return {members: [["place", "local/mosaic@1"]], pins: []};
+    if (name === "inspect_lock") return {members: [["place", "local/mosaic@1"]], pins: [[issuer, invitations]]};
     assert.equal(request.changes.length, 1);
-    return answer([member("ws"), member("ws/place", "local/mosaic@1")]);
+    return answer([member("ws"), member("ws/place", "local/mosaic@1"), invitationMember()]);
   }};
   const dev = Object.assign(new Dev(wire, "owner", "Dev", compiler), {revision: client.revision, file: client.file});
   assert.ok((await dev.session()).operations.includes("compiler.draft"));
@@ -455,6 +462,7 @@ test("Dev advertises draft checks only with a compiler and never writes to the C
   ], members: [
     {workspace: "mosaic", package: "mosaic/ (workspace)", coverage: "complete", reason: undefined},
     {workspace: "mosaic", package: "local/mosaic@1", coverage: "complete", reason: undefined},
+    {workspace: "mosaic", package: invitations, coverage: "complete", reason: undefined},
   ]});
 });
 

@@ -79,7 +79,7 @@ export function readTurn({status, entries}, index, tool, args) {
   return new TextDecoder("utf-8", {fatal: true}).decode(outcome.value.value);
 }
 
-export function checkAnalysis(raw, brokenLine) {
+export function checkAnalysis(raw, brokenLine, issuer) {
   const result = JSON.parse(raw);
   assert.deepEqual(Object.keys(result), ["Ok"]);
   assert.equal(result.Ok.length, 1);
@@ -88,7 +88,10 @@ export function checkAnalysis(raw, brokenLine) {
   assert.match(answer.compiler_id, /\S/);
   assert.match(answer.target, /\S/);
   assert.match(answer.revision, /^[0-9a-f]{64}$/);
-  assert.deepEqual(answer.members.map(m => m.directory).sort(), ["ws", "ws/place"]);
+  assert.match(issuer, /^[0-9a-f]{64}$/);
+  const pin = "@" + issuer;
+  assert.deepEqual(answer.members.map(m => m.directory).sort(), [pin, "ws", "ws/place"]);
+  assert.equal(answer.members.find(m => m.directory === pin).identity, "keld.hirsel.ai/invitations@1");
   assert.equal(answer.members.find(m => m.directory === "ws").identity, "");
   const place = answer.members.find(m => m.directory === "ws/place");
   assert.equal(place.identity, "local/mosaic@1");

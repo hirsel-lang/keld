@@ -30,7 +30,7 @@ fn analyze(
     let raw = read_file(source, "hirsel.lock", 1048576) ?=> |why| Invalid(clone(why))
     let scope = std.lock.inventory(raw, inventory.limits())
         ?=> |_| Invalid("Invalid workspace lock.")
-    let inputs = collect(source, packages, scope) ?=> |why| Invalid(clone(why))
+    let inputs = collect(source, packages, scope, raw) ?=> |why| Invalid(clone(why))
     let snapshot = open_frozen(source, kit, inputs, raw)?
     let mut answers: List[analysis.Answer] = list.new()
     for q in questions {

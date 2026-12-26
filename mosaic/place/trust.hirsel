@@ -1,11 +1,55 @@
-// The operator replaces these values in the deployed copy. An empty artist key set
-// refuses to serve; an empty session key set serves artists and binds no agent.
-// Native clients that send no Origin are always admitted; list only the exact origin
-// the Mosaic UI is served from.
+// Empty installation defaults deny all credentials and browser origins.
 pub const ISSUER_JWKS: String = "{\"keys\":[]}"
 
 pub const SESSION_JWKS: String = "{\"keys\":[]}"
 
 pub fn trusted_origins() -> List[String] {
     list.new()
+}
+
+pub type Installation: send {
+    artist: String,
+    session: String,
+    origins: List[String],
+}
+
+pub fn installation(words: List[String]) -> Result[Installation, Exit] {
+    let refused = Exit(status: 2u8)
+    let mut artist: Option[String] = None
+    let mut session: Option[String] = None
+    let mut origins: List[String] = list.new()
+    for i in 0u64 .. list.len(words) {
+        let flag = view words[i]
+        if flag != "--artist-jwks" && flag != "--session-jwks" && flag != "--mosaic-origin" {
+            continue
+        }
+        if i + 1 == list.len(words) || string.is_empty(words[i + 1]) {
+            return Error(refused)
+        }
+        let value = view words[i + 1]
+        if flag == "--artist-jwks" && option.is_none(artist) {
+            artist = Some(clone(value))
+        } else if flag == "--session-jwks" && option.is_none(session) {
+            session = Some(clone(value))
+        } else if flag == "--mosaic-origin" {
+            list.push(mut origins, clone(value))
+        } else {
+            return Error(refused)
+        }
+    }
+    let Some(take issuer) = take artist else {
+        if option.is_some(session) || !list.is_empty(origins) {
+            return Error(refused)
+        }
+        return Ok(Installation(
+            artist: ISSUER_JWKS,
+            session: SESSION_JWKS,
+            origins: trusted_origins(),
+        ))
+    }
+    let agent = match take session {
+        Some(take keys) => take keys,
+        None => string.from("{\"keys\":[]}"),
+    }
+    Ok(Installation(artist: take issuer, session: take agent, origins: take origins))
 }

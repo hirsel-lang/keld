@@ -1,7 +1,7 @@
 pkg_v1.Workspace(
     members: [],
     root_package: Some(Package(
-        name: "local/keld_recovery",
+        name: "local/mosaic",
         version: "1.0.0",
         min_hirsel: "0.6.0",
         charge: ChargeV1,
@@ -15,6 +15,9 @@ pkg_v1.Workspace(
             ("os/hub/publication.hirsel", "main"),
             ("os/invitations/invitations.hirsel", "invitations"),
             ("mosaic/place/agent.hirsel", "mosaic"),
+            ("mosaic/place/offers.hirsel", "main"),
+            ("mosaic/place/permissions.hirsel", "mosaic"),
+            ("mosaic/place/sharing.hirsel", "mosaic"),
             ("mosaic/place/mosaic.hirsel", "mosaic"),
             ("tests/journey-recovery/drawing.hirsel", "mosaic"),
             ("tests/journey-recovery/invitation.hirsel", "invitations"),
@@ -27,6 +30,7 @@ pkg_v1.Workspace(
             ("std", Toolchain(package: "std", major: 1, authority: [])),
             ("store", Toolchain(package: "store", major: 1, authority: [])),
             ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+            ("platform", Toolchain(package: "platform", major: 1, authority: [])),
             ("jwtbind", Toolchain(package: "jwtbind", major: 1, authority: [])),
         ],
         program: Some(Program(

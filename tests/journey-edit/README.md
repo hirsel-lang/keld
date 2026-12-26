@@ -22,9 +22,11 @@ Give each root its installed assets, generated SDK, bindings and authorized
 same-origin `session.json`. Every connection uses the issuer and exact
 browser origin for that installation. Start with an empty Inbox. The same
 synthetic project must serve the complete Mosaic workspace under `mosaic/`
-on `main`, including its lock and test sources. Supply the compiler and
-standalone Codebase to the agent session. The change and agent names for the
-seed must be unused.
+on `main`, including its lock, test sources and `place/invitations.hpkg`.
+Supply the compiler and standalone Codebase to the agent session. Deposit
+the canonical invitations package content in Analysis under its locked root.
+The driver checks all three coverage rows against the saved lock. The
+change and agent names for the seed must be unused.
 
 | Root | Required profile |
 | --- | --- |

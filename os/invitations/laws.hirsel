@@ -1,16 +1,9 @@
-fn birth(name: String) -> places.PlaceKey {
-    let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(std.codec.of_string(), mut raw, name))
-    let codec: std.codec.Codec[places.PlaceKey] = std.codec.of()
-    result.unwrap(std.codec.decode(codec, raw))
-}
-
 fn invitation(identity: Bytes, recipient: Option[Recipient]) -> Invitation {
     let digest = std.sha256.hash(b"checked projection")
     Invitation(
         id: Id(issuer: Issuer(identity: clone(identity), installation: b"app"), nonce: [8u8; 16]),
         selection: Selection(
-            birth: birth("first"),
+            birth: 1,
             activation: 3,
             projection: clone(bytebuf.view_inline(digest, 0, 32)),
             offer: 0,
@@ -57,7 +50,7 @@ fn restored(tx: store.Tx, h: Tables, receipt: Receipt) -> Result[(), Refusal] {
                 other.id.issuer.installation = b"other"
             },
             2 => {
-                other.selection.birth = birth("replacement")
+                other.selection.birth = 2
             },
             3 => {
                 other.selection.activation += 1

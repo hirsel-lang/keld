@@ -5,11 +5,14 @@ type Data: shareable + send {
 }
 
 fn recovery_schema(mut d: store.Declare) -> Result[Data, store.Error] {
-    Ok(Data(hub: schema(mut d)?, grants: invitations.schema(mut d)?, board: mosaic.schema(mut d)?))
+    let hub = schema(mut d)?
+    let board = mosaic.schema(mut d)?
+    Ok(Data(hub: take hub, grants: mosaic.invitation_tables(board), board: take board))
 }
 
 type Cut: send {
     parent: store.StoreId,
+    projection: runner.PermissionProjection,
     session: invitations.Receipt,
     saved: SavedUpgrade
 }
@@ -42,47 +45,54 @@ fn book(tx: store.Tx, d: Data) -> Result[References, String] {
     Ok(references(tx, d.hub, admin(), Page(after: None, limit: 16)) ?=> |_| "book-read")
 }
 
-fn fixture_live(entry: invitations.Invitation) -> invitations.Serving {
-    Live(clone(entry.id.issuer), clone(entry.selection), entry.generation)
+fn scope(projection: runner.PermissionProjection, replacement: bool) -> mosaic.Scope {
+    mosaic.Scope(
+        projection: clone(projection),
+        birth: if replacement {
+            42
+        } else {
+            41
+        },
+        generation: if replacement {
+            8
+        } else {
+            7
+        },
+    )
 }
 
-fn observation(entry: invitations.Invitation) -> Observation {
+fn observation(entry: invitations.Invitation, place: store.StoreId) -> Observation {
     Observation(
         issuer: clone(entry.id.issuer.identity),
         installation: clone(entry.id.issuer.installation),
         generation: entry.generation,
-        birth: clone(entry.selection.birth),
+        birth: fixture_key(place, "mosaic"),
         activation: entry.selection.activation,
         route: "https://mosaic.invalid",
     )
 }
 
-fn seed_cut(mut tx: store.Tx, d: Data, nonce: Inline[u8, 16]) -> Result[Cut, String] {
+fn seed_cut(
+    mut tx: store.Tx,
+    d: Data,
+    session: invitations.Receipt,
+    projection: runner.PermissionProjection,
+) -> Result[Cut, String] {
     let parent = book(tx, d)?.hub
-    let ben = invitations.Recipient(authority: b"ben-home", subject: b"ben")
-    let digest = std.sha256.hash(b"fixture-offer")
-    let entry = invitations.Invitation(
-        id: invitations.Id(
-            issuer: invitations.Issuer(identity: b"ada", installation: b"mosaic"),
-            nonce,
-        ),
-        selection: invitations.Selection(
-            birth: fixture_key(parent, "mosaic"),
-            activation: 1,
-            projection: clone(bytebuf.view_inline(digest, 0, 32)),
-            offer: 0,
-        ),
-        generation: 1,
-        recipient: Some(clone(ben)),
-        expires_at_ms: 10000,
-    )
-    let serving = fixture_live(entry)
-    invitations.issue(mut tx, d.grants, serving, entry, 1) ?=> |_| "issue"
-    let session = invitations.redeem(mut tx, d.grants, serving, entry, ben, 2) ?=> |_| "redeem"
-    if session.outcome != Accepted {
-        return Error("no-acceptance")
+    let entry = view session.entry
+    let source = scope(projection, false)
+    if entry.selection.birth != source.birth
+        || entry.generation != source.generation
+        || entry.selection.projection != projection.digest {
+        return Error("wrong-source-scope")
     }
-    let edit = Edit(hub: parent, key: b"board", revision: 0, decision: Confirm(observation(entry)))
+    mosaic.check_drawing(tx, d.board, 1, 5)?
+    let edit = Edit(
+        hub: parent,
+        key: b"board",
+        revision: 0,
+        decision: Confirm(observation(entry, parent)),
+    )
     let Ok(1) = save_reference(mut tx, d.hub, admin(), take edit) else {
         return Error("save-reference")
     }
@@ -103,12 +113,11 @@ fn seed_cut(mut tx: store.Tx, d: Data, nonce: Inline[u8, 16]) -> Result[Cut, Str
     let request = prepare_upgrade(plan, prior) ?=> |_| "prepare-home-intent"
     let saved = SavedUpgrade(hub: parent, request: take request)
     save_upgrade(mut tx, d.hub, admin(), clone(saved)) ?=> |_| "save-home-intent"
-    mosaic.draw(mut tx, d.board, 0, 5)?
-    Ok(Cut(parent, session: take session, saved: take saved))
+    Ok(Cut(parent, projection: clone(projection), session: clone(session), saved: take saved))
 }
 
 fn guard(
-    tx: store.Tx,
+    mut tx: store.Tx,
     d: Data,
     cut: Cut,
     serving: invitations.Serving,
@@ -116,9 +125,11 @@ fn guard(
 ) -> Result[(), String] {
     let session = view cut.session
     let ben = view session.claimant
-    let result = invitations.recover(tx, d.grants, serving, session.entry, ben, 3)
+    let now = store.info(mut tx).at
+    let result = invitations.recover(tx, d.grants, serving, session.entry, ben, now)
         ?=> |_| "recover-grant"
-    let granted = invitations.authorized(tx, d.grants, serving, session, ben, 3) ?=> |_| "authorize"
+    let granted = invitations.authorized(tx, d.grants, serving, session, ben, now)
+        ?=> |_| "authorize"
     if result.outcome != expected || granted != (expected == Accepted) {
         return Error("grant-state")
     }
@@ -129,7 +140,7 @@ fn inspect_book(
     tx: store.Tx,
     d: Data,
     hub: store.StoreId,
-    entry: invitations.Invitation,
+    expected: Observation,
     revision: u64,
     open: bool,
 ) -> Result[(), String] {
@@ -143,7 +154,6 @@ fn inspect_book(
         Closed => false,
     }
     let seen = view row.observation
-    let expected = observation(entry)
     if row.key != b"board"
         || row.revision != revision
         || confirmed != open
@@ -158,28 +168,39 @@ fn inspect_book(
     Ok(())
 }
 
-fn original(mut tx: store.Tx, d: Data, cut: Cut, withdraw: bool) -> Result[(), String] {
+fn original(
+    mut tx: store.Tx,
+    d: Data,
+    cut: Cut,
+    withdraw: bool,
+    nonce: Inline[u8, 16],
+) -> Result[(), String] {
     let entry = view cut.session.entry
-    let serving = fixture_live(entry)
+    let serving: invitations.Serving = Live(
+        clone(entry.id.issuer),
+        clone(entry.selection),
+        entry.generation,
+    )
+    let selected = observation(entry, cut.parent)
     if withdraw {
         mosaic.check_drawing(tx, d.board, 1, 5)?
-        inspect_book(tx, d, cut.parent, entry, 1, true)?
-        guard(tx, d, cut, serving, Accepted)?
+        inspect_book(tx, d, cut.parent, selected, 1, true)?
+        guard(mut tx, d, cut, serving, Accepted)?
         let receipt = Receipt(intent: clone(cut.saved.request.intent))
         let found = saved_upgrade(tx, d.hub, admin(), take receipt) ?=> |_| "lost-home-intent"
         if found.intent.operation != cut.saved.request.intent.operation
             || found.template != cut.saved.request.template {
             return Error("wrong-home-intent")
         }
-        invitations.revoke(mut tx, d.grants, entry.id.issuer, entry) ?=> |_| "withdraw"
+        mosaic.withdraw(mut tx, d.board, scope(cut.projection, false), entry, nonce)?
         let close = Edit(hub: cut.parent, key: b"board", revision: 1, decision: Close)
         let Ok(2) = save_reference(mut tx, d.hub, admin(), take close) else {
             return Error("close")
         }
         mosaic.draw(mut tx, d.board, 5, 9)?
     }
-    inspect_book(tx, d, cut.parent, entry, 2, false)?
-    guard(tx, d, cut, serving, Refused(Revoked))?
+    inspect_book(tx, d, cut.parent, selected, 2, false)?
+    guard(mut tx, d, cut, serving, Refused(Revoked))?
     mosaic.check_drawing(tx, d.board, 2, 9)
 }
 
@@ -192,49 +213,57 @@ fn replacement(
 ) -> Result[(), String] {
     let old = view cut.session.entry
     let mut next = clone(old)
-    next.selection.birth = fixture_key(child, "mosaic")
-    next.generation += 1
-    let fresh = fixture_live(next)
+    let current = scope(cut.projection, true)
+    next.selection.birth = current.birth
+    next.generation = current.generation
+    let fresh: invitations.Serving = Live(
+        clone(old.id.issuer),
+        clone(next.selection),
+        next.generation,
+    )
+    let previous = observation(old, cut.parent)
+    let replacement = observation(next, child)
     mosaic.check_drawing(tx, d.board, 1, 5)?
-    if !invitations.retained_grant(tx, d.grants, cut.session) {
+    if !invitations.retained_grant(tx, d.grants, cut.session)
+        || !mosaic.restored_session(tx, d.board, cut.session) {
         return Error("missing-pre-withdrawal-grant")
     }
     if confirm {
-        inspect_book(tx, d, child, old, 1, false)?
+        inspect_book(tx, d, child, previous, 1, false)?
         let receipt = Receipt(intent: clone(cut.saved.request.intent))
         let Error(Stale) = saved_upgrade(tx, d.hub, admin(), take receipt) else {
             return Error("home-intent-replayed")
         }
-        guard(tx, d, cut, Closed, Refused(Reselect))?
+        guard(mut tx, d, cut, Closed, Refused(Reselect))?
         guard(
-            tx,
+            mut tx,
             d,
             cut,
             Live(clone(old.id.issuer), clone(old.selection), next.generation),
             Refused(Reselect),
         )?
         guard(
-            tx,
+            mut tx,
             d,
             cut,
             Live(clone(old.id.issuer), clone(next.selection), old.generation),
             Refused(Reselect),
         )?
-        guard(tx, d, cut, fresh, Refused(Reselect))?
+        guard(mut tx, d, cut, fresh, Refused(Reselect))?
         let mut edit = Edit(
             hub: child,
             key: b"board",
             revision: 1,
-            decision: Repair(observation(old)),
+            decision: Repair(clone(previous)),
         )
         let Error(Stale) = save_reference(mut tx, d.hub, admin(), clone(edit)) else {
             return Error("repair-reopened")
         }
-        edit.decision = Repair(observation(next))
+        edit.decision = Repair(clone(replacement))
         let Error(Stale) = save_reference(mut tx, d.hub, admin(), clone(edit)) else {
             return Error("repair-replaced")
         }
-        edit.decision = Confirm(observation(next))
+        edit.decision = Confirm(clone(replacement))
         edit.hub = cut.parent
         let Error(Stale) = save_reference(mut tx, d.hub, admin(), clone(edit)) else {
             return Error("former-hub-confirmed")
@@ -244,35 +273,11 @@ fn replacement(
         let Error(Denied) = save_reference(mut tx, d.hub, ben, clone(edit)) else {
             return Error("ben-confirmed")
         }
-        inspect_book(tx, d, child, old, 1, false)?
+        inspect_book(tx, d, child, previous, 1, false)?
         let Ok(2) = save_reference(mut tx, d.hub, admin(), take edit) else {
             return Error("owner-confirmation")
         }
     }
-    inspect_book(tx, d, child, next, 2, true)?
-    let jo = invitations.Recipient(authority: b"paired", subject: b"jo")
-    let mut selected = clone(next)
-    selected.id.nonce[0] = selected.id.nonce[0] ^ 1u8
-    selected.recipient = Some(clone(jo))
-    if confirm {
-        invitations.issue(mut tx, d.grants, fresh, selected, 4) ?=> |_| "fresh-offer"
-        let accepted = invitations.redeem(mut tx, d.grants, fresh, selected, jo, 5)
-            ?=> |_| "fresh-redemption"
-        if accepted.outcome != Accepted {
-            return Error("jo-refused")
-        }
-    }
-    let current = invitations.recover(tx, d.grants, fresh, selected, jo, 6) ?=> |_| "fresh-read"
-    if invitations.authorized(tx, d.grants, fresh, current, jo, 6) != Ok(true)
-        || invitations.authorized(tx, d.grants, fresh, current, cut.session.claimant, 6)
-            != Ok(false) {
-        return Error("changed-recipient")
-    }
-    guard(tx, d, cut, fresh, Refused(Reselect))?
-    let retry = invitations.redeem(mut tx, d.grants, fresh, old, cut.session.claimant, 6)
-        ?=> |_| "replay"
-    if retry.outcome != Refused(Reselect) {
-        return Error("old-nonce-accepted")
-    }
-    Ok(())
+    inspect_book(tx, d, child, replacement, 2, true)?
+    guard(mut tx, d, cut, fresh, Refused(Reselect))
 }

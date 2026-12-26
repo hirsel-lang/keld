@@ -52,15 +52,17 @@ export async function inspect(page, app, service, query) {
         const entries = await client.revision(query.rev);
         const file = entries.find(e => e.path === source);
         const text = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(await client.file(file.file));
+        let lock;
         if (query.workspace) {
           for (const e of entries) {
-            if (e.path !== source && /^mosaic\/(hirsel\.(hdata|lock)|place\/.*\.(hirsel|hdata))$/.test(e.path)) {
+            if (e.path !== source && /^mosaic\/(hirsel\.(hdata|lock)|place\/.*\.(hirsel|hdata|hpkg))$/.test(e.path)) {
               const content = await client.file(e.file);
+              if (e.path === "mosaic/hirsel.lock") lock = new TextDecoder("utf-8", {fatal:true}).decode(content);
               if (e.kind !== "file" || content.length !== e.size) throw Error("invalid Mosaic workspace");
             }
           }
         }
-        return {head, entries, text};
+        return {head, entries, text, lock};
       }
       if (query.change) {
         const change = await client.change(query.change);

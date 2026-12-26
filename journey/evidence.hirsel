@@ -1,4 +1,5 @@
-const LAW: String = "local/invitations@1/invitations/independent_redemptions_under_power_cuts"
+const LAW: String =
+    "keld.hirsel.ai/invitations@1/invitations/independent_redemptions_under_power_cuts"
 
 type Plan {
     seed: u64,

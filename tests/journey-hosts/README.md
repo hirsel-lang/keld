@@ -54,6 +54,11 @@ and ready status, then calls `main/catalog`, `main/list_apps` and
 requires distinct Catalog and Hub Store identities. No credential, Store
 content or launch URL goes into the receipt.
 
+The [guest adapter](guest/README.md) handles issuer approval, the one-use
+browser form, Query pulls and recovered guest strokes. Its protocol tests
+use scripted operator replies. Live calls require a paired owner, deployed
+selections and a verified recipient.
+
 ## Current boundary
 
 On shared kit `ffcb0f045d6`, both Hub recipes passed verification on separate

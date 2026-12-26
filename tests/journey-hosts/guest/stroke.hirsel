@@ -1,0 +1,150 @@
+pub type Pixel: codec + send {
+    at: u32,
+    from: u8,
+    to: u8,
+}
+
+type Paint: codec {
+    request: Bytes,
+    device: String,
+    pixels: List[Pixel],
+}
+
+pub type Receipt: codec + send {
+    stroke: u64,
+    version: u64,
+}
+
+pub type Clash: codec + send {
+    version: u64,
+    cells: List[u32],
+}
+
+pub type Outcome: codec + send = Applied(Receipt) | Clashed(Clash)
+
+pub type MosaicError: codec + send = Forbidden | Invalid(String) | Missing(String) | Stale | Store
+
+pub opaque type Stroke {
+    guest: platform.operator.AppGuest,
+    operation: Bytes,
+    args: Bytes,
+    issued: Option[platform.browser.GuestRequest],
+}
+
+fn sketch(choice: platform.operator.AppSelection) -> bool {
+    choice.scope.member == "mosaic" && choice.interface == "drawing" && choice.key == "sketch_small"
+}
+
+fn check_sketch(
+    grant: Grant,
+    recipient: platform.operator.AppRecipient,
+    exchange: Exchange,
+) -> Result[(), Failure] waits {
+    if !sketch(grant.choice) {
+        return Error(Denied)
+    }
+    let (_, _, offer) = observed(grant, recipient, exchange)?
+    if offer.kind != Transact || offer.recovery != Some(Recovered) {
+        return Error(Changed)
+    }
+    Ok(())
+}
+
+pub fn approve_sketch(
+    mut grant: Grant,
+    clock: Clock,
+    owner: platform.browser.Session,
+    recipient: platform.operator.AppRecipient,
+    publication: u64,
+    origin: String,
+    until_ms: u64,
+    exchange: Exchange,
+) -> Result[Approval, Failure] waits {
+    approve_with(
+        mut grant,
+        clock,
+        owner,
+        recipient,
+        Site(publication, clone(origin)),
+        until_ms,
+        exchange,
+        scoped fn(g: Grant, channel: Exchange) -> Result[(), Failure] waits {
+            check_sketch(g, recipient, channel)
+        },
+    )
+}
+
+pub fn begin_stroke(
+    grant: Grant,
+    operation: Bytes,
+    device: String,
+    pixels: List[Pixel],
+) -> Result[Stroke, Failure] {
+    let Active(guest) = view grant.state else {
+        return Error(Denied)
+    }
+    if !sketch(grant.choice) || list.len(operation) != 16 {
+        return Error(Denied)
+    }
+    let paint = Paint(request: clone(operation), device: clone(device), pixels: clone(pixels))
+    let mut args: Bytes = []
+    std.codec.encode(std.codec.of(), mut args, paint) ?=> |_| Denied
+    Ok(Stroke(guest: clone(guest), operation: clone(operation), args: take args, issued: None))
+}
+
+pub fn stream_id(stroke: Stroke) -> Option[Bytes] {
+    let Some(issued) = view stroke.issued else {
+        return None
+    }
+    Some(platform.browser.guest_request_id(issued))
+}
+
+pub fn submit_stroke(
+    mut stroke: Stroke,
+    grant: Grant,
+    clock: Clock,
+    recipient: platform.operator.AppRecipient,
+    exchange: Exchange,
+) -> Result[Result[Outcome, MosaicError], Failure] waits {
+    let Active(guest) = view grant.state else {
+        return Error(Denied)
+    }
+    if guest != stroke.guest {
+        return Error(Denied)
+    }
+    check_sketch(grant, recipient, exchange)?
+    let issued = platform.browser.issue_guest(
+        guest,
+        stroke.operation,
+        stroke.args,
+        host.wall_ms(clock),
+        exchange,
+    )
+        ?=> |why| Host(take why)
+    if let Some(prior) = stream_id(stroke) {
+        if prior != platform.browser.guest_request_id(issued) {
+            return Error(Changed)
+        }
+    }
+    stroke.issued = Some(take issued)
+    let Some(request) = view stroke.issued else {
+        return Error(InvalidReply)
+    }
+    let frame = platform.browser.dispatch_guest(request, host.wall_ms(clock), exchange)
+        ?=> |why| Host(take why)
+    let Batch(_, _, _, _, done, ..) = view frame else {
+        return Error(InvalidReply)
+    }
+    let Returned(body) = view done[0].outcome else {
+        return Error(Execution(clone(done[0].outcome)))
+    }
+    let result: Result[
+        Outcome,
+        MosaicError,
+    ] = std.codec.decode(std.codec.of(), body) ?=> |_| InvalidReply
+    check_sketch(grant, recipient, exchange)?
+    if host.wall_ms(clock) >= guest.until_ms {
+        return Error(Host(Expired))
+    }
+    Ok(take result)
+}

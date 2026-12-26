@@ -5,9 +5,9 @@
 //
 //   node mosaic/ui/build.mjs
 //   node tests/mosaic.live.mjs stage DIR
-//     DIR/ws is the mosaic package trusting only a fresh key and http://mosaic.localhost.
+//   hirsel fetch DIR/ws/place
 //   hirsel sdk ts DIR/ws/place --frozen --browser-only --output DIR/web/sdk/mosaic
-//   hirsel dev DIR/ws/place --port PORT --no-reload
+//   hirsel dev DIR/ws/place --port PORT --no-reload -- --artist-jwks "$(cat DIR/artist.json)" --mosaic-origin http://mosaic.localhost
 //   node tests/mosaic.live.mjs drive DIR ws://127.0.0.1:PORT/hirsel OUTPUT_DIR
 //   After restarting the same Place on the same store:
 //     node tests/mosaic.live.mjs verify DIR ws://127.0.0.1:PORT/hirsel
@@ -39,15 +39,7 @@ if (mode === "stage" && dir) {
   const pub = publicKey.export({format: "jwk"});
   await writeFile(join(dir, "key.json"), JSON.stringify(privateKey.export({format: "jwk"})), {mode: 0o600});
   const jwks = JSON.stringify({keys: [{kty: "OKP", crv: "Ed25519", alg: "EdDSA", x: pub.x}]});
-  const trust = join(ws, "place/trust.hirsel");
-  const source = await readFile(trust, "utf8");
-  const empty = JSON.stringify('{"keys":[]}');
-  const issuer = `pub const ISSUER_JWKS: String = ${empty}`;
-  assert.ok(source.includes(issuer) && source.includes("list.new()"));
-  assert.ok(source.includes(`pub const SESSION_JWKS: String = ${empty}`));
-  await writeFile(trust, source
-    .replace(issuer, `pub const ISSUER_JWKS: String = ${JSON.stringify(jwks)}`)
-    .replace("list.new()", `[${JSON.stringify(origin)}]`));
+  await writeFile(join(dir, "artist.json"), jwks, {mode: 0o600});
   // wire.js reaches the generated client at ../sdk/client, so the page root mirrors that.
   await mkdir(join(dir, "web/bindings"), {recursive: true});
   await cp(join(repo, "dev/bindings/wire.js"), join(dir, "web/bindings/wire.js"));

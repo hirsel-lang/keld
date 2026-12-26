@@ -1,0 +1,78 @@
+pub fn board_read(
+    tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take _input: (),
+) -> Result[runner.Answer[Result[Board, MosaicError]], Capacity] {
+    let value = match access(tx, t, caller, KEY_READ) {
+        Ok(_) => load(tx, t),
+        Error(take error) => Error(take error),
+    }
+    Ok(runner.Answer(value: take value, covers: runner.covers()))
+}
+
+pub fn sketch_small(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take p: Paint,
+) -> Result[Outcome, MosaicError] {
+    let _ = access(tx, t, caller, KEY_SKETCH)?
+    apply_paint(mut tx, t, caller, take p, SKETCH_CELLS)
+}
+
+pub fn paint_full(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take p: Paint,
+) -> Result[Outcome, MosaicError] {
+    let _ = access(tx, t, caller, KEY_PAINT)?
+    apply_paint(mut tx, t, caller, take p, CELLS)
+}
+
+pub type Drawing: codec + send {
+    cells: Bytes,
+}
+
+fn drawing(tx: store.Tx, t: Tables) -> Result[Drawing, MosaicError] {
+    let Board(version: _, cells: take cells) = load(tx, t)?
+    Ok(Drawing(cells: take cells))
+}
+
+pub fn export_drawing(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take _input: (),
+) -> Result[Drawing, MosaicError] {
+    let _ = access(tx, t, caller, "export_drawing")?
+    drawing(tx, t)
+}
+
+pub fn import_drawing(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take source: Drawing,
+) -> Result[(), MosaicError] {
+    let _ = access(tx, t, caller, "import_drawing")?
+    initialize(mut tx, t, take source)
+}
+
+fn initialize(mut tx: store.Tx, t: Tables, take source: Drawing) -> Result[(), MosaicError] {
+    if store.contains(tx, t.boards, BOARD) ?=> |_| Store {
+        return Error(Invalid("board already initialized"))
+    }
+    if list.len(source.cells) != CELLS {
+        return Error(Invalid("drawing size"))
+    }
+    for cell in source.cells {
+        if cell > COLOURS {
+            return Error(Invalid("drawing colour"))
+        }
+    }
+    let Drawing(cells: take cells) = take source
+    store.put(mut tx, t.boards, BOARD, Board(version: 0, cells: take cells)) ?=> |_| Store
+    Ok(())
+}

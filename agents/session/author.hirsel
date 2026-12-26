@@ -216,7 +216,7 @@ fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         identity,
     ) in [
         ("check-keld", ".", 34u64, "ws/os/hub", "local/hub@1"),
-        ("check-mosaic", "mosaic", 2u64, "ws/place", "local/mosaic@1"),
+        ("check-mosaic", "mosaic", 3u64, "ws/place", "local/mosaic@1"),
     ] {
         let Some(report) = returned(r, id) else {
             let args = "{\"rev\":\"\(rev)\",\"workspace\":\"\(root)\",\"operation\":\"diagnostics\"}"

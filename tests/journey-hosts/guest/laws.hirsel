@@ -1,0 +1,373 @@
+fn permission_page(site: bool) -> platform.operator.AppPermissions {
+    let member = if site {
+        "mosaic"
+    } else {
+        "calendar"
+    }
+    let scope = platform.operator.AppScope(
+        tenant: "t",
+        alias: clone(member),
+        member: clone(member),
+        install_id: if site {
+            [2u8; 16]
+        } else {
+            [3u8; 16]
+        },
+        revision: [4u8; 32],
+        root: [5u8; 32],
+        release: None,
+        birth: 11,
+        activation: 3,
+        generation: 7,
+        digest: [6u8; 32],
+    )
+    let offer = runner.PermissionOffer(
+        key: if site {
+            "board_read"
+        } else {
+            "calendar.read"
+        },
+        interface: if site {
+            "drawing"
+        } else {
+            "agenda"
+        },
+        identity: if site {
+            b"read-board"
+        } else {
+            b"read-event"
+        },
+        member: clone(member),
+        kind: Query,
+        recovery: None,
+        args_fp: 1,
+        result_fp: 2,
+        args_max: 8,
+        reply_max: 4096,
+        review: "Read",
+    )
+    let mut other = clone(offer)
+    other.key = "another"
+    other.identity = b"unrelated"
+    platform.operator.AppPermissions(
+        version: 1,
+        scope: clone(scope),
+        projection: runner.PermissionProjection(
+            version: 1,
+            member: runner.PermissionMember(
+                member: clone(member),
+                n_place: 16777216,
+                executable: [7u8; 32],
+                revision: clone(scope.revision),
+                release: [8u8; 32],
+            ),
+            offers: [take other, take offer],
+            digest: clone(scope.digest),
+        ),
+    )
+}
+
+fn selected(page: platform.operator.AppPermissions) -> platform.operator.AppSelection {
+    let offer = view page.projection.offers[1]
+    platform.operator.AppSelection(
+        scope: clone(page.scope),
+        key: clone(offer.key),
+        interface: clone(offer.interface),
+        identity: clone(offer.identity),
+    )
+}
+
+fn issuer_for(site: bool) -> invitations.Issuer {
+    invitations.Issuer(
+        identity: if site {
+            [9u8; 16]
+        } else {
+            [10u8; 16]
+        },
+        installation: clone(permission_page(site).scope.install_id),
+    )
+}
+
+fn jo() -> platform.operator.AppRecipient {
+    platform.operator.AppRecipient(authority: b"issuer", subject: b"jo")
+}
+
+fn redeem(
+    mut tx: store.Tx,
+    tables: invitations.Tables,
+    site: bool,
+) -> Result[invitations.Receipt, invitations.Refusal] {
+    let page = permission_page(site)
+    let issuer = issuer_for(site)
+    let live = invitations.serving(issuer, page, selected(page))?
+    let Live(_, selection, generation) = view live else {
+        return Error(Reselect)
+    }
+    let who = invitations.guest(issuer, jo())?
+    let invitation = invitations.Invitation(
+        id: invitations.Id(issuer: clone(issuer), nonce: [1u8; 16]),
+        selection: clone(selection),
+        generation,
+        recipient: Some(clone(who)),
+        expires_at_ms: 10,
+    )
+    invitations.issue(mut tx, tables, live, invitation, 1)?
+    let receipt = invitations.redeem(mut tx, tables, live, invitation, who, 2)?
+    assert(receipt.outcome == Accepted)
+    let recovered = invitations.recover(tx, tables, live, invitation, who, 12)?
+    assert(receipt == recovered)
+    Ok(take recovered)
+}
+
+type Transcript {
+    site: bool,
+    approvals: u64,
+    pulls: u64,
+    closes: u64,
+}
+
+fn reply(
+    mut tape: Transcript,
+    take ask: platform.operator.Ask,
+) -> Option[platform.operator.Answer] {
+    let page = permission_page(tape.site)
+    let issuer = issuer_for(tape.site)
+    let guest = platform.operator.AppGuest(
+        issuer: clone(issuer.identity),
+        id: [11u8; 16],
+        until_ms: 300012,
+    )
+    let catalog = platform.operator.CatalogStore(hi: 43, lo: 71)
+    let packet = option.unwrap(pinned(catalog, ask))
+    let size: u32 = list.word_le(packet, 0)
+    assert(int.widen(size) + 4u64 == list.len(packet))
+    let PinnedAsk(
+        43,
+        71,
+        take body,
+    ) = option
+        .unwrap(platform.operator.decode_ask(clone(list.slice(packet, 4, list.len(packet))))) else {
+        fail("operator request escaped its Catalog")
+    }
+    let inner = option.unwrap(platform.operator.decode_ask(body))
+    match inner {
+        AppSessionAsk(
+            until,
+        ) => Some(AppGrantAnswer(platform.operator.AppGrant(
+            issuer: clone(issuer.identity),
+            session: [12u8; 16],
+            grant: [13u8; 16],
+            caller: b"owner",
+            until_ms: until,
+        ))),
+        AppPermissionsAsk(tenant, alias, member) => {
+            assert(
+                tenant == page.scope.tenant
+                    && alias == page.scope.alias
+                    && member == page.scope.member,
+            )
+            return Some(AppPermissionsAnswer(Some(take page)))
+        },
+        AppGuestReaderAsk(choice, recipient, until) => {
+            assert(!tape.site && platform.browser.same_selection(choice, selected(page)))
+            assert(recipient.authority == jo().authority && recipient.subject == jo().subject)
+            assert(until == guest.until_ms)
+            tape.approvals += 1
+            Some(AppGuestReaderAnswer(take guest))
+        },
+        AppGuestHandoffAsk(choice, publication, origin, recipient, until) => {
+            assert(tape.site && platform.browser.same_selection(choice, selected(page)))
+            assert(publication == 23 && origin == "https://join.test")
+            assert(recipient.authority == jo().authority && recipient.subject == jo().subject)
+            assert(until == guest.until_ms)
+            tape.approvals += 1
+            Some(AppGuestHandoffAnswer(
+                take guest,
+                "https://drawing.test/hirsel/handoff",
+                [b'1'; 64],
+            ))
+        },
+        AppGuestQueryAsk(handle, args) => {
+            assert(handle == guest && !tape.site)
+            assert(result.unwrap(std.codec.decode(std.codec.of_u64(), args)) == 7)
+            tape.pulls += 1
+            let frame: runner.FrontResult = Answer(Batch(
+                8,
+                Holder,
+                0,
+                [Complete(1, b"event", [], [])],
+                [],
+                [],
+                [],
+                None,
+                None,
+            ))
+            let mut raw: Bytes = [0u8]
+            result.unwrap(std.codec.encode(std.codec.of(), mut raw, frame))
+            Some(AppResultAnswer(take raw))
+        },
+        AppGuestEndAsk(handle) => {
+            assert(handle == guest)
+            tape.closes += 1
+            if tape.closes == 1 {
+                None
+            } else {
+                Some(AppAcceptedAnswer)
+            }
+        },
+        _ => fail("unexpected operator request"),
+    }
+}
+
+fn exercise(
+    mut db: store.Db,
+    tables: invitations.Tables,
+    clock: Clock,
+    site: bool,
+    exchange: Exchange,
+) -> Result[(), String] waits {
+    let claim = store.run(
+        mut db,
+        None,
+        (store.copy_env(tables), site),
+        fn(
+            mut tx: store.Tx,
+            env: (invitations.Tables, bool),
+        ) -> Result[invitations.Receipt, invitations.Refusal] {
+            redeem(mut tx, env.0, env.1)
+        },
+    )
+        ?=> |_| "redeem"
+    let Committed(saved) = take claim else {
+        return Error("claim refused")
+    }
+    store.durable(mut db, saved.ticket) ?=> |_| "claim durability"
+    let receipt = view saved.value
+    let choice = selected(permission_page(site))
+    let owner = result.unwrap(platform.browser.start(310000, 12, exchange))
+    let target: Target = if site {
+        Site(23, "https://join.test")
+    } else {
+        Reader
+    }
+    let mut stale = clone(choice)
+    stale.scope.generation += 1
+    let mut replaced = result.unwrap(retain(receipt, stale))
+    assert(result
+        .is_err(approve(mut replaced, db, tables, clock, owner, jo(), target, 400000, exchange)))
+    let mut grant = result.unwrap(retain(receipt, choice))
+    let mut other = jo()
+    other.authority = b"another"
+    assert(result
+        .is_err(approve(mut grant, db, tables, clock, owner, other, target, 400000, exchange)))
+    let approved = result
+        .unwrap(approve(mut grant, db, tables, clock, owner, jo(), target, 400000, exchange))
+    assert(result.unwrap(invitations.authenticated(approved.caller)) == receipt.claimant)
+    assert(result
+        .is_err(approve(mut grant, db, tables, clock, owner, jo(), target, 400000, exchange)))
+    let mut cursor: Bytes = []
+    std.codec.put_u64(mut cursor, 7)
+    assert(result.is_err(pull(grant, db, tables, clock, other, cursor, exchange)))
+    if site {
+        let Some(form) = view approved.form else {
+            return Error("missing form")
+        }
+        assert(form.url == "https://drawing.test/hirsel/handoff" && form.code == [b'1'; 64])
+    } else {
+        assert(option.is_none(approved.form))
+        assert(result.unwrap(pull(grant, db, tables, clock, jo(), cursor, exchange)) == b"event")
+        let withdrawn = store.run(
+            mut db,
+            None,
+            (store.copy_env(tables), clone(receipt.entry)),
+            fn(
+                mut tx: store.Tx,
+                env: (invitations.Tables, invitations.Invitation),
+            ) -> Result[(), invitations.Refusal] {
+                invitations.revoke(mut tx, env.0, env.1.id.issuer, env.1)
+            },
+        )
+            ?=> |_| "revoke"
+        let Committed(stop) = take withdrawn else {
+            return Error("withdrawal refused")
+        }
+        store.durable(mut db, stop.ticket) ?=> |_| "withdrawal durability"
+        assert(result.is_err(pull(grant, db, tables, clock, jo(), cursor, exchange)))
+    }
+    let CloseUncertain = end(mut grant, exchange) else {
+        return Error("reported a lost close as confirmed")
+    }
+    assert(result.is_err(pull(grant, db, tables, clock, jo(), cursor, exchange)))
+    let CloseConfirmed = end(mut grant, exchange) else {
+        return Error("close retry")
+    }
+    Ok(())
+}
+
+fn mismatched_owner(clock: Clock, random: Random) waits {
+    let (network, take port) = provide.net(bytes 65536)
+    drop(take port)
+    let mut public: Bytes = list.with_capacity(32)
+    let mut pin: Bytes = list.with_capacity(32)
+    let signer = result.unwrap(secret.sign_key(Ed25519, random, "sign(ed25519)", mut public))
+    let _ = result.unwrap(secret.sign_key(Ed25519, random, "sign(ed25519)", mut pin))
+    assert(public != pin)
+    let owner = Owner(
+        network,
+        random,
+        clock,
+        peer: std.net.localhost(443),
+        pin: clone(pin),
+        public: take pin,
+        signer: take signer,
+        catalog: platform.operator.CatalogStore(hi: 43, lo: 71),
+    )
+    let Error(
+        Uncertain,
+    ) = with_owner(
+        owner,
+        scoped fn(
+            exchange: Exchange,
+        ) -> Result[platform.browser.Session, platform.browser.Error] waits {
+            platform.browser.start(310000, 12, exchange)
+        },
+    ) else {
+        fail("opened owner session with mismatched signer")
+    }
+}
+
+@test
+fn issuer_approved_delivery(tasks: Tasks) -> Result[(), String] waits {
+    let (clock, _) = provide.clock(0, 12)
+    let random = provide.random(49)
+    mismatched_owner(clock, random)
+    for site in [false, true] {
+        let (dir, server) = std.sim.fs.mount(tasks, clock, std.sim.fs.new(), 262144, bytes 16777216)
+        let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options())
+            ?=> |_| "open"
+        let tables = store.bind_declaration(mut db, Migrate, invitations.schema) ?=> |_| "schema"
+        let mut tape = Transcript(site, approvals: 0, pulls: 0, closes: 0)
+        exercise(
+            mut db,
+            tables,
+            clock,
+            site,
+            scoped fn(take ask: platform.operator.Ask) -> Option[platform.operator.Answer] waits {
+                reply(mut tape, take ask)
+            },
+        )?
+        assert(tape.approvals == 1 && tape.closes == 2)
+        assert(
+            tape.pulls
+                == if site {
+                    0u64
+                } else {
+                    1u64
+                },
+        )
+        store.close(take db) ?=> |_| "close"
+        drop(take dir)
+        let _ = std.sim.fs.power_cut(take server, std.sim.world.plan(49)) ?=> |_| "cleanup"
+    }
+    Ok(())
+}

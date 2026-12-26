@@ -1,0 +1,284 @@
+fn sketch_page() -> platform.operator.AppPermissions {
+    let mut page = permission_page(true)
+    page.projection.offers[1].key = "sketch_small"
+    page.projection.offers[1].identity = b"paint-small"
+    page.projection.offers[1].kind = Transact
+    page.projection.offers[1].recovery = Some(Recovered)
+    page.projection.offers[1].args_max = 4096
+    take page
+}
+
+fn sketch_receipt() -> invitations.Receipt {
+    let page = sketch_page()
+    let issuer = issuer_for(true)
+    let Live(
+        _,
+        take selection,
+        generation,
+    ) = result.unwrap(invitations.serving(issuer, page, selected(page))) else {
+        fail("missing checked offer")
+    }
+    let who = result.unwrap(invitations.guest(issuer, jo()))
+    invitations.Receipt(
+        entry: invitations.Invitation(
+            id: invitations.Id(issuer: take issuer, nonce: [8u8; 16]),
+            selection: take selection,
+            generation,
+            recipient: Some(clone(who)),
+            expires_at_ms: 10,
+        ),
+        claimant: take who,
+        outcome: Accepted,
+    )
+}
+
+fn cells(count: u32) -> List[Pixel] {
+    let mut pixels: List[Pixel] = []
+    for at in 0u32 .. count {
+        list.push(mut pixels, Pixel(at, from: 0, to: 5))
+    }
+    take pixels
+}
+
+fn encoded[T: codec](value: T) -> Bytes {
+    let mut raw: Bytes = []
+    result.unwrap(std.codec.encode(std.codec.of(), mut raw, value))
+    take raw
+}
+
+fn completion(id: Bytes, outcome: runner.Outcome) -> platform.operator.Answer {
+    let done = runner.Done(
+        stream: result.unwrap(std.codec.decode(std.codec.of(), id)),
+        p: 0,
+        outcome: clone(outcome),
+    )
+    let result: runner.FrontResult = Answer(Batch(
+        9,
+        Holder,
+        0,
+        [],
+        [take done],
+        [],
+        [],
+        None,
+        None,
+    ))
+    let mut raw: Bytes = [0u8]
+    list.append(mut raw, encoded(result))
+    AppResultAnswer(take raw)
+}
+
+type Writes {
+    issues: u64,
+    dispatches: u64,
+    closes: u64,
+    first: Option[Bytes],
+}
+
+fn stroke_reply(
+    mut tape: Writes,
+    take ask: platform.operator.Ask,
+) -> Option[platform.operator.Answer] {
+    let catalog = platform.operator.CatalogStore(hi: 43, lo: 71)
+    let packet = option.unwrap(pinned(catalog, ask))
+    let PinnedAsk(
+        43,
+        71,
+        take body,
+    ) = option
+        .unwrap(platform.operator.decode_ask(clone(list.slice(packet, 4, list.len(packet))))) else {
+        fail("unbound guest write")
+    }
+    let page = sketch_page()
+    let issuer = issuer_for(true)
+    let guest = platform.operator.AppGuest(
+        issuer: clone(issuer.identity),
+        id: [14u8; 16],
+        until_ms: 5000,
+    )
+    let stream: Bytes = [2u8; 16]
+    let other: Bytes = [3u8; 16]
+    match option.unwrap(platform.operator.decode_ask(body)) {
+        AppSessionAsk(
+            until,
+        ) => Some(AppGrantAnswer(platform.operator.AppGrant(
+            issuer: clone(issuer.identity),
+            session: [12u8; 16],
+            grant: [13u8; 16],
+            caller: b"owner",
+            until_ms: until,
+        ))),
+        AppPermissionsAsk("t", "mosaic", "mosaic") => Some(AppPermissionsAnswer(Some(take page))),
+        AppGuestHandoffAsk(choice, 23, origin, recipient, until) => {
+            assert(platform.browser.same_selection(choice, selected(page)))
+            assert(origin == "https://join.test" && until == guest.until_ms)
+            assert(recipient.authority == jo().authority && recipient.subject == jo().subject)
+            Some(AppGuestHandoffAnswer(
+                take guest,
+                "https://drawing.test/hirsel/handoff",
+                [b'2'; 64],
+            ))
+        },
+        AppGuestIssueAsk(handle, operation, args) => {
+            assert(handle == guest && tape.closes == 0)
+            let (
+                request,
+                device,
+                pixels,
+            ): (
+                Bytes,
+                String,
+                List[(u32, u8, u8)],
+            ) = result.unwrap(std.codec.decode(std.codec.of(), args))
+            assert(request == operation && device == "jo-touch")
+            for i in 0 .. list.len(pixels) {
+                assert(pixels[i] == (int.narrow(i), 0u8, 5u8))
+            }
+            if list.len(pixels) == 17 {
+                assert(operation == [17u8; 16])
+                return Some(AppRequestAnswer(take other))
+            }
+            assert(operation == [16u8; 16] && list.len(pixels) == 16)
+            if let Some(first) = view tape.first {
+                assert(first == args)
+            } else {
+                tape.first = Some(clone(args))
+            }
+            tape.issues += 1
+            match tape.issues {
+                1 => None,
+                3 => Some(AppRequestAnswer(take other)),
+                _ => Some(AppRequestAnswer(take stream)),
+            }
+        },
+        AppGuestDispatchAsk(handle, id, args) => {
+            assert(handle == guest && tape.closes == 0)
+            if id == other {
+                let (
+                    request,
+                    _,
+                    pixels,
+                ): (
+                    Bytes,
+                    String,
+                    List[(u32, u8, u8)],
+                ) = result.unwrap(std.codec.decode(std.codec.of(), args))
+                assert(request == [17u8; 16] && list.len(pixels) == 17)
+                let refused: Result[
+                    (),
+                    (u32, String),
+                ] = Error((1, "small stroke limit is 16 cells"))
+                return Some(completion(id, Returned(encoded(refused))))
+            }
+            assert(id == stream && tape.first == Some(clone(args)))
+            tape.dispatches += 1
+            let ok: Result[(u32, u64, u64), ()] = Ok((0, 7, 9))
+            match tape.dispatches {
+                1 => None,
+                2 => Some(completion(other, Returned(encoded(ok)))),
+                3 => Some(completion(id, InDoubt)),
+                _ => Some(completion(id, Returned(encoded(ok)))),
+            }
+        },
+        AppGuestEndAsk(handle) => {
+            assert(handle == guest)
+            tape.closes += 1
+            if tape.closes == 1 {
+                None
+            } else {
+                Some(AppAcceptedAnswer)
+            }
+        },
+        _ => fail("unexpected operator request"),
+    }
+}
+
+fn run_strokes(clock: Clock, exchange: Exchange) waits {
+    let owner = result.unwrap(platform.browser.start(6000, 12, exchange))
+    let page = sketch_page()
+    let receipt = sketch_receipt()
+    let mut invalid = clone(receipt)
+    invalid.entry.selection.offer = 0
+    let mut wrong = result.unwrap(retain(invalid, selected(page)))
+    assert(result
+        .is_err(approve_sketch(
+        mut wrong,
+        clock,
+        owner,
+        jo(),
+        23,
+        "https://join.test",
+        5000,
+        exchange,
+    )))
+    let mut grant = result.unwrap(retain(receipt, selected(page)))
+    let approval = result
+        .unwrap(approve_sketch(
+        mut grant,
+        clock,
+        owner,
+        jo(),
+        23,
+        "https://join.test",
+        5000,
+        exchange,
+    ))
+    assert(option.is_some(approval.form))
+    assert(result.unwrap(invitations.authenticated(approval.caller)) == receipt.claimant)
+    assert(result.is_err(begin_stroke(grant, [1u8; 15], "jo-touch", cells(16))))
+    let mut stroke = result.unwrap(begin_stroke(grant, [16u8; 16], "jo-touch", cells(16)))
+    let mut other = jo()
+    other.subject = b"ben"
+    let Error(Denied) = submit_stroke(mut stroke, grant, clock, other, exchange) else {
+        fail("other claimant used Jo's grant")
+    }
+    let Error(Host(Uncertain)) = submit_stroke(mut stroke, grant, clock, jo(), exchange) else {
+        fail("accepted missing issue reply")
+    }
+    assert(option.is_none(stream_id(stroke)))
+    let Error(Host(Uncertain)) = submit_stroke(mut stroke, grant, clock, jo(), exchange) else {
+        fail("accepted missing dispatch reply")
+    }
+    assert(stream_id(stroke) == Some([2u8; 16]))
+    let Error(Changed) = submit_stroke(mut stroke, grant, clock, jo(), exchange) else {
+        fail("accepted replacement request")
+    }
+    assert(stream_id(stroke) == Some([2u8; 16]))
+    let Error(Host(Uncertain)) = submit_stroke(mut stroke, grant, clock, jo(), exchange) else {
+        fail("accepted Done for another stream")
+    }
+    let Error(Execution(InDoubt)) = submit_stroke(mut stroke, grant, clock, jo(), exchange) else {
+        fail("accepted unresolved outcome")
+    }
+    let Ok(Ok(Applied(done))) = submit_stroke(mut stroke, grant, clock, jo(), exchange) else {
+        fail("lost recovered application receipt")
+    }
+    assert(done.stroke == 7 && done.version == 9)
+    let mut large = result.unwrap(begin_stroke(grant, [17u8; 16], "jo-touch", cells(17)))
+    let Ok(Error(Invalid(reason))) = submit_stroke(mut large, grant, clock, jo(), exchange) else {
+        fail("lost receiver refusal")
+    }
+    assert(reason == "small stroke limit is 16 cells")
+    let CloseUncertain = end(mut grant, exchange) else {
+        fail("reported a lost withdrawal reply as confirmed")
+    }
+    assert(result.is_err(begin_stroke(grant, [18u8; 16], "jo-touch", cells(16))))
+    assert(result.is_err(submit_stroke(mut stroke, grant, clock, jo(), exchange)))
+    let CloseConfirmed = end(mut grant, exchange) else {
+        fail("withdrawal retry")
+    }
+    assert(result.is_err(submit_stroke(mut large, grant, clock, jo(), exchange)))
+}
+
+@test
+fn recover_guest_stroke() waits {
+    let (clock, _) = provide.clock(0, 12)
+    let mut tape = Writes(issues: 0, dispatches: 0, closes: 0, first: None)
+    run_strokes(
+        clock,
+        scoped fn(take ask: platform.operator.Ask) -> Option[platform.operator.Answer] waits {
+            stroke_reply(mut tape, take ask)
+        },
+    )
+    assert(tape.issues == 6 && tape.dispatches == 4 && tape.closes == 2)
+}

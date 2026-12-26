@@ -87,6 +87,8 @@ pub opaque type Tables: shareable + send {
     strokes: store.SeqTable[Stroke],
     requests: store.Table[Bytes, u64],
     receipts: store.Table[String, AgentReceipt],
+    invitations: invitations.Tables,
+    sessions: store.Table[(Bytes, u64), invitations.Receipt],
 }
 
 pub fn schema(mut d: store.Declare) -> Result[Tables, store.Error] {
@@ -104,11 +106,17 @@ pub fn schema(mut d: store.Declare) -> Result[Tables, store.Error] {
         AgentReceipt,
     ] = store.declare_table(mut d, "agent_receipts")?
     let receipts = store.finish(mut d, take receipts)?
+    let sessions: store.TableDecl[
+        (Bytes, u64),
+        invitations.Receipt,
+    ] = store.declare_table(mut d, "invitation_receipts")?
     Ok(Tables(
         boards: take boards,
         strokes: take strokes,
         requests: take requests,
         receipts: take receipts,
+        invitations: invitations.schema(mut d)?,
+        sessions: store.finish(mut d, take sessions)?,
     ))
 }
 
@@ -188,6 +196,7 @@ fn check_pixels(pixels: List[Pixel]) -> Result[(), MosaicError] {
 fn replayed(
     tx: store.Tx,
     t: Tables,
+    caller: runner.Caller,
     request: Bytes,
     device: String,
     undoes: Option[u64],
@@ -199,7 +208,7 @@ fn replayed(
     let Some(stroke) = store.seq_fetch(tx, t.strokes, id) ?=> |_| Store else {
         return Error(Store)
     }
-    if stroke.artist != string.as_bytes(SUBJECT)
+    if stroke.artist != caller.subject
         || stroke.device != device
         || stroke.undoes != undoes
         || (undoes == None && stroke.pixels != pixels) {
@@ -259,9 +268,22 @@ fn paint(
     if !is_artist(caller) {
         return Error(Forbidden)
     }
+    apply_paint(mut tx, t, caller, take p, CELLS)
+}
+
+fn apply_paint(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take p: Paint,
+    limit: u64,
+) -> Result[Outcome, MosaicError] {
+    if limit == SKETCH_CELLS && list.len(p.pixels) > limit {
+        return Error(Invalid("small stroke limit is 16 cells"))
+    }
     check_request(p.request, p.device)?
     check_pixels(p.pixels)?
-    if let Some(done) = replayed(tx, t, p.request, p.device, None, p.pixels)? {
+    if let Some(done) = replayed(tx, t, caller, p.request, p.device, None, p.pixels)? {
         return Ok(Applied(take done))
     }
     let board = load(tx, t)?
@@ -292,12 +314,25 @@ fn undo(
     if !is_artist(caller) {
         return Error(Forbidden)
     }
+    apply_undo(mut tx, t, caller, take u, CELLS)
+}
+
+fn apply_undo(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take u: Undo,
+    limit: u64,
+) -> Result[Outcome, MosaicError] {
     check_request(u.request, u.device)?
-    if let Some(done) = replayed(tx, t, u.request, u.device, Some(u.stroke), [])? {
+    if let Some(done) = replayed(tx, t, caller, u.request, u.device, Some(u.stroke), [])? {
         return Ok(Applied(take done))
     }
     let Some(target) = store.seq_fetch(tx, t.strokes, u.stroke) ?=> |_| Store else {
         return Error(Missing("stroke"))
+    }
+    if !is_artist(caller) && (target.artist != caller.subject || list.len(target.pixels) > limit) {
+        return Error(Forbidden)
     }
     if let Some(_) = target.undone_by {
         return Error(Stale)
@@ -394,6 +429,46 @@ fn strokes_table(t: Tables) -> store.SeqTable[Stroke] {
 }
 
 pub fn register(mut r: runner.Registry[Keys, Tables]) -> Result[(), runner.RegisterError] {
+    runner.on_permission(mut r, code.describe(permit))?
+    runner.transact_recovered(
+        mut r,
+        code.describe(invite_owner),
+        WRITE_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_recovered(
+        mut r,
+        code.describe(invite_guest),
+        WRITE_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_recovered(mut r, code.describe(undo_own), WRITE_BYTES, runner.DEFAULT_STEPS)?
+    runner.query_as(
+        mut r,
+        code.describe(board_read),
+        runner.slots(),
+        READ_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_recovered(mut r, code.describe(paint_full), WRITE_BYTES, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(
+        mut r,
+        code.describe(sketch_small),
+        WRITE_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_recovered(
+        mut r,
+        code.describe(export_drawing),
+        WRITE_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_recovered(
+        mut r,
+        code.describe(import_drawing),
+        WRITE_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
     runner.transact_recovered(mut r, code.describe(paint), WRITE_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut r, code.describe(undo), WRITE_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_recovered(

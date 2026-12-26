@@ -7,14 +7,28 @@ pkg_v1.Package(
     sources: [
         ("mosaic.hirsel", "mosaic"),
         ("agent.hirsel", "mosaic"),
+        ("sharing.hirsel", "mosaic"),
+        ("permissions.hirsel", "mosaic"),
         ("main.hirsel", "main"),
+        ("offers.hirsel", "main"),
         ("trust.hirsel", "trust"),
     ],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Toolchain(package: "store", major: 1, authority: [])),
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+        ("platform", Toolchain(package: "platform", major: 1, authority: [])),
         ("jwtbind", Toolchain(package: "jwtbind", major: 1, authority: [])),
+        (
+            "invitations",
+            Published(
+                package: "keld.hirsel.ai/invitations",
+                major: 1,
+                root: "sha256:e34465d136afaa3c0b66703e28142328139feb6e74b9c109e479084640305692",
+                locator: Archive("invitations.hpkg"),
+                authority: [],
+            ),
+        ),
     ],
     program: Some(Program(grants: Some([Dir("."), Clock, Random, Tasks]))),
     build: Some(Build(root_limit: Some(805306368))),
@@ -22,6 +36,7 @@ pkg_v1.Package(
     tests: Some(Tests(
         sources: [
             ("laws.hirsel", "mosaic"),
+            ("sharing_laws.hirsel", "mosaic"),
             ("bind_laws.hirsel", "main"),
             ("agent_laws.hirsel", "main"),
         ],

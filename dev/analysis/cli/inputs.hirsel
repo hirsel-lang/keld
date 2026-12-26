@@ -58,12 +58,83 @@ fn workspace_members(scope: std.lock.Inventory) -> List[analysis.Member] {
     take members
 }
 
+fn decode_lock(raw: Bytes) -> Result[std.lock.Lock, String] {
+    let witness: std.data.Witness[std.lock.Lock] = std.data.witness("pkg_v1")
+    Ok(std.data.decode(witness, raw, inventory.limits()) ?=> |_| "Invalid workspace lock.")
+}
+
+// A library archive carries a CAC-1 closure. Select its named library by
+// digest, skipping other entries without inflating them.
+fn archive_content(raw: Bytes, root: String, cap: u64) -> Result[Bytes, String] {
+    let mut c = std.cursor.new(raw)
+    std.cursor.expect_magic(mut c, b"HIRSCLOS\x01\x06") ?=> |_| "Invalid library archive."
+    let head = std.cursor.take_bytes(mut c, 32) ?=> |_| "Missing archive root."
+    if std.hex.encode(head) != root {
+        return Error("Library archive does not name root \(root).")
+    }
+    let count = std.cursor.take_len(mut c, Uleb, 4097) ?=> |_| "Invalid archive entry count."
+    let mut content: Bytes = []
+    let mut previous: Bytes = []
+    for _ in 0u64 .. count {
+        let key = std.cursor.take_bytes(mut c, 33) ?=> |_| "Missing archive entry."
+        if (key[0] != 6 && key[0] != 12) || list.compare_bytes(previous, key) != Less {
+            return Error("Unexpected or unordered library archive entry.")
+        }
+        previous = clone(key)
+        let payload = std.cursor.take_frame(mut c, Uleb, list.len(raw))
+            ?=> |_| "Truncated library archive."
+        if key[0] == 6 && list.slice(key, 1, 33) == head {
+            let frame = std.zstd.frame_info(payload) ?=> |_| "Invalid library frame."
+            if frame.frame_len != list.len(payload) || option.is_none(frame.content_size) {
+                return Error("Expected one sized library frame.")
+            }
+            std.zstd.decode(mut content, payload, cap, 8388608)
+                ?=> |_| "Damaged or oversized library frame."
+        }
+    }
+    std.cursor.end(c) ?=> |_| "Trailing bytes in library archive."
+    if list.is_empty(content) || inventory.content_root(content) != root {
+        return Error("Library archive does not contain root \(root).")
+    }
+    Ok(take content)
+}
+
+fn read_pin(
+    root: Dir,
+    packages: Dir,
+    lock: Bytes,
+    pin: std.lock.Pin,
+    cap: u64,
+) -> Result[Bytes, String] waits {
+    let path = "\(string.slice(pin.root, 0, 2))/\(string.slice(pin.root, 2, 64))"
+    let mut content: Bytes = []
+    match std.file.read_bounded(packages, mut content, path, cap) {
+        Ok(()) => (),
+        Error(ReadError(Io(NotFound))) => {
+            let graph = decode_lock(lock)?
+            let Some(row) = map.get(graph.packages, pin.identity) else {
+                return Error("Missing locked package \(pin.identity).")
+            }
+            let Published(source: Archive(file), ..) = view row.kind else {
+                return Error("Missing pinned package \(pin.root).")
+            }
+            return archive_content(read_file(root, file, 33554432)?, pin.root, cap)
+        },
+        Error(_) => return Error("Unreadable or oversized pinned package \(pin.root)."),
+    }
+    if inventory.content_root(content) != pin.root {
+        return Error("Pinned package content does not match root \(pin.root).")
+    }
+    Ok(take content)
+}
+
 // The frozen request for one workspace: every member file, the exact
 // non-toolchain libraries and tests enabled. Questions are added by callers.
 fn collect(
     root: Dir,
     packages: Dir,
     scope: std.lock.Inventory,
+    lock: Bytes,
 ) -> Result[analysis.Request, String] waits {
     let mut members = workspace_members(scope)
     let mut remaining = 33554432u64
@@ -91,11 +162,7 @@ fn collect(
     }
     let mut pins: List[analysis.Pin] = list.new()
     for pin in scope.pins {
-        let path = "\(string.slice(pin.root, 0, 2))/\(string.slice(pin.root, 2, 64))"
-        let content = read_file(packages, path, remaining)?
-        if inventory.content_root(content) != pin.root {
-            return Error("Pinned package content does not match root \(pin.root).")
-        }
+        let content = read_pin(root, packages, lock, pin, remaining)?
         remaining -= list.len(content)
         list.push(mut pins, analysis.Pin(root: clone(pin.root), content: take content))
     }
@@ -110,8 +177,7 @@ fn collect(
 }
 
 fn toolchain_ids(raw: Bytes) -> Result[List[String], String] {
-    let witness: std.data.Witness[std.lock.Lock] = std.data.witness("pkg_v1")
-    let lock = std.data.decode(witness, raw, inventory.limits()) ?=> |_| "Invalid workspace lock."
+    let lock = decode_lock(raw)?
     let mut ids: List[String] = []
     for (id, row) in lock.packages {
         if let Toolchain = row.kind {

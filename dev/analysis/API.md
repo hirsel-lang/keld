@@ -120,7 +120,7 @@ hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1
 
 The [semantic tests](cli/tests.hirsel) exercise edits, byte ranges, diagnostics,
 refusals and row limits. The [workspace test](cli/inputs_test.hirsel) checks
-34 rows in the root workspace, including standalone Codebase and source_tree, and two in Mosaic.
+34 rows in the root workspace, including standalone Codebase and source_tree, and three in Mosaic, including its pinned invitations library.
 The CLI and this test allow up to 16 GiB for the in-memory workspace,
 which retains checked syntax trees for all members.
 

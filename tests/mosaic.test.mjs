@@ -1,4 +1,9 @@
 import {test} from "node:test";
+import {spawnSync} from "node:child_process";
+import {createPrivateKey, createPublicKey} from "node:crypto";
+import {mkdtemp, readFile, readdir, rm, stat} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import assert from "node:assert/strict";
 import {setImmediate as settle} from "node:timers/promises";
 import {CELLS, KEEP, Session} from "../mosaic/web/model.js";
@@ -80,4 +85,35 @@ test("an unrelated stroke with the same id cannot confirm an undo", async () => 
   assert.deepEqual(calls, ["undo"]);
   assert.deepEqual(session.redos, []);
   assert.match(notices.at(-1), /unconfirmed/i);
+});
+
+test("each Mosaic installation has fresh trust and identical Place sources", async t => {
+  const root = await mkdtemp(join(tmpdir(), "mosaic-install-"));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const keys = new Set();
+  for (const name of ["ada", "ben"]) {
+    const dir = join(root, name);
+    const stage = () => spawnSync(process.execPath, ["tests/mosaic.live.mjs", "stage", dir], {
+      cwd: new URL("../", import.meta.url), encoding: "utf8", timeout: 5000,
+    });
+    const run = stage();
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual((await readdir(join(dir, "ws"))).sort(), ["hirsel.hdata", "hirsel.lock", "place"]);
+    for (const entry of await readdir(join(dir, "ws/place"))) {
+      assert.deepEqual(await readFile(join(dir, "ws/place", entry)),
+        await readFile(new URL("../mosaic/place/" + entry, import.meta.url)));
+    }
+    const file = join(dir, "key.json");
+    assert.equal((await stat(dir)).mode & 0o777, 0o700);
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    const saved = await readFile(file, "utf8");
+    const privateKey = createPrivateKey({key: JSON.parse(saved), format: "jwk"});
+    const {x} = createPublicKey(privateKey).export({format: "jwk"});
+    keys.add(x);
+    assert.deepEqual(JSON.parse(await readFile(join(dir, "artist.json"), "utf8")),
+      {keys: [{kty: "OKP", crv: "Ed25519", alg: "EdDSA", x}]});
+    assert.notEqual(stage().status, 0);
+    assert.equal(await readFile(file, "utf8"), saved);
+  }
+  assert.equal(keys.size, 2);
 });
