@@ -8,8 +8,9 @@ mobile browser behavior without a physical phone.
 ## Current coverage
 
 The [host adapter](../tests/journey-hosts/README.md) checks two isolated hosts,
-App archives, offers and Hub startup. It cannot yet pair owners or install
-the Apps. Install therefore cannot pass yet. The [guest adapter](../tests/journey-hosts/guest/README.md),
+App archives, offers and Hub startup. Owner pairing has a protocol test.
+Live pairing needs a dev operator listener, and App installation is still
+missing. Install remains unavailable. The [guest adapter](../tests/journey-hosts/guest/README.md),
 [stroke checks](../tests/journey-strokes/README.md) and edit driver have
 separate exercises. They do not establish a continuous run on the same board.
 

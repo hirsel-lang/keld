@@ -8,7 +8,7 @@ const BOOT: String =
     #|job=$(mktemp -d keld-journey.XXXXXXXX)
     #|trap 'rm -rf -- "$job" || exit 74' EXIT
     #|trap 'exit 1' HUP INT TERM
-    #|mkdir "$job/home" "$job/tmp"
+    #|mkdir "$job/home" "$job/home/.config" "$job/owner" "$job/owner/.config" "$job/tmp"
     #|head -c "$size" > "$job/input.tar"
     #|test "$(stat -c %s "$job/input.tar")" = "$size"
     #|tar -xf "$job/input.tar" -C "$job"
@@ -96,7 +96,8 @@ type Receipt {
     kit: String,
     pin: String,
     catalog: String,
-    hub: String
+    hub: String,
+    owner: Option[String],
 }
 
 fn receipt(mut c: Child, name: String, until: Until) -> Result[Receipt, String] waits {
@@ -113,14 +114,25 @@ fn receipt(mut c: Child, name: String, until: Until) -> Result[Receipt, String] 
         return Error("remote check failed")
     }
     if outcome == "unavailable" {
-        return Ok(Receipt(kit, pin, catalog: "", hub: ""))
+        return Ok(Receipt(kit, pin, catalog: "", hub: "", owner: None))
+    }
+    let owner = match outcome {
+        "paired" => {
+            let key = line(mut c, until)?
+            if !hex(key, 64) {
+                return Error("invalid operator fingerprint")
+            }
+            Some(take key)
+        },
+        "observed" => None,
+        _ => return Error("invalid worker result"),
     }
     let catalog = line(mut c, until)?
     let hub = line(mut c, until)?
-    if outcome != "observed" || !hex(catalog, 32) || !hex(hub, 64) {
+    if !hex(catalog, 32) || !hex(hub, 64) {
         return Error("invalid readback")
     }
-    Ok(Receipt(kit, pin, catalog, hub))
+    Ok(Receipt(kit, pin, catalog, hub, owner: take owner))
 }
 
 fn observe_hubs(s: System, vars: Env, mut children: List[Child]) -> Result[(), String] waits {
@@ -136,12 +148,22 @@ fn observe_hubs(s: System, vars: Env, mut children: List[Child]) -> Result[(), S
     if ada.kit != ben.kit || ada.pin == ben.pin {
         return Error("kit mismatch or shared trust")
     }
-    let _ = stderr.write_line(s.err, "\(a) \(b) kit=\(ada.kit) distinct-owner-keys")
+    let _ = stderr.write_line(s.err, "\(a) \(b) kit=\(ada.kit) distinct-admin-keys")
+    confirm_hosts(ada, ben)
+}
+
+fn confirm_hosts(ada: Receipt, ben: Receipt) -> Result[(), String] {
     if ada.hub == "" || ben.hub == "" {
         return Error("unavailable")
     }
     if ada.catalog == ben.catalog || ada.hub == ben.hub {
         return Error("shared catalog or Hub Store")
+    }
+    let (Some(a), Some(b)) = (clone(ada.owner), clone(ben.owner)) else {
+        return Error("unavailable")
+    }
+    if a == b {
+        return Error("shared owner operator key")
     }
     Ok(())
 }
@@ -171,7 +193,7 @@ fn drive(
                 Ok(()) => {
                     let _ = stderr.write_line(
                         s.err,
-                        "distinct catalogs and Hub Stores, owner pairing still required",
+                        "distinct paired operators, Catalogs and Hub Stores, App installation pending",
                     )
                 },
             }

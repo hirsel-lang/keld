@@ -287,8 +287,21 @@ fn prepare(s: System, ben: bool) -> Result[(), String] waits {
     Ok(())
 }
 
+fn start_hub(s: System, jwks: String, listener: bool) -> Result[Child, String] waits {
+    let mut words: List[String] = ["dev", "headless.hirsel", "--no-reload", "--json"]
+    if listener {
+        list.push(mut words, "--set")
+        list.push(mut words, "host.operator_listen=\(PAIR_ADDRESS)")
+    }
+    list.push(mut words, "--")
+    list.push(mut words, "--admin-jwks")
+    list.push(mut words, clone(jwks))
+    start(s, CLI, words, false, "")
+}
+
 fn address(s: System, mut dev: Child) -> Result[String, String] waits {
     let until = deadline(s, 300)
+    let mut unsupported = false
     let mut serving = false
     let mut address = ""
     loop {
@@ -299,11 +312,22 @@ fn address(s: System, mut dev: Child) -> Result[String, String] waits {
             let payload = std.json.object_field(doc, "payload") ?=> |_| "missing payload"
             if kind == "end" {
                 let code = status(mut dev, until)?
+                if unsupported
+                    && code == 2
+                    && std.json.text_field(payload, "exit_class") == Ok("invalid") {
+                    return Error("unsupported operator listener")
+                }
                 if code == 75 && std.json.text_field(payload, "exit_class") == Ok("blocked") {
                     let _ = stderr.write_line(s.err, "headless dev blocked (75)")
                     return Error("unavailable")
                 }
                 return Error("dev exited without serving")
+            }
+            if kind == "refusal"
+                && std.json.text_field(payload, "code") == Ok("invalid_input")
+                && std.json.text_field(payload, "message")
+                    == Ok("unknown dev setting host.operator_listen") {
+                unsupported = true
             }
             if kind == "refusal" && std.json.text_field(payload, "code") == Ok("unavailable") {
                 if let Ok(reason) = std.json.text_field(payload, "message") {
@@ -343,26 +367,6 @@ fn address(s: System, mut dev: Child) -> Result[String, String] waits {
             }
         }
     }
-}
-
-fn operator(s: System) -> Result[String, String] waits {
-    let digest = std.sha256.hex(b"keld")
-    let name = string.slice(digest, 0, 32)
-    let login = command(s, CLI, ["login", ".hirsel-dev/apps/\(name)/catalog", "--local"], "")?
-    let Some(tail) = string.strip_prefix(login.body, "Signed in to host ") else {
-        return Error("no operator context")
-    }
-    let Some((id, _)) = string.split_once(tail, " ") else {
-        return Error("missing catalog")
-    }
-    if login.code != 0 || !hex(id, 32) {
-        return Error("invalid operator context")
-    }
-    let ready = command(s, CLI, ["status", "--group", "hub", "--ready"], "")?
-    if ready.code != 0 {
-        return Error("host cannot confirm the Hub")
-    }
-    Ok(clone(id))
 }
 
 fn inventory(
@@ -424,10 +428,27 @@ fn check(
     s: System,
     random: Random,
     take key: Secret[Bytes],
+    jwks: String,
     mut dev: Child,
-) -> Result[(String, String), String] waits {
-    let url = address(s, mut dev)?
-    let authority = operator(s)?
+) -> Result[(Operator, String), String] waits {
+    let (url, listener) = match address(s, mut dev) {
+        Ok(take at) => (take at, true),
+        Error("unsupported operator listener") => {
+            let _ = stderr.write_line(
+                s.err,
+                "dev has no operator listener, checking local Hub only",
+            )
+            dev = start_hub(s, jwks, false)?
+            (address(s, mut dev)?, false)
+        },
+        Error(take why) => return Error(take why),
+    }
+    let authority = operator(
+        scoped fn(path: String, args: List[String]) -> Result[Reply, String] waits {
+            command(s, path, args, "")
+        },
+        listener,
+    )?
     let signer = std.jwt.signer_with_kid(std.jwt.signer(EdDsa, random, take key), "local")
     let now = host.wall_ms(s.clock) / 1000u64
     let exp = now + 900u64
@@ -478,21 +499,20 @@ fn worker(s: System, random: Random, input: Stdin, ben: bool) -> Result[(), Stri
         "",
     )?
     let _ = stderr.write_line(s.err, "\(name) fleet dev exit=\(fleet.code)")
-    let mut dev = start(
-        s,
-        CLI,
-        ["dev", "headless.hirsel", "--no-reload", "--json", "--", "--admin-jwks", jwks],
-        false,
-        "",
-    )?
-    let checked = check(s, random, take key, mut dev)
+    let mut dev = start_hub(s, jwks, true)?
+    let checked = check(s, random, take key, jwks, mut dev)
     if result.is_err(prepared) || (fleet.code != 0 && fleet.code != 75) {
         emit(s, "failed")?
     } else {
         match checked {
-            Ok((catalog, hub)) => {
-                emit(s, "observed")?
-                emit(s, catalog)?
+            Ok((owner, hub)) => {
+                if let Some(key) = view owner.fingerprint {
+                    emit(s, "paired")?
+                    emit(s, key)?
+                } else {
+                    emit(s, "observed")?
+                }
+                emit(s, owner.catalog)?
                 emit(s, hub)?
             },
             Error("unavailable") => emit(s, "unavailable")?,

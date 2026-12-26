@@ -1,0 +1,201 @@
+const CATALOG: String = "000000000000000b0000000000000025"
+
+const FOREIGN: String = "000000000000000b0000000000000026"
+
+type Case: key =
+    Valid
+    | LocalOnly
+    | Occupied
+    | LoginFailed
+    | WrongLogin
+    | LeftFile
+    | WrongActive
+    | WrongExplicit
+    | WrongKey
+    | NotEnrolled
+    | NoHub
+
+fn observation(name: String, catalog: String, result: String) -> Reply {
+    let target = if catalog == "" {
+        ""
+    } else {
+        "\"target\":{\"kind\":\"host\",\"authority\":\"\(catalog)\"},"
+    }
+    Reply(
+        code: 0,
+        body: "{\"v\":2,\"command\":\"\(name)\",\(target)\"exit\":0,\"exit_class\":\"ok\",\"outcome\":{\"kind\":\"Observed\",\"effect\":\"none\"},\"result\":\(result)}\n",
+    )
+}
+
+fn transcript(which: Case, step: u64, path: String, words: List[String]) -> Reply {
+    let key = std.sha256.hex(b"workstation")
+    let hub = "{\"group\":\"hub\",\"health\":\"Serving\"}"
+    let endpoint = "127.0.0.1:17443"
+    let owner: List[
+        String,
+    ] = ["HOME=/job/owner", "XDG_CONFIG_HOME=/job/owner/.config", "/kit/hirsel"]
+    match step {
+        0 => {
+            assert(
+                path == "/kit/hirsel"
+                    && words
+                        == [
+                            "login",
+                            ".hirsel-dev/apps/951f307e3bffedd8afe32aef1afe3724",
+                            "--local",
+                        ],
+            )
+            Reply(
+                code: 0,
+                body: "Signed in to host \(CATALOG) and saved it as the active context `local`.\n",
+            )
+        },
+        1 => {
+            assert(
+                path == "/kit/hirsel"
+                    && words
+                        == ["status", "--group", "hub", "--ready", "--context", "local", "--json"],
+            )
+            observation("status", CATALOG, hub)
+        },
+        2 | 8 => {
+            assert(
+                path == "/kit/hirsel"
+                    && words == ["host", "operators", "--context", "local", "--json"],
+            )
+            let keys = if (step == 2 && which != Occupied) || which == NotEnrolled {
+                "{\"keys\":[]}"
+            } else if which == WrongKey {
+                let other = std.sha256.hex(b"other")
+                "{\"keys\":[\"\(other)\"]}"
+            } else {
+                "{\"keys\":[\"\(key)\"]}"
+            }
+            observation("host operators", "", keys)
+        },
+        3 => {
+            assert(
+                path == "/kit/hirsel"
+                    && words == ["host", "pair", "owner.invitation", "--context", "local"],
+            )
+            Reply(code: 0, body: "")
+        },
+        4 => {
+            let mut args: List[String] = clone(owner)
+            for arg in ["login", clone(endpoint), "--invitation", "owner.invitation"] {
+                list.push(mut args, clone(arg))
+            }
+            assert(path == "/usr/bin/env" && words == args)
+            if which == LoginFailed {
+                return Reply(code: 75, body: "do not forward this text")
+            }
+            let catalog = if which == WrongLogin {
+                FOREIGN
+            } else {
+                CATALOG
+            }
+            Reply(
+                code: 0,
+                body: "Signed in to host \(catalog) as \(key) and saved it as the active context `\(endpoint)`.\n",
+            )
+        },
+        5 => {
+            assert(path == "/usr/bin/test" && words == ["!", "-e", "owner.invitation"])
+            Reply(
+                code: if which == LeftFile {
+                    1
+                } else {
+                    0
+                },
+                body: "",
+            )
+        },
+        6 => {
+            let mut args: List[String] = clone(owner)
+            for arg in ["host", "show", "--json"] {
+                list.push(mut args, clone(arg))
+            }
+            assert(path == "/usr/bin/env" && words == args)
+            let catalog = if which == WrongActive {
+                FOREIGN
+            } else {
+                CATALOG
+            }
+            observation("host show", catalog, "{\"incarnation\":\"1\"}")
+        },
+        7 => {
+            let mut args: List[String] = clone(owner)
+            for arg in ["ps", "--context", clone(endpoint), "--group", "hub", "--json"] {
+                list.push(mut args, clone(arg))
+            }
+            assert(path == "/usr/bin/env" && words == args)
+            let catalog = if which == WrongExplicit {
+                FOREIGN
+            } else {
+                CATALOG
+            }
+            let groups = if which == NoHub {
+                "{\"groups\":[]}"
+            } else {
+                "{\"groups\":[\(hub)]}"
+            }
+            observation("ps", catalog, groups)
+        },
+        _ => fail("unexpected command or fallback"),
+    }
+}
+
+@test
+fn paired_owner_requires_independent_readback() waits {
+    for which in [
+        Valid,
+        LocalOnly,
+        Occupied,
+        LoginFailed,
+        WrongLogin,
+        LeftFile,
+        WrongActive,
+        WrongExplicit,
+        WrongKey,
+        NotEnrolled,
+        NoHub,
+    ] {
+        let mut step = 0u64
+        let actual = operator(
+            scoped fn(path: String, words: List[String]) -> Result[Reply, String] waits {
+                let out = transcript(which, step, path, words)
+                step += 1
+                Ok(take out)
+            },
+            which != LocalOnly,
+        )
+        if which == LocalOnly {
+            let local = result.unwrap(actual)
+            assert(step == 2 && option.is_none(local.fingerprint))
+        } else if which == Valid {
+            let owner = result.unwrap(actual)
+            assert(
+                step == 9
+                    && owner.catalog == CATALOG
+                    && owner.fingerprint == Some(std.sha256.hex(b"workstation")),
+            )
+        } else {
+            let Error(reason) = view actual else {
+                fail("accepted missing or inconsistent pairing evidence")
+            }
+            assert(!string.contains(reason, "do not forward"))
+            if which == LoginFailed {
+                assert(step == 5 && reason == "owner login failed")
+            }
+        }
+    }
+    let ada = Receipt(kit: "kit", pin: "a", catalog: CATALOG, hub: "one", owner: Some("first"))
+    let mut ben = Receipt(kit: "kit", pin: "b", catalog: FOREIGN, hub: "two", owner: None)
+    let Error("unavailable") = confirm_hosts(ada, ben) else {
+        fail("local bootstrap counted as owner pairing")
+    }
+    ben.owner = Some("first")
+    assert(result.is_err(confirm_hosts(ada, ben)))
+    ben.owner = Some("second")
+    assert(result.is_ok(confirm_hosts(ada, ben)))
+}
