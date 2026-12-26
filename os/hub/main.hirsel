@@ -62,6 +62,20 @@ fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Regis
             clone(h.attempts)
         },
     )
+    runner.transact_recovered(
+        mut reg,
+        code.describe(save_reference),
+        1048576u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.covered_read(mut reg, code.describe(references), 1048576u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(
+        mut reg,
+        code.describe(save_upgrade),
+        1048576u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.covered_read(mut reg, code.describe(saved_upgrade), 1048576u64, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut reg, code.describe(publish), 16777216u64, runner.DEFAULT_STEPS)?
     runner.granted_attempt(mut reg, code.describe(admit), 33554432u64, runner.DEFAULT_STEPS)?
     runner.covered_read(mut reg, code.describe(publication), 4194304u64, runner.DEFAULT_STEPS)?

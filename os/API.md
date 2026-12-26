@@ -37,7 +37,7 @@ row's hex `key`. Rows are in key order.
 
 ### Naming a change
 
-Every change carries an `intent`, `{"generation":N,"operation":"…"}`. Copy
+Every Places change carries an `intent`, `{"generation":N,"operation":"…"}`. Copy
 `generation` from `list_apps`, `describe` or `service` and choose 16 fresh
 random bytes (32 hex digits) for `operation`. Save the whole request before
 sending it. Repeating it unchanged is safe after a lost reply or a restart and
@@ -62,6 +62,40 @@ Use tool `main.catalog` with `{}`. Other tools use the same fields as the CLI
 flags, without leading dashes. Inspect `structuredContent` for both tags even
 when `isError` is false. Each additional tool needs its own `--allow main/NAME`.
 The allow list limits tool exposure. The Hub enforces administrator access.
+
+## Saved references and restore
+
+Call `main/references` with `after` (exclusive hex key or `None`) and `limit`
+(1–16). Keep the returned `hub` Store identity and each row's owner-chosen
+`key`, `revision`, `observation` and `state`. Page in key order. Only the
+administrator can read or edit this book. It is independent of Home.
+
+`main/save_reference` takes `hub`, `key` (1–256 bytes), `revision` (zero to
+create) and a tagged `decision`. Use the latest returned revision. A stale
+edit returns `Stale`. After a lost reply read the row before deciding again.
+
+- `Confirm(observation)` records an explicit owner selection. Supply the
+  issuer identity and its installation name as separate byte fields
+  `issuer` and `installation`, plus the issuer's serving `generation`,
+  `birth` (PlaceKey), `activation` and last observed `route` (string).
+  Limit the encoded observation to 2048 bytes. Changing issuer or
+  installation requires a different key. An older activation of the same
+  birth and generation is stale.
+- `Repair(observation)` accepts a new route only after the owner client
+  verifies the same issuer, installation, generation, birth and activation.
+  A different birth, restored issuer or changed activation needs fresh
+  selection with `Confirm`.
+- `Close` keeps the bookmark and withdraws the local confirmation.
+  Restoring a Hub backup also shows every old row as `Closed`. An edit
+  naming the former Hub cannot confirm it. Read the new Hub identity and
+  reconcile current permissions before confirming again.
+
+`Confirmed` records the owner's observation only. Neither state grants
+access. The Hub stores no session or permission in this book. Verify the
+issuer through a trusted owner connection, exclude credentials from routes,
+and recheck exact offers and current authority at the host. Pair again if
+continuity evidence is lost. No invitation or remote verification protocol
+is provided here.
 
 ## Home inventory
 
@@ -246,8 +280,10 @@ FATES='{"all":{"tag":"Some","value":{"tag":"Cancel"}},"entries":[]}'
 ```
 
 Planning reads the current birth and activation. It returns `Stale` if the
-specified predecessor is no longer active. Save the entire successful result
-before applying it. It is the exact argument object for MCP `main.upgrade`.
+specified predecessor is no longer active. Keep the intent and save the entire
+successful result before applying it. Pass it as `request` to `main/save_upgrade`
+with `hub` from `main/references`. This records the plan without activating it.
+The request is the exact argument object for MCP `main.upgrade`.
 For the CLI copy its `expected` PlaceKey record into `BIRTH`, decimal
 `activation` into `ACTIVATION` and `intent` into `INTENT`. Preserve all 64
 activation bits. Use the saved key, template and fates unchanged.
@@ -259,12 +295,27 @@ activation bits. Use the saved key, template and fates unchanged.
 ```
 
 The planned intent is derived from the key, birth, activation, target and
-fates, so planning the same change twice cannot apply it twice. After
-uncertainty, repeat the **saved upgrade** against the same Hub. This completes
-the guarded move or returns its receipt. Never re-plan a retry. `Moved` or
-`Current` can describe a historical receipt even after another upgrade. Confirm
-the same `place` and the target `template` with `describe` before reporting the
-current state.
+fates and generation. After uncertainty, recover the original request with
+`main/saved_upgrade --intent "$INTENT"` and repeat it unchanged against the
+same Hub. This completes the guarded move or returns its receipt. Never
+re-plan a retry. Restored Hubs refuse the old record. An unknown intent
+returns `InDoubt`.
+
+`main/upgrade` returns the historical `receipt` and a fresh `serving`
+inspection. The Hub checks the generation, birth and target template.
+`Moved` needs a newer activation and `Current` needs the reviewed one.
+A mismatch returns `Stale`. Read `describe` to see what replaced it.
+A receipt does not identify which move produced a later matching template.
+Use the observed activation for the next review.
+
+### Replace Home independently
+
+For a Home installed under an application key, connect the owner CLI or
+authorized MCP client directly to the Hub. Use `describe` on that key and
+the same plan, save and upgrade calls with the reviewed replacement.
+A previous release is another upgrade. No Home session or working view is
+needed. Other installations and the Hub's saved references stay in place.
+A lost Hub itself requires host recovery.
 
 ### Remove
 
@@ -307,9 +358,13 @@ display name or send a Hub credential to an application.
 
 ## Check without a running Hub
 
-From the repository root with the frozen packages available, run
-`hirsel check os/hub --frozen` and `hirsel test --all os/hub --frozen --grant Clock --grant Random --grant Tasks --grant Fs --rerun`.
-The [Hub laws](hub/laws.hirsel) exercise caller binding, catalog consistency,
-upgrade request identity, stale upgrades, lost-reply readback and
-publication receipts across Store reopen.
-They use local fixtures and do not deploy or contact a running Hub.
+With the frozen package store populated, run the focused recovery law from
+the repository root.
+
+```bash
+hirsel test --all os/hub --exact local/hub@1/main/headless_recovery --frozen \
+  --package-store "$STORE" --grant Clock --grant Random --grant Tasks --grant Fs
+```
+
+The [Hub law](hub/laws.hirsel) reopens and restores scratch Stores. It uses
+a simulated Places reply and readback for Home and contacts no running Hub.

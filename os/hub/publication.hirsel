@@ -68,6 +68,8 @@ type Reservation: codec + send {
 }
 
 type Handles: shareable + send {
+    references: store.Table[Bytes, Bookmark],
+    upgrades: store.Table[Bytes, SavedUpgrade],
     requests: store.Table[Bytes, Reservation],
     latest: store.Table[u64, runner.triggers.Id],
     attempts: runner.triggers.Tables
@@ -81,9 +83,13 @@ fn receipt_key(intent: places.Intent) -> Result[Bytes, Refusal] {
 }
 
 fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
+    let references: store.TableDecl[Bytes, Bookmark] = store.declare_table(mut d, "references")?
+    let upgrades: store.TableDecl[Bytes, SavedUpgrade] = store.declare_table(mut d, "upgrades")?
     let requests: store.TableDecl[Bytes, Reservation] = store.declare_table(mut d, "publications")?
     let latest: store.TableDecl[u64, runner.triggers.Id] = store.declare_table(mut d, "last_build")?
     Ok(Handles(
+        references: store.finish(mut d, take references)?,
+        upgrades: store.finish(mut d, take upgrades)?,
         requests: store.finish(mut d, take requests)?,
         latest: store.finish(mut d, take latest)?,
         attempts: runner.triggers.declare_tables(mut d)?,

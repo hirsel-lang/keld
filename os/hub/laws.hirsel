@@ -463,3 +463,261 @@ fn only_the_full_hub_gets_service_classes() {
         assert(need.slot <= 5u32)
     }
 }
+
+fn recovery_phase(
+    mut tx: store.Tx,
+    h: Handles,
+    phase: u64,
+    before: Option[SavedUpgrade],
+) -> Result[SavedUpgrade, Refusal] {
+    let owner = store.Caller(issuer: 2u8, subject: b"admin")
+    let reader = store.Caller(issuer: 2u8, subject: b"reader")
+    let page = Page(after: None, limit: 16u32)
+    let book = references(tx, h, owner, clone(page))?
+    let hub = book.hub
+    let mut board = Observation(
+        issuer: b"ada",
+        installation: b"mosaic",
+        generation: 4u64,
+        birth: sample_birth("board"),
+        activation: 9u64,
+        route: "https://first.example",
+    )
+    let mut edit = Edit(hub, key: b"board", revision: 0u64, decision: Confirm(clone(board)))
+    if phase == 0u64 {
+        let Error(Denied) = save_reference(mut tx, h, reader, clone(edit)) else {
+            fail("reader confirmed a reference")
+        }
+        assert(save_reference(mut tx, h, owner, take edit)? == 1u64)
+        let plan = UpgradePlan(
+            key: b"home",
+            current: sample_template(b"old"),
+            template: sample_template(b"repaired"),
+            fates: places.Fates(all: Some(Cancel), entries: []),
+        )
+        let saved = SavedUpgrade(hub, request: prepare_upgrade(plan, sample_state())?)
+        save_upgrade(mut tx, h, owner, clone(saved))?
+        return Ok(take saved)
+    }
+    let old = option.unwrap(clone(before))
+    let receipt = Receipt(intent: clone(old.request.intent))
+    let row = view book.rows[0u64]
+    assert(row.key == b"board" && encoded(row.observation) == encoded(board))
+    board.route = "https://second.example"
+    edit.revision = row.revision
+    edit.decision = Repair(clone(board))
+    if phase == 2u64 {
+        assert(hub != old.hub && row.revision == 1u64)
+        let Closed = row.state else {
+            fail("a pre-closure backup restored a confirmation")
+        }
+        let Error(Stale) = saved_upgrade(tx, h, owner, take receipt) else {
+            fail("a restored Hub replayed a Home upgrade")
+        }
+        let Error(Stale) = save_reference(mut tx, h, owner, clone(edit)) else {
+            fail("route repair reopened a restored reference")
+        }
+        edit.decision = Confirm(clone(board))
+        edit.hub = old.hub
+        let Error(Stale) = save_reference(mut tx, h, owner, clone(edit)) else {
+            fail("an old owner decision crossed a restore")
+        }
+        edit.hub = hub
+        assert(save_reference(mut tx, h, owner, take edit)? == 2u64)
+        return Ok(take old)
+    }
+    assert(hub == old.hub)
+    let Confirmed = row.state else {
+        fail("lost confirmation on ordinary reopen")
+    }
+    let recovered = saved_upgrade(tx, h, owner, take receipt)?
+    assert(encoded(recovered) == encoded(old.request))
+    assert(save_reference(mut tx, h, owner, clone(edit))? == 2u64)
+    let Error(Stale) = save_reference(mut tx, h, owner, clone(edit)) else {
+        fail("replayed an obsolete edit")
+    }
+    edit.revision = 2u64
+    let repaired = references(tx, h, owner, clone(page))?
+    assert(encoded(repaired.rows[0u64].observation) == encoded(board))
+    for field in 0u64 .. 6u64 {
+        let mut other = clone(board)
+        match field {
+            0 => {
+                other.issuer = b"ben"
+            },
+            1 => {
+                other.installation = b"calendar"
+            },
+            2 => {
+                other.generation += 1u64
+            },
+            3 => {
+                other.birth = sample_birth("replacement")
+            },
+            4 => {
+                other.activation += 1u64
+            },
+            _ => {
+                other.activation -= 1u64
+            },
+        }
+        edit.decision = Repair(clone(other))
+        match save_reference(mut tx, h, owner, clone(edit)) {
+            Error(Stale) | Error(Conflict) => (),
+            _ => fail("repair changed more than the route"),
+        }
+        if field == 5u64 {
+            edit.decision = Confirm(clone(other))
+            let Error(Stale) = save_reference(mut tx, h, owner, clone(edit)) else {
+                fail("selected an older activation")
+            }
+        }
+    }
+    board.birth = sample_birth("replacement")
+    edit.decision = Confirm(clone(board))
+    assert(save_reference(mut tx, h, owner, clone(edit))? == 3u64)
+    edit.revision = 3u64
+    edit.decision = Close
+    assert(save_reference(mut tx, h, owner, take edit)? == 4u64)
+    let closed = references(tx, h, owner, clone(page))?
+    let Closed = closed.rows[0u64].state else {
+        fail("owner closure ignored")
+    }
+    assert(encoded(closed.rows[0u64].observation) == encoded(board))
+    Ok(SavedUpgrade(hub, request: take recovered))
+}
+
+fn lost_home_reply(saved: Upgrade) waits {
+    let mut sent: List[Bytes] = list.new()
+    let mut host = scoped fn(request: Upgrade) -> Result[places.Moved, places.MoveRefused] waits {
+        list.push(mut sent, encoded(request))
+        if list.len(sent) == 1u64 {
+            return Error(InDoubt)
+        }
+        Ok(Moved)
+    }
+    let mut read = scoped fn(key: Bytes) -> Result[Description, Refusal] waits {
+        assert(key == b"home")
+        Ok(Description(
+            generation: 7u64,
+            current: Some(places.Inspection(
+                place: sample_birth("first"),
+                activation: 23u64,
+                template: Some(sample_template(b"repaired")),
+            )),
+        ))
+    }
+    let Error(Move(InDoubt)) = replay_upgrade(saved, 7u64, host, read) else {
+        fail("lost reply became success")
+    }
+    let reply = result.unwrap(replay_upgrade(saved, 7u64, host, read))
+    assert(reply.serving.activation == 23u64 && reply.serving.place == saved.expected)
+    let mut changed = clone(saved)
+    changed.activation += 1u64
+    let Error(Conflict) = replay_upgrade(changed, 7u64, host, read) else {
+        fail("changed the guarded request")
+    }
+    let Error(Stale) = replay_upgrade(saved, 8u64, host, read) else {
+        fail("replayed a move in another generation")
+    }
+    assert(sent == [encoded(saved), encoded(saved)])
+    for field in 0u64 .. 4u64 {
+        let mut observed = clone(reply.serving)
+        match field {
+            0 => {
+                observed.place = sample_birth("other")
+            },
+            1 => {
+                observed.template = Some(sample_template(b"later"))
+            },
+            2 => {
+                observed.activation = 17u64
+            },
+            _ => {
+                observed.activation = 16u64
+            },
+        }
+        let Error(
+            Stale,
+        ) = replay_upgrade(
+            saved,
+            7u64,
+            scoped fn(_request: Upgrade) -> Result[places.Moved, places.MoveRefused] waits {
+                Ok(Moved)
+            },
+            scoped fn(_key: Bytes) -> Result[Description, Refusal] waits {
+                Ok(Description(generation: 7u64, current: Some(clone(observed))))
+            },
+        ) else {
+            fail("historical Home receipt presented as serving")
+        }
+    }
+}
+
+@test
+fn headless_recovery(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let mut source_name = string.with_capacity(64u64)
+    let mut backup_name = string.with_capacity(64u64)
+    let mut target_name = string.with_capacity(64u64)
+    let source = result.unwrap(host.mkdtemp(parent, mut source_name))
+    let backup = result.unwrap(host.mkdtemp(parent, mut backup_name))
+    let target = result.unwrap(host.mkdtemp(parent, mut target_name))
+    let options = runner.triggers.law_options()
+    let mut before: Option[SavedUpgrade] = None
+    for phase in 0u64 .. 3u64 {
+        let dir = if phase == 2u64 {
+            let _ = store.restore(tasks, backup, target, clock, random, options, Latest, [49u8; 16])
+                ?=> |_| "restore"
+            target
+        } else {
+            source
+        }
+        let mut db = store.open(tasks, dir, clock, random, options) ?=> |_| "open"
+        let h = store.bind_declaration(
+            mut db,
+            if phase == 0u64 {
+                Migrate
+            } else {
+                Open
+            },
+            schema,
+        )
+            ?=> |_| "schema"
+        let outcome = store.run(
+            mut db,
+            None,
+            (store.copy_env(h), phase, clone(before)),
+            fn(
+                mut tx: store.Tx,
+                env: (Handles, u64, Option[SavedUpgrade]),
+            ) -> Result[SavedUpgrade, Refusal] {
+                recovery_phase(mut tx, env.0, env.1, env.2)
+            },
+        )
+            ?=> |_| "transaction"
+        let Committed(saved) = take outcome else {
+            return Error("recovery refused")
+        }
+        store.durable(mut db, saved.ticket) ?=> |_| "durable"
+        if phase == 0u64 {
+            let attempt = b"abcdefghijklmnop"
+            let job = store.begin_backup(mut db, backup, clone(attempt)) ?=> |_| "backup"
+            let _ = store.export_copy(take job) ?=> |_| "copy"
+            store.release_export(mut db, attempt)
+            before = Some(clone(saved.value))
+        }
+        store.close(take db) ?=> |_| "close"
+        if phase == 1u64 {
+            lost_home_reply(saved.value.request)
+        }
+    }
+    std.dir.remove_all(parent, source_name) ?=> |_| "source cleanup"
+    std.dir.remove_all(parent, backup_name) ?=> |_| "backup cleanup"
+    std.dir.remove_all(parent, target_name) ?=> |_| "restore cleanup"
+    Ok(())
+}

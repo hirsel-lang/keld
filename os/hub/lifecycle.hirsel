@@ -145,6 +145,13 @@ fn prepare_upgrade(plan: UpgradePlan, seen: Description) -> Result[Upgrade, Refu
         fates: clone(plan.fates),
         intent: places.Intent(generation: seen.generation, operation: [0u8; 16]),
     )
+    request.intent.operation = upgrade_operation(request)?
+    Ok(take request)
+}
+
+fn upgrade_operation(input: Upgrade) -> Result[Inline[u8, 16], Refusal] {
+    let mut request = clone(input)
+    request.intent.operation = [0u8; 16]
     let mut raw: Bytes = b"hirsel-os/upgrade/3\n"
     let codec: std.codec.Codec[Upgrade] = std.codec.of()
     std.codec.encode(codec, mut raw, request) ?=> |_| Invalid
@@ -152,7 +159,17 @@ fn prepare_upgrade(plan: UpgradePlan, seen: Description) -> Result[Upgrade, Refu
     for i in 0u64 .. 16u64 {
         request.intent.operation[i] = hash[i]
     }
-    Ok(take request)
+    Ok(request.intent.operation)
+}
+
+fn validate_upgrade(input: Upgrade) -> Result[(), Refusal] {
+    if !explicit(input.fates) {
+        return Error(Invalid)
+    }
+    if upgrade_operation(input)? != input.intent.operation {
+        return Error(Conflict)
+    }
+    Ok(())
 }
 
 fn review_upgrade(
@@ -182,28 +199,65 @@ fn create(
     )
 }
 
-// A retry reaches the original host receipt, even after another activation.
-// Never re-resolve the predecessor on this path.
+type UpgradeReceipt: codec + send {
+    receipt: places.Moved,
+    serving: places.Inspection
+}
+
+fn replay_upgrade(
+    input: Upgrade,
+    generation: u64,
+    apply: scoped fn(Upgrade) -> Result[places.Moved, places.MoveRefused] waits,
+    read: scoped fn(Bytes) -> Result[Description, Refusal] waits,
+) -> Result[UpgradeReceipt, Refusal] waits {
+    validate_upgrade(input)?
+    if input.intent.generation != generation {
+        return Error(Stale)
+    }
+    let receipt = apply(input) ?=> Move
+    let seen = read(input.key)?
+    let Some(current) = view seen.current else {
+        return Error(Stale)
+    }
+    if seen.generation != generation
+        || current.place != input.expected
+        || current.template != Some(clone(input.template)) {
+        return Error(Stale)
+    }
+    match receipt {
+        Moved => if current.activation <= input.activation {
+            return Error(Stale)
+        },
+        Current => if current.activation != input.activation {
+            return Error(Stale)
+        },
+    }
+    Ok(UpgradeReceipt(receipt, serving: clone(current)))
+}
+
 fn move_app(
     g: Grant,
     caller: runner.Caller,
     input: Upgrade,
-) -> Result[places.Moved, Refusal] waits {
+) -> Result[UpgradeReceipt, Refusal] waits {
     let apps = applications(g, caller)?
-    if !explicit(input.fates) {
-        return Error(Invalid)
-    }
-    Ok(
-        places.upgrade(
-            apps,
-            input.key,
-            input.expected,
-            input.template,
-            input.activation,
-            input.fates,
-            input.intent,
-        )
-            ?=> Move,
+    replay_upgrade(
+        input,
+        places.generation(apps),
+        scoped fn(saved: Upgrade) -> Result[places.Moved, places.MoveRefused] waits {
+            places.upgrade(
+                apps,
+                saved.key,
+                saved.expected,
+                saved.template,
+                saved.activation,
+                saved.fates,
+                saved.intent,
+            )
+        },
+        scoped fn(key: Bytes) -> Result[Description, Refusal] waits {
+            observe(apps, key)
+        },
     )
 }
 
@@ -251,7 +305,7 @@ fn upgrade(
     g: Grant,
     caller: runner.Caller,
     take input: Upgrade,
-) -> Result[Result[places.Moved, Refusal], Capacity] waits {
+) -> Result[Result[UpgradeReceipt, Refusal], Capacity] waits {
     Ok(move_app(g, caller, input))
 }
 
