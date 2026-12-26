@@ -23,6 +23,11 @@ installer must supply a current page and Describe. A self-consistent snapshot
 alone proves neither origin nor freshness. A replacement needs new installation
 input. No live discovery or refresh runs in the browser.
 
+On a Hub with the `agent` service, the owner passes this entire JSON document
+through [`main/provision`](../os/API.md#pinned-services-and-limits). The host's
+seed limit covers the complete document, including all Describes and selected
+scopes. The 32,768-byte inventory limit below applies separately after projection.
+
 Keld joins **all** declarations to the member's Describe with
 `runner.describe_permissions`. The member, executable, revision, release,
 fingerprints, operation kind, recovery and reply bound must agree. Both

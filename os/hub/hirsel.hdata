@@ -34,9 +34,40 @@ pkg_v1.Package(
     build: Some(Build(root_limit: Some(805306368))),
     place: Some(Place(n_place: Some(16777216))),
     tests: Some(Tests(
+        dependencies: Some([
+            (
+                "manager",
+                Path(
+                    package: "local/agent_manager",
+                    major: 1,
+                    path: "../../agents/manager",
+                    authority: [
+                        Args,
+                        Stderr,
+                        Dir,
+                        Net,
+                        Clock,
+                        Random,
+                        Tasks,
+                        Telemetry,
+                        Secret,
+                        Cred,
+                        Seed,
+                        Places,
+                    ],
+                ),
+            ),
+            ("offers", Inherit),
+            ("platform", Toolchain(package: "platform", major: 1, authority: [])),
+        ]),
         sources: [("laws.hirsel", "main")],
         root_limit: Some(67108864),
         grants: [Clock, Random, Tasks, Dir(".")],
-        runs: [],
+        runs: [
+            (
+                "local/hub@1/main/provision_checked_agent",
+                TestRun(place_seed: Some(PlaceSeed(key: b"primary", body: b""))),
+            ),
+        ],
     )),
 )

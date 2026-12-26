@@ -347,14 +347,23 @@ any Places it created running.
 ## Pinned services and limits
 
 The ordinary Hub exposes no pinned services. For a composition with services,
-use only names listed by `catalog`. Each has one `primary` key. Provisioning
-an existing birth preserves its original seed. Confirm the issued birth,
-origin and browser binding against the local receipt before reuse. Only the
-agent manager receives a scoped session grant.
+use only names listed by `catalog`. Each has one `primary` key. Only the Hub
+owner can provision it. A retry with the same seed returns the existing birth.
+A different seed conflicts. Confirm the issued birth, origin and browser
+binding against the local receipt before reuse. Only the agent manager
+receives a scoped session grant.
+
+Set `SERVICE_SEED_HEX` to the hex encoding of the complete service seed.
+For `agent` use the UTF-8 [manager configuration](../docs/app-tools.md#installation-input)
+including the checked pins. Measure the JSON bytes before hex encoding.
+The host enforces `host.places.seed_bytes` up to 65,536 bytes. A
+`Registry(Full(SeedBytes(n)))` refusal leaves the service unchanged. Keep
+each selected permission page and its Describe intact. The other pinned
+services retain the Hub's 1,024-byte limit.
 
 ```bash
 "${hub[@]}" main/service --name "$NAME"
-"${hub[@]}" main/provision --name "$NAME" --seed "$ORIGIN_HEX" --intent "$INTENT"
+"${hub[@]}" main/provision --name "$NAME" --seed "$SERVICE_SEED_HEX" --intent "$INTENT"
 "${hub[@]}" main/service --name "$NAME"
 # For retirement only, copy the service's observed reach.place into SERVICE_BIRTH.
 "${hub[@]}" main/retire_service --name "$NAME" --expected "$SERVICE_BIRTH" --intent "$RETIRE_INTENT"

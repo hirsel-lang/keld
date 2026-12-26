@@ -495,6 +495,180 @@ fn only_the_full_hub_gets_service_classes() {
     }
 }
 
+fn reference_place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
+    runner.transact_recovered(mut r, code.describe(save_reference), 1048576, runner.DEFAULT_STEPS)
+}
+
+fn fingerprint(label: String) -> Bytes {
+    let hash = std.sha256.hash(string.as_bytes(label))
+    clone(bytebuf.view_inline(hash, 0, 32))
+}
+
+fn agent_pin() -> offers.Pin {
+    let image = runner.ReleaseImage(
+        digest: fingerprint("executable"),
+        revision: fingerprint("source"),
+        target: "test",
+    )
+    let raw = result
+        .unwrap(runner.describe_release(
+        take image,
+        16777216,
+        code.describe(reference_place),
+        code.describe(schema),
+    ))
+    let sdk = result.unwrap(runner.decode_description(raw))
+    let member = runner.PermissionMember(
+        member: "bookmarks",
+        n_place: sdk.n_place,
+        executable: clone(sdk.digest),
+        revision: clone(sdk.revision),
+        release: result.unwrap(runner.described_release(sdk)),
+    )
+    let offer = runner.PermissionOffer(
+        key: "save",
+        member: clone(member.member),
+        interface: "library",
+        identity: clone(code.identity(code.describe(save_reference))),
+        kind: Transact,
+        recovery: Some(Recovered),
+        args_fp: sdk.exported[0].args_fp,
+        result_fp: sdk.exported[0].result_fp,
+        args_max: 4096,
+        reply_max: sdk.exported[0].described.reply_max,
+        review: "Save a reference in the owner's library.",
+    )
+    let projection = result.unwrap(runner.describe_permissions(sdk, member, [clone(offer)]))
+    let scope = platform.operator.AppScope(
+        tenant: "personal",
+        alias: "bookmarks",
+        install_id: fingerprint("installation"),
+        revision: fingerprint("revision"),
+        root: fingerprint("root"),
+        release: None,
+        member: clone(member.member),
+        birth: 7,
+        activation: 3,
+        generation: 1,
+        digest: clone(projection.digest),
+    )
+    let selected = platform.operator.AppSelection(
+        scope: clone(scope),
+        key: clone(offer.key),
+        interface: clone(offer.interface),
+        identity: clone(offer.identity),
+    )
+    offers.Pin(
+        page: platform.operator.AppPermissions(
+            version: 1,
+            scope: take scope,
+            projection: take projection,
+        ),
+        describe: take raw,
+        selected: [take selected],
+    )
+}
+
+fn provision_call(
+    g: Grant,
+    caller: runner.Caller,
+    raw: Bytes,
+) -> Result[places.Ensured, Refusal] waits {
+    let answer = bound bytes PROVISION_BYTES {
+        let c: std.codec.Codec[Provision] = std.codec.of()
+        provision(g, caller, result.unwrap(std.codec.decode(c, raw)))
+    }
+    result.unwrap(result.unwrap(take answer))
+}
+
+@test
+fn provision_checked_agent(
+    apps: places.Places,
+    agents: places.Places,
+    accounts: places.Places,
+    manager_seed: places.Seed,
+    clock: Clock,
+    random: Random,
+) waits {
+    let (keys, signer) = owner_key(random)
+    let verifier: Grant = Verify(result.unwrap(admin_verifier(["--admin-jwks", take keys], clock)))
+    let ticket = signed(signer, "admin", "hub", host.wall_ms(clock) / 1000 + 600)
+    let Ok(Named(owner)) = bind(verifier, ticket) else {
+        fail("owner did not bind")
+    }
+    let g: Grant = Operate(Hub(
+        apps,
+        services: [Service(name: "agent", pool: agents), Service(name: "accounts", pool: accounts)],
+    ))
+    let pin = agent_pin()
+    let format: std.json.Format[offers.Pin] = result.unwrap(std.json.interop(RejectUnknown))
+    let mut json = string.new()
+    result.unwrap(std.json.push_typed(mut json, format, pin))
+    let seed = string.into_bytes(
+        "{\"origin\":\"\",\"accounts\":\"ws://accounts.localhost:31248/hirsel\",\"project\":null,\"apps\":[\(json)]}",
+    )
+    let intent = places.Intent(generation: places.generation(agents), operation: [1u8; 16])
+    let input = Provision(name: "agent", seed: take seed, intent)
+    let raw = encoded(input)
+    let socket = std.wsock.defaults(std.http_origin.native_origin())
+    let mut encoder = result.unwrap(std.wsock.outbound(Client, socket, Some(random)))
+    let call = runner
+        .inline_local(runner.LocalItem(
+        id: 1,
+        slot: 0,
+        deadline_ms: 10000,
+        arg: clone(raw),
+        trace: None,
+    ))
+    let frame: runner.Frame = Call([take call], [])
+    let mut packet: Bytes = []
+    result.unwrap(std.wsock.encode(mut encoder, mut packet, true, 2u8, encoded(frame)))
+    assert(list.len(input.seed) > 1024 && list.len(input.seed) <= platform.DEFAULT_PLACE_SEED_BYTES)
+    let guest = store.Caller(issuer: 2u8, subject: b"guest")
+    let Error(Denied) = provision_call(g, guest, raw) else {
+        fail("guest provisioned the manager")
+    }
+    let Error(Denied) = provision_call(verifier, owner.caller, raw) else {
+        fail("verification granted service authority")
+    }
+    let mut other = clone(input)
+    other.name = "accounts"
+    let Error(Invalid) = provision_call(g, owner.caller, encoded(other)) else {
+        fail("another service accepted a large seed")
+    }
+    let mut oversized = clone(input)
+    oversized.seed = []
+    list.fill(mut oversized.seed, platform.DEFAULT_PLACE_SEED_BYTES + 1, 0u8)
+    let Error(
+        Registry(Full(SeedBytes(limit))),
+    ) = provision_call(g, owner.caller, encoded(oversized)) else {
+        fail("host seed limit lost")
+    }
+    assert((int.widen(limit) : u64) == platform.DEFAULT_PLACE_SEED_BYTES)
+    assert(option.is_none(result.unwrap(service_state(agents)).child))
+    let admitted = bound bytes PROVISION_BYTES {
+        let c: std.codec.Codec[Provision] = std.codec.of()
+        let request = result.unwrap(std.codec.decode(c, raw))
+        let (
+            _,
+            Provision(name: _, seed: take body, intent: _),
+        ) = result.unwrap(admit_service(g, owner.caller, take request))
+        take body
+    }
+    let accepted = result.unwrap(take admitted)
+    assert(accepted == input.seed)
+    let birth = places.seed_place(manager_seed)
+    let services = result.unwrap(manager.trust.services(take accepted, places.key_text(birth)))
+    assert(list.len(services.apps) == 1)
+    let row = view services.apps[0]
+    let Hosted(selection) = view row.route else {
+        fail("manager discarded the checked selection")
+    }
+    assert(selection == encoded(pin.selected[0]))
+    assert(row.permission.tool == "app_bookmarks_save_save_reference")
+    assert(string.contains(row.permission.input, "\"decision\""))
+}
+
 fn recovery_phase(
     mut tx: store.Tx,
     h: Handles,

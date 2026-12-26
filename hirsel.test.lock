@@ -296,7 +296,7 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "os/hub",
             ),
-            edges: ["jwtbind@1", "runner@1", "std@1", "store@1"],
+            edges: ["jwtbind@1", "local/agent_manager@1", "local/offers@1", "platform@1", "runner@1", "std@1", "store@1"],
         )),
         ("local/inventory@1", LockRow(
             kind: Member(

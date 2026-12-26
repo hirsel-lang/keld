@@ -53,7 +53,7 @@ fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Regis
     runner.granted(mut reg, code.describe(install), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(upgrade), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(remove), 524288u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(provision), 524288u64, runner.DEFAULT_STEPS)?
+    runner.granted(mut reg, code.describe(provision), PROVISION_BYTES, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(service), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(retire_service), 524288u64, runner.DEFAULT_STEPS)?
     runner.use_trigger_tables(

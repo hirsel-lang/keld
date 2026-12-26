@@ -5,6 +5,8 @@ type Service: send {
     pool: places.Places
 }
 
+const PROVISION_BYTES: u64 = 524288u64
+
 type Provision: codec + send {
     name: String,
     seed: Bytes,
@@ -49,16 +51,25 @@ fn service_state(p: places.Places) -> Result[ServiceState, Refusal] waits {
     Ok(ServiceState(generation, child: take child))
 }
 
+fn admit_service(
+    g: Grant,
+    caller: runner.Caller,
+    take input: Provision,
+) -> Result[(places.Places, Provision), Refusal] {
+    let p = pool(g, caller, input.name)?
+    if input.name != "agent" && list.len(input.seed) > 1024u64 {
+        return Error(Invalid)
+    }
+    Ok((p, take input))
+}
+
 fn start_service(
     g: Grant,
     caller: runner.Caller,
-    input: Provision,
+    take input: Provision,
 ) -> Result[places.Ensured, Refusal] waits {
-    let p = pool(g, caller, input.name)?
-    if list.len(input.seed) > 1024u64 {
-        return Error(Invalid)
-    }
-    Ok(places.ensure(p, b"primary", input.seed, Process, None, input.intent) ?=> Registry)
+    let (p, take admitted) = admit_service(g, caller, take input)?
+    Ok(places.ensure(p, b"primary", admitted.seed, Process, None, admitted.intent) ?=> Registry)
 }
 
 fn stop_service(
@@ -75,7 +86,7 @@ fn provision(
     caller: runner.Caller,
     take input: Provision,
 ) -> Result[Result[places.Ensured, Refusal], Capacity] waits {
-    Ok(start_service(g, caller, input))
+    Ok(start_service(g, caller, take input))
 }
 
 fn service(
