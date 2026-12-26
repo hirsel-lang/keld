@@ -3,7 +3,7 @@ pkg_v1.Package(
     version: "0.1.0",
     min_hirsel: "0.6.0",
     charge: ChargeV1,
-    sources: [("web.hirsel", "web"), ("qr.hirsel", "qr")],
+    sources: [("web.hirsel", "web")],
     compute_state: Some("web.Page"),
     compute_exports: Some([
         "web.open",
@@ -22,6 +22,20 @@ pkg_v1.Package(
     )),
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
+        (
+            "encodings",
+            Published(
+                package: "hirsel.ai/encodings",
+                major: 1,
+                root: "sha256:a8eb8ed6dfeac509656ee44b6e1dd6fbe4576f12cf0d090b3a2667955238aff0",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/encodings",
+                    rev: "250ee5f360153975afc356efb0a8b04595d1d506",
+                    dir: None,
+                ),
+                authority: [],
+            ),
+        ),
         (
             "ui_host_web",
             Published(
