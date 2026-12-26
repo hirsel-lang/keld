@@ -90,10 +90,11 @@ selections and a verified recipient.
 ## Current boundary
 
 On shared kit `ffcb0f045d6`, both Hub recipes passed verification on separate
-machines. The installed CLI still refuses both single-node
-Fleet dev startup and the App's selected `main.headless` function with exit
-75. Reproduce in a disposable, loopback-only namespace in a Keld archive
-with a fresh HOME and fresh state.
+machines, but the installed CLI predates Hirsel's unprivileged Fleet and
+operator-listener support. Hirsel landed that support at
+`9177c5c547788a408640001aac04773555e87ed5`. Re-run this adapter with a
+refreshed kit in a disposable, loopback-only namespace with a fresh HOME and
+fresh state.
 
 ```sh
 "$HIRSEL" fleet dev start --state "$PWD/fleet" --nodes 1 --json
@@ -101,16 +102,11 @@ with a fresh HOME and fresh state.
 "$HIRSEL" dev headless.hirsel --set host.operator_listen=127.0.0.1:17443 --no-reload --json
 ```
 
-The first command reports that startup requires daemon ownership. The second
-reports that dev cannot serve `main.headless`. The adapter tries the recipe and dev
-independently. The normal serving host requires a delegated cgroup and its
-Fleet helpers. This adapter does not install units or start a public host.
-
-The third command exits 2 with `unknown dev setting host.operator_listen`.
-Dev must accept the setting and forward it to the installed host before live
-pairing can run. Only this specific refusal triggers a local Hub check without
-the setting. That check yields no operator fingerprint. A pairing failure never
-retries with a local context.
+On the old shared kit, the first command reports that startup requires daemon
+ownership and the second cannot serve `main.headless`. On a kit containing
+`9177c5c547788`, the same flow uses transient delegated user services and a
+loopback operator listener. The adapter still does not install units or start a
+public host. Live Keld pairing has not yet been rerun on the refreshed kit.
 
 The install scene returns `unavailable` until the host can prove owner pairing
 and recovery. Local operator login alone is insufficient. Real application
