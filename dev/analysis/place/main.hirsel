@@ -324,7 +324,7 @@ fn serve(
     ): (Sender[analysis.main.Work], Receiver[analysis.main.Work]) = channel.new(2u64)
     let engine = task.spawn(
         tasks,
-        bytes 201326592u64,
+        bytes 3221225472u64,
         Engine(pins, toolchain, inbox: take inbox),
         work,
     )

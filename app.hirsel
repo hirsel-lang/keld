@@ -36,7 +36,7 @@ pub fn compose() -> app.App {
             http.publish(http.site("*.apps.keld.test", apps)),
             service(hub, agents, 1073741824u64),
             http.publish(http.site("*.agents.keld.test", agents)),
-            service(hub, compilers, 1073741824u64),
+            service(hub, compilers, 4294967296u64),
             http.publish(http.site("*.compilers.keld.test", compilers)),
             service(hub, accounts, 805306368u64),
             http.publish(http.site("*.accounts.keld.test", accounts)),

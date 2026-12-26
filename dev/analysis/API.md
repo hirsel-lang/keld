@@ -62,6 +62,11 @@ report cannot establish that the saved revision has no diagnostics.
 
 ## Installed service
 
+The App assigns the compiler service a 4 GiB process limit. Within that
+limit the single analysis worker has a 3 GiB budget for the loaded
+toolchain and workspace diagnostics. The remaining 1 GiB covers the
+Runner, Store and request handling. Queries share the same worker.
+
 The Hub pins the [analysis Place](place/main.hirsel) in its own process. It accepts an issuer key specific to that service. The browser origin comes from the creation seed. The operator issuer is `keld`. The session issuer is `keld-agents` with a separate verifier. Both use the audience `compiler`.
 
 - The `installer` role can only deposit canonical library contents. `main/deposit` takes the lowercase root without a prefix, a byte offset, the total length and a 64 KiB part. Only the final part may be shorter. The returned boolean confirms whether the whole package has been verified and atomically stored. The package limit is 8 MiB.

@@ -67,6 +67,8 @@ async function frozen(home) {
     const holding = pattern => Object.entries(found.requested_grants)
       .filter(([, grants]) => grants.some(grant => pattern.test(grant))).map(([key]) => key).sort();
     const composed = app === "app.hirsel";
+    assert.deepEqual(rows("Memory").filter(row => row.key === "compilers").map(row => row.amount),
+      composed ? [4 * 1024 ** 3] : [], app + " analysis process budget");
     assert.deepEqual(holding(/^Places/), composed ? ["agents", "hub"] : ["hub"], app + " creation authority");
     assert.deepEqual(holding(/^(Net|Secret)/), composed ? ["agents", "sessions"] : [], app + " network and secrets");
     assert.deepEqual(Object.entries(found.grant_resolution).filter(([, [state]]) => state !== "Resolved"), [],

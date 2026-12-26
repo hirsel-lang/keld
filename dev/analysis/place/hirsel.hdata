@@ -22,7 +22,7 @@ pkg_v1.Package(
         ("jwtbind", Toolchain(package: "jwtbind", major: 1, authority: [])),
     ],
     program: Some(Program(grants: Some([Dir("."), Clock, Random, Tasks]))),
-    build: Some(Build(root_limit: Some(1073741824))),
+    build: Some(Build(root_limit: Some(4294967296))),
     place: Some(Place(n_place: Some(1048576))),
     tests: Some(Tests(
         sources: [("tests.hirsel", "main")],
