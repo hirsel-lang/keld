@@ -1,0 +1,210 @@
+fn birth(name: String) -> places.PlaceKey {
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(std.codec.of_string(), mut raw, name))
+    let codec: std.codec.Codec[places.PlaceKey] = std.codec.of()
+    result.unwrap(std.codec.decode(codec, raw))
+}
+
+fn invitation(identity: Bytes, recipient: Option[Recipient]) -> Invitation {
+    let digest = std.sha256.hash(b"checked projection")
+    Invitation(
+        id: Id(issuer: Issuer(identity: clone(identity), installation: b"app"), nonce: [8u8; 16]),
+        selection: Selection(
+            birth: birth("first"),
+            activation: 3,
+            projection: clone(bytebuf.view_inline(digest, 0, 32)),
+            offer: 0,
+        ),
+        generation: 7,
+        recipient: clone(recipient),
+        expires_at_ms: 100,
+    )
+}
+
+fn live(entry: Invitation) -> Serving {
+    Live(clone(entry.id.issuer), clone(entry.selection), 7)
+}
+
+fn accepted(entry: Invitation, who: Recipient) -> Receipt {
+    Receipt(entry: clone(entry), claimant: clone(who), outcome: Accepted)
+}
+
+fn restored(tx: store.Tx, h: Tables, receipt: Receipt) -> Result[(), Refusal] {
+    let entry = view receipt.entry
+    let who = view receipt.claimant
+    let Some(row) = result.unwrap(store.fetch(tx, h.entries, entry.id)) else {
+        fail("missing backup row")
+    }
+    let Bound(saved) = view row.state else {
+        fail("backup was taken after withdrawal")
+    }
+    assert(saved == who)
+    assert(!authorized(tx, h, Closed, receipt, who, 101)?)
+    assert(!authorized(tx, h, Unavailable, receipt, who, 101)?)
+    assert(recover(tx, h, Unavailable, entry, who, 101)?.outcome == Pending(Disconnected))
+    for generation in [0u64, 8u64] {
+        let host = Live(clone(entry.id.issuer), clone(entry.selection), generation)
+        assert(!authorized(tx, h, host, receipt, who, 101)?)
+        assert(recover(tx, h, host, entry, who, 101)?.outcome == Refused(Reselect))
+    }
+    for change in 0u64 .. 6u64 {
+        let mut other = clone(entry)
+        match change {
+            0 => {
+                other.id.issuer.identity = b"other"
+            },
+            1 => {
+                other.id.issuer.installation = b"other"
+            },
+            2 => {
+                other.selection.birth = birth("replacement")
+            },
+            3 => {
+                other.selection.activation += 1
+            },
+            4 => {
+                other.selection.projection[0] = other.selection.projection[0] ^ 1u8
+            },
+            _ => {
+                other.selection.offer += 1
+            },
+        }
+        assert(!authorized(tx, h, live(other), receipt, who, 101)?)
+        assert(!authorized(tx, h, live(other), accepted(other, who), who, 101)?)
+    }
+    Ok(())
+}
+
+fn step(mut tx: store.Tx, h: Tables, phase: u64, reverse: bool) -> Result[(), Refusal] {
+    let a = Recipient(authority: b"one", subject: b"guest")
+    let b = Recipient(authority: b"two", subject: b"guest")
+    let (first, second) = if reverse {
+        (take b, take a)
+    } else {
+        (take a, take b)
+    }
+    let known = invitation(b"one", Some(clone(first)))
+    let guest = invitation(b"two", None)
+    let board = live(known)
+    let calendar = live(guest)
+    let board_session = accepted(known, first)
+    let calendar_session = accepted(guest, first)
+    if phase == 0 {
+        let mut late = clone(guest)
+        late.id.issuer.installation = b"another"
+        late.expires_at_ms = 12
+        let mut expired = clone(late)
+        expired.id.nonce = [9u8; 16]
+        issue(mut tx, h, board, known, 10)?
+        issue(mut tx, h, calendar, guest, 10)?
+        issue(mut tx, h, live(late), late, 10)?
+        issue(mut tx, h, live(expired), expired, 10)?
+        assert(redeem(mut tx, h, board, known, second, 11)?.outcome == Refused(WrongRecipient))
+        assert(redeem(mut tx, h, live(late), late, first, 11)?.outcome == Pending(Pairing))
+        assert(redeem(mut tx, h, live(expired), expired, first, 12)?.outcome == Refused(Expired))
+        assert(confirm(mut tx, h, live(late), late, first, 12)?.outcome == Refused(Expired))
+        return Ok(())
+    }
+    if phase <= 2 {
+        assert(recover(tx, h, board, known, first, 20)?.outcome == Pending(Unclaimed))
+        assert(recover(tx, h, calendar, guest, first, 20)?.outcome == Pending(Unclaimed))
+        assert(redeem(mut tx, h, board, known, first, 21)? == board_session)
+        let held = redeem(mut tx, h, calendar, guest, first, 22)?
+        assert(held.outcome == Pending(Pairing))
+        assert(!authorized(tx, h, calendar, calendar_session, first, 23)?)
+        if phase == 1 {
+            return Error(Conflict)
+        }
+        return Ok(())
+    }
+    if phase == 3 {
+        let pending = recover(tx, h, calendar, guest, first, 30)?
+        assert(pending.outcome == Pending(Pairing))
+        assert(redeem(mut tx, h, calendar, guest, first, 30)? == pending)
+        assert(redeem(mut tx, h, calendar, guest, second, 30)?.outcome == Refused(Claimed))
+        assert(confirm(mut tx, h, calendar, guest, second, 30)?.outcome == Refused(Claimed))
+        assert(recover(tx, h, board, known, first, 30)? == board_session)
+        assert(confirm(mut tx, h, calendar, guest, first, 31)? == calendar_session)
+        return Ok(())
+    }
+    if phase == 6 {
+        return restored(tx, h, calendar_session)
+    }
+    assert(redeem(mut tx, h, board, known, first, 101)? == board_session)
+    assert(authorized(tx, h, board, board_session, first, 101)?)
+    if phase == 4 {
+        assert(recover(tx, h, calendar, guest, first, 101)? == calendar_session)
+        assert(redeem(mut tx, h, calendar, guest, second, 101)?.outcome == Refused(Claimed))
+        assert(authorized(tx, h, calendar, calendar_session, first, 101)?)
+        assert(!authorized(tx, h, calendar, calendar_session, second, 101)?)
+        let Error(Conflict) = revoke(mut tx, h, known.id.issuer, guest) else {
+            fail("another issuer revoked the session")
+        }
+        revoke(mut tx, h, guest.id.issuer, guest)?
+    }
+    assert(redeem(mut tx, h, calendar, guest, first, 102)?.outcome == Refused(Revoked))
+    assert(!authorized(tx, h, calendar, calendar_session, first, 102)?)
+    assert(authorized(tx, h, board, board_session, first, 102)?)
+    let mut reused = clone(guest)
+    reused.expires_at_ms = 200
+    let Error(Conflict) = issue(mut tx, h, calendar, reused, 102) else {
+        fail("reused a withdrawn nonce")
+    }
+    Ok(())
+}
+
+@test
+fn independent_redemptions_under_power_cuts(tasks: Tasks) -> Result[(), String] waits {
+    let (clock, _) = provide.clock(0, 0)
+    for seed in 0u64 .. 2u64 {
+        let random = provide.random(seed)
+        let mut image = std.sim.fs.new()
+        let mut backup = std.sim.fs.new()
+        for phase in 0u64 .. 7u64 {
+            if phase == 4 {
+                backup = clone(image)
+            }
+            if phase == 6 {
+                image = clone(backup)
+            }
+            let (dir, server) = std.sim.fs.mount(tasks, clock, take image, 262144, bytes 16777216)
+            let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options())
+                ?=> |_| "open"
+            let h = store.bind_declaration(
+                mut db,
+                if phase == 0 {
+                    Migrate
+                } else {
+                    Open
+                },
+                schema,
+            )
+                ?=> |_| "schema"
+            let out = store.run(
+                mut db,
+                None,
+                (store.copy_env(h), phase, seed == 1),
+                fn(mut tx: store.Tx, env: (Tables, u64, bool)) -> Result[(), Refusal] {
+                    step(mut tx, env.0, env.1, env.2)
+                },
+            )
+                ?=> |_| "transaction"
+            if phase == 1 {
+                let Aborted(undone) = take out else {
+                    return Error("interrupted redemption committed")
+                }
+                assert(undone.value == Conflict)
+            } else {
+                let Committed(saved) = take out else {
+                    return Error("unexpected refusal")
+                }
+                store.durable(mut db, saved.ticket) ?=> |_| "durable"
+            }
+            drop(take db)
+            drop(take dir)
+            image = std.sim.fs.power_cut(take server, std.sim.world.plan(seed * 7 + phase))
+                ?=> |_| "power cut"
+        }
+    }
+    Ok(())
+}
