@@ -87,7 +87,8 @@ fn dependency_review(c: Compiler, _source: Dir, packages: Dir, toolchain: Dir) w
             && workspace.pins[0].root == ASSETS_ROOT
             && workspace.pins[1].root == MIME_ROOT,
     )
-    let tools = result.unwrap(read_toolchain(toolchain, workspace.members, workspace.pins))
+    let ids = result.unwrap(toolchain_ids(checked.content))
+    let tools = result.unwrap(read_toolchain(toolchain, ids))
     let snapshot = result.unwrap(engine.open(tools, workspace))
     let diagnostics = result.unwrap(engine.ask(snapshot, Diagnostics, 100))
     let scope = result.unwrap(std.lock.inventory(checked.content, inventory.limits()))

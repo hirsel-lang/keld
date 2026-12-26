@@ -39,79 +39,6 @@ pub fn check_input(id: String, raw: Bytes) -> Result[(), analysis.Failure] {
     Ok(())
 }
 
-// The toolchain packages the supplied manifests and pinned archives bind,
-// with std@1 first.
-pub fn required_toolchain(
-    members: List[analysis.Member],
-    pins: List[analysis.Pin],
-) -> List[String] {
-    let root = workspace_manifest(members)
-    let mut ids: List[String] = ["std@1"]
-    for m in members {
-        for f in m.files {
-            if f.path != "hirsel.hdata" {
-                continue
-            }
-            let Ok(
-                meta,
-            ) = workspace_analysis.workspace.parse_pkg_meta(
-                clone(m.directory),
-                clone(f.content),
-                clone(root),
-                true,
-            ) else {
-                continue
-            }
-            for edge in meta.edges {
-                if let ToolchainDep = edge.kind {
-                    if !list.contains(ids, edge.id) {
-                        list.push(mut ids, clone(edge.id))
-                    }
-                }
-            }
-        }
-    }
-    if !list.is_empty(pins) {
-        let mut content: List[(String, Bytes)] = list.new()
-        for pin in pins {
-            list.push(mut content, ("sha256:\(pin.root)", clone(pin.content)))
-        }
-        let mut ws = workspace_analysis.workspace.new()
-        if let Ok(()) = workspace_analysis.workspace.set_published_content(mut ws, content) {
-            for a in ws.published {
-                for (_, tgt) in a.aliases {
-                    if !string.contains(tgt, "/") && !list.contains(ids, tgt) {
-                        list.push(mut ids, clone(tgt))
-                    }
-                }
-            }
-        }
-    }
-    take ids
-}
-
-fn workspace_manifest(members: List[analysis.Member]) -> Option[Bytes] {
-    if list.len(members) < 2 {
-        return None
-    }
-    for m in members {
-        let mut encloses = true
-        for other in members {
-            if !within(other.directory, m.directory) {
-                encloses = false
-            }
-        }
-        if encloses {
-            for f in m.files {
-                if f.path == "hirsel.hdata" {
-                    return Some(clone(f.content))
-                }
-            }
-        }
-    }
-    None
-}
-
 // Request directories form one of three layouts. A single member is a
 // package at the analysis root. A member enclosing all others supplies the
 // workspace manifest, and the others are relative to it. Otherwise every
@@ -305,11 +232,21 @@ fn analyze(
     take members: List[analysis.Member],
     take pins: List[(String, String)],
     include_tests: bool,
+    take lock: Option[Bytes],
+    take test_lock: Option[Bytes],
 ) -> Result[Snapshot, analysis.Failure] {
     let members = canonical(take members)
-    let (layout, opened) = plan(members, include_tests)?
+    let (layout, snapshot) = plan(members, include_tests)?
+    let mut opened = take snapshot
     let mut ws = take ws
-    workspace_analysis.workspace.open(mut ws, take opened)
+    if option.is_some(view lock) {
+        opened.root_lock = take lock
+        opened.root_test_lock = take test_lock
+        ws = workspace_analysis.workspace.open_frozen(take ws, take opened)
+            ?=> |why| Invalid(clone(why))
+    } else {
+        workspace_analysis.workspace.open(mut ws, take opened)
+    }
     let id = revision(workspace_analysis.workspace.revision(ws), pins)
     Ok(Snapshot(
         ws: take ws,
@@ -321,6 +258,24 @@ fn analyze(
 }
 
 pub fn open(tools: Toolchain, request: analysis.Request) -> Result[Snapshot, analysis.Failure] {
+    open_with_locks(tools, request, None, None)
+}
+
+pub fn open_frozen(
+    tools: Toolchain,
+    request: analysis.Request,
+    lock: Bytes,
+    take test_lock: Option[Bytes],
+) -> Result[Snapshot, analysis.Failure] {
+    open_with_locks(tools, request, Some(clone(lock)), take test_lock)
+}
+
+fn open_with_locks(
+    tools: Toolchain,
+    request: analysis.Request,
+    take lock: Option[Bytes],
+    take test_lock: Option[Bytes],
+) -> Result[Snapshot, analysis.Failure] {
     let mut content: List[(String, Bytes)] = list.new()
     for pin in request.pins {
         list.push(mut content, ("sha256:\(pin.root)", clone(pin.content)))
@@ -334,8 +289,22 @@ pub fn open(tools: Toolchain, request: analysis.Request) -> Result[Snapshot, ana
     for i in 0u64 .. list.len(request.pins) {
         list.push(mut pins, (clone(request.pins[i].root), clone(ws.published[i].id)))
     }
+    if option.is_some(view lock) {
+        let mut ids: Map[String, bool] = map.new()
+        for a in ws.published {
+            map.insert(mut ids, clone(a.id), true)
+        }
+        for (_, group) in tools.base.toolchains {
+            for a in group {
+                if string.contains(a.id, "/") && !map.contains(ids, a.id) {
+                    map.insert(mut ids, clone(a.id), true)
+                    list.push(mut ws.published, clone(a))
+                }
+            }
+        }
+    }
     let members = changed(request.members, request.changes)?
-    analyze(take ws, take members, take pins, request.include_tests)
+    analyze(take ws, take members, take pins, request.include_tests, take lock, take test_lock)
 }
 
 fn changed(
@@ -410,6 +379,8 @@ pub fn edit(base: Snapshot, changes: List[analysis.Change]) -> Result[Snapshot, 
         take members,
         clone(base.pins),
         workspace_analysis.workspace.include_tests(base.ws),
+        clone(base.ws.snapshot.root_lock),
+        clone(base.ws.snapshot.root_test_lock),
     )
 }
 

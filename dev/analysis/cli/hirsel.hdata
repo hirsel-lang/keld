@@ -22,7 +22,7 @@ pkg_v1.Package(
             Stdout,
         ]),
     )),
-    build: Some(Build(root_limit: Some(536870912))),
+    build: Some(Build(root_limit: Some(17179869184))),
     tests: Some(Tests(
         sources: [
             ("tests.hirsel", "main"),
@@ -38,6 +38,11 @@ pkg_v1.Package(
             ReadOnlyDir("toolchain"),
             Stdout,
         ],
-        runs: [],
+        runs: [
+            (
+                "local/analysis_cli@1/main/frozen_workspaces",
+                TestRun(root_limit: Some(17179869184)),
+            ),
+        ],
     )),
 )

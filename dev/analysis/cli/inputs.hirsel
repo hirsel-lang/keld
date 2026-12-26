@@ -6,6 +6,27 @@ fn read_file(d: Dir, path: String, cap: u64) -> Result[Bytes, String] waits {
     Ok(take body)
 }
 
+fn open_frozen(
+    root: Dir,
+    kit: Dir,
+    workspace: analysis.Request,
+    lock: Bytes,
+) -> Result[engine.Snapshot, analysis.Failure] waits {
+    let mut raw: Bytes = list.new()
+    let test_lock = match std.file.read_bounded(root, mut raw, "hirsel.test.lock", 1048576) {
+        Ok(()) => Some(take raw),
+        Error(ReadError(Io(NotFound))) => None,
+        Error(_) => return Error(Invalid("Unreadable or oversized hirsel.test.lock.")),
+    }
+    let active = match view test_lock {
+        Some(content) => view content,
+        None => view lock,
+    }
+    let ids = toolchain_ids(active) ?=> |why| Invalid(clone(why))
+    let tools = read_toolchain(kit, ids) ?=> |why| Unavailable(clone(why))
+    engine.open_frozen(tools, workspace, lock, take test_lock)
+}
+
 // A workspace declaration contributes only its manifest. Each member owns
 // the files below its directory up to the boundary of the next member.
 fn select(scope: std.lock.Inventory, path: String) -> Option[(u64, String)] {
@@ -88,16 +109,21 @@ fn collect(
     ))
 }
 
-// The installed toolchain lays out the std@1 capture with its published
-// digest and one archive per other toolchain package. Load only the
-// packages the supplied manifests bind.
-fn read_toolchain(
-    kit: Dir,
-    members: List[analysis.Member],
-    pins: List[analysis.Pin],
-) -> Result[engine.Toolchain, String] waits {
-    let capture = read_file(kit, "libexec/hirsel/toolchain/std@1.capture", 67108864)?
-    let digest = read_file(kit, "libexec/hirsel/toolchain/std@1.sha256", 128)?
+fn toolchain_ids(raw: Bytes) -> Result[List[String], String] {
+    let witness: std.data.Witness[std.lock.Lock] = std.data.witness("pkg_v1")
+    let lock = std.data.decode(witness, raw, inventory.limits()) ?=> |_| "Invalid workspace lock."
+    let mut ids: List[String] = []
+    for (id, row) in lock.packages {
+        if let Toolchain = row.kind {
+            list.push(mut ids, clone(id))
+        }
+    }
+    Ok(take ids)
+}
+
+fn read_toolchain(kit: Dir, ids: List[String]) -> Result[engine.Toolchain, String] waits {
+    let capture = read_file(kit, "toolchain/std@1.capture", 67108864)?
+    let digest = read_file(kit, "toolchain/std@1.sha256", 128)?
     let expected = string.trim_ascii(string.from_utf8(take digest) ?=> |_| "invalid std@1 digest")
     let hash = std.sha256.hash(capture)
     let mut actual: Bytes = list.new()
@@ -112,7 +138,7 @@ fn read_toolchain(
         return Error("std@1 capture does not match its digest")
     }
     let mut inputs: List[(String, Bytes)] = [("std@1", take capture)]
-    for id in engine.required_toolchain(members, pins) {
+    for id in ids {
         let Some(name) = string.strip_suffix(id, "@1") else {
             return Error("unsupported toolchain package \(id)")
         }

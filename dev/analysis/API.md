@@ -6,12 +6,15 @@ The [engine](engine/engine.hirsel) is a grant-free library over Hirsel's `worksp
 
 The [native CLI](cli/main.hirsel) reads a JSON list of one to sixteen questions
 (up to 64 KiB) on stdin. Grant the source workspace, package store and Hirsel
-toolchain separately. The toolchain directory supplies `libexec/hirsel/toolchain/std@1.capture`
+toolchain separately. Set `KIT` to the rolling kit root containing `toolchain/std@1.capture`
 with its `std@1.sha256` digest and `core-packages/<name>-1.hpkg` for each other
-toolchain package the manifests declare. The CLI refuses a capture that does
+toolchain package in the active lock, including transitive dependencies.
+The CLI refuses a capture that does
 not match its digest.
-The [collector](cli/inputs.hirsel) reads the lock, selects the deepest declared
-member for each source and loads exact non-toolchain pins. Both the CLI and
+The [collector](cli/inputs.hirsel) selects the deepest declared member for
+each source and loads exact non-toolchain pins. Frozen analysis uses the
+workspace's `hirsel.lock` and, when present, `hirsel.test.lock`. The compiler
+requires the test lock when members declare test dependencies. Both the CLI and
 the service recompute each library root from the bytes they read before
 analysing them. The analysis checks the dependency closure.
 The combined input limit is 32 MiB. A query cannot choose another directory.
@@ -117,15 +120,16 @@ hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1
 
 The [semantic tests](cli/tests.hirsel) exercise edits, byte ranges, diagnostics,
 refusals and row limits. The [workspace test](cli/inputs_test.hirsel) checks
-31 rows in the root workspace, including Desktop, and two in Mosaic.
+32 rows in the root workspace, including Desktop, and two in Mosaic.
+The CLI and this test allow up to 16 GiB for the in-memory workspace,
+which retains checked syntax trees for all members.
 
 ```sh
 hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/semantic_edits
 hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/independent_reviews
-hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/frozen_workspaces \
-  --rebind-dir "source=$PWD" --rebind-dir "packages=$STORE" \
-  --set host.registry.check.cpu_seconds=20 --set host.registry.check.wall_ms=20000 \
-  --set host.registry.check.memory_bytes=536870912
+hirsel test --all dev/analysis/cli --release --frozen --exact local/analysis_cli@1/main/frozen_workspaces \
+  --package-store "$STORE" --grant Compiler --grant Fs --grant Stdout \
+  --rebind-dir "source=$PWD" --rebind-dir "packages=$(realpath "$STORE")" --rebind-dir "toolchain=$KIT"
 ```
 
 These checks require the installed worker. A missing worker is a failed check.
