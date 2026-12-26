@@ -1,7 +1,9 @@
-// Two devices on one real Mosaic Place under `hirsel dev`.
+// For independently issued invitations, run tests/journey-browser/run.mjs.
+// This separate dev test uses two devices on one Mosaic Place under `hirsel dev`.
 // Covers live arrival, a stale stroke kept off another device's tiles, undo across
 // devices, rewinding history, touch painting, and refusal of the wrong subject.
 //
+//   node mosaic/ui/build.mjs
 //   node tests/mosaic.live.mjs stage DIR
 //     DIR/ws is the mosaic package trusting only a fresh key and http://mosaic.localhost.
 //   hirsel sdk ts DIR/ws/place --frozen --browser-only --output DIR/web/sdk/mosaic
@@ -16,9 +18,10 @@ import assert from "node:assert/strict";
 import {createPrivateKey, generateKeyPairSync, sign} from "node:crypto";
 import {existsSync} from "node:fs";
 import {cp, mkdir, readFile, rename, writeFile} from "node:fs/promises";
-import {homedir} from "node:os";
 import {join, resolve} from "node:path";
 import {pathToFileURL} from "node:url";
+import {desktop, launch, mobile, press} from "./journey-browser/devices.mjs";
+import {button, live, paint, read} from "./journey-browser/mosaic.mjs";
 
 const [mode, dir, url, output] = process.argv.slice(2);
 const repo = resolve(import.meta.dirname, "..");
@@ -28,7 +31,10 @@ const W = 24;
 if (mode === "stage" && dir) {
   await mkdir(dir, {mode: 0o700});
   const ws = join(dir, "ws");
-  await cp(join(repo, "mosaic"), ws, {recursive: true, filter: src => !src.includes(".hirsel-dev") && !src.endsWith("/web")});
+  await mkdir(ws);
+  for (const name of ["hirsel.hdata", "hirsel.lock", "place"]) {
+    await cp(join(repo, "mosaic", name), join(ws, name), {recursive: true, filter: src => !src.endsWith("/.hirsel-dev")});
+  }
   const {publicKey, privateKey} = generateKeyPairSync("ed25519");
   const pub = publicKey.export({format: "jwk"});
   await writeFile(join(dir, "key.json"), JSON.stringify(privateKey.export({format: "jwk"})), {mode: 0o600});
@@ -109,7 +115,6 @@ if (mode === "verify") {
   process.exit(0);
 }
 await mkdir(output, {recursive: true});
-const {chromium} = await import("playwright-core");
 
 try {
 
@@ -146,19 +151,17 @@ try {
     const sdk = {mosaic: await import("../sdk/mosaic/entries.js")};
     await mount(document.getElementById("app"), {mosaic: {url: p.get("url"), token: p.get("token"), sub: "artist"}}, sdk);
   }`;
-  browser = await chromium.launch({
-    headless: true, chromiumSandbox: true,
-    executablePath: process.env.CHROME || resolve(homedir(), ".local/share/hirsel-browser/current/chrome"),
-  });
+  browser = await launch();
   async function device(name, options, sub = "artist") {
     // The test page is routed, so Chrome treats it as public and asks before it reaches loopback.
     const context = await browser.newContext({...options, permissions: ["local-network-access"]});
     await context.route(origin + "/**", route => {
       const path = new URL(route.request().url()).pathname.slice(1) || "index.html";
       if (path === "bindings/start.js") return route.fulfill({contentType: "text/javascript", body: startStub});
-      const file = path.startsWith("sdk/") ? join(sdkDir, path.slice(4)) : files.get(path);
+      const file = path.startsWith("sdk/") ? join(sdkDir, path.slice(4)) :
+        path.startsWith("ui/") ? join(repo, "mosaic/web", path) : files.get(path);
       assert.ok(file && existsSync(file), "Unexpected asset " + path);
-      return route.fulfill({path: file});
+      return route.fulfill({path: file, contentType: file.endsWith(".wasm") ? "application/wasm" : undefined});
     });
     const page = await context.newPage();
     pages.push([name, page]);
@@ -167,61 +170,69 @@ try {
     await page.goto(`${origin}/#url=${encodeURIComponent(url)}&token=${encodeURIComponent(token(sub))}`);
     return page;
   }
-  const tile = (page, at) => page.locator(".mz-tile").nth(at);
-  const colours = (page, cells) => page.$$eval(".mz-tile", (tiles, cells) => cells.map(i => Number(tiles[i].dataset.c)), cells);
-
-  const desk = await device("desk", {viewport: {width: 1280, height: 860}, colorScheme: "dark"});
-  const phone = await device("phone", {viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true, deviceScaleFactor: 2});
-  for (const [page, name] of [[desk, "Desk"], [phone, "Phone"]]) {
-    await page.locator(".mz-live[data-state=open]").waitFor();
-    await page.locator(".mz-device input").fill(name);
-    await page.locator(".mz-device input").press("Tab");
+  const desk = {name: "ada", page: await device("desk", {...desktop, colorScheme: "dark"})};
+  const phone = {name: "jo", page: await device("phone", mobile)};
+  const expected = Array(432).fill(0);
+  expected.splice(0, 3, 9, 5, 9);
+  for (const [client, name] of [[desk, "Desk"], [phone, "Phone"]]) {
+    const {page} = client;
+    await live(client);
+    await press(client, page.getByRole("textbox", {name: "This device's name", exact: true}));
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type(name);
+    await page.keyboard.press("Enter");
+    assert.deepEqual(await read(client), expected);
   }
-  assert.deepEqual(await colours(phone, [0, 1, 2]), [9, 5, 9]);
 
-  // Desk drags a Poppy stroke along row 3. Phone sees it arrive, attributed to Desk.
   const row = [2, 3, 4, 5, 6, 7].map(x => 3 * W + x);
-  await desk.getByRole("radio", {name: "Poppy"}).click();
-  const box = await desk.locator(".mz-grid").boundingBox();
-  const centre = at => [box.x + ((at % W) + 0.5) * box.width / W, box.y + (Math.floor(at / W) + 0.5) * box.height / 18];
-  await desk.mouse.move(...centre(row[0]));
-  await desk.mouse.down();
-  await desk.mouse.move(...centre(row.at(-1)), {steps: 4});
-  await desk.mouse.up();
-  await phone.waitForFunction(cells => cells.every(i => document.querySelectorAll(".mz-tile")[i].dataset.c === "3"), row);
-  const top = phone.locator(".mz-h-row").first();
-  assert.match(await top.innerText(), /Painted 6 tiles[\s\S]*v3 · Desk/);
-  await desk.screenshot({path: join(output, "desk.png")});
-  await phone.screenshot({path: join(output, "phone.png"), fullPage: true});
+  await paint(desk, row[0], 3, row.length);
+  const painted = expected.slice().fill(3, row[0], row.at(-1) + 1);
+  await phone.page.getByLabel(/^Painted 6 tiles · v3 · Desk/).waitFor();
+  await button(phone, "Undo v3").waitFor();
+  assert.deepEqual(await read(phone), painted);
+  await desk.page.screenshot({path: join(output, "desk.png")});
+  await phone.page.screenshot({path: join(output, "phone.png")});
 
-  // Phone undoes Desk's stroke. Desk's tiles clear, and Desk has nothing left to undo.
-  await top.getByRole("button", {name: "Undo v3"}).click();
-  await desk.waitForFunction(cells => cells.every(i => document.querySelectorAll(".mz-tile")[i].dataset.c === "0"), row);
-  assert.match(await desk.locator(".mz-h-row").first().innerText(), /Undid v3 · 6 tiles[\s\S]*v4 · Phone/);
-  await desk.waitForFunction(() => document.querySelector(".mz-history-btns [aria-label=Undo]").disabled);
+  await press(phone, button(phone, "Undo v3"));
+  await button(desk, "Cell " + row[0] + " colour 0").waitFor();
+  await desk.page.getByLabel(/^Undid v3 · 6 tiles · v4 · Phone/).waitFor();
+  await button(desk, "Undo", {disabled: true}).waitFor();
+  assert.deepEqual(await read(desk), expected);
+  const observer = await open("Observer");
+  try {
+    await until("stroke and remote undo", () => observer.strokes.at(-1)?.version === 4);
+    const [stroke, undo] = observer.strokes.slice(-2);
+    assert.deepEqual([stroke.version, stroke.device, stroke.undoneBy], [3, "Desk", undo.id]);
+    assert.deepEqual([undo.version, undo.device, undo.undoes], [4, "Phone", stroke.id]);
+    for (const s of [stroke, undo]) assert.deepEqual(s.pixels.map(p => p.at), row);
+  } finally {
+    await observer.close();
+  }
 
-  // Rewinding the phone to v3 shows Desk's stroke again; v1 shows only the first tile.
-  await phone.locator(".mz-scrub input").fill("3");
-  assert.deepEqual(await colours(phone, [0, 1, 2, ...row]), [9, 5, 9, 3, 3, 3, 3, 3, 3]);
-  await phone.locator(".mz-scrub input").fill("1");
-  assert.deepEqual(await colours(phone, [0, 1, 2, ...row]), [0, 5, 0, 0, 0, 0, 0, 0, 0]);
-  assert.match(await phone.locator(".mz-scrub output").innerText(), /^v1 of 4$/);
-  await phone.screenshot({path: join(output, "phone-past.png"), fullPage: true});
-  await phone.getByRole("button", {name: "Back to now"}).click();
-  assert.deepEqual(await colours(phone, [0, 1, 2, ...row]), [9, 5, 9, 0, 0, 0, 0, 0, 0]);
+  const slider = phone.page.getByRole("slider", {name: "Board version", exact: true});
+  const atVersion = version => slider.and(phone.page.locator('[aria-valuemax="4"][aria-valuenow="' + version + '"]')).waitFor();
+  await atVersion(4);
+  for (const version of [3, 2, 1]) {
+    await press(phone, button(phone, "Decrease Board version"));
+    await atVersion(version);
+    const past = version === 3 ? painted : version === 2 ? expected : expected.with(0, 0).with(2, 0);
+    assert.deepEqual(await read(phone, true), past);
+  }
+  await phone.page.screenshot({path: join(output, "phone-past.png")});
+  await press(phone, button(phone, "Back to now"));
+  await atVersion(4);
+  assert.deepEqual(await read(phone), expected);
 
-  // The phone's brush paints only what it touched and shows up on the desk.
-  await phone.getByRole("radio", {name: "Sky"}).click();
-  const pbox = await phone.locator(".mz-grid").boundingBox();
-  await phone.touchscreen.tap(pbox.x + 10.5 * pbox.width / W, pbox.y + 9.5 * pbox.height / 18);
-  await desk.waitForFunction(() => document.querySelectorAll(".mz-tile")[9 * 24 + 10].dataset.c === "8");
-  assert.equal(await tile(desk, 9 * W + 10).getAttribute("data-c"), "8");
+  const touched = 9 * W + 10;
+  await paint(phone, touched, 8);
+  await button(desk, "Cell " + touched + " colour 8").waitFor();
+  assert.deepEqual(await read(desk), expected.with(touched, 8));
 
   // A signed credential for another subject never opens the board.
-  await desk.context().close();
+  await desk.page.context().close();
   const owner = await device("owner", {viewport: {width: 800, height: 600}}, "owner");
   await owner.getByText("Mosaic is not reachable").waitFor();
-  assert.equal(await owner.locator(".mz-grid").count(), 0);
+  assert.equal(await owner.getByRole("application", {name: "Mosaic board"}).count(), 0);
   const refusals = faults.filter(f => f.startsWith("owner: "));
   assert.deepEqual(faults.filter(f => !refusals.includes(f)), []);
   await keep({

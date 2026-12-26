@@ -1,42 +1,8 @@
 import {connect} from "./bindings/wire.js";
-import {CELLS, COLOURS, KEEP, Session, WIDTH, earliest, line, plural, region, rewind} from "./model.js";
+import {COLOURS, GuestSession, Session, earliest, line, region, rewind} from "./model.js";
 
-const NAMES = [
-  "Bare", "Ink", "Chalk", "Poppy", "Tangerine", "Sun", "Leaf",
-  "Pine", "Sky", "Cobalt", "Violet", "Blossom", "Clay",
-];
 const DEVICE_BYTES = 32;
 const OPEN_TIMEOUT = 12000;
-const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="];
-
-const ICONS = {
-  brush: '<path d="M14.5 3.5l6 6-8.8 8.8a3 3 0 01-2.1.9H6v-3.6c0-.8.3-1.6.9-2.1z"/><path d="M12 6l6 6"/><path d="M3 21h4"/>',
-  eraser: '<path d="M8.5 20H20"/><path d="M4.7 14.7l8.6-8.6a2 2 0 012.8 0l3.8 3.8a2 2 0 010 2.8L13 19.6a2 2 0 01-1.4.6H8.3a2 2 0 01-1.4-.6l-2.2-2.2a2 2 0 010-2.8z"/><path d="M9 10.4l5.6 5.6"/>',
-  fill: '<path d="M5 11l7-7 8 8-7 7a2 2 0 01-2.8 0L5 13.8a2 2 0 010-2.8z"/><path d="M5 12h15"/><path d="M20 16s2 2.3 2 3.5a2 2 0 01-4 0c0-1.2 2-3.5 2-3.5z"/>',
-  undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/>',
-  redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/>',
-  play: '<path d="M7 4.5v15l12-7.5z"/>',
-  pause: '<path d="M7 4h4v16H7zM13 4h4v16h-4z"/>',
-  home: '<path d="M15 18l-6-6 6-6"/>',
-};
-
-function icon(name) {
-  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-    + ICONS[name] + "</svg>";
-}
-
-function el(doc, tag, attrs = {}, children = []) {
-  const node = doc.createElement(tag);
-  for (const [key, value] of Object.entries(attrs)) {
-    if (value === undefined || value === null || value === false) continue;
-    if (key === "class") node.className = value;
-    else if (key === "text") node.textContent = value;
-    else if (key === "html") node.innerHTML = value;
-    else node.setAttribute(key, value === true ? "" : String(value));
-  }
-  for (const child of [].concat(children)) if (child) node.append(child);
-  return node;
-}
 
 function remembered(key, fallback) {
   try { return globalThis.localStorage?.getItem("mosaic." + key) ?? fallback; } catch { return fallback; }
@@ -82,30 +48,14 @@ function ago(ms, now) {
   return Math.round(m / 60) + " h ago";
 }
 
-function ensureStyle(doc) {
-  if (doc.getElementById("mosaic-style")) return;
-  doc.head.append(el(doc, "link", {id: "mosaic-style", rel: "stylesheet", href: new URL("./app.css", import.meta.url).href}));
-}
-
-function gate(doc, root, {title, text, busy, retry}) {
-  const card = el(doc, "div", {class: "mz-card"}, [
-    busy ? el(doc, "div", {class: "mz-loader", "aria-hidden": "true"}, [el(doc, "i"), el(doc, "i"), el(doc, "i")]) : null,
-    el(doc, "h2", {text: title}),
-    el(doc, "p", {text}),
-  ]);
-  if (retry) {
-    const button = el(doc, "button", {type: "button", text: "Try again"});
-    button.addEventListener("click", retry, {once: true});
-    card.append(button);
-  }
-  root.replaceChildren(el(doc, "div", {class: "mz"}, el(doc, "div", {class: "mz-gate", role: "status"}, card)));
-}
-
-async function opened(profile, sdk, device) {
+async function artist(profile, sdk, device) {
   const target = profile?.mosaic;
   if (!target?.url || !target?.token) throw Object.assign(new Error("This launch has no Mosaic address."), {code: "invalid"});
   const wire = await connect(sdk.mosaic, "mosaic", target.url, target.token);
-  const session = new Session(wire, {device});
+  return new Session(wire, {device});
+}
+
+async function opened(session) {
   let timer;
   try {
     await Promise.race([
@@ -123,463 +73,265 @@ async function opened(profile, sdk, device) {
   }
 }
 
-export async function mount(root, profile, sdk) {
-  const doc = root.ownerDocument;
-  const win = doc.defaultView;
-  ensureStyle(doc);
-  let alive = true;
-  let view = null;
-  const device = deviceLabel(remembered("device", "") || guessDevice(win.navigator)) || "Device";
+const asset = path => new URL("./ui/" + path, import.meta.url).href;
 
-  const start = async () => {
-    gate(doc, root, {title: "Opening the board", text: "Connecting to Mosaic…", busy: true});
-    let session;
-    try {
-      session = await opened(profile, sdk, device);
-    } catch (error) {
-      if (!alive) return;
-      gate(doc, root, {
-        title: "Mosaic is not reachable",
-        text: (typeof error?.code === "string" && error.message) || "Check the address and sign-in, then try again.",
-        retry: start,
-      });
-      return;
-    }
-    if (!alive) { await session.close(); return; }
-    view = board(doc, root, session, profile);
-  };
-  await start();
-  return {
-    unmount() {
-      alive = false;
-      view?.unmount();
-      view = null;
-      root.replaceChildren();
-    },
-  };
+export function mount(root, profile, sdk) {
+  return mountBoard(root, profile, device => artist(profile, sdk, device));
 }
 
-function board(doc, root, session, profile) {
+// The issuer opens the accepted board. No launch URL, invitation or credential
+// is interpreted as permission to draw.
+export function mountGuest(root, {url, home, open}) {
+  const board = new URL(url);
+  if (board.search || board.hash || board.username || board.password) {
+    throw new Error("Supply a public board address without invitation data.");
+  }
+  return mountBoard(root, {mosaic: {url: board.href}, home}, async device =>
+    new GuestSession(await open(), {device}));
+}
+
+async function mountBoard(root, profile, create) {
+  const doc = root.ownerDocument;
+  const device = deviceLabel(remembered("device", "") || guessDevice(doc.defaultView.navigator)) || "Device";
+  let alive = true;
+  let board;
+  if (!doc.getElementById("mosaic-style")) {
+    const link = doc.createElement("link");
+    link.id = "mosaic-style";
+    link.rel = "stylesheet";
+    link.href = new URL("./app.css", import.meta.url).href;
+    doc.head.append(link);
+  }
+
+  async function start() {
+    const status = doc.createElement("article");
+    status.setAttribute("role", "status");
+    status.textContent = "Opening the board…";
+    root.replaceChildren(status);
+    let session;
+    try {
+      session = await opened(await create(device));
+      if (!alive) return await session.close();
+      board = await showBoard(root, session, profile);
+      if (!alive) { board.unmount(); root.replaceChildren(); }
+    } catch (error) {
+      await session?.close().catch(() => {});
+      if (!alive) return;
+      const title = doc.createElement("h2");
+      title.textContent = session ? "Mosaic could not start" : "Mosaic is not reachable";
+      const text = doc.createElement("p");
+      text.textContent = session ? "Check that the web view and its assets are installed and graphics are available."
+        : (error?.code && error.message) || "Check the address and sign-in, then try again.";
+      const retry = doc.createElement("button");
+      retry.textContent = "Try again";
+      retry.addEventListener("click", start, {once: true});
+      status.replaceChildren(title, text, retry);
+      root.replaceChildren(status);
+      if (session) console.error(error);
+    }
+  }
+
+  await start();
+  return {unmount() {
+    alive = false;
+    board?.unmount();
+    root.replaceChildren();
+  }};
+}
+
+async function showBoard(root, session, profile) {
+  const [compute, {mountHirselApp}, {unwrapOutcome}] = await Promise.all([
+    import("./ui/sdk/index.js"), import("./ui/ui_host_web/web/host.js"), import("./ui/ui_host_web/web/outcome.js"),
+  ]);
+  const doc = root.ownerDocument;
   const win = doc.defaultView;
-  const motion = !win.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  const stops = [];
-  const on = (target, type, fn, opts) => { target.addEventListener(type, fn, opts); stops.push(() => target.removeEventListener(type, fn, opts)); };
+  const canvas = doc.createElement("canvas");
+  canvas.tabIndex = 0;
+  canvas.setAttribute("role", "application");
+  canvas.setAttribute("aria-label", "Mosaic board");
+  canvas.setAttribute("aria-description", "24 by 18. Use arrows to move and Space to paint. B brush, E eraser, F fill. 1–9, 0, minus and equals choose colours.");
+  const a11yRoot = doc.createElement("div");
+  a11yRoot.id = "mosaic-semantics";
+  const imeInput = doc.createElement("textarea");
+  imeInput.tabIndex = -1;
+  imeInput.setAttribute("aria-hidden", "true");
+  const stage = doc.createElement("div");
+  stage.className = "mosaic-stage";
+  stage.append(canvas, a11yRoot, imeInput);
+  root.replaceChildren(stage);
 
-  let tool = "brush";
-  let colour = Math.min(COLOURS, Math.max(1, Number(remembered("colour", "3")) || 3));
-  let past = null;
-  let playing = null;
-  let drawing = null;
-  let cursor = null;
-  let marked = new Set();
-  let markedBy = null;
+  const home = homeLink(profile.home);
+  const dark = win.matchMedia("(prefers-color-scheme: dark)");
+  const calm = win.matchMedia("(prefers-reduced-motion: reduce)");
+  const choice = Number(remembered("colour", "3"));
+  const viewKey = "view." + new URL(profile.mosaic.url).href;
+  let prefs = {
+    grid: remembered(viewKey + ".grid", "false") === "true",
+    accessible: remembered(viewKey + ".accessible", "false") === "true",
+    colour: Number.isInteger(choice) && choice > 0 && choice <= COLOURS ? choice : 3,
+  };
   const draft = new Map();
-  const shown = new Uint8Array(CELLS).fill(255);
+  let last = null, past = null, playing = null;
+  let flash = [], notice = "", warning = false;
+  let noticeTimer, flashTimer, limits, app;
+  let dirty = false, disposed = false;
 
-  // Header
-  const home = homeLink(profile?.home);
-  const live = el(doc, "span", {class: "mz-live", role: "status", "aria-live": "polite"});
-  const top = el(doc, "header", {class: "mz-top"}, [
-    home ? el(doc, "a", {class: "mz-home", href: home, html: icon("home") + "<span>Home</span>"}) : null,
-    el(doc, "h1", {class: "mz-mark"}, [el(doc, "span", {class: "mz-logo", "aria-hidden": "true"}, [el(doc, "i"), el(doc, "i"), el(doc, "i"), el(doc, "i")]), "Mosaic"]),
-    live,
-  ]);
-
-  // Board
-  const grid = el(doc, "div", {class: "mz-grid", role: "application", tabindex: "0",
-    "aria-roledescription": "pixel board", "aria-describedby": "mz-board-help"});
-  const tiles = [];
-  for (let i = 0; i < CELLS; i++) {
-    const tile = el(doc, "span", {class: "mz-tile", "data-c": "0"});
-    tiles.push(tile);
-    grid.append(tile);
-  }
-  const hint = el(doc, "div", {class: "mz-hint", hidden: true}, el(doc, "span", {text: "Tap or drag to lay tiles"}));
-  const nowButton = el(doc, "button", {type: "button", class: "mz-now", text: "Now", "aria-label": "Back to now", hidden: true});
-  const tray = el(doc, "div", {class: "mz-tray"}, [grid, hint]);
-  const help = el(doc, "p", {id: "mz-board-help", class: "mz-sr",
-    text: "24 by 18 tiles. Use arrow keys to move, Space to paint with the current tool. B brush, E eraser, F fill, number keys pick colours."});
-
-  const playButton = el(doc, "button", {type: "button", class: "mz-btn mz-play", "aria-label": "Play the recent history", html: icon("play")});
-  const slider = el(doc, "input", {type: "range", min: "0", max: "0", step: "1", value: "0", "aria-label": "Board version"});
-  const sliderOut = el(doc, "output");
-  const scrub = el(doc, "div", {class: "mz-scrub mz-card"}, [playButton, slider, sliderOut, nowButton]);
-  const boardArea = el(doc, "section", {class: "mz-board", "aria-label": "Board"}, [tray, help, scrub]);
-
-  // Controls
-  const toolButtons = {};
-  const tools = el(doc, "div", {class: "mz-seg", role: "group", "aria-label": "Tool"});
-  for (const [name, label, key] of [["brush", "Brush", "B"], ["eraser", "Eraser", "E"], ["fill", "Fill", "F"]]) {
-    const b = el(doc, "button", {type: "button", class: "mz-btn", "aria-pressed": "false", title: label + " (" + key + ")",
-      html: icon(name) + '<span class="mz-label">' + label + "</span>"});
-    on(b, "click", () => setTool(name));
-    toolButtons[name] = b;
-    tools.append(b);
-  }
-  const undoButton = el(doc, "button", {type: "button", class: "mz-btn", title: "Undo your last stroke (Ctrl+Z)", "aria-label": "Undo", html: icon("undo")});
-  const redoButton = el(doc, "button", {type: "button", class: "mz-btn", title: "Redo (Ctrl+Shift+Z)", "aria-label": "Redo", html: icon("redo")});
-  const palette = el(doc, "div", {class: "mz-palette", role: "radiogroup", "aria-label": "Colour"});
-  const swatches = [];
-  for (let c = 1; c <= COLOURS; c++) {
-    const s = el(doc, "button", {type: "button", class: "mz-swatch", role: "radio", "aria-checked": "false",
-      "aria-label": NAMES[c], title: NAMES[c] + " (" + KEYS[c - 1] + ")", "data-sw": c});
-    on(s, "click", () => { setColour(c); if (tool === "eraser") setTool("brush"); });
-    swatches[c] = s;
-    palette.append(s);
-  }
-  const deviceInput = el(doc, "input", {type: "text", value: session.device, maxlength: "32", "aria-label": "This device's name", autocomplete: "off", spellcheck: "false"});
-  const notice = el(doc, "p", {class: "mz-notice", role: "status", "aria-live": "polite"});
-  const controls = el(doc, "section", {class: "mz-card mz-controls", "aria-label": "Tools"}, [
-    el(doc, "div", {class: "mz-row"}, [tools, el(doc, "div", {class: "mz-history-btns"}, [undoButton, redoButton])]),
-    palette,
-    el(doc, "label", {class: "mz-device"}, [el(doc, "span", {text: "Strokes from"}), deviceInput]),
-    notice,
-  ]);
-
-  // History
-  const list = el(doc, "ol", {class: "mz-list", "aria-label": "Recent strokes, newest first"});
-  const empty = el(doc, "p", {class: "mz-empty", text: "Nothing painted yet. Every stroke shows up here, from every device."});
-  const historyNote = el(doc, "small");
-  const history = el(doc, "section", {class: "mz-card mz-history", "aria-label": "Recent changes"}, [
-    el(doc, "header", {}, [el(doc, "h2", {text: "Recent changes"}), historyNote]),
-    empty, list,
-  ]);
-  const side = el(doc, "div", {class: "mz-side"}, [controls, history]);
-  root.replaceChildren(el(doc, "div", {class: "mz"}, [top, el(doc, "div", {class: "mz-stage"}, [boardArea, side])]));
-
-  // State helpers
-  function setTool(name) {
-    tool = name;
-    for (const [n, b] of Object.entries(toolButtons)) b.setAttribute("aria-pressed", String(n === name));
-    grid.dataset.tool = name;
-    palette.dataset.off = String(name === "eraser");
+  function snapshot() {
+    const low = earliest(session.version, session.strokes);
+    if (past !== null && (past < low || past >= session.version)) seek(null);
+    const cells = past === null ? session.display() : rewind(session.cells, session.version, session.strokes, past);
+    if (past === null) for (const p of draft.values()) cells[p.at] = p.to;
+    const now = Date.now();
+    return {
+      cells, version: BigInt(session.version), shown: BigInt(past ?? session.version), earliest: BigInt(low),
+      playing: playing !== null, connected: session.connection === "open", reconnecting: session.connection === "reconnecting",
+      pending: session.pending() + session.landed.length, history: session.hasHistory,
+      undo: !!session.mine.length, redo: !!session.redos.length,
+      device: session.device, home: !!home, dark: dark.matches, notice, warning, flash,
+      changes: session.strokes.toReversed().map(s => ({
+        id: BigInt(s.id), version: BigInt(s.version), device: s.device || "Unnamed device", own: s.own,
+        age: s.seenAt ? " · " + ago(s.seenAt, now) : "",
+        undoes: s.undoes === null ? 0n : BigInt(s.undoes) + 1n, undone: s.undoneBy !== null,
+        cells: s.pixels.map(p => p.at), colour: s.pixels[0]?.to ?? 0, erased: s.pixels.every(p => p.to === 0),
+      })),
+    };
   }
 
-  function setColour(c) {
-    colour = c;
-    remember("colour", String(c));
-    swatches.forEach((s, i) => s && s.setAttribute("aria-checked", String(i === c)));
-  }
-
-  let noticeTimer;
-  function say(text, tone = "info") {
-    notice.textContent = text;
-    notice.dataset.tone = tone;
-    clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => { notice.textContent = ""; }, 6000);
-  }
-
-  function pulse(cells, token) {
-    if (!motion) return;
-    const colourVar = win.getComputedStyle(grid).getPropertyValue(token).trim() || "currentColor";
-    for (const at of cells) {
-      tiles[at].animate?.([
-        {boxShadow: "0 0 0 0 " + colourVar, transform: "scale(1.18)"},
-        {boxShadow: "0 0 0 6px transparent", transform: "scale(1)"},
-      ], {duration: 700, easing: "cubic-bezier(.2,.8,.2,1)"});
-    }
-  }
-
-  function current() {
-    if (past !== null) return rewind(session.cells, session.version, session.strokes, past) ?? session.display();
-    const cells = session.display();
-    for (const p of draft.values()) cells[p.at] = p.to;
-    return cells;
-  }
-
-  function paintTiles() {
-    const cells = current();
-    const first = shown[0] === 255;
-    for (let i = 0; i < CELLS; i++) {
-      if (shown[i] === cells[i]) continue;
-      const before = shown[i];
-      shown[i] = cells[i];
-      tiles[i].dataset.c = String(cells[i]);
-      if (!first && motion && past === null && before !== 255) {
-        tiles[i].animate?.([{transform: "scale(.78)"}, {transform: "scale(1.06)", offset: .7}, {transform: "scale(1)"}],
-          {duration: 180, easing: "ease-out"});
-      }
-    }
-    hint.hidden = !(past === null && session.version === 0 && !session.pending() && !draft.size);
-  }
-
-  function paintMarks() {
-    tiles.forEach((t, i) => {
-      t.classList.toggle("is-marked", marked.has(i));
-      t.classList.toggle("is-cursor", cursor === i);
+  function refresh() {
+    if (dirty || disposed || !app) return;
+    dirty = true;
+    queueMicrotask(() => {
+      dirty = false;
+      if (disposed) return;
+      unwrapOutcome("sync", app.web.sync(snapshot(), prefs, limits));
+      app.schedule();
     });
   }
 
-  function paintStatus() {
-    const state = session.connection;
-    live.dataset.state = state;
-    const label = state === "open" ? "Live" : state === "reconnecting" ? "Reconnecting…" : "Offline";
-    const pending = session.pending();
-    live.replaceChildren(el(doc, "strong", {text: label}),
-      " · v" + session.version + (pending ? " · " + pending + " sending" : ""));
-    undoButton.disabled = !session.mine.length || past !== null;
-    redoButton.disabled = !session.redos.length || past !== null;
-  }
-
-  function paintScrub() {
-    const low = earliest(session.version, session.strokes);
-    scrub.hidden = session.version === 0;
-    slider.min = String(low);
-    slider.max = String(session.version);
-    slider.value = String(past ?? session.version);
-    sliderOut.textContent = past === null ? "Now · v" + session.version : "v" + past + " of " + session.version;
-    grid.dataset.mode = past === null ? "now" : "past";
-    tray.dataset.mode = grid.dataset.mode;
-    nowButton.hidden = past === null;
-    playButton.innerHTML = icon(playing ? "pause" : "play");
-    playButton.setAttribute("aria-label", playing ? "Stop playback" : "Play the recent history");
-    playButton.disabled = low >= session.version && !playing;
-  }
-
-  function strokeRow(s, fresh) {
-    const colours = [...new Set(s.pixels.map(p => p.to))].slice(0, 4);
-    const sw = el(doc, "span", {class: "mz-h-sw", "aria-hidden": "true"},
-      colours.map(c => el(doc, "i", {class: c === 0 ? "is-bare" : null, "data-sw": c || null})));
-    const erased = s.pixels.every(p => p.to === 0);
-    const verb = s.undoes !== null ? "Undid v" + (s.undoes + 1) + " ·" : erased ? "Erased" : "Painted";
-    const who = (s.device || "Unnamed device") + (s.own ? " (this tab)" : "");
-    const when = s.seenAt ? " · " + ago(s.seenAt, Date.now()) : "";
-    const main = el(doc, "span", {class: "mz-h-main"}, [
-      el(doc, "strong", {text: verb + " " + plural(s.pixels.length, "tile", "tiles")}),
-      el(doc, "small", {text: "v" + s.version + " · " + who + when + (s.undoneBy !== null ? " · undone" : "")}),
-    ]);
-    const row = el(doc, "li", {class: "mz-h-row" + (s.undoneBy !== null ? " is-undone" : "") + (fresh ? " is-new" : ""),
-      tabindex: "0", "data-stroke": String(s.id)}, [sw, main]);
-    if (s.undoneBy === null) {
-      const redo = s.undoes !== null;
-      const b = el(doc, "button", {type: "button", class: "mz-h-undo", text: redo ? "Redo" : "Undo",
-        "aria-label": redo ? "Bring back v" + (s.undoes + 1) : "Undo v" + s.version});
-      b.addEventListener("click", event => { event.stopPropagation(); session.undo(s.id); });
-      row.append(b);
-    }
-    const show = () => mark(s.id, s.pixels.map(p => p.at));
-    row.addEventListener("pointerenter", event => { if (event.pointerType === "mouse") show(); });
-    row.addEventListener("focus", show);
-    row.addEventListener("pointerleave", event => { if (event.pointerType === "mouse") mark(null); });
-    row.addEventListener("blur", () => mark(null));
-    row.addEventListener("click", () => (markedBy === s.id ? mark(null) : show()));
-    return row;
-  }
-
-  let listed = new Set();
-  function paintHistory(arrived = []) {
-    const fresh = new Set(arrived.map(s => s.id));
-    const rows = session.strokes.slice().reverse();
-    empty.hidden = rows.length > 0;
-    historyNote.textContent = rows.length ? "last " + Math.min(rows.length, KEEP) + " strokes · live" : "";
-    const focused = doc.activeElement?.closest?.(".mz-h-row")?.dataset.stroke;
-    const marking = markedBy;
-    list.replaceChildren(...rows.map(s => strokeRow(s, fresh.has(s.id) || (listed.size && !listed.has(s.id)))));
-    listed = new Set(rows.map(s => s.id));
-    if (focused !== undefined) list.querySelector('[data-stroke="' + focused + '"]')?.focus({preventScroll: true});
-    const still = session.strokes.find(s => s.id === marking);
-    if (still) mark(still.id, still.pixels.map(p => p.at));
-    else if (marking !== null) mark(null);
-  }
-
-  function mark(id, cells = []) {
-    markedBy = id;
-    marked = new Set(cells);
-    for (const row of list.children) row.classList.toggle("is-marked", row.dataset.stroke === String(id));
-    paintMarks();
-  }
-
-  function render() {
-    paintTiles();
-    paintStatus();
-    paintScrub();
-  }
-
-  // Drawing
-  function cellAt(event, clamp) {
-    const r = grid.getBoundingClientRect();
-    let x = Math.floor((event.clientX - r.left) / r.width * WIDTH);
-    let y = Math.floor((event.clientY - r.top) / r.height * (CELLS / WIDTH));
-    if (!clamp && (x < 0 || y < 0 || x >= WIDTH || y >= CELLS / WIDTH)) return -1;
-    x = Math.max(0, Math.min(WIDTH - 1, x));
-    y = Math.max(0, Math.min(CELLS / WIDTH - 1, y));
-    return y * WIDTH + x;
-  }
-
-  function ink() { return tool === "eraser" ? 0 : colour; }
-
-  function touch(cells) {
+  function trace(at, to, fill) {
+    if (past !== null || session.connection === "closed" || at === last) return;
     const base = session.display();
-    const to = ink();
-    for (const at of cells) {
-      if (draft.has(at) || base[at] === to) continue;
-      draft.set(at, {at, from: base[at], to});
+    const points = fill ? region(base, at) : line(last ?? at, at);
+    last = at;
+    for (const i of points) {
+      if (!draft.has(i) && base[i] !== to) draft.set(i, {at: i, from: base[i], to});
     }
-    paintTiles();
   }
 
-  function commit() {
-    if (!draft.size) return;
-    const pixels = [...draft.values()].sort((p, q) => p.at - q.at);
+  function end(commit) {
+    const pixels = [...draft.values()].sort((a, b) => a.at - b.at);
+    last = null;
     draft.clear();
-    session.paint(pixels);
-    render();
+    if (commit && pixels.length && past === null && session.connection !== "closed") session.paint(pixels);
   }
 
-  function fill(at) {
-    const base = session.display();
-    const to = ink();
-    if (base[at] === to) return;
-    session.paint(region(base, at).map(i => ({at: i, from: base[i], to})));
-    render();
-  }
-
-  function apply(at) {
-    if (past !== null) return;
-    if (tool === "fill") fill(at);
-    else { touch([at]); commit(); }
-  }
-
-  on(grid, "pointerdown", event => {
-    if (past !== null || (event.pointerType === "mouse" && event.button !== 0)) return;
-    const at = cellAt(event, false);
-    if (at < 0) return;
-    event.preventDefault();
-    grid.focus({preventScroll: true});
-    cursor = null;
-    paintMarks();
-    if (tool === "fill") { fill(at); return; }
-    grid.setPointerCapture?.(event.pointerId);
-    drawing = {id: event.pointerId, last: at};
-    touch([at]);
-  });
-  on(grid, "pointermove", event => {
-    if (!drawing || event.pointerId !== drawing.id) return;
-    const samples = event.getCoalescedEvents?.() ?? [event];
-    const cells = [];
-    for (const sample of samples.length ? samples : [event]) {
-      const at = cellAt(sample, true);
-      if (at === drawing.last) continue;
-      cells.push(...line(drawing.last, at));
-      drawing.last = at;
-    }
-    if (cells.length) touch(cells);
-  });
-  const finish = event => {
-    if (!drawing || event.pointerId !== drawing.id) return;
-    drawing = null;
-    commit();
-  };
-  on(grid, "pointerup", finish);
-  on(grid, "pointercancel", finish);
-  on(grid, "lostpointercapture", finish);
-
-  on(grid, "keydown", event => {
-    const moves = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -WIDTH, ArrowDown: WIDTH};
-    if (event.key in moves) {
-      event.preventDefault();
-      const from = cursor ?? Math.floor(CELLS / 2) + WIDTH / 2;
-      const x = from % WIDTH;
-      let next = from + moves[event.key];
-      if ((event.key === "ArrowLeft" && x === 0) || (event.key === "ArrowRight" && x === WIDTH - 1) || next < 0 || next >= CELLS) next = from;
-      cursor = next;
-      paintMarks();
-    } else if ((event.key === " " || event.key === "Enter") && cursor !== null) {
-      event.preventDefault();
-      apply(cursor);
-    }
-  });
-  on(grid, "blur", () => { cursor = null; paintMarks(); });
-
-  on(win, "keydown", event => {
-    if (event.target instanceof win.HTMLInputElement || event.altKey) return;
-    const mod = event.ctrlKey || event.metaKey;
-    if (mod && event.key.toLowerCase() === "z") {
-      event.preventDefault();
-      if (past !== null) return;
-      if (event.shiftKey ? !session.redoLast() : !session.undoLast()) say(event.shiftKey ? "Nothing to redo." : "Nothing of yours to undo in this tab.");
-      return;
-    }
-    if (mod) return;
-    const k = event.key.toLowerCase();
-    if (k === "b") setTool("brush");
-    else if (k === "e") setTool("eraser");
-    else if (k === "f") setTool("fill");
-    else if (KEYS.includes(event.key)) { setColour(KEYS.indexOf(event.key) + 1); if (tool === "eraser") setTool("brush"); }
-  });
-
-  on(undoButton, "click", () => { if (!session.undoLast()) say("Nothing of yours to undo in this tab."); });
-  on(redoButton, "click", () => { if (!session.redoLast()) say("Nothing to redo."); });
-
-  on(deviceInput, "change", () => {
-    const label = deviceLabel(deviceInput.value) || session.device;
-    deviceInput.value = label;
-    session.device = label;
-    remember("device", label);
-  });
-
-  // History scrubbing and playback
-  function stopPlaying() {
-    if (playing) clearInterval(playing);
+  function seek(version) {
+    clearInterval(playing);
     playing = null;
+    past = version !== null && version < session.version ? version : null;
+    end(false);
   }
-  function seek(v) {
-    past = v >= session.version ? null : v;
-    mark(null);
-    render();
-  }
-  on(slider, "input", () => { stopPlaying(); seek(Number(slider.value)); });
-  on(nowButton, "click", () => { stopPlaying(); seek(session.version); });
-  on(playButton, "click", () => {
-    if (playing) { stopPlaying(); render(); return; }
-    let v = earliest(session.version, session.strokes);
-    seek(v);
+
+  function playback() {
+    if (playing !== null) return seek(past);
+    seek(earliest(session.version, session.strokes));
+    if (past === null) return;
     playing = setInterval(() => {
-      v += 1;
-      if (v >= session.version) { stopPlaying(); seek(session.version); return; }
-      seek(v);
-    }, Math.max(60, Math.min(220, 6000 / Math.max(1, session.version - v))));
-    render();
+      if (++past >= session.version) seek(null);
+      refresh();
+    }, Math.max(60, Math.min(220, 6000 / (session.version - past))));
+  }
+
+  function apply(action) {
+    const {value} = action;
+    switch (action.tag) {
+      case "Trace": trace(...action.values); break;
+      case "Cancel": end(false); break;
+      case "Commit": end(true); break;
+      case "Remember":
+        prefs = value;
+        remember(viewKey + ".grid", String(value.grid));
+        remember(viewKey + ".accessible", String(value.accessible));
+        remember("colour", String(value.colour));
+        break;
+      case "Rename":
+        session.device = deviceLabel(value) || session.device;
+        remember("device", session.device);
+        break;
+      case "UndoLast": if (past === null && session.connection === "open") session.undoLast(); break;
+      case "RedoLast": if (past === null && session.connection === "open") session.redoLast(); break;
+      case "UndoStroke": if (past === null && session.connection === "open") session.undo(Number(value)); break;
+      case "Seek": seek(Number(value)); break;
+      case "Playback": playback(); break;
+      case "GoHome": if (home) win.location.assign(home); break;
+      default: throw new Error("Unknown Mosaic action " + action.tag);
+    }
+  }
+
+  app = await mountHirselApp({
+    canvas, a11yRoot, imeInput, sdkModule: compute,
+    wasmUrl: asset("sdk/compute.wasm"),
+    shaderBaseUrl: asset("ui_host_web/web/shaders"),
+    fonts: ["Geist-Regular.ttf", "Geist-SemiBold.ttf"].map(name => asset("fonts/" + name)),
+    setup(web, given) {
+      limits = given;
+      return web.sync(snapshot(), prefs, limits);
+    },
+    afterStep(web) {
+      const actions = unwrapOutcome("take_actions", web.take_actions(limits));
+      for (const action of actions) apply(action);
+      if (actions.length) refresh();
+    },
+    onStatus(message) {
+      if (message.startsWith("Stopped:")) {
+        const error = doc.createElement("article");
+        error.setAttribute("role", "alert");
+        error.textContent = "The board stopped. Reopen Mosaic to reconnect.";
+        root.replaceChildren(error);
+        unmount();
+      }
+    },
   });
 
-  // Session events
-  stops.push(session.subscribe(event => {
-    switch (event.type) {
-      case "board":
-      case "pending":
-        render();
-        break;
-      case "history":
-        paintHistory(event.arrived);
-        if (past === null) for (const s of event.arrived) pulse(s.pixels.map(p => p.at), "--accent");
-        render();
-        break;
-      case "clash":
-        pulse(event.cells, "--warn");
-        break;
-      case "notice":
-        say(event.text, event.tone);
-        break;
-      case "connection":
-        render();
-        if (event.state === "closed") say(event.detail || "Mosaic disconnected. Reopen it from your launcher to keep painting.", "warn");
-        break;
-    }
-  }));
-  const tick = setInterval(() => paintHistory(), 30000);
+  function pulse(indices) {
+    if (calm.matches || past !== null || !indices.length) return;
+    flash = indices;
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => { flash = []; refresh(); }, 650);
+  }
 
-  setTool("brush");
-  setColour(colour);
-  paintHistory();
-  render();
-
-  return {
-    unmount() {
-      stopPlaying();
-      clearInterval(tick);
+  const stop = session.subscribe(event => {
+    if (event.type === "history") pulse(event.arrived.flatMap(s => s.pixels.map(p => p.at)));
+    if (event.type === "clash") pulse(event.cells);
+    if (event.submitted) {
       clearTimeout(noticeTimer);
-      for (const stop of stops.splice(0)) stop();
-      session.close();
-    },
-  };
+      notice = "";
+      warning = false;
+    }
+    if (event.type === "notice" || event.state === "closed") {
+      warning = event.tone === "warn" || event.state === "closed";
+      notice = event.type === "notice" ? event.text : "Mosaic disconnected. Reopen the board to reconnect.";
+      clearTimeout(noticeTimer);
+      if (event.state === "closed") end(false);
+      else noticeTimer = setTimeout(() => { notice = ""; warning = false; refresh(); }, 6000);
+    }
+    refresh();
+  });
+  const clock = setInterval(refresh, 30000);
+  dark.addEventListener("change", refresh);
+  refresh();
+
+  function unmount() {
+    if (disposed) return;
+    disposed = true;
+    stop();
+    app.dispose();
+    dark.removeEventListener("change", refresh);
+    clearInterval(clock);
+    clearInterval(playing);
+    clearTimeout(noticeTimer);
+    clearTimeout(flashTimer);
+    void session.close();
+  }
+  return {unmount};
 }

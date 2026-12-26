@@ -1,0 +1,241 @@
+fn target(page: Page, name: String) -> ui_core.geom.Rect {
+    for node in page.root.a11y.nodes {
+        if node.label == name && node.role == RoleButton {
+            let r = node.bounds
+            if !float.gt(r.w, 0.0f32)
+                || !float.gt(r.h, 0.0f32)
+                || float.lt(r.x, 0.0f32)
+                || float.lt(r.y, 0.0f32)
+                || float.gt(r.x + r.w, page.host.width)
+                || float.gt(r.y + r.h, page.host.height) {
+                fail("outside the viewport \(name)")
+            }
+            return r
+        }
+    }
+    fail("missing action \(name)")
+}
+
+fn press(mut page: Page, name: String) -> List[Action] {
+    let r = target(page, name)
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    let now = page.root.now * 1000.0
+    let _ = step(
+        mut page,
+        [
+            EvPointerMove(x: x, y: y),
+            EvPointerDown(x: x, y: y, button: 0, mods: 0, clicks: 1),
+            EvPointerUp(x: x, y: y, button: 0, mods: 0),
+        ],
+        now + 16.0,
+    )
+    take_actions(mut page)
+}
+
+fn rendered_colour(page: Page) -> (u8, u8, u8, u8) {
+    let scale = page.host.scale
+    let r = target(page, "Cell 0 colour 8")
+    let frame = ui_test.raster.render_scene_with_images(
+        page.root.scene,
+        page.root.fonts.outlines,
+        page.root.images,
+        int.narrow(index(page.host.width * scale)),
+        int.narrow(index(page.host.height * scale)),
+        scale,
+        ui_core.geom.hex(0xFFFFFF),
+    )
+    ui_test.raster.fb_pixel_at(
+        frame,
+        int.narrow(index((r.x + r.w * 0.2) * scale)),
+        int.narrow(index((r.y + r.h * 0.2) * scale)),
+    )
+}
+
+fn gesture(mut page: Page, cancel: bool, final_cell: u32) {
+    let a = target(page, "Cell 96 colour 0")
+    let b = target(page, "Cell \(final_cell) colour 0")
+    let x = a.x + a.w * 0.5
+    let y = a.y + a.h * 0.5
+    let end = b.x + b.w * 0.5
+    let now = page.root.now * 1000.0
+    let _ = step(
+        mut page,
+        [EvPointerDown(x: x, y: y, button: 0, mods: 0, clicks: 1), EvPointerMove(x: end, y: y)],
+        now + 16.0,
+    )
+    let events: List[ui_host_web.protocol.WebEvent] = if cancel {
+        [EvPointerLeave]
+    } else {
+        [EvPointerUp(x: end, y: y, button: 0, mods: 0)]
+    }
+    let _ = step(mut page, take events, now + 32.0)
+    let actions = take_actions(mut page)
+    assert(list.len(actions) == 3)
+    let Trace(at: first, colour: colour, fill: fill) = actions[0] else {
+        fail("missing start")
+    }
+    assert(first == 96 && colour == 8 && !fill)
+    let Trace(at: last, ..) = actions[1] else {
+        fail("missing end")
+    }
+    assert(last == final_cell)
+    match actions[2] {
+        Cancel => assert(cancel),
+        Commit => assert(!cancel),
+        _ => fail("missing final action"),
+    }
+}
+
+fn point_through(fonts: Dir, width: f32, height: f32, scale: f32) waits {
+    let mut page = open(width, height, scale)
+    for (name, slot) in [("Geist-Regular.ttf", 0u32), ("Geist-SemiBold.ttf", 1u32)] {
+        let mut raw: Bytes = list.new()
+        result.unwrap(std.file.read(fonts, mut raw, name))
+        let _ = stage_font_chunk(mut page, raw)
+        let _ = commit_font(mut page, slot)
+    }
+    let mut cells: Bytes = list.new()
+    list.fill(mut cells, 432, 0u8)
+    cells[0] = 8
+    let data = Snapshot(
+        cells: clone(cells),
+        version: 1,
+        shown: 1,
+        earliest: 0,
+        playing: false,
+        connected: true,
+        reconnecting: false,
+        pending: 0,
+        history: true,
+        undo: true,
+        redo: false,
+        device: "Desk",
+        changes: [
+            Change(
+                id: 0,
+                version: 1,
+                device: "Desk",
+                own: true,
+                age: "",
+                undoes: 0,
+                undone: false,
+                erased: false,
+                cells: [0],
+                colour: 8,
+            ),
+        ],
+        notice: "",
+        warning: false,
+        flash: [],
+        home: false,
+        dark: false,
+    )
+    sync(mut page, take data, Preferences(grid: false, accessible: false, colour: 3))
+    let _ = step(mut page, [], 0.0)
+    let mut live = false
+    for node in page.root.a11y.nodes {
+        if node.role == RoleStatus && node.label == "Live" {
+            live = true
+        }
+    }
+    assert(live)
+    let original = rendered_colour(page)
+    for (
+        name,
+        grid,
+        accessible,
+        colour,
+    ) in [
+        ("Grid", true, false, 3u8),
+        ("Accessible palette", true, true, 3u8),
+        ("Colour 8", true, true, 8u8),
+    ] {
+        let a = press(mut page, name)
+        assert(list.len(a) == 1)
+        let Remember(p) = a[0] else {
+            fail("a preference issued a board operation")
+        }
+        assert(p.grid == grid && p.accessible == accessible && p.colour == colour)
+        assert(option.unwrap(clone(page.data)).cells == cells)
+    }
+    assert(original != rendered_colour(page))
+    for i in 0u64 .. 432 {
+        let _ = target(page, "Cell \(i) colour \(cells[i])")
+    }
+    let tap = press(mut page, "Cell 431 colour 0")
+    assert(list.len(tap) == 2)
+    let Trace(at: at, colour: drawn, fill: fill) = tap[0] else {
+        fail("tap missed")
+    }
+    assert(at == 431 && drawn == 8 && !fill)
+    let Commit = tap[1] else {
+        fail("tap did not commit")
+    }
+    let now = page.root.now * 1000.0
+    let _ = step(
+        mut page,
+        [
+            EvKeyDown(codepoint: 0, key_code: ui_core.root.KEY_LEFT, mods: 0),
+            EvKeyDown(codepoint: 32, key_code: 32, mods: 0),
+        ],
+        now + 16.0,
+    )
+    let keys = take_actions(mut page)
+    assert(list.len(keys) == 2)
+    let Trace(at: next, colour: picked, ..) = keys[0] else {
+        fail("keyboard missed")
+    }
+    assert(next == 430 && picked == 8)
+    gesture(mut page, true, 111)
+    gesture(mut page, false, 111)
+    let UndoLast = press(mut page, "Undo")[0] else {
+        fail("undo missed")
+    }
+    let UndoStroke(which) = press(mut page, "Undo v1")[0] else {
+        fail("history missed")
+    }
+    assert(which == 0)
+    let Seek(v) = press(mut page, "Decrease Board version")[0] else {
+        fail("timeline missed")
+    }
+    assert(v == 0)
+    // The guest's approved read contains a Board only.
+    let mut guest = option.unwrap(clone(page.data))
+    guest.changes = []
+    guest.history = false
+    guest.earliest = guest.version
+    guest.undo = false
+    let prefs = clone(page.prefs)
+    let t = page.root.now * 1000.0
+    sync(mut page, clone(guest), prefs)
+    let _ = step(mut page, [], t + 16.0)
+    for node in page.root.a11y.nodes {
+        assert(node.role != RoleAlert && node.role != RoleSlider)
+        assert(node.label != "Undo" && node.label != "Recent changes")
+    }
+    gesture(mut page, false, 112)
+    let reason = "Stroke refused: small stroke limit is 16 cells"
+    guest.notice = clone(reason)
+    guest.warning = true
+    sync(mut page, take guest, prefs)
+    let _ = step(mut page, [], t + 80.0)
+    let mut refused = false
+    let mut unchanged = false
+    for node in page.root.a11y.nodes {
+        if node.role == RoleAlert && node.label == reason {
+            refused = true
+        }
+        if node.role == RoleStatus && node.label == "Board version 1" {
+            unchanged = true
+        }
+    }
+    assert(refused && unchanged && option.unwrap(clone(page.data)).cells == cells)
+}
+
+@test
+fn board_points_and_personal_views(fonts: Dir) waits {
+    point_through(fonts, 390.0, 844.0, 2.0)
+    point_through(fonts, 844.0, 390.0, 2.0)
+    point_through(fonts, 1280.0, 860.0, 1.0)
+}
