@@ -43,9 +43,10 @@ and all logical cells and rotates to 844 × 390 and back.
 Give Ben and Jo distinct invitations scoped to small strokes. Ben uses the
 mouse on row 4 and Jo uses a single Chromium touch contact on row 6. Each
 drags across 16 cells starting at column 3, then across 17 with another
-colour. Use a fresh board with an unused colour for each segment. Every
-view must show one new 16-tile history entry, the same version and the same
-432 cells. The longer drag must produce a new receiver alert named “Stroke
+colour. Use a fresh board with an unused colour for each segment. All three
+views must show the same 432 cells and absolute “Board version N” status.
+Only Ada has history access and must see one new 16-tile entry.
+The longer drag must produce a new receiver alert named “Stroke
 refused: small stroke limit is 16 cells”. Silence, a generic error, or
 unchanged cells alone fail. All three views must retain the previous cells
 and version. Each attempt records a browser-local operation number, actor

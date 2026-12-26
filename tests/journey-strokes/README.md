@@ -16,6 +16,7 @@ save a copy, or put credentials on the command line.
 | Field | Required value |
 | --- | --- |
 | `synthetic` | Boolean true, set only by the synthetic installer |
+| `next_id` | Next positive run-wide operation number. Count prior refusals and earlier clients in this checkpoint too. |
 | `agents` | Agents Wire URL |
 | `owner` | Agents personal owner credential in hex |
 | `mcp` | Agents agent-mcp credential in hex for `journey-mcp` |
@@ -46,10 +47,22 @@ receipt and matching history row per accepted request, and the expected
 version and all 432 colours after each step. An unknown outcome stops the
 run. Reconcile against Mosaic before taking further action.
 
-Consume only `limits-checked` with exit 0 as success. Missing installation
-or MCP startup prints `unavailable` and exits 2. A failed assertion prints
-`failed` and exits 1. Treat any other termination as failure. The parent
-still owns browser observations, restart, undo, and Store cleanup.
+On success the process exits 0 and prints one line, `limits-checked JSON`.
+JSON is an array of four [Change records](../../journey/README.md#independent-drawing-record)
+in submission order. Lash refuses 17 cells and applies 16, then MCP does the
+same. Each actor uses its run-local label (`lash` or `mcp`). IDs start at
+`next_id` and advance once per request, including refusals. Retries reuse
+the original ID and add no record. Each record includes the submitted pixels,
+the observed outcome (`refused` or `applied`), the board version after the
+operation and `undo` set to 0. No request bytes or caller subjects leave the
+consumer.
+
+The host appends the array to the earlier clients' changes for
+`limits-checked` and supplies its independent authorized and durable cuts.
+Require both the complete array and exit 0. Missing installation or MCP
+startup prints `unavailable` and exits 2. A failed assertion prints `failed`
+and exits 1. Treat any other termination as failure. The parent still owns
+browser observations, restart, undo, and Store cleanup.
 
 The isolated oracle law can run without any host. It cannot satisfy draw.
 

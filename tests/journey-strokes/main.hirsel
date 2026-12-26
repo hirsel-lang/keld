@@ -5,6 +5,7 @@ type Account: codec {
 
 type Fixture: codec {
     synthetic: bool,
+    next_id: u64,
     agents: String,
     owner: String,
     mcp: String,
@@ -22,6 +23,9 @@ fn fixture(input: Stdin) -> Result[Fixture, String] waits {
     }
     let format: std.json.Format[Fixture] = std.json.interop(RejectUnknown) ?=> |_| "fixture schema"
     let f = std.json.from_string(format, line, 1048576) ?=> |_| "invalid fixture"
+    if f.next_id == 0 || f.next_id > int.U64_MAX - 3 {
+        return Error("invalid first operation number")
+    }
     if !f.synthetic || f.birth == "" || f.owner == f.mcp {
         return Error("expected synthetic fixture and distinct grants")
     }
@@ -47,7 +51,8 @@ fn exercise(
     mut artist: Bridge,
     mut accounts: Bridge,
     birth: String,
-) -> Result[(), String] waits {
+    next_id: u64,
+) -> Result[String, String] waits {
     let generation = allowance(mut accounts, 0)?
     let tool = grant(mut owner, "journey-lash", birth)?
     inventory(mut external, "")?
@@ -56,40 +61,38 @@ fn exercise(
     }
     inventory(mut external, tool)?
     let mut board = snapshot(mut artist)?
+    let mut changes: List[Change] = []
     let mut spent = 0u64
     for lash in [true, false] {
         for n in [17u64, 16u64] {
             let wanted = stroke(board, lash, n)
+            let id = next_id + list.len(changes)
             let first = if lash {
                 spent += 2
-                via_lash(mut owner, tool, wanted, n, generation)?
+                via_lash(mut owner, tool, wanted, id, generation)?
             } else {
-                via_mcp(mut external, tool, wanted, n)?
+                via_mcp(mut external, tool, wanted, id)?
             }
             let after = snapshot(mut artist)?
-            receipt(first, n, board)?
-            if n == 17 {
-                unchanged(board, after)?
-            } else {
-                committed(board, after, wanted)?
-            }
+            let change = observed(id, lash, wanted, first, board, after)?
             // Repeat only a known, terminal request, including its original guards.
             let replay = if lash {
-                via_lash(mut owner, tool, wanted, n, generation)?
+                via_lash(mut owner, tool, wanted, id, generation)?
             } else {
-                via_mcp(mut external, tool, wanted, n)?
+                via_mcp(mut external, tool, wanted, id)?
             }
             unchanged(after, snapshot(mut artist)?)?
             if replay != first || allowance(mut accounts, spent)? != generation {
                 return Error("duplicate changed receipt or spent allowance")
             }
+            list.push(mut changes, take change)
             board = take after
         }
     }
-    Ok(())
+    evidence(changes)
 }
 
-fn execute(run: HostExec, clock: Clock, f: Fixture) -> Result[(), String] waits {
+fn execute(run: HostExec, clock: Clock, f: Fixture) -> Result[String, String] waits {
     let mut accounts = start(run, clock, f.account.url, f.account.viewer, ["status"])?
     let mut owner = start(
         run,
@@ -100,16 +103,17 @@ fn execute(run: HostExec, clock: Clock, f: Fixture) -> Result[(), String] waits 
     )?
     let mut external = start(run, clock, f.agents, f.mcp, ["app_tools", "app_call"])?
     let mut artist = start(run, clock, f.mosaic, f.artist, [])?
-    let result = exercise(mut owner, mut external, mut artist, mut accounts, f.birth)
+    let result = exercise(mut owner, mut external, mut artist, mut accounts, f.birth, f.next_id)
     let a = finish(take artist)
     let b = finish(take external)
     let c = finish(take owner)
     let d = finish(take accounts)
-    result?
+    let line = result?
     a?
     b?
     c?
-    d
+    d?
+    Ok(take line)
 }
 
 pub fn main(
@@ -123,15 +127,17 @@ pub fn main(
         Ok(f) => execute(run, clock, f),
         Error(take why) => Error(take why),
     }
-    if let Error(why) = outcome {
-        let _ = stderr.write_line(err, why)
-        if string.starts_with(why, "unavailable:") {
-            let _ = stdout.write_line(out, "unavailable")
-            return Error(Exit(status: 2))
-        }
-        let _ = stdout.write_line(out, "failed")
-        return Error(Exit(status: 1))
+    match outcome {
+        Ok(line) => stdout.write_line(out, line) ?=> |_| Exit(status: 1),
+        Error(why) => {
+            let _ = stderr.write_line(err, why)
+            if string.starts_with(why, "unavailable:") {
+                let _ = stdout.write_line(out, "unavailable")
+                return Error(Exit(status: 2))
+            }
+            let _ = stdout.write_line(out, "failed")
+            return Error(Exit(status: 1))
+        },
     }
-    stdout.write_line(out, "limits-checked") ?=> |_| Exit(status: 1)
     Ok(())
 }

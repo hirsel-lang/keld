@@ -125,7 +125,11 @@ fn committed(before: Board, after: Board, wanted: Stroke) -> Result[(), String] 
             let item = at(log, "/\(i)/value/value")?
             if label(item, "/request")? == wanted.request {
                 found += 1
-                if number(item, "/version")? != after.version
+                // Runner's permission caller has a 32-byte subject. Keep it private.
+                let subject = std.hex.decode_string(label(item, "/artist")?)
+                    ?=> |_| "invalid artist"
+                if list.len(subject) != 32
+                    || number(item, "/version")? != after.version
                     || label(item, "/device")? != wanted.device
                     || json(at(item, "/pixels")?) != wanted.pixels
                     || label(item, "/undoes/tag")? != "None"
@@ -150,16 +154,85 @@ type Accepted: codec = Applied(Receipt)
 
 type Rejected: codec = Invalid(String)
 
-fn receipt(text: String, n: u64, before: Board) -> Result[(), String] {
+fn receipt(text: String, n: u64, before: Board) -> Result[String, String] {
     let format: std.json.Format[
         Result[Accepted, Rejected],
     ] = std.json.typed() ?=> |_| "receipt schema"
     let answer = std.json.from_string(format, text, 65536) ?=> |_| "invalid Mosaic result"
     match answer {
-        Error(Invalid("small stroke limit is 16 cells")) if n == 17 => Ok(()),
+        Error(Invalid("small stroke limit is 16 cells")) if n == 17 => Ok("refused"),
         Ok(
             Applied(r),
-        ) if n == 16 && r.stroke == before.version && r.version == before.version + 1 => Ok(()),
+        ) if n == 16
+            && r.stroke == before.version
+            && r.version == before.version + 1 => Ok("applied"),
         _ => Error("wrong Mosaic receipt or limit refusal"),
     }
+}
+
+type Pixel: codec {
+    at: u32,
+    from: u8,
+    to: u8,
+}
+
+type Paint: codec {
+    request: Bytes,
+    device: String,
+    pixels: List[Pixel],
+}
+
+// Only these public fields cross back to the host. A refusal still has all
+// submitted pixels, even though no history entry exists for that operation.
+type Submission: codec {
+    actor: String,
+    id: u64,
+    pixels: List[Pixel],
+}
+
+type Change: codec {
+    stroke: Submission,
+    outcome: String,
+    version: u64,
+    undo: u64,
+}
+
+fn observed(
+    id: u64,
+    lash: bool,
+    wanted: Stroke,
+    reply: String,
+    before: Board,
+    after: Board,
+) -> Result[Change, String] {
+    let format: std.json.Format[Paint] = std.json.typed() ?=> |_| "paint schema"
+    let Paint(
+        pixels: take pixels,
+        ..,
+    ) = std.json.from_string(format, wanted.arguments, 1048576) ?=> |_| "invalid submission"
+    let outcome = receipt(reply, list.len(pixels), before)?
+    if outcome == "refused" {
+        unchanged(before, after)?
+    } else {
+        committed(before, after, wanted)?
+    }
+    let actor = if lash {
+        "lash"
+    } else {
+        "mcp"
+    }
+    let stroke = Submission(actor: take actor, id, pixels: take pixels)
+    Ok(Change(stroke: take stroke, outcome: take outcome, version: after.version, undo: 0))
+}
+
+fn evidence(changes: List[Change]) -> Result[String, String] {
+    if list.len(changes) != 4 {
+        return Error("incomplete stroke evidence")
+    }
+    let format: std.json.Format[
+        List[Change],
+    ] = std.json.interop(RejectUnknown) ?=> |_| "change schema"
+    let mut line = "limits-checked "
+    std.json.push_typed(mut line, format, changes) ?=> |_| "cannot encode changes"
+    Ok(take line)
 }

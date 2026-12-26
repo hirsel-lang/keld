@@ -8,8 +8,8 @@ fn guarded_boundary_and_readback() -> Result[(), String] {
     let before = Board(version: 23, cells: take cells, history: "[]")
     let ok = "{\"ok\":{\"Applied\":{\"stroke\":\"23\",\"version\":\"24\"}}}"
     let refused = "{\"error\":{\"Invalid\":\"small stroke limit is 16 cells\"}}"
-    receipt(ok, 16, before)?
-    receipt(refused, 17, before)?
+    assert(receipt(ok, 16, before)? == "applied")
+    assert(receipt(refused, 17, before)? == "refused")
     assert(!result.is_ok(receipt(ok, 17, before)))
     assert(!result.is_ok(receipt(refused, 16, before)))
     assert(!result.is_ok(receipt("{\"error\":{\"Invalid\":\"bad request\"}}", 17, before)))
@@ -43,6 +43,76 @@ fn guarded_boundary_and_readback() -> Result[(), String] {
             assert(!result.is_ok(unchanged(before, damaged)))
             damaged.version += 1
             assert(!result.is_ok(committed(before, damaged, wanted)))
+        }
+    }
+    evidence_contract(before, refused)
+}
+
+fn evidence_contract(before: Board, refused: String) -> Result[(), String] {
+    let mut board = clone(before)
+    let mut changes: List[Change] = []
+    let subject = std.hex.encode(list.filled(32, 90u8))
+    for lash in [true, false] {
+        let large = stroke(board, lash, 17)
+        let id = 51u64 + list.len(changes)
+        let denial = observed(id, lash, large, refused, board, board)?
+        list.push(mut changes, take denial)
+        assert(!result.is_ok(evidence(changes)))
+        let small = stroke(board, lash, 16)
+        let version = board.version + 1
+        let reply = "{\"ok\":{\"Applied\":{\"stroke\":\"\(board.version)\",\"version\":\"\(version)\"}}}"
+        let history = "[{\"value\":{\"value\":{\"artist\":\"\(subject)\",\"request\":\"\(small.request)\",\"device\":\"\(small.device)\",\"version\":\(version),\"pixels\":\(small.pixels),\"undoes\":{\"tag\":\"None\"},\"undone_by\":{\"tag\":\"None\"}}}}]"
+        let after = Board(version, cells: clone(small.cells), history: take history)
+        assert(!result.is_ok(observed(id, lash, large, refused, board, after)))
+        let accepted = observed(id + 1, lash, small, reply, board, after)?
+        list.push(mut changes, take accepted)
+        board = take after
+    }
+    let line = evidence(changes)?
+    assert(!string.contains(line, subject) && !string.contains(line, "journey-"))
+    let Some(raw) = string.strip_prefix(line, "limits-checked ") else {
+        return Error("missing evidence")
+    }
+    region r {
+        let rows = std.json.parse(r, raw) ?=> |_| "change JSON"
+        assert(size(rows)? == 4)
+        for i in 0u64 .. 4u64 {
+            let row = at(rows, "/\(i)")?
+            let lash = i < 2
+            let refused = i % 2 == 0
+            let submitted = stroke(
+                before,
+                lash,
+                if refused {
+                    17u64
+                } else {
+                    16u64
+                },
+            )
+            assert(
+                label(row, "/stroke/actor")?
+                    == (
+                        if lash {
+                            "lash"
+                        } else {
+                            "mcp"
+                        }
+                    ),
+            )
+            assert(number(row, "/stroke/id")? == 51 + i)
+            assert(json(at(row, "/stroke/pixels")?) == submitted.pixels)
+            assert(
+                label(row, "/outcome")?
+                    == (
+                        if refused {
+                            "refused"
+                        } else {
+                            "applied"
+                        }
+                    ),
+            )
+            assert(number(row, "/version")? == before.version + (i + 1) / 2)
+            assert(number(row, "/undo")? == 0)
         }
     }
     Ok(())

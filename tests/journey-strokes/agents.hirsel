@@ -79,9 +79,9 @@ fn via_mcp(
     mut external: Bridge,
     tool: String,
     wanted: Stroke,
-    n: u64,
+    id: u64,
 ) -> Result[String, String] waits {
-    let args = "{\"request\":\"draw-mcp-\(n)\",\"tool\":\(std.json.quote(tool)),\"arguments\":\(std.json.quote(wanted.arguments))}"
+    let args = "{\"request\":\"draw-mcp-\(id)\",\"tool\":\(std.json.quote(tool)),\"arguments\":\(std.json.quote(wanted.arguments))}"
     let until = host.mono_ns(external.clock) + 30000000000
     loop {
         let reply = call(mut external, "app_call", args)?
@@ -193,11 +193,11 @@ fn via_lash(
     mut owner: Bridge,
     tool: String,
     wanted: Stroke,
-    n: u64,
+    id: u64,
     generation: u64,
 ) -> Result[String, String] waits {
     let prompt = std.json.quote("Call \(tool) once with \(wanted.arguments)")
-    let args = "{\"name\":\"journey-lash\",\"key\":\"draw-lash-\(n)\",\"text\":\(prompt),\"offer\":{\"generation\":\(generation),\"model\":\"\(MODEL)\"},\"scope\":{\"tag\":\"Chat\"}}"
+    let args = "{\"name\":\"journey-lash\",\"key\":\"draw-lash-\(id)\",\"text\":\(prompt),\"offer\":{\"generation\":\(generation),\"model\":\"\(MODEL)\"},\"scope\":{\"tag\":\"Chat\"}}"
     let reply = call(mut owner, "submit", args)?
     let mut from = 0u64
     let mut run = 0u64

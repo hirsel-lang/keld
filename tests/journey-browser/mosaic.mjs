@@ -94,11 +94,11 @@ const refusal = client => client.page.getByRole("alert", {
 });
 
 async function currentVersion(client) {
-  const slider = client.page.getByRole("slider", {name: "Board version", exact: true});
-  const max = await slider.getAttribute("aria-valuemax");
-  assert.match(max, /^\d+$/);
-  assert.equal(await slider.getAttribute("aria-valuenow"), max);
-  return Number(max);
+  const status = client.page.getByRole("status", {name: /^Board version [0-9]+$/});
+  const label = await status.getAttribute("aria-label");
+  const version = Number(/^Board version ([0-9]+)$/.exec(label)?.[1]);
+  assert.ok(Number.isSafeInteger(version));
+  return version;
 }
 
 export function pixelsFor(cells, start, length, to) {
@@ -134,8 +134,10 @@ export async function draw({ada, ben, jo}, step) {
     const version = oversized ? before : before + 1;
     for (const client of connected) {
       assert.equal(await currentVersion(client), version);
-      if (length === 16) await client.page.getByLabel(new RegExp("^Painted 16 tiles · v" + version + " · ")).waitFor();
       client.record("view-checked", {operation, version});
+    }
+    if (length === 16) {
+      await ada.page.getByLabel(new RegExp("^Painted 16 tiles · v" + version + " · ")).waitFor();
     }
     actor.record("browser-readback", {stroke: submission, version, outcome: oversized ? "refused" : "applied", undo: 0});
     expected = next;
