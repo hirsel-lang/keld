@@ -29,10 +29,6 @@ pub type Entry: codec + send {
     size: u64,
 }
 
-pub type Revision: codec + send {
-    entries: List[Entry],
-}
-
 pub type FileRec: codec + send {
     size: u64,
 }
@@ -61,11 +57,7 @@ pub fn digest_of(chunk: Bytes) -> Digest {
 }
 
 pub fn inline_digest(d: Inline[u8, 32]) -> Digest {
-    let mut out: Bytes = list.with_capacity(32u64)
-    for i in 0 .. 32u64 {
-        list.push(mut out, d[i])
-    }
-    out
+    clone(bytebuf.view_inline(d, 0, 32))
 }
 
 fn kind_byte(kind: Kind) -> u8 {
@@ -77,16 +69,25 @@ fn kind_byte(kind: Kind) -> u8 {
 }
 
 // The canonical digest a client recomputes offline (API.md, "tree digest").
-pub fn tree_digest(entries: List[Entry]) -> Digest {
+fn tree_hash() -> std.sha256.Sha256 {
     let mut h = std.sha256.start()
     let domain = string.as_bytes(TREE_DOMAIN)
     std.sha256.add(mut h, domain, 0u64, list.len(domain))
+    take h
+}
+
+fn hash_entry(mut h: std.sha256.Sha256, e: Entry) {
+    let p = string.as_bytes(e.path)
+    std.sha256.add(mut h, p, 0u64, list.len(p))
+    std.sha256.add_byte(mut h, 0u8)
+    std.sha256.add_byte(mut h, kind_byte(e.kind))
+    std.sha256.add(mut h, e.file, 0u64, list.len(e.file))
+}
+
+pub fn tree_digest(entries: List[Entry]) -> Digest {
+    let mut h = tree_hash()
     for e in entries {
-        let p = string.as_bytes(e.path)
-        std.sha256.add(mut h, p, 0u64, list.len(p))
-        std.sha256.add_byte(mut h, 0u8)
-        std.sha256.add_byte(mut h, kind_byte(e.kind))
-        std.sha256.add(mut h, e.file, 0u64, list.len(e.file))
+        hash_entry(mut h, e)
     }
     inline_digest(std.sha256.finish(h))
 }

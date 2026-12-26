@@ -2,14 +2,44 @@ pkg_v1.Package(
     name: "hirsel.ai/codebase",
     version: "1.0.0",
     min_hirsel: "0.6.0",
-    description: Some("Typed entries and transactions of the Keld Codebase Place."),
+    description: Some("Runner access, review policy and subscriptions for standalone Codebase."),
     charge: ChargeV1,
     sources: [
         ("codebase.hirsel", "codebase"),
+        ("project.hirsel", "codebase"),
+        ("content.hirsel", "codebase"),
         ("tree.hirsel", "codebase"),
         ("auth.hirsel", "auth"),
     ],
     dependencies: [
+        (
+            "backend",
+            Published(
+                package: "hirsel.ai/codebase",
+                major: 0,
+                root: "sha256:78904b84c40664cdf425deacc3f52d4722dfffdb9b7af847d636c7c982168407",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/codebase",
+                    rev: "7ba984bfa252b17e4be1ed7557c76b81280a24da",
+                    dir: Some("core"),
+                ),
+                authority: [Dir, Clock, Tasks],
+            ),
+        ),
+        (
+            "source_tree",
+            Published(
+                package: "hirsel.ai/source_tree",
+                major: 1,
+                root: "sha256:9057d907e3288c55a5cd0bfae798dd7408fe47650a1c7c0a6d4db400b86c6891",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/git",
+                    rev: "554fbcfde9564cc2a99d84cd70a3d837253dee4a",
+                    dir: Some("source_tree"),
+                ),
+                authority: [],
+            ),
+        ),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Toolchain(package: "store", major: 1, authority: [])),
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),

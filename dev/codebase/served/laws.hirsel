@@ -1,4 +1,5 @@
 fn setup(
+    parent: Dir,
     net: Net,
     tasks: Tasks,
     clock: Clock,
@@ -6,7 +7,7 @@ fn setup(
     trace_sink: Telemetry,
 ) -> runner.PlaceSetup[codebase.auth.Keys, codebase.Tables, ()] {
     runner.PlaceSetup(
-        backing: runner.memory_backing(),
+        backing: runner.temp_backing(parent),
         sizes: store.default_settings(),
         selection: Current(0u64),
         place: code.describe(codebase.register),
@@ -57,10 +58,91 @@ fn join(
     )
 }
 
+fn call[A: codec, R: codec](
+    mut client: runner.client.Client,
+    entry: runner.client.Callee[A, Result[R, codebase.CodebaseError]],
+    take input: A,
+) -> Result[R, runner.client.CallError] waits {
+    let reply = runner.client.call(mut client, entry, take input, 5000u32)?
+    match take reply {
+        runner.client.Replied(answer: Returned(Ok(take value)), ..) => Ok(take value),
+        _ => fail("Codebase refused a valid request"),
+    }
+}
+
+fn upload(
+    mut agent: runner.client.Client,
+    data: Bytes,
+) -> Result[Bytes, runner.client.CallError] waits {
+    let digest = codebase.digest_of(data)
+    let part = codebase.PartBytes(file: clone(digest), index: 0, chunk: clone(data))
+    let _ = call(mut agent, codebase.put_parts_entry(), codebase.PutParts(parts: [part]))?
+    let sealed = call(
+        mut agent,
+        codebase.put_file_entry(),
+        codebase.FileSpec(digest: clone(digest), size: list.len(data)),
+    )?
+    assert(sealed == digest)
+    Ok(take digest)
+}
+
+fn save(
+    mut agent: runner.client.Client,
+    change: String,
+    expected: codebase.Ref,
+    file: Bytes,
+) -> Result[codebase.WriteResult, runner.client.CallError] waits {
+    call(
+        mut agent,
+        codebase.write_entry(),
+        codebase.Write(
+            change: clone(change),
+            expected: clone(expected),
+            onto: None,
+            edits: [Put(path: "src/main.hirsel", kind: Regular, file: clone(file))],
+        ),
+    )
+}
+
+fn check_file(
+    mut reader: runner.client.Client,
+    tasks: Tasks,
+    rev: Bytes,
+    expected: Bytes,
+) -> Result[(), runner.client.CallError] waits {
+    let tree = runner.client.fence(
+        mut reader,
+        codebase.read_tree_entry(),
+        codebase.Page(rev: clone(rev), after: None),
+        tasks,
+        5000,
+    )?
+    let Found(page) = view tree.value else {
+        fail("missing stored revision")
+    }
+    assert(page.next == None && codebase.tree_digest(page.entries) == rev)
+    assert(list.len(page.entries) == 1 && page.entries[0].path == "src/main.hirsel")
+    let file = clone(page.entries[0].file)
+    assert(file == codebase.digest_of(expected))
+    let part = runner.client.fence(
+        mut reader,
+        codebase.read_part_entry(),
+        codebase.Part(file, index: 0),
+        tasks,
+        5000,
+    )?
+    let Found(payload) = view part.value else {
+        fail("missing sealed content")
+    }
+    assert(payload == expected)
+    Ok(())
+}
+
 // Drives the hosted Place's register, bind and grants over loopback through the same
 // typed entries the Lash agent imports.
 @test
 fn the_served_place_binds_roles_and_lands_through_the_owner(
+    parent: Dir,
     clock: Clock,
     random: Random,
     net: Net,
@@ -73,7 +155,7 @@ fn the_served_place_binds_roles_and_lands_through_the_owner(
     let Ok(
         config,
     ) = runner.place_config(
-        setup(net, tasks, clock, random, trace_sink),
+        setup(parent, net, tasks, clock, random, trace_sink),
         Some(wire),
         Some(place.main.grants(verifier, None)),
         None,
@@ -104,27 +186,12 @@ fn the_served_place_binds_roles_and_lands_through_the_owner(
     let Returned(Ok(base)) = view made.answer else {
         fail("the owner could not create the target")
     }
-    let text: Bytes = [102u8, 110u8, 32u8, 0u8, 255u8, 10u8]
-    let digest = codebase.digest_of(text)
-    let part = codebase.PartBytes(file: clone(digest), index: 0u64, chunk: clone(text))
-    let staged = runner.client.call(
-        mut agent,
-        codebase.put_parts_entry(),
-        codebase.PutParts(parts: [part]),
-        5000u32,
-    )?
-    let Returned(Ok(())) = view staged.answer else {
-        fail("the agent could not stage a part")
-    }
-    let sealed = runner.client.call(
-        mut agent,
-        codebase.put_file_entry(),
-        codebase.FileSpec(digest: clone(digest), size: list.len(text)),
-        5000u32,
-    )?
-    let Returned(Ok(_)) = view sealed.answer else {
-        fail("the agent could not seal a file")
-    }
+    let broken = b"pub fn value( -> u64 { 7 }\n"
+    let text = b"pub fn value() -> u64 { 7 }\n"
+    let competing = b"pub fn value() -> u64 { 11 }\n"
+    let bad = upload(mut agent, broken)?
+    let digest = upload(mut agent, text)?
+    let rival = upload(mut agent, competing)?
     let opened = runner.client.call(
         mut agent,
         codebase.open_change_entry(),
@@ -146,24 +213,84 @@ fn the_served_place_binds_roles_and_lands_through_the_owner(
     let Returned(Error(Forbidden)) = view denied.answer else {
         fail("the served Place let a reader write")
     }
-    let wrote = runner.client.call(
-        mut agent,
-        codebase.write_entry(),
-        codebase.Write(change: "c1", expected: clone(base), onto: None, edits: clone(edits)),
-        5000u32,
-    )?
-    let Returned(Ok(Saved(tip))) = view wrote.answer else {
-        fail("the agent's write was not saved")
+    let Saved(draft) = save(mut agent, "c1", base, bad)? else {
+        fail("invalid source was not retained")
     }
-    let proposed = runner.client.call(
+    let Saved(tip) = save(mut agent, "c1", draft, digest)? else {
+        fail("fix was not saved")
+    }
+    let review = call(
         mut agent,
         codebase.propose_entry(),
         codebase.Propose(change: "c1", expected: clone(tip)),
+    )?
+    let before = runner.client.fence(
+        mut reader,
+        codebase.read_proposal_entry(),
+        review,
+        tasks,
+        5000,
+    )?
+    let Found(frozen) = view before.value else {
+        fail("proposal not visible")
+    }
+    assert(frozen.tip == tip && frozen.edition > 0 && list.len(frozen.root) == 32)
+    let Competing(lost) = save(mut agent, "c1", draft, rival)? else {
+        fail("competing edit replaced the tip")
+    }
+    assert(lost.current == tip)
+    check_file(mut reader, tasks, lost.tree, competing)?
+    let Saved(updated) = save(mut agent, "c1", tip, rival)? else {
+        fail("new edit not saved")
+    }
+    let Saved(restored) = save(mut agent, "c1", updated, digest)? else {
+        fail("restoring content failed")
+    }
+    assert(restored.rev == tip.rev && restored.generation > tip.generation)
+    let stale = runner.client.call(
+        mut owner,
+        codebase.land_entry(),
+        codebase.Land(target: "main", expected: clone(base), proposal: review),
+        5000,
+    )?
+    let Returned(Error(Stale)) = view stale.answer else {
+        fail("old review authorized a later edition with identical bytes")
+    }
+    let after = runner.client.fence(
+        mut reader,
+        codebase.read_proposal_entry(),
+        review,
+        tasks,
+        5000,
+    )?
+    let Found(old) = view after.value else {
+        fail("superseded review disappeared")
+    }
+    let Superseded = old.state else {
+        fail("changed draft retained approval")
+    }
+    assert(old.edition == frozen.edition && old.root == frozen.root && old.tip == tip)
+    check_file(mut reader, tasks, draft.rev, broken)?
+    check_file(mut reader, tasks, old.tip.rev, text)?
+    let proposed = runner.client.call(
+        mut agent,
+        codebase.propose_entry(),
+        codebase.Propose(change: "c1", expected: clone(restored)),
         5000u32,
     )?
     let Returned(Ok(id)) = view proposed.answer else {
         fail("the agent could not propose")
     }
+    let reopened = runner.client.fence(mut reader, codebase.read_proposal_entry(), id, tasks, 5000)?
+    let Found(fresh) = view reopened.value else {
+        fail("fresh review is missing")
+    }
+    assert(
+        id != review
+            && fresh.edition != old.edition
+            && fresh.root == old.root
+            && fresh.tip == restored,
+    )
     let self_land = runner.client.call(
         mut agent,
         codebase.land_entry(),

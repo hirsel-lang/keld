@@ -38,6 +38,7 @@ pkg_v1.Package(
         sources: [("laws.hirsel", "served")],
         root_limit: Some(805306368),
         grants: [
+            Dir("."),
             Clock,
             Random,
             Telemetry,

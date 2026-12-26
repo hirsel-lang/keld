@@ -189,9 +189,7 @@ fn agent_proposal_survives_owner_restart(
                 let Some((request, tip)) = view env.2 else {
                     fail("missing review")
                 }
-                let Some(
-                    p,
-                ) = store.seq_fetch(tx, h.proposals, request.proposal) ?=> |_| Store else {
+                let Some(p) = store.fetch(tx, h.proposals, request.proposal) ?=> |_| Store else {
                     fail("lost proposal")
                 }
                 assert(p.proposer == agent.subject && p.base == request.expected && p.tip == tip)
@@ -301,7 +299,7 @@ fn a_change_keeps_exact_bytes_and_lands_only_through_the_owner(
             let Error(Forbidden) = upload(mut tx, h, reader, blob) else {
                 fail("a reader uploaded a part")
             }
-            if let Some(_) = store.fetch(tx, h.parts, Part(file: digest_of(blob), index: 0u64))? {
+            if let Some(_) = store.fetch(tx, h.uploads, std.sha256.hash(blob))? {
                 fail("a refused upload wrote a part")
             }
 
@@ -329,7 +327,9 @@ fn a_change_keeps_exact_bytes_and_lands_only_through_the_owner(
             ) = put_file(mut tx, h, agent, FileSpec(digest: clone(forged), size: 4u64)) else {
                 fail("put_file sealed bytes that do not hash to the digest")
             }
-            if let Some(_) = store.fetch(tx, h.files, forged)? {
+            if let Ok(
+                _,
+            ) = backend.read_blob_size(tx, backend.reads(h.core), std.sha256.hash(blob)) {
                 fail("a refused put_file sealed a file")
             }
 
@@ -462,7 +462,7 @@ fn a_change_keeps_exact_bytes_and_lands_only_through_the_owner(
             }
             assert(lost.current == t1)
             assert(change_tip(tx, h, "a1") == t1)
-            let Ok(Some(kept)) = store.seq_fetch(tx, h.conflicts, lost.id) else {
+            let Ok(Some(kept)) = store.fetch(tx, h.conflicts, lost.id) else {
                 fail("the competing write was not retained")
             }
             assert(kept.tree == lost.tree && kept.expected == start && kept.writer == agent.subject)
@@ -479,7 +479,7 @@ fn a_change_keeps_exact_bytes_and_lands_only_through_the_owner(
                 fail("a replayed write after a lost reply was not Saved")
             }
             assert(again == t1)
-            let Ok(None) = store.seq_fetch(tx, h.conflicts, lost.id + 1u64) else {
+            let Ok(None) = store.fetch(tx, h.conflicts, lost.id + 1u64) else {
                 fail("a replayed write recorded a conflict")
             }
 

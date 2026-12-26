@@ -82,7 +82,7 @@ Check the source inventory and pinned bytes for the root, Desktop and Mosaic
 without analysing a workspace. Use the same populated store as the build.
 
 ```sh
-hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/frozen_inputs \
+hirsel test --all dev/analysis/cli --frozen --exact local/analysis_cli@1/main/frozen_inputs \
   --package-store "$STORE" --rebind-dir "source=$PWD" --rebind-dir "packages=$STORE"
 ```
 
@@ -120,7 +120,7 @@ hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1
 
 The [semantic tests](cli/tests.hirsel) exercise edits, byte ranges, diagnostics,
 refusals and row limits. The [workspace test](cli/inputs_test.hirsel) checks
-32 rows in the root workspace, including Desktop, and two in Mosaic.
+34 rows in the root workspace, including standalone Codebase and source_tree, and two in Mosaic.
 The CLI and this test allow up to 16 GiB for the in-memory workspace,
 which retains checked syntax trees for all members.
 

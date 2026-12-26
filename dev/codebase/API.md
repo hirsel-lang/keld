@@ -1,8 +1,10 @@
 # Codebase Place API
 
-The Codebase is an ordinary, optional Hirsel Place, published under the Hub's
-`apps` class like any other application. It owns exact source trees, named changes
-against project targets, guarded writes, proposals and landing. Web clients,
+Codebase runs as an optional Hirsel Place under the Hub's `apps` class.
+[Standalone Codebase](https://github.com/hirsel-lang/codebase/tree/7ba984bfa252b17e4be1ed7557c76b81280a24da/core)
+owns content, immutable editions, changes, guarded writes, proposals, conflicts
+and landing. The Place authenticates callers and enforces project access and
+review policy in the same Store transaction. Web clients,
 `hirsel call`, `hirsel mcp` and a Lash agent all use the same typed Runner entries
 below. Nothing here parses or compiles source. The [analysis service](../analysis/API.md) answers compiler queries about those
 immutable revisions.
@@ -13,9 +15,9 @@ The repository workspace has four members under `dev/codebase`.
 
 | Member | Package | Role |
 |---|---|---|
-| `lib/` | `hirsel.ai/codebase` | Request and result types, transactions, views, `register`, `schema` and the typed client entries. Reaches no capability. |
+| `lib/` | `hirsel.ai/codebase@1` | Runner entries, project access and subscriptions over the pinned `hirsel.ai/codebase@0` library. |
 | `place/` | `local/codebase_place` | The published Place: hosted serving, bind, verifier and `trust.hirsel`. Its laws need only `Clock` and `Random`. |
-| `served/` | `local/codebase_served` | Loopback transport laws (needs `Net`). Never published. |
+| `served/` | `local/codebase_served` | Loopback transport laws on a temporary disk Store (needs `Net` and `Fs`). Never published. |
 | `cli/` | `local/codebase_cli` | Native client for snapshots and guarded operations. Its offline laws need only a scratch directory. |
 
 Select `dev/codebase/place` for publication. The Hub's gate admits it because its tests take no
@@ -23,23 +25,31 @@ Select `dev/codebase/place` for publication. The Hub's gate admits it because it
 
 ## Objects
 
+Each Place is an access boundary. Each target has its own Codebase project
+and a target of the same name. The Place keeps the Store-wide read handle
+inside its entry bodies. Its tables hold upload cursors, indexes from public
+digests and guards to native roots and refs, and the four public subscription
+views. File bytes and directory nodes live only in Codebase.
+
 | Object | Key | Value | Mutability |
 |---|---|---|---|
-| Part | `Part{file: Digest, index: u64}` | 1 to 16 384 raw bytes | Fixed once its file is sealed |
-| File | `sha256(content)` | `FileRec{size}` | Immutable |
-| Revision | tree digest (below) | `Revision{entries}` | Immutable |
+| Part | `Part{file: Digest, index: u64}` | Range of a sealed Codebase blob | Fixed once sealed |
+| File | `sha256(content)` | Codebase blob, queried as `FileRec{size}` | Immutable |
+| Revision | tree digest (below) | Codebase directory root, listed in pages | Immutable |
 | Target | name, e.g. `main` | head `Ref` | Moved only by `land` |
 | Change | name | `Change{target, base, tip, state, author}` | Moved only by guarded `write`, `propose`, `land` |
-| Proposal | sequence id | frozen `{change, target, base, tip, proposer}`, `state`, `lander` | `Pending` until `Superseded` or `Accepted(head)` |
-| Conflict | sequence id | a losing write and the durable tree it produced | Retained, never deleted |
+| Proposal | Codebase proposal ID | frozen `{edition, root, change, target, base, tip, proposer}`, `state`, `lander` | `Pending` until `Superseded` or `Accepted(head)` |
+| Conflict | Codebase conflict ID | a losing write and the durable tree it produced | Retained, never deleted |
 
 `Digest` is 32 bytes (hex in JSON). `Ref{rev: Digest, generation: u64}` names a
 revision together with the number of times its owner moved. Equal bytes reached
 again after a move have a different generation, so a guard on a `Ref` detects it.
 
-A file is uploaded as parts cut at every 16 384 bytes; part `i` holds bytes
+A file is uploaded in consecutive parts of 16 384 bytes. Part `i` holds bytes
 `[16384·i, min(16384·(i+1), size))`. An empty file has no parts. A file holds at
-most 16 MiB.
+most 16 MiB. Part zero begins or restarts an upload. Sealing verifies size
+and SHA-256 before attaching the staged chunks. Range reads touch only the
+requested chunks.
 
 A revision is a list of entries sorted strictly by the UTF-8 bytes of `path`:
 
@@ -59,6 +69,11 @@ followed, for each entry in order, by the path bytes, one `0x00`, one kind byte
 Clients compute it offline to check that a save or export holds exactly their tree.
 The empty tree is
 `f2d713378755574141937f258ca83888196d54889ed12358a1f29c126c46bf53`.
+
+The public tree digest covers this flat listing. A proposal's `root` is the
+native directory digest and `edition` identifies the exact saved version.
+The browser binding's `proposal(id)` reads both. Equal content can recur in
+different editions, each requiring its own review.
 
 ## Credentials
 
@@ -97,12 +112,13 @@ the Dev UI's own origin. The checked-in list is empty: no browser origin.
 
 ## Writes
 
-All writes are `transact_recovered`. A retry on the same stream position returns
-the committed reply. Each is also safe to repeat on a new stream after a lost reply:
-parts and files are content-addressed, a repeated `write` whose tree is already the
-change's next tip returns `Saved`, a repeated `propose` of an unchanged proposed tip
-returns the same id, and a repeated `land` with the original target, proposal
-and exact predecessor returns the accepted head while it still holds. Changing
+All writes use `transact_recovered`. Retrying the same stream position returns
+the committed reply. On a new stream, read the target or change before retrying
+creation. Files are content-addressed. Codebase replays the same author's
+identical `write` by request key while the change remains editable. A repeated
+`propose` of an unchanged proposed tip returns the same ID. A repeated `land`
+with the original target, proposal and exact predecessor returns the accepted
+head while it still holds. Changing
 the predecessor on an accepted proposal returns `Stale`. The
 [restart law](lib/laws.hirsel) reopens after proposal and again after the
 unacknowledged owner commit, then verifies the head advanced once.
@@ -146,7 +162,9 @@ refuses writes with `Stale`.
 ### Proposal and landing
 
 `propose` freezes the change's `base` and `tip` after checking the tip still equals
-`expected`.
+`expected`. Codebase records its edition, root and observed target. Keld marks
+the public review superseded when its author saves again. The original
+Codebase proposal stays readable.
 
 `land` is the only way a target moves. It requires the Owner role and checks, in
 one transaction:
@@ -155,8 +173,9 @@ one transaction:
    proposal is `Stale`);
 2. the target's head equals `expected` exactly (revision and generation), else
    `Moved(current head)`;
-3. that head is the proposal's base, revision and generation, so the candidate was
-   built on the exact head it replaces, else `Stale`.
+3. the current change still names the frozen edition and its base and the
+   proposal's observation match the current target. The owner passes that
+   exact native reference to Codebase for the guarded landing.
 
 Then the head becomes `Ref{proposal tip, head generation + 1}`, the proposal
 becomes `Accepted(head)` with the lander's subject, and the change `Merged(id)`.
@@ -190,7 +209,7 @@ subscriber sees it appear.
 | `codebase/read_tree` | `Page{rev, after: Option[String]}` | `Lookup[Listing{entries, next: Option[String]}]`, at most 12 KiB of entries; pass `next` as `after` |
 | `codebase/read_file` | digest | `Lookup[FileRec]` |
 | `codebase/read_part` | `Part{file, index}` | `Lookup[Bytes]`, only for sealed files |
-| `codebase/heads`, `codebase/changes`, `codebase/proposals`, `codebase/conflicts` | `()` | `Allowed`, with the whole table or sequence as covered rows for subscribers such as the Dev UI |
+| `codebase/heads`, `codebase/changes`, `codebase/proposals`, `codebase/conflicts` | `()` | `Allowed`, with the table as covered rows for subscribers such as the Dev UI |
 
 ## Using it from Hirsel (the Lash agent)
 
@@ -244,8 +263,16 @@ and `runner.credential.fixed(jwt_bytes)` as the credential. Helpers for capture
 are public too: `codebase.digest_of`, `codebase.tree_digest`, `codebase.part_count`,
 `codebase.part_size`, `codebase.valid_path`, and the limits `CHUNK_MAX`,
 `PARTS_PER_CALL`, `CALL_BYTES_MAX`, `EDITS_MAX`, `FILE_MAX`. Roles are
-`codebase.auth.role(caller)`. `served/laws.hirsel` drives every write and the reads
-through these entries over loopback.
+`codebase.auth.role(caller)`. The [served law](served/laws.hirsel) drives these
+entries over loopback on a scratch Store. It loads a broken draft, saves a
+fix, retains a competing edit and rejects approval of a superseded edition
+even after the same source bytes return.
+
+```sh
+hirsel test dev/codebase/served --all --frozen \
+  --exact local/codebase_served@1/served/the_served_place_binds_roles_and_lands_through_the_owner \
+  --grant Clock --grant Random --grant Tasks --grant Fs --grant Net --grant Telemetry
+```
 
 ## Native Codebase CLI
 
@@ -333,7 +360,7 @@ batches can already be visible.
 - The Place uses 64 MiB of Place memory (`PLACE_BYTES`). `runner.wire_for_root`
   sizes eight sessions inside the 768 MiB program limit. A subscription reserves
   its registered read bound from Place room while open. It reserves 1 MiB for the
-  covered tables and every lookup, and 2 MiB for `read_tree`. That 2 MiB is why a
-  tree is capped at 1 MiB. The covered tables list at most 1 MiB of rows.
+  covered tables and point lookups, and 16 MiB for `read_tree` to traverse
+  directories. The covered tables list at most 1 MiB of rows.
 - The Hub allows `jwtbind`. An installation still needs a deployment-specific
   public key set and the precise browser origin for that project.

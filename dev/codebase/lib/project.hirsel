@@ -1,0 +1,318 @@
+fn actor(caller: runner.Caller) -> Result[String, CodebaseError] {
+    Ok(string.from_utf8(clone(caller.subject)) ?=> |_| Forbidden)
+}
+
+fn guard(
+    tx: store.Tx,
+    t: Tables,
+    target: bool,
+    name: String,
+    ref: Ref,
+) -> Result[backend.Ref, CodebaseError] {
+    let Some(at) = store.fetch(tx, t.guards, (target, clone(name), clone(ref))) ?=> |_| Store else {
+        return Error(Stale)
+    }
+    Ok(at)
+}
+
+fn remember(
+    mut tx: store.Tx,
+    t: Tables,
+    target: bool,
+    name: String,
+    ref: Ref,
+    at: backend.Ref,
+) -> Result[(), CodebaseError] {
+    store.put(mut tx, t.guards, (target, clone(name), clone(ref)), at) ?=> |_| Store
+    Ok(())
+}
+
+fn target_head(tx: store.Tx, t: Tables, name: String) -> Result[Ref, CodebaseError] {
+    let Some(head) = store.fetch(tx, t.heads, name) ?=> |_| Store else {
+        return Error(Missing("target"))
+    }
+    Ok(take head)
+}
+
+fn create_target(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take target: NewTarget,
+) -> Result[Ref, CodebaseError] {
+    if !auth.can_land(caller) {
+        return Error(Forbidden)
+    }
+    if !valid_name(target.name) {
+        return Error(Invalid("name"))
+    }
+    let at = backend.create_project(
+        mut tx,
+        t.core,
+        backend.CreateProject(
+            project: clone(target.name),
+            target: clone(target.name),
+            author: actor(caller)?,
+            message: "",
+            request_key: None,
+        ),
+    )
+        ?=> refused
+    let head = Ref(rev: index_root(mut tx, t, at.root)?, generation: 0)
+    remember(mut tx, t, true, target.name, head, at)?
+    store.put(mut tx, t.heads, target.name, head) ?=> |_| Store
+    Ok(take head)
+}
+
+fn open_change(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take o: OpenChange,
+) -> Result[Ref, CodebaseError] {
+    if !auth.can_write(caller) {
+        return Error(Forbidden)
+    }
+    if !valid_name(o.name) {
+        return Error(Invalid("name"))
+    }
+    if store.contains(tx, t.changes, o.name) ?=> |_| Store {
+        return Error(Exists)
+    }
+    let base = target_head(tx, t, o.target)?
+    let at = backend.open_change(
+        mut tx,
+        t.core,
+        backend.OpenChange(
+            project: clone(o.target),
+            change: clone(o.name),
+            from: Target(clone(o.target)),
+            author: actor(caller)?,
+            request_key: None,
+        ),
+    )
+        ?=> refused
+    remember(mut tx, t, false, o.name, base, at)?
+    let row = Change(
+        target: clone(o.target),
+        base: clone(base),
+        tip: clone(base),
+        state: Open,
+        author: clone(caller.subject),
+    )
+    store.put(mut tx, t.changes, o.name, row) ?=> |_| Store
+    Ok(take base)
+}
+
+fn editable(
+    tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    name: String,
+) -> Result[Change, CodebaseError] {
+    if !auth.can_write(caller) {
+        return Error(Forbidden)
+    }
+    let Some(change) = store.fetch(tx, t.changes, name) ?=> |_| Store else {
+        return Error(Missing("change"))
+    }
+    if !auth.can_land(caller) && caller.subject != change.author {
+        return Error(Forbidden)
+    }
+    if let Merged(_) = change.state {
+        return Error(Stale)
+    }
+    Ok(take change)
+}
+
+fn proposal_row(tx: store.Tx, t: Tables, id: u64) -> Result[Proposal, CodebaseError] {
+    let Some(row) = store.fetch(tx, t.proposals, id) ?=> |_| Store else {
+        return Error(Missing("proposal"))
+    }
+    Ok(take row)
+}
+
+fn write(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take w: Write,
+) -> Result[WriteResult, CodebaseError] {
+    let mut change = editable(tx, t, caller, w.change)?
+    let expected = guard(tx, t, false, w.change, w.expected)?
+    let onto = match w.onto {
+        Some(head) => Some((clone(change.target), guard(tx, t, true, change.target, head)?)),
+        None => None,
+    }
+    let root = match onto {
+        Some((_, at)) => at.root,
+        None => expected.root,
+    }
+    let access = backend.reads(t.core)
+    let mut key: Bytes = clone(caller.subject)
+    std.codec.encode(std.codec.of(), mut key, w) ?=> |_| TooLarge
+    let request = backend.EditChange(
+        project: clone(change.target),
+        change: clone(w.change),
+        expected,
+        edits: edits_for(tx, access, root, w.edits)?,
+        author: actor(caller)?,
+        message: "",
+        request_key: Some(std.digest.sha256_hex(key)),
+    )
+    let result = backend.save_draft(mut tx, t.core, request, onto, limits()) ?=> refused
+    match result {
+        Saved(at) => {
+            let tip = Ref(
+                rev: index_root(mut tx, t, at.root)?,
+                generation: w.expected.generation + 1,
+            )
+            if change.tip != w.expected {
+                return Ok(Saved(take tip))
+            }
+            if let Proposed(id) = change.state {
+                let mut prior = proposal_row(tx, t, id)?
+                prior.state = Superseded
+                store.put(mut tx, t.proposals, id, prior) ?=> |_| Store
+            }
+            if let Some(head) = w.onto {
+                change.base = clone(head)
+            }
+            change.state = Open
+            change.tip = clone(tip)
+            remember(mut tx, t, false, w.change, tip, at)?
+            store.put(mut tx, t.changes, w.change, change) ?=> |_| Store
+            Ok(Saved(take tip))
+        },
+        Stale(id) => {
+            if let Some(old) = store.fetch(tx, t.conflicts, id) ?=> |_| Store {
+                return Ok(Competing(ConflictRef(
+                    id,
+                    current: clone(old.current),
+                    tree: clone(old.tree),
+                )))
+            }
+            let lost = backend.read_conflict(tx, access, id) ?=> refused
+            let tree = index_root(mut tx, t, lost.theirs_root)?
+            let row = Conflict(
+                change: clone(w.change),
+                writer: clone(caller.subject),
+                expected: clone(w.expected),
+                current: clone(change.tip),
+                onto: clone(w.onto),
+                head: target_head(tx, t, change.target)?,
+                tree: clone(tree),
+            )
+            store.put(mut tx, t.conflicts, id, row) ?=> |_| Store
+            Ok(Competing(ConflictRef(id, current: clone(change.tip), tree: take tree)))
+        },
+    }
+}
+
+fn propose(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take p: Propose,
+) -> Result[u64, CodebaseError] {
+    let mut change = editable(tx, t, caller, p.change)?
+    if change.tip != p.expected {
+        return Error(Moved(clone(change.tip)))
+    }
+    if let Proposed(id) = change.state {
+        return Ok(id)
+    }
+    let expected = guard(tx, t, false, p.change, p.expected)?
+    let id = backend.propose_change(
+        mut tx,
+        t.core,
+        backend.ProposeChange(
+            project: clone(change.target),
+            change: clone(p.change),
+            expected,
+            target: clone(change.target),
+            author: actor(caller)?,
+            message: "",
+            request_key: None,
+        ),
+    )
+        ?=> refused
+    let frozen = backend.read_proposal(tx, backend.reads(t.core), id) ?=> refused
+    let row = Proposal(
+        edition: frozen.edition,
+        root: inline_digest(frozen.root),
+        change: clone(frozen.change),
+        target: clone(frozen.target),
+        base: clone(change.base),
+        tip: clone(change.tip),
+        proposer: clone(caller.subject),
+        state: Pending,
+        lander: None,
+    )
+    store.put(mut tx, t.proposals, id, row) ?=> |_| Store
+    change.state = Proposed(id)
+    store.put(mut tx, t.changes, p.change, change) ?=> |_| Store
+    Ok(id)
+}
+
+fn land(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take l: Land,
+) -> Result[Ref, CodebaseError] {
+    if !auth.can_land(caller) {
+        return Error(Forbidden)
+    }
+    let head = target_head(tx, t, l.target)?
+    let mut row = proposal_row(tx, t, l.proposal)?
+    if row.target != l.target {
+        return Error(Invalid("target"))
+    }
+    let access = backend.reads(t.core)
+    let frozen = backend.read_proposal(tx, access, l.proposal) ?=> refused
+    let at = backend.resolve_target(tx, access, l.target, l.target) ?=> refused
+    match row.state {
+        Superseded => return Error(Stale),
+        Accepted(receipt) => {
+            if let Landed(done) = frozen.state {
+                if done == at && receipt == head && l.expected == row.base {
+                    return Ok(take head)
+                }
+            }
+            return Error(Stale)
+        },
+        Pending => {},
+    }
+    if head != l.expected {
+        return Error(Moved(take head))
+    }
+    let tip = backend.read_change(tx, access, l.target, row.change) ?=> refused
+    if frozen.observed != at
+        || frozen.edition != tip.tip.edition
+        || tip.base != at.edition
+        || row.base != head {
+        return Error(Stale)
+    }
+    let request = backend.LandProposal(
+        project: clone(l.target),
+        proposal: l.proposal,
+        expected: Some(at),
+        author: actor(caller)?,
+        message: "",
+        request_key: None,
+    )
+    let Landed(next) = backend.land_proposal(mut tx, t.core, request, limits()) ?=> refused else {
+        return Error(Stale)
+    }
+    let receipt = Ref(rev: clone(row.tip.rev), generation: head.generation + 1)
+    remember(mut tx, t, true, l.target, receipt, next)?
+    store.put(mut tx, t.heads, l.target, receipt) ?=> |_| Store
+    let mut change = editable(tx, t, caller, row.change)?
+    change.state = Merged(l.proposal)
+    store.put(mut tx, t.changes, row.change, change) ?=> |_| Store
+    row.state = Accepted(clone(receipt))
+    row.lander = Some(clone(caller.subject))
+    store.put(mut tx, t.proposals, l.proposal, row) ?=> |_| Store
+    Ok(take receipt)
+}

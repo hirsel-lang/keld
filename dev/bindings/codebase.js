@@ -146,6 +146,11 @@ export class Codebase {
   async changes(options) { return this.list("changes", options); }
   async change(name, options) { return change(name, await this.wire.read("read_change", name, options)); }
   async proposals(options) { return this.list("proposals", options); }
+  async proposal(id, options) {
+    const key = word(id);
+    const row = await this.wire.read("read_proposal", key, options);
+    return {...proposal(key, row), edition: count(row.edition), root: hex(row.root)};
+  }
   async conflicts(options) { return this.list("conflicts", options); }
 
   async revision(rev, options) {
