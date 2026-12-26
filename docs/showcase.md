@@ -39,6 +39,13 @@ Keep the sanitized receipt. Leave invitation links, QR pixels, browser
 profiles, credentials and Stores out of reports. The [driver contract](../journey/README.md#evidence-and-diagnosis)
 describes the recorded observations and how replay detects divergence.
 
+## Inspect a run
+
+The [Hirsel UI viewer](../journey-viewer/README.md) reads the same sanitized
+receipt on standard input. Select a timeline event to see which participants
+reported an observation and whether the authorized and durable reads agreed.
+Use its PNG output for headless machines.
+
 ## Independent checks
 
 Run either check explicitly from the checkout with `HIRSEL` set to the

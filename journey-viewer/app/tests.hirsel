@@ -1,0 +1,178 @@
+type Stage = ui_test.harness.TestHarness[observer.Msg]
+
+fn shows(mut h: Stage, value: String) -> bool {
+    option.is_some(ui_test.harness.find_by_label(mut h, value))
+}
+
+fn draw(mut h: Stage, state: observer.State) {
+    let v = h.root.viewport
+    ui_test.harness.set_view(mut h, observer.page(state, v.w, v.h))
+    assert(list.is_empty(ui_test.harness.audit_a11y(mut h)))
+}
+
+fn activate(mut h: Stage, mut state: observer.State, title: String) {
+    let actions = ui_test.harness.click_label(mut h, title)
+    if list.len(actions) != 1 {
+        fail("Missing action \(title)")
+    }
+    observer.update(mut state, actions[0])
+    draw(mut h, state)
+}
+
+fn check_observer(w: f32, h: f32, scale: f32) {
+    let mut run = receipt.empty()
+    receipt.ingest(mut run, "{\"scene\":\"driver\",\"event\":\"inputs\",\"seed\":42}")
+    receipt.ingest(
+        mut run,
+        "{\"scene\":\"probe\",\"event\":\"invitations\",\"seed\":42,\"actual\":\"cached\"}",
+    )
+    receipt.ingest(
+        mut run,
+        "{\"scene\":\"driver\",\"event\":\"start\",\"seed\":42,\"mode\":\"live\"}",
+    )
+    receipt.ingest(
+        mut run,
+        "{\"scene\":\"install\",\"event\":\"result\",\"seed\":42,\"status\":\"unavailable\",\"expected\":\"host-adapter\",\"actual\":\"missing-hosts\"}",
+    )
+    receipt.ingest(
+        mut run,
+        "{\"scene\":\"join\",\"event\":\"result\",\"seed\":42,\"status\":\"blocked\",\"by\":\"install\"}",
+    )
+    receipt.ingest(mut run, "{\"scene\":\"driver\",\"event\":\"cleanup\",\"seed\":42}")
+    receipt.ingest(mut run, "{\"scene\":\"driver\",\"event\":\"history\",\"seed\":42}")
+    let mut state = observer.init(take run, 0, 0)
+    let mut page: Stage = ui_test.harness.harness_new(w, h, scale)
+    draw(mut page, state)
+    assert(shows(mut page, "Install · Unavailable"))
+    assert(shows(mut page, "Draw · Missing"))
+    assert(shows(mut page, "Invitations probe   ·   Cached"))
+    assert(shows(mut page, "The driver could not find a host adapter."))
+    let image = ui_test.harness.render(mut page)
+    let (r, g, b, a) = ui_test.raster.fb_pixel_at(image, 4, 4)
+    assert(r == 0x15 && g == 0x2F && b == 0x33 && a == 255)
+    let item = option.unwrap(ui_test.harness.find_by_label(mut page, "Join · Blocked"))
+    let rect = item.bounds
+    let actions = ui_test.harness.click(mut page, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5)
+    assert(actions == [observer.Scene(1)])
+    observer.update(mut state, actions[0])
+    draw(mut page, state)
+    assert(shows(mut page, "Through line 5"))
+    assert(shows(mut page, "No timing   /   Blocked by install"))
+    activate(
+        mut page,
+        mut state,
+        "Show first divergence. First divergence   ·   Install   ·   Line 4. missing-hosts",
+    )
+    assert(shows(mut page, "Through line 4"))
+    activate(mut page, mut state, "Draw · Missing")
+    assert(shows(mut page, "No events recorded for this scene."))
+}
+
+@test
+fn synchronized_evidence() {
+    check_observer(1180.0, 800.0, 1.0)
+    check_observer(390.0, 844.0, 2.0)
+    let mut run = receipt.empty()
+    receipt.ingest(mut run, "{\"scene\":\"join\",\"event\":\"redemption-committed\",\"seed\":9}")
+    receipt.ingest(mut run, "{\"scene\":\"join\",\"event\":\"grant-recovered\",\"seed\":9}")
+    receipt.ingest(
+        mut run,
+        "{\"scene\":\"join\",\"event\":\"jo-joined\",\"participant\":\"jo\",\"seed\":9}",
+    )
+    receipt.ingest(
+        mut run,
+        "{\"scene\":\"join\",\"event\":\"result\",\"status\":\"failed\",\"seed\":9,\"actual\":\"untrusted-value\"}",
+    )
+    let mut state = observer.init(take run, 0, 0)
+    let mut page: Stage = ui_test.harness.harness_new(1180.0, 800.0, 1.0)
+    draw(mut page, state)
+    assert(shows(mut page, "L3 · jo-joined"))
+    assert(shows(mut page, "No browser evidence"))
+    for n in page.root.a11y.nodes {
+        assert(!string.contains(n.label, "untrusted-value"))
+    }
+    activate(mut page, mut state, "Line 1 · redemption-committed · Observed")
+    assert(!shows(mut page, "L3 · jo-joined"))
+    assert(shows(mut page, "Through line 1"))
+    let mut mismatch = receipt.empty()
+    receipt.ingest(
+        mut mismatch,
+        "{\"scene\":\"draw\",\"event\":\"browser-readback\",\"participants\":[\"ada\",\"ben\",\"jo\"],\"seed\":0}",
+    )
+    receipt.ingest(
+        mut mismatch,
+        "{\"scene\":\"draw\",\"event\":\"stroke\",\"operation\":{\"stroke\":{\"actor\":\"ben\",\"id\":1,\"pixels\":[{\"at\":0,\"from\":1,\"to\":2}]},\"version\":0,\"outcome\":\"refused\",\"undo\":0},\"seed\":0}",
+    )
+    receipt.ingest(
+        mut mismatch,
+        "{\"scene\":\"draw\",\"event\":\"mismatch\",\"expected_version\":0,\"public_version\":0,\"durable_version\":1,\"seed\":0}",
+    )
+    receipt.ingest(
+        mut mismatch,
+        "{\"scene\":\"draw\",\"event\":\"result\",\"status\":\"failed\",\"actual\":\"board-mismatch\",\"seed\":0}",
+    )
+    state = observer.init(take mismatch, 0, 0)
+    draw(mut page, state)
+    assert(shows(mut page, "First divergence   ·   Draw   ·   Line 3"))
+    assert(shows(mut page, "Durable   v1   ·   unknown"))
+    assert(!shows(mut page, "No browser evidence"))
+    activate(mut page, mut state, "Line 2 · stroke · Observed")
+    assert(shows(mut page, "Stroke 1   /   ben   /   1 cell   /   refused   /   v0"))
+    assert(!shows(mut page, "Durable   v1   ·   unknown"))
+    let mut cut = receipt.empty()
+    let hash = std.sha256.hex(list.filled(432, 0u8))
+    receipt.ingest(
+        mut cut, "{\"scene\":\"draw\",\"event\":\"readback\",\"seed\":3,\"checkpoint\":\"views-checked\",\"version\":11,\"cells_sha256\":\"\(hash)\"}",
+    )
+    receipt.ingest(mut cut, "{\"scene\":\"draw\",\"event\":\"views-checked\",\"seed\":3}")
+    state = observer.init(take cut, 0, 0)
+    draw(mut page, state)
+    assert(shows(mut page, "views-checked   /   Public and durable reads agree at v11"))
+    assert(shows(mut page, "Cells   ·   \(hash)"))
+    assert(shows(mut page, "No browser evidence"))
+    activate(mut page, mut state, "Line 1 · readback · Observed")
+    assert(shows(mut page, "0 of 5 checkpoints"))
+    let mut long = receipt.empty()
+    for event in [
+        "budget-refused",
+        "draft-retained",
+        "preview-checked",
+        "stale-refused",
+        "activation-committed",
+        "ack-drop-reply",
+    ] {
+        receipt.ingest(mut long, "{\"scene\":\"edit\",\"event\":\"\(event)\",\"seed\":77}")
+    }
+    receipt.ingest(
+        mut long,
+        "{\"scene\":\"edit\",\"event\":\"result\",\"status\":\"failed\",\"seed\":77}",
+    )
+    state = observer.init(take long, 0, 0)
+    draw(mut page, state)
+    assert(shows(mut page, "Through line 7"))
+    activate(mut page, mut state, "Earlier events")
+    assert(shows(mut page, "Through line 2"))
+    assert(shows(mut page, "2 of 7 checkpoints"))
+    activate(mut page, mut state, "Later events")
+    assert(shows(mut page, "Through line 6"))
+    assert(shows(mut page, "5 of 7 checkpoints"))
+    for bad in [
+        "not-json",
+        "{\"scene\":\"install\",\"event\":\"result\",\"status\":\"passed\"}",
+        "{\"scene\":\"install\",\"event\":\"ben-ready\",\"seed\":2}",
+        "{\"scene\":\"install\",\"event\":\"ada-ready\",\"seed\":1}",
+        "{\"scene\":\"install\",\"event\":\"ben-ready\",\"seed\":1,\"seed\":1}",
+        "{\"scene\":\"install\",\"event\":\"raw-output\",\"seed\":1}",
+    ] {
+        let mut r = receipt.empty()
+        receipt.ingest(mut r, "{\"scene\":\"install\",\"event\":\"ada-ready\",\"seed\":1}")
+        receipt.ingest(mut r, bad)
+        assert(r.invalid && list.is_empty(r.scenes[0].rows))
+    }
+    let mut short = receipt.empty()
+    receipt.ingest(
+        mut short,
+        "{\"scene\":\"install\",\"event\":\"result\",\"status\":\"passed\",\"seed\":4}",
+    )
+    assert(short.scenes[0].status == "Incomplete")
+}
