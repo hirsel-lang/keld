@@ -1,0 +1,201 @@
+type History {
+    plan: Plan,
+    status: String,
+    at: u64,
+    signature: String,
+    operations: String,
+    hash: String
+}
+
+fn history(input: Stdin) -> Result[History, String] waits {
+    let bad = "expected one complete journey receipt on stdin"
+    let mut lines = std.io.lines(Stdin(input), 32768)
+    let mut line = ""
+    let mut found: Option[History] = None
+    let mut count = 0u64
+    while std.io.read_line(mut lines, mut line) ?=> |_| clone(bad) {
+        count += 1
+        if count > 128 || option.is_some(found) {
+            return Error(clone(bad))
+        }
+        region r {
+            let doc = std.json.parse(r, line) ?=> |_| clone(bad)
+            if std.json.text_field(doc, "event") == Ok("history") {
+                let seed = std.json.u64_field(doc, "seed") ?=> |_| clone(bad)
+                let through = std.json.u64_field(doc, "through") ?=> |_| clone(bad)
+                let faults = std.json.u64_field(doc, "faults") ?=> |_| clone(bad)
+                let at = std.json.u64_field(doc, "at") ?=> |_| clone(bad)
+                let status = std.json.text_field(doc, "status") ?=> |_| clone(bad)
+                let signature = std.json.text_field(doc, "signature") ?=> |_| clone(bad)
+                let hash = std.json.text_field(doc, "observations_sha256") ?=> |_| clone(bad)
+                let operations = std.json.text_field(doc, "operations_sha256") ?=> |_| clone(bad)
+                if through >= list.len(scenes())
+                    || at > through
+                    || faults > 7
+                    || digest(hash, 64) == "unknown"
+                    || seed > 4294967295
+                    || !list.contains(["passed", "unavailable", "failed"], status) {
+                    return Error(clone(bad))
+                }
+                found = Some(History(
+                    plan: Plan(seed: seed, through: through, faults: faults),
+                    status: take status,
+                    at: at,
+                    signature: take signature,
+                    hash: take hash,
+                    operations: take operations,
+                ))
+            }
+        }
+    }
+    let Some(take h) = take found else {
+        return Error(clone(bad))
+    }
+    Ok(take h)
+}
+
+fn matches(h: History, log: Log) -> bool {
+    log.status == h.status
+        && log.at == h.at
+        && log.signature == h.signature
+        && inputs(log) == h.operations
+}
+
+fn reproduce(d: Driver, h: History, reduce: bool) -> Result[bool, String] waits {
+    if reduce && (h.status != "failed" || string.starts_with(h.signature, "driver/")) {
+        return Error("reduction requires a failed product checkpoint")
+    }
+    let mut headless = true
+    let mut original = attempt(d, h.plan, headless)
+    if h.status == "failed" && original.status == "passed" {
+        stdout.write_line(
+            d.out, "{\"seed\":\(h.plan.seed),\"scene\":\"driver\",\"event\":\"headless-passed\"}",
+        )
+            ?=> |_| "cannot write replay outcome"
+        headless = false
+        original = attempt(d, h.plan, headless)
+    }
+    if !matches(h, original) || fingerprint(original) != h.hash {
+        report(d, original)?
+        return Error("replay diverged from the recorded observations")
+    }
+    if !reduce {
+        report(d, original)?
+        return Ok(original.status == "passed")
+    }
+    for size in 0u32 .. 4u32 {
+        for mask in 0u64 .. 8u64 {
+            if int.count_ones(mask) != size || mask & h.plan.faults != mask {
+                continue
+            }
+            if mask == h.plan.faults && h.plan.through == h.at {
+                report(d, original)?
+                return Ok(false)
+            }
+            let candidate = Plan(seed: h.plan.seed, through: h.at, faults: mask)
+            let trial = attempt(d, candidate, headless)
+            if matches(h, trial) {
+                report(d, trial)?
+                return Ok(false)
+            }
+            if trial.signature == "driver/cleanup/failed" {
+                return Error("trial teardown failed")
+            }
+        }
+    }
+    report(d, original)?
+    Ok(false)
+}
+
+fn seed(argv: Args, index: u64) -> Result[u64, String] {
+    if args.len(argv) > index + 1 {
+        return Error("unexpected arguments")
+    }
+    let Some(value) = args.get(argv, index) else {
+        return Ok(1)
+    }
+    let n = int.parse_uint(value, 10) ?=> |_| "expected decimal seed"
+    if n > 4294967295 {
+        return Error("seed exceeds 32 bits")
+    }
+    Ok(n)
+}
+
+fn execute(d: Driver, argv: Args, input: Stdin) -> Result[bool, String] waits {
+    let usage = "usage: keld-journey run [SEED] | scene NAME [SEED] | probe | replay | reduce"
+    let Some(mode) = args.get(argv, 0) else {
+        return Error(clone(usage))
+    }
+    if args.len(argv) == 1 {
+        if mode == "probe" {
+            provenance(d, 1)?
+            return probe(d, 1)
+        }
+        if mode == "replay" || mode == "reduce" {
+            let prior = history(input)?
+            provenance(d, prior.plan.seed)?
+            return reproduce(d, prior, mode == "reduce")
+        }
+    }
+    let names = scenes()
+    let mut through = list.len(names) - 1
+    let number = if mode == "run" {
+        seed(argv, 1)?
+    } else if mode == "scene" {
+        let Some(name) = args.get(argv, 1) else {
+            return Error(clone(usage))
+        }
+        if !list.contains(names, name) {
+            return Error("choose install, join, draw, edit, leave or recover")
+        }
+        while names[through] != name {
+            through -= 1
+        }
+        seed(argv, 2)?
+    } else {
+        return Error(clone(usage))
+    }
+    provenance(d, number)?
+    let log = attempt(d, Plan(seed: number, through: through, faults: 7), false)
+    if log.status == "unavailable" && through >= 1 && log.at <= 1 {
+        let _ = probe(d, number)?
+    }
+    report(d, log)?
+    Ok(log.status == "passed")
+}
+
+fn setting(vars: Env, key: String, fallback: String) -> String {
+    if let Ok(Some(value)) = env.get(vars, key) {
+        return clone(value)
+    }
+    clone(fallback)
+}
+
+pub fn main(
+    argv: Args,
+    root: Dir,
+    clock: Clock,
+    run: HostExec,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+    vars: Env,
+) -> Result[(), Exit] waits {
+    let d = Driver(
+        root: root,
+        clock: clock,
+        run: run,
+        out: out,
+        hirsel: setting(vars, "HIRSEL", "hirsel"),
+        hosts: setting(vars, "KELD_HOSTS", ""),
+        revision: setting(vars, "KELD_REVISION", ""),
+    )
+    match execute(d, argv, input) {
+        Ok(true) => Ok(()),
+        Ok(false) => Error(Exit(status: 1)),
+        Error(reason) => {
+            let _ = stderr.write_line(err, reason)
+            Error(Exit(status: 2))
+        },
+    }
+}

@@ -1,13 +1,14 @@
 // The installed product, end to end, on the Hirsel found at HIRSEL or on PATH.
 //
-//   npm ci
+//   npm ci && npm ci --prefix tests/journey-browser
+//   Build the native driver as described in journey/README.md.
 //   node tests/acceptance.mjs
+//   node tests/acceptance.mjs scene draw 42
 //
 // Every lane runs and reports, whatever the others do. A step that cannot run is a
 // failure. Exit 0 means the whole journey passed.
 //
 // `node tests/acceptance.mjs LANE...` runs only those lanes and can never exit 0.
-// KEEP=1 leaves the private stage in place, with its logs, screenshots and signing keys.
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
 import {createWriteStream, existsSync, readFileSync, readdirSync, readlinkSync} from "node:fs";
@@ -22,6 +23,19 @@ const env = {
   CHROME: process.env.CHROME || resolve(homedir(), ".local/share/hirsel-browser/current/chrome"),
 };
 const minutes = n => n * 60_000;
+const driver = join(repo, "out/keld-journey");
+const chosen = process.argv.slice(2);
+if (["run", "scene", "replay", "reduce", "probe"].includes(chosen[0])) {
+  const native = spawn(driver, chosen, {cwd: repo, env, stdio: "inherit"});
+  const status = await new Promise(resolve => {
+    native.once("error", () => {
+      console.error("Could not start out/keld-journey. Build it using journey/README.md.");
+      resolve(2);
+    });
+    native.once("close", code => resolve(code ?? 1));
+  });
+  process.exit(status);
+}
 const running = new Set();
 let stage;
 
@@ -121,6 +135,8 @@ async function serve(lane, dir) {
 // Stage, generate the client, drive the real pages, then come back from a clean stop
 // and from a kill that follows an acknowledged write.
 async function installed(lane, script, sdk) {
+  if (!existsSync(env.CHROME)) throw new Error("Set CHROME to a sandbox-capable Chromium.");
+  await import("playwright-core");
   const dir = join(stage, lane);
   const live = (...args) => run(lane, process.execPath, [join(repo, "tests", script), ...args]);
   await live("stage", dir);
@@ -167,6 +183,11 @@ async function files(root) {
 }
 
 const lanes = {
+  async journey() {
+    if (!existsSync(driver)) throw new Error("Build out/keld-journey using journey/README.md.");
+    console.log((await run("journey", driver, ["run"], {limit: minutes(80)})).trim());
+  },
+
   // The archive alone resolves both Apps, and they ask for exactly the authority reviewed here.
   async frozen() {
     const archive = await frozen();
@@ -251,17 +272,11 @@ const lanes = {
   },
 };
 
-const chosen = process.argv.slice(2);
 const unknown = chosen.filter(name => !Object.hasOwn(lanes, name));
 if (unknown.length) {
   console.error(`Unknown lane ${unknown.join(", ")}. Lanes: ${Object.keys(lanes).join(", ")}`);
   process.exit(2);
 }
-if (!existsSync(env.CHROME)) {
-  console.error("No Chromium at " + env.CHROME + ". Set CHROME.");
-  process.exit(2);
-}
-await import("playwright-core");
 
 stage = await mkdtemp(join(tmpdir(), "keld-acceptance-"));
 const clean = async () => {
@@ -269,7 +284,7 @@ const clean = async () => {
   const left = strays();
   for (const [pid] of left) { try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ } }
   if (home) await rm(home, {recursive: true, force: true});
-  if (!process.env.KEEP) await rm(stage, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
+  await rm(stage, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
   return left;
 };
 for (const name of ["SIGINT", "SIGTERM"]) process.once(name, () => clean().finally(() => process.exit(130)));
@@ -294,7 +309,6 @@ try {
   left = await clean();
 }
 if (left.length) console.log("Left running, now killed: " + left.map(([pid, comm]) => comm + " " + pid).join(", "));
-if (process.env.KEEP) console.log("Stage kept at " + stage + ". It holds signing keys.");
 if (failures.length || left.length) {
   console.log(`Not accepted: ${failures.length} of ${names.length} lanes failed`);
   process.exit(1);

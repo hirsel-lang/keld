@@ -1,0 +1,162 @@
+type Driver {
+    root: Dir,
+    clock: Clock,
+    run: HostExec,
+    out: Stdout,
+    hirsel: String,
+    hosts: String,
+    revision: String
+}
+
+type Session {
+    child: Proc,
+    input: WriteHalf,
+    output: ReadHalf,
+    buffer: Bytes
+}
+
+type Reply {
+    code: u64,
+    rss: u64,
+    body: String
+}
+
+fn launch(
+    d: Driver,
+    program: String,
+    words: List[String],
+    cwd: String,
+    take input: HostStdio,
+) -> Result[Spawned, String] waits {
+    let mut argv: List[Bytes] = []
+    for arg in words {
+        list.push(mut argv, clone(string.as_bytes(arg)))
+    }
+    let cmd = HostCommand(
+        args: take argv,
+        inherit_env: true,
+        set: [],
+        remove: [],
+        cwd: clone(cwd),
+        stdin: take input,
+        stdout: Pipe,
+        stderr: Null,
+        foreground: false,
+    )
+    if string.contains(program, "/") {
+        Ok(exec.host_path(d.run, program, cmd) ?=> |_| "spawn")
+    } else {
+        Ok(exec.host_search(d.run, program, cmd) ?=> |_| "spawn")
+    }
+}
+
+fn deadline(d: Driver, seconds: u64) -> Until {
+    At(d.clock, host.mono_ns(d.clock) + seconds * 1000000000)
+}
+
+fn capture(
+    d: Driver,
+    program: String,
+    words: List[String],
+    cwd: String,
+) -> Result[Reply, String] waits {
+    let until = deadline(d, 660)
+    let Spawned(take child, _, Some(take output), _) = launch(d, program, words, cwd, Null)? else {
+        return Error("pipe")
+    }
+    let mut stream = take output
+    let mut data: Bytes = []
+    loop {
+        list.reserve(mut data, 16384)
+        let n = host.recv_bounded(mut stream, mut data, 16384, until) ?=> |_| "read"
+        if n == 0 {
+            break
+        }
+        if list.len(data) > 1048576 {
+            return Error("output-limit")
+        }
+    }
+    let usage = std.process.wait_with_usage(take child, until) ?=> |_| "wait"
+    let Exited(code) = usage.termination else {
+        return Error("signal")
+    }
+    let body = string.from_utf8(take data) ?=> |_| "encoding"
+    Ok(Reply(code: int.widen(code), rss: usage.peak_rss_bytes, body: take body))
+}
+
+fn start(d: Driver, program: String, words: List[String]) -> Result[Session, String] waits {
+    let Spawned(
+        take child,
+        Some(take input),
+        Some(take output),
+        _,
+    ) = launch(d, program, words, "", Pipe)? else {
+        return Error("pipe")
+    }
+    Ok(Session(child: take child, input: take input, output: take output, buffer: []))
+}
+
+fn send(mut s: Session, line: String, until: Until) -> Result[(), String] waits {
+    std.net.send_all(mut s.input, string.as_bytes(line), b"\n", until) ?=> |_| "write"
+    Ok(())
+}
+
+fn receive(mut s: Session, until: Until) -> Result[String, String] waits {
+    let mut from = 0u64
+    loop {
+        let n = list.len(s.buffer)
+        for i in from .. n {
+            if s.buffer[i] == b'\n' {
+                let raw = clone(list.slice(s.buffer, 0, i))
+                list.drop_prefix(mut s.buffer, i + 1)
+                let line = string.from_utf8(take raw) ?=> |_| "encoding"
+                if line == "unavailable" || line == "failed" {
+                    return Error(take line)
+                }
+                return Ok(take line)
+            }
+        }
+        if n >= 65536 {
+            return Error("line-limit")
+        }
+        from = n
+        list.reserve(mut s.buffer, 4096)
+        let read = host.recv_bounded(mut s.output, mut s.buffer, 4096, until) ?=> |_| "read"
+        if read == 0 {
+            return Error("eof")
+        }
+    }
+}
+
+fn finish(take s: Session, until: Until) -> Result[u64, String] waits {
+    let Session(
+        child: take child,
+        input: take input,
+        output: take output,
+        buffer: take buf,
+    ) = take s
+    drop(take input)
+    let mut stream = take output
+    let mut data: Bytes = list.with_capacity(1)
+    let n = host.recv_bounded(mut stream, mut data, 1, until) ?=> |_| "read"
+    let usage = std.process.wait_with_usage(take child, until) ?=> |_| "wait"
+    let Exited(0) = usage.termination else {
+        return Error("nonzero-exit")
+    }
+    if n != 0 || !list.is_empty(buf) {
+        return Error("trailing-output")
+    }
+    Ok(usage.peak_rss_bytes)
+}
+
+fn close(d: Driver, take active: Option[Session]) -> Result[u64, String] waits {
+    let Some(take process) = take active else {
+        return Ok(0)
+    }
+    let mut s = take process
+    let until = deadline(d, 90)
+    let sent = send(mut s, "stop", until)
+    let ended = finish(take s, until)
+    sent?
+    take ended
+}

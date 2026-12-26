@@ -1,0 +1,22 @@
+pkg_v1.Workspace(
+    members: [],
+    root_package: Some(Package(
+        name: "local/keld_journey",
+        version: "1.0.0",
+        min_hirsel: "0.6.0",
+        charge: ChargeV1,
+        sources: [
+            ("main.hirsel", "main"),
+            ("process.hirsel", "main"),
+            ("scenes.hirsel", "main"),
+            ("board.hirsel", "main"),
+            ("evidence.hirsel", "main"),
+        ],
+        dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+        program: Some(Program(grants: Some([
+            Args, ReadOnlyDir("."), Clock, HostExec, Stdin, Stdout, Stderr,
+            Env(["HIRSEL", "KELD_HOSTS", "KELD_REVISION"]),
+        ]))),
+        build: Some(Build(root_limit: Some(134217728))),
+    )),
+)

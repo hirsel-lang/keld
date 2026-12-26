@@ -1,0 +1,270 @@
+type Pixel: codec + key {
+    at: u64,
+    from: u8,
+    to: u8
+}
+
+type Stroke: codec + key {
+    actor: String,
+    id: u64,
+    pixels: List[Pixel]
+}
+
+type Change: codec {
+    stroke: Stroke,
+    outcome: String,
+    version: u64,
+    undo: u64
+}
+
+type Cut: codec + key {
+    version: u64,
+    sha256: String
+}
+
+type Readback: codec {
+    changes: List[Change],
+    authorized: Cut,
+    durable: Cut
+}
+
+type Drawing {
+    cells: Bytes,
+    version: u64,
+    count: u64,
+    pending: Option[Stroke],
+    recovered: Option[Stroke],
+    exported: Option[Cut],
+    backup: Option[Cut]
+}
+
+fn blank() -> Drawing {
+    Drawing(
+        cells: list.filled(432, 0u8),
+        version: 0,
+        count: 0,
+        pending: None,
+        recovered: None,
+        exported: None,
+        backup: None,
+    )
+}
+
+fn cut(board: Drawing) -> Cut {
+    Cut(version: board.version, sha256: std.sha256.hex(board.cells))
+}
+
+fn validate(board: Drawing, stroke: Stroke) -> Result[(), String] {
+    if !list.contains(["ada", "ben", "jo", "lash", "mcp"], stroke.actor)
+        || stroke.id != board.count + 1
+        || list.is_empty(stroke.pixels)
+        || list.len(stroke.pixels) > 432 {
+        return Error("stroke-identity")
+    }
+    let mut seen = list.filled(432, false)
+    for pixel in stroke.pixels {
+        if pixel.at >= 432
+            || seen[pixel.at]
+            || pixel.from > 12
+            || pixel.to > 12
+            || pixel.to == pixel.from {
+            return Error("invalid-pixel")
+        }
+        seen[pixel.at] = true
+    }
+    Ok(())
+}
+
+fn submitted(mut board: Drawing, line: String) -> Result[(), String] {
+    let Some(raw) = string.strip_prefix(line, "pending ") else {
+        return Error("missing-submission")
+    }
+    let format: std.json.Format[Stroke] = result.unwrap(std.json.interop(RejectUnknown))
+    let stroke = std.json.from_string(format, raw, 1048576) ?=> |_| "invalid-submission"
+    validate(board, stroke)?
+    board.pending = Some(take stroke)
+    Ok(())
+}
+
+fn settle(mut board: Drawing, change: Change) -> Result[(), String] {
+    let stroke = view change.stroke
+    if let Some(pending) = view board.pending {
+        if change.outcome != "recovered" || pending != stroke {
+            return Error("receipt-mismatch")
+        }
+        board.recovered = Some(clone(stroke))
+        board.pending = None
+    } else if change.outcome == "recovered" {
+        return Error("unexpected-recovery")
+    }
+    if change.outcome == "refused" {
+        if change.version != board.version || change.undo != 0 {
+            return Error("refusal-mutated-history")
+        }
+        board.count += 1
+        return Ok(())
+    }
+    if stroke.actor != "ada" && list.len(stroke.pixels) > 16 {
+        return Error("oversized-stroke")
+    }
+    if change.version != board.version + 1 {
+        return Error("wrong-version")
+    }
+    if change.undo != 0 {
+        let Some(target) = view board.recovered else {
+            return Error("unexpected-undo")
+        }
+        if target.id != change.undo || list.len(stroke.pixels) != list.len(target.pixels) {
+            return Error("wrong-undo")
+        }
+        for p in stroke.pixels {
+            let inverse = Pixel(at: p.at, from: p.to, to: p.from)
+            if !list.contains(target.pixels, inverse) {
+                return Error("wrong-inverse")
+            }
+        }
+        board.recovered = None
+    }
+    for p in stroke.pixels {
+        if board.cells[p.at] != p.from {
+            return Error("wrong-prior-colour")
+        }
+        board.cells[p.at] = p.to
+    }
+    board.version += 1
+    board.count += 1
+    Ok(())
+}
+
+fn limits(changes: List[Change]) -> Result[(), String] {
+    for actor in ["ben", "jo", "lash", "mcp"] {
+        let mut allowed = false
+        let mut refused = false
+        for change in changes {
+            if change.stroke.actor == actor {
+                let n = list.len(change.stroke.pixels)
+                if n == 16 && change.outcome == "applied" {
+                    allowed = true
+                }
+                if n == 17 && change.outcome == "refused" {
+                    refused = true
+                }
+            }
+        }
+        if !allowed || !refused {
+            return Error("missing-\(actor)-limit")
+        }
+    }
+    Ok(())
+}
+
+fn needs_readback(name: String) -> bool {
+    list.contains(
+        [
+            "mosaic-live",
+            "views-checked",
+            "limits-checked",
+            "stroke-recovered",
+            "undo-once",
+            "stroke-retained",
+            "blank-checked",
+            "export-checked",
+            "backup-saved",
+            "ben-revoked",
+            "jo-updated",
+            "copy-offline",
+            "backup-restored",
+        ],
+        name,
+    )
+}
+
+fn check_board(
+    d: Driver,
+    mut log: Log,
+    scene: String,
+    name: String,
+    line: String,
+) -> Result[(), String] waits {
+    let Some(raw) = string.strip_prefix(line, "board ") else {
+        return Error("missing-readback")
+    }
+    let format: std.json.Format[Readback] = result.unwrap(std.json.interop(RejectUnknown))
+    let read = std.json.from_string(format, raw, 2097152) ?=> |_| "invalid-readback"
+    let before = log.board.version
+    let detached = name == "blank-checked" || name == "copy-offline" || name == "backup-restored"
+    if detached && !list.is_empty(read.changes) {
+        return Error("unexpected-write")
+    }
+    for change in read.changes {
+        log.expected = "\(name)-operation-\(log.board.count + 1)"
+        validate(log.board, change.stroke)?
+        if !list.contains(["applied", "refused", "recovered"], change.outcome) {
+            return Error("unknown-outcome")
+        }
+        let raw_change = std.json.text(change) ?=> |_| "invalid-operation"
+        string.push(mut log.operations, "\(raw_change)\n")
+        record(d, mut log, scene, "stroke", ",\"operation\":\(raw_change)")
+        settle(mut log.board, change)?
+    }
+    log.expected = "\(name)-readback"
+    if name == "limits-checked" {
+        limits(read.changes)?
+    }
+    if name == "stroke-recovered"
+        && (
+            option.is_some(log.board.pending)
+                || !option.is_some(log.board.recovered)
+                || log.board.version != before + 1
+        ) {
+        return Error("missing-receipt")
+    }
+    if name == "undo-once"
+        && (option.is_some(log.board.recovered) || log.board.version != before + 1) {
+        return Error("missing-undo")
+    }
+    if list.contains(["mosaic-live", "views-checked", "stroke-retained", "jo-updated"], name)
+        && log.board.version == before {
+        return Error("missing-stroke")
+    }
+    let expected = match name {
+        "blank-checked" => cut(blank()),
+        "copy-offline" => {
+            let Some(snapshot) = view log.board.exported else {
+                return Error("no-export")
+            }
+            Cut(version: read.authorized.version, sha256: clone(snapshot.sha256))
+        },
+        "backup-restored" => {
+            let Some(backup) = view log.board.backup else {
+                return Error("no-backup")
+            }
+            clone(backup)
+        },
+        _ => cut(log.board),
+    }
+    if read.authorized != expected || read.durable != expected {
+        let public_hash = digest(read.authorized.sha256, 64)
+        let durable_hash = digest(read.durable.sha256, 64)
+        record(
+            d,
+            mut log,
+            scene,
+            "mismatch", ",\"expected_version\":\(expected.version),\"expected_cells\":\"\(expected.sha256)\",\"public_version\":\(read.authorized.version),\"public_cells\":\"\(public_hash)\",\"durable_version\":\(read.durable.version),\"durable_cells\":\"\(durable_hash)\"",
+        )
+        return Error("board-mismatch")
+    }
+    if name == "export-checked" {
+        log.board.exported = Some(clone(expected))
+    }
+    if name == "backup-saved" {
+        log.board.backup = Some(clone(expected))
+    }
+    record(
+        d,
+        mut log,
+        scene,
+        "readback", ",\"checkpoint\":\"\(name)\",\"version\":\(expected.version),\"cells_sha256\":\"\(expected.sha256)\"",
+    )
+    Ok(())
+}

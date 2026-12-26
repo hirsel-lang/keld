@@ -1,22 +1,40 @@
 # Showcase
 
-Four stages take a clean checkout from its frozen inputs to a landed change,
-a shared canvas and a customized package update. All sample material is
-generic and public. No stage needs a model, a provider account or a
-published package.
+The [native journey](../journey/README.md) follows one drawing through two
+independently administered homes. Ada and Ben use separate desktop contexts.
+Jo scans a displayed QR with a pixel decoder and uses a touch-enabled mobile
+Chromium context. This tests browser behavior without a physical phone.
 
-## Run the whole journey
+## Run the journey
 
 ```sh
 npm ci
+npm ci --prefix tests/journey-browser
+export HIRSEL="$HOME/.cache/hirsel/self-host/hirsel"
+mkdir -p out
+(cd journey && "$HIRSEL" build . --locked --grant Exec=host \
+  --approve sha256:89f0580ce917c7d4bcf5016d76f71db490e10866ca4f0afd48a0c797dbbca957 -o "$OLDPWD/out/keld-journey")
+# Set KELD_HOSTS to the executable from the adapter setup in journey/README.md.
+node tests/acceptance.mjs run 42 > out/receipt.ndjson
+```
+
+Use `scene draw 42` to run through Draw on new installations. Feed the receipt
+to `replay` or `reduce` on stdin. The native entry returns nonzero for failed,
+unavailable and blocked scenes. Until a host supplies live endpoints, an
+independent invitation check provides narrower evidence. Its result cannot
+pass Join. The [driver contract](../journey/README.md) covers the host
+lifetime, browser handoff, fault commands and evidence.
+
+## Run all acceptance lanes
+
+```sh
 node tests/acceptance.mjs
 ```
 
-The [acceptance command](../tests/acceptance.mjs) runs every stage below on the
-installed Hirsel, two at a time, in a private directory it deletes afterwards.
+The [acceptance command](../tests/acceptance.mjs) runs the journey and the
+existing checks below, two at a time, and removes its scratch directory.
 Each stage reports, and a step that cannot run is a failure. Only exit 0 means
-the journey passed. Set `HIRSEL` and `CHROME` to choose the binaries. `KEEP=1`
-leaves the logs, screenshots and signing keys in place.
+all lanes passed. Set `HIRSEL` and `CHROME` to choose the binaries.
 
 For Essentials and Mosaic it also stops the Place, starts it again on the same
 store, kills it straight after an acknowledged write, and starts it once more.
@@ -24,9 +42,10 @@ Each start must show every acknowledged change and refuse the same credentials.
 
 The stages follow one by one for working on a single step.
 
-## Status
+## Earlier standalone checks
 
-Checked with Hirsel `6ec2ccd99294609226a1bcb3f386478b93c29860`. No lane passes yet.
+These results were recorded with Hirsel `6ec2ccd99294609226a1bcb3f386478b93c29860`.
+The older tests use their own staged trust and cannot prove the two-host journey.
 
 | Lane | Works | Stops at |
 | --- | --- | --- |

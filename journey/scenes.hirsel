@@ -1,0 +1,254 @@
+fn scenes() -> List[String] {
+    ["install", "join", "draw", "edit", "leave", "recover"]
+}
+
+fn checkpoints(scene: String) -> List[String] {
+    match scene {
+        "install" => [
+            "ada-ready",
+            "ben-ready",
+            "mosaic-installed",
+            "calendar-installed",
+            "unreachable-refused",
+        ],
+        "join" => [
+            "redemption-committed",
+            "grant-recovered",
+            "claimant-refused",
+            "calendar-revoked",
+            "mosaic-live",
+        ],
+        "draw" => [
+            "views-checked",
+            "limits-checked",
+            "stroke-committed",
+            "stroke-recovered",
+            "undo-once",
+        ],
+        "edit" => [
+            "budget-refused",
+            "draft-retained",
+            "preview-checked",
+            "stale-refused",
+            "activation-committed",
+            "release-recovered",
+            "stroke-retained",
+        ],
+        "leave" => [
+            "offers-confirmed",
+            "blank-checked",
+            "export-checked",
+            "backup-saved",
+            "ben-revoked",
+            "jo-updated",
+            "copy-offline",
+        ],
+        "recover" => [
+            "home-broken",
+            "home-repaired",
+            "backup-restored",
+            "sessions-closed",
+            "birth-confirmed",
+            "ben-excluded",
+        ],
+        _ => fail("unknown scene"),
+    }
+}
+
+fn fault(event: String) -> Option[(u64, String)] {
+    match event {
+        "redemption-committed" => Some((1, "disconnect-jo")),
+        "stroke-committed" => Some((2, "drop-reply-restart")),
+        "activation-committed" => Some((4, "drop-reply")),
+        _ => None,
+    }
+}
+
+fn handoff(line: String) -> Result[String, String] {
+    let Some(raw) = std.string.strip_prefix(line, "browser ") else {
+        return Error("missing-handoff")
+    }
+    region r {
+        let doc = std.json.parse(r, raw) ?=> |_| "invalid-handoff"
+        let ada = std.json.text_field(doc, "ada") ?=> |_| "missing-ada"
+        let ben = std.json.text_field(doc, "ben") ?=> |_| "missing-ben"
+        let jo = std.json.text_field(doc, "jo") ?=> |_| "missing-qr-display"
+        if ada == ben || ben == jo || ada == jo {
+            return Error("shared-handoff")
+        }
+        for url in [clone(ada), clone(ben), clone(jo)] {
+            if !string.starts_with(url, "https://") && !string.starts_with(url, "http://") {
+                return Error("invalid-handoff")
+            }
+        }
+        Ok(
+            "{\"ada\":\(std.json.quote(ada)),\"ben\":\(std.json.quote(ben)),\"jo\":\(std.json.quote(jo))}",
+        )
+    }
+}
+
+fn join_browser(
+    d: Driver,
+    mut hosts: Session,
+    mut browser: List[Session],
+    until: Until,
+) -> Result[(), String] waits {
+    let input = handoff(receive(mut hosts, until)?)?
+    let mut child = start(d, "node", ["tests/journey-browser/run.mjs", "join"])?
+    send(mut child, input, until)?
+    list.push(mut browser, take child)
+    Ok(())
+}
+
+fn draw_browser(mut browser: List[Session], until: Until) -> Result[u64, String] waits {
+    let Some(take active) = list.pop(mut browser) else {
+        return Error("no-continuation")
+    }
+    let mut s = take active
+    send(mut s, "continue", until)?
+    finish(take s, until)
+}
+
+fn drive(
+    d: Driver,
+    mut hosts: Session,
+    mut browser: List[Session],
+    mut log: Log,
+    scene: String,
+    replay: bool,
+    faults: u64,
+) -> Result[(), String] waits {
+    let until = deadline(d, 660)
+    let verb = if replay {
+        "replay"
+    } else {
+        "scene"
+    }
+    log.expected = "start"
+    send(mut hosts, "\(verb) \(scene)", until)?
+    if !replay && scene == "join" {
+        log.expected = "qr-display"
+        join_browser(d, mut hosts, mut browser, until)?
+    }
+    if !replay && scene == "draw" {
+        log.expected = "browser-readback"
+        let rss = draw_browser(mut browser, until)?
+        record(
+            d,
+            mut log,
+            scene,
+            "browser-readback", ",\"participants\":[\"ada\",\"ben\",\"jo\"],\"peak_rss_bytes\":\(rss)",
+        )
+        send(mut hosts, "continue", until)?
+    }
+    for checkpoint in checkpoints(scene) {
+        log.expected = clone(checkpoint)
+        if checkpoint == "stroke-committed" {
+            submitted(mut log.board, receive(mut hosts, until)?)?
+        }
+        let line = receive(mut hosts, until)?
+        if line != "event \(checkpoint)" {
+            return Error("unexpected-event")
+        }
+        if needs_readback(checkpoint) {
+            check_board(d, mut log, scene, checkpoint, receive(mut hosts, until)?)?
+        }
+        observe(d, mut log, scene, checkpoint)
+        if let Some((bit, name)) = fault(checkpoint) {
+            let action = if faults & bit != 0 {
+                clone(name)
+            } else {
+                "continue"
+            }
+            log.expected = "fault-\(action)"
+            send(mut hosts, action, until)?
+            if receive(mut hosts, until)? != "ack \(action)" {
+                return Error("unconfirmed-fault")
+            }
+            observe(d, mut log, scene, "ack-\(action)")
+        }
+        if !replay && checkpoint == "grant-recovered" {
+            log.expected = "jo-joined"
+            if receive(mut browser[0], until)? != "joined" {
+                return Error("unconfirmed-join")
+            }
+            record(
+                d,
+                mut log,
+                scene,
+                "jo-joined",
+                ",\"participant\":\"jo\",\"device\":\"chromium-touch\",\"qr\":\"pixels\"",
+            )
+        }
+    }
+    log.expected = "done"
+    if receive(mut hosts, until)? != "done" {
+        return Error("unexpected-event")
+    }
+    Ok(())
+}
+
+fn attempt(d: Driver, plan: Plan, replay: bool) -> Log waits {
+    let mut log = begin(d, plan, replay)
+    let names = scenes()
+    let mut browser: List[Session] = []
+    let mut hosts: List[Session] = []
+    let mut failure = "missing-hosts"
+    if !string.is_empty(d.hosts) {
+        match start(d, d.hosts, ["\(plan.seed)"]) {
+            Ok(take pair) => list.push(mut hosts, take pair),
+            Error(reason) => {
+                failure = clone(reason)
+            },
+        }
+    }
+    for i in 0u64 .. (plan.through + 1) {
+        let scene = view names[i]
+        if log.status != "passed" {
+            let blocked = view names[log.at]
+            record(d, mut log, scene, "result", ",\"status\":\"blocked\",\"by\":\"\(blocked)\"")
+            continue
+        }
+        let result = if list.is_empty(hosts) {
+            log.expected = "host-adapter"
+            Error(clone(failure))
+        } else {
+            drive(d, mut hosts[0], mut browser, mut log, scene, replay, plan.faults)
+        }
+        match result {
+            Ok(()) => record(d, mut log, scene, "result", ",\"status\":\"passed\""),
+            Error(reason) => {
+                log.at = i
+                log
+                    .status = if reason == "unavailable"
+                    || reason == "missing-hosts"
+                    || reason == "spawn" {
+                    "unavailable"
+                } else {
+                    "failed"
+                }
+                log.signature = "\(scene)/\(log.expected)/\(reason)"
+                let detail = ",\"status\":\"\(log.status)\",\"expected\":\"\(log.expected)\",\"actual\":\"\(reason)\",\"source\":\"journey/scenes.hirsel\",\"impact\":\"dependent-scenes-blocked\""
+                record(d, mut log, scene, "result", detail)
+            },
+        }
+    }
+    let ui = close(d, list.pop(mut browser))
+    let pair = close(d, list.pop(mut hosts))
+    match (ui, pair) {
+        (Ok(ui_rss), Ok(pair_rss)) => {
+            record(
+                d,
+                mut log,
+                "driver",
+                "cleanup", ",\"browser_peak_rss_bytes\":\(ui_rss),\"hosts_peak_rss_bytes\":\(pair_rss)",
+            )
+        },
+        _ => {
+            log.status = "failed"
+            log.signature = "driver/cleanup/failed"
+            record(d, mut log, "driver", "cleanup", ",\"status\":\"failed\"")
+        },
+    }
+    take log
+}
