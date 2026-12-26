@@ -63,6 +63,7 @@ pkg_v1.Package(
             (
                 "local/agent_session@1/agent/installed_author_round",
                 TestRun(
+                    sealed_creds: Some([("session_key", "author_fixture_seed")]),
                     grant_change: Some(ReplaceAll([
                         Clock,
                         Random,
