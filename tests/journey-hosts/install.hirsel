@@ -71,46 +71,116 @@ fn plan(s: System) -> Result[(), String] waits {
     Ok(())
 }
 
-fn calendar(s: System) -> Result[(), String] waits {
+fn checked_callable(offer: std.json.Json, member: String, key: String) -> bool {
+    let Some(Arr(identity)) = std.json.field(offer, "identity") else {
+        return false
+    }
+    let mut data: Bytes = []
+    for octet in identity {
+        let Some(n) = std.json.as_u64(octet) else {
+            return false
+        }
+        let byte: Option[u8] = int.try_narrow(n)
+        let Some(b) = byte else {
+            return false
+        }
+        list.push(mut data, b)
+    }
+    let Some(id) = string.view_utf8(data) else {
+        return false
+    }
+    let path = if member == "calendar" {
+        let Some(name) = string.strip_prefix(key, "calendar.") else {
+            return false
+        }
+        "\x03local%2Fcalendar@1/main/\(name)("
+    } else {
+        "\x03local%2Fmosaic@1/mosaic/\(key)("
+    }
+    if !string.starts_with(id, path) {
+        return false
+    }
+    if key == "board_read" || key == "calendar.read" {
+        let Some(Null) = std.json.field(offer, "recovery") else {
+            return false
+        }
+        return std.json.text_field(offer, "kind") == Ok("Query")
+    }
+    std.json.text_field(offer, "kind") == Ok("Transact")
+        && std.json.text_field(offer, "recovery") == Ok("Recovered")
+}
+
+fn verify_app(
+    s: System,
+    member: String,
+    interface: String,
+    expected: List[String],
+) -> Result[(), String] waits {
+    let file = "\(member).hpkg"
     let made = command(
         s,
         CLI,
-        ["pack", "calendar/app.hirsel", "-o", "calendar.hpkg", "--frozen", "--json"],
+        [
+            "pack", "\(member)/app.hirsel",
+            "-o",
+            clone(file),
+            "--frozen",
+            "--json",
+            "--package-store",
+            ".hirsel/keld-store",
+        ],
         "",
     )?
     if made.code != 0 {
-        return Error("calendar pack failed")
+        return Error("\(member) pack failed")
     }
-    let inspected = command(s, CLI, ["inspect", "calendar.hpkg", "--json"], "")?
-    let bad = "unexpected Calendar package or offers"
+    let inspected = command(s, CLI, ["inspect", take file, "--json"], "")?
+    if inspected.code != 0 {
+        return Error("\(member) inspect failed")
+    }
+    let bad = "unexpected \(member) package or offers"
     region r {
         let packed = std.json.parse(r, made.body) ?=> |_| clone(bad)
         let result = std.json.object_field(packed, "result") ?=> |_| clone(bad)
         let root = std.json.text_field(result, "root") ?=> |_| clone(bad)
         let doc = std.json.parse(r, inspected.body) ?=> |_| clone(bad)
         let archive = std.json.object_field(doc, "result") ?=> |_| clone(bad)
-        if inspected.code != 0 || std.json.text_field(archive, "root") != Ok(root) {
+        let Some(digest) = string.strip_prefix(root, "sha256:") else {
+            return Error(clone(bad))
+        }
+        let app = std.json.object_field(archive, "plan") ?=> |_| clone(bad)
+        let connect = std.json.object_field(app, "connect") ?=> |_| clone(bad)
+        let exports = std.json.array_field(connect, "exports") ?=> |_| clone(bad)
+        let Some(endpoint) = std.json.array_get(exports, 0) else {
+            return Error(clone(bad))
+        }
+        if !hex(digest, 64)
+            || std.json.text_field(archive, "root") != Ok(clone(root))
+            || std.json.text_field(app, "key") != Ok(clone(member))
+            || std.json.array_len(exports) != Some(1u64)
+            || std.json.text_field(endpoint, "key") != Ok(clone(member))
+            || std.json.text_field(endpoint, "slot") != Ok(clone(interface))
+            || std.json.text_field(endpoint, "protocol") != Ok("Runner") {
             return Error(clone(bad))
         }
         let grants = std.json.object_field(archive, "permissions") ?=> |_| clone(bad)
-        let offers = std.json.array_field(grants, "calendar") ?=> |_| clone(bad)
+        let offers = std.json.array_field(grants, member) ?=> |_| clone(bad)
         let mut keys: List[String] = []
         for i in 0u64 .. option.unwrap(std.json.array_len(offers)) {
             let item = option.unwrap(std.json.array_get(offers, i))
-            let id = std.json.array_field(item, "identity") ?=> |_| clone(bad)
-            if std.json.text_field(item, "member") != Ok("calendar")
-                || std.json.text_field(item, "interface") != Ok("agenda")
-                || std.json.array_len(id) == Some(0u64) {
+            let key = std.json.text_field(item, "key") ?=> |_| clone(bad)
+            if std.json.text_field(item, "member") != Ok(clone(member))
+                || std.json.text_field(item, "interface") != Ok(clone(interface))
+                || !checked_callable(item, member, key) {
                 return Error(clone(bad))
             }
-            list.push(mut keys, std.json.text_field(item, "key") ?=> |_| clone(bad))
+            list.push(mut keys, take key)
         }
         list.sort_ordered(mut keys)
-        if keys != ["calendar.create", "calendar.read", "calendar.subscription"] {
+        if keys != expected {
             return Error(clone(bad))
         }
     }
-    let _ = stderr.write_line(s.err, "Ben verified Calendar archive and offers")
     Ok(())
 }
 
@@ -118,7 +188,39 @@ fn prepare(s: System, ben: bool) -> Result[(), String] waits {
     plan(s)?
     let _ = stderr.write_line(s.err, "headless plan selects exactly main.headless")
     if ben {
-        calendar(s)?
+        verify_app(
+            s,
+            "calendar",
+            "agenda",
+            ["calendar.create", "calendar.read", "calendar.subscription"],
+        )?
+        let _ = stderr.write_line(s.err, "Ben verified Calendar archive and offers")
+    } else {
+        let fetched = command(
+            s,
+            CLI,
+            ["fetch", "mosaic/place", "--locked", "--package-store", ".hirsel/keld-store"],
+            "",
+        )?
+        if fetched.code != 0 {
+            return Error("Mosaic dependency fetch failed")
+        }
+        verify_app(
+            s,
+            "mosaic",
+            "drawing",
+            [
+                "board_read",
+                "export_drawing",
+                "import_drawing",
+                "invite_guest",
+                "invite_owner",
+                "paint_full",
+                "sketch_small",
+                "undo_own",
+            ],
+        )?
+        let _ = stderr.write_line(s.err, "Ada verified Mosaic archive and offers")
     }
     let recipe = command(
         s,

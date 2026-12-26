@@ -42,8 +42,17 @@ to the Hub as `--admin-jwks`. The seed identifies the scenario and never
 determines trust. The controller compares hostnames, shared kit revisions
 and public key fingerprints. Each worker imports the frozen vendor archive,
 checks the selected headless entry and verifies its recipe with the four
-unused Places grants withheld. Ben must also pack Calendar and inspect its
-three offers. Checking the offers does not grant them to anyone.
+unused Places grants withheld.
+
+Ada fetches the pinned invitations archive from Mosaic's own workspace
+into the worker's package store. Ada packs [Mosaic](../../mosaic/place/SHARING.md#check-the-app-archive)
+and Ben packs [Calendar](../../calendar/app.hirsel), both with frozen inputs.
+Each worker inspects the resulting archive, compares its root to the pack
+result and checks the single exposed Runner endpoint. Ada expects eight
+offers on `mosaic/drawing` and Ben expects three on `calendar/agenda`.
+The workers check the exact key sets, callable paths in the checked
+identities, operation kinds and recovery modes. These checks do not deploy
+an App, grant access or earn an installation event.
 
 The live probes use `hirsel fleet dev start --nodes 1` and the installed
 `hirsel dev` host. A dev Catalog has no Fleet controller. Even a successful

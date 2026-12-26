@@ -50,6 +50,28 @@ A paint request has 16 bytes of request identity, a device name up to 32 bytes
 and a list of pixels with `at`, `from` and `to`. A 17-cell small stroke returns
 `Error(Invalid("small stroke limit is 16 cells"))`.
 
+## Check the App archive
+
+The [App](../app.hirsel) hosts the Mosaic Place and exposes `drawing` through
+Runner. In a disposable Keld archive, run these commands from the repository
+root. The locked fetch adds the local `place/invitations.hpkg` pinned by the
+Mosaic workspace to the imported package store.
+
+```sh
+hirsel vendor import . --archive vendor/keld.hpkg-set --package-store .hirsel/keld-store
+hirsel fetch mosaic/place --locked --package-store .hirsel/keld-store
+hirsel pack mosaic/app.hirsel -o mosaic.hpkg --frozen --json --package-store .hirsel/keld-store
+hirsel inspect mosaic.hpkg --json
+```
+
+Compare the two `result.root` values. In the inspected archive,
+`result.plan.connect.exports` should have one Runner endpoint for
+`mosaic/drawing`. The [host adapter](../../tests/journey-hosts/README.md)
+checks the eight entries in `result.permissions.mosaic` against the table
+above. Packaging alone neither deploys the Place nor approves a caller.
+
+## Exercise the receiver
+
 From the Mosaic workspace run the focused consumer with
 
 ```sh

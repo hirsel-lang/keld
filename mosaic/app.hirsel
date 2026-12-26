@@ -1,0 +1,7 @@
+pub fn compose() -> app.App {
+    let mosaic = app.place("mosaic", "place")
+    app.new(
+        "mosaic",
+        [app.host(mosaic, app.Process), app.expose(app.endpoint(mosaic, "drawing", app.Runner))],
+    )
+}
