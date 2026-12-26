@@ -296,7 +296,7 @@ fn serve(
     browser: places.Seed,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
-    let mut issuer = jwtbind.issuer_defaults("hirsel-os", "compiler", 2u8, std.jwt.allow(EdDsa))
+    let mut issuer = jwtbind.issuer_defaults("keld", "compiler", 2u8, std.jwt.allow(EdDsa))
     issuer.leeway_s = 0u64
     let verifier = jwtbind.static_verifier(take issuer, trust.ISSUER_JWKS, clock)
         ?=> |_| Exit(status: 2u8)
@@ -304,7 +304,7 @@ fn serve(
         None
     } else {
         let mut policy = jwtbind.issuer_defaults(
-            "hirsel-agents",
+            "keld-agents",
             "compiler",
             3u8,
             std.jwt.allow(EdDsa),

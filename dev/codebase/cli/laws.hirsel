@@ -157,8 +157,8 @@ fn guards_and_destination_are_explicit() {
     assert(arg.expected == r && arg.proposal == 7 && arg.target == "main")
     let peer = result.unwrap(endpoint("ws://source.localhost:4000/hirsel"))
     assert(peer.authority == "source.localhost:4000" && peer.port == 4000)
-    assert(result.is_ok(endpoint("ws://source.apps.os.test:4000/hirsel")))
-    assert(result.is_err(endpoint("ws://source.apps.os.test.example/hirsel")))
+    assert(result.is_ok(endpoint("ws://source.apps.keld.test:4000/hirsel")))
+    assert(result.is_err(endpoint("ws://source.apps.keld.test.example/hirsel")))
     for url in [
         "ws://other.test/hirsel",
         "ws://localhost/other",

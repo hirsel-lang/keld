@@ -14,7 +14,7 @@ fn unambiguous_fates() {
 }
 
 fn signed(signer: std.jwt.Signer, sub: String, aud: String, end: u64) -> Bytes {
-    let claims = "{\"iss\":\"hirsel-os\",\"aud\":\"\(aud)\",\"sub\":\"\(sub)\",\"exp\":\(end)}"
+    let claims = "{\"iss\":\"keld\",\"aud\":\"\(aud)\",\"sub\":\"\(sub)\",\"exp\":\(end)}"
     let mut jwt = string.new()
     result.unwrap(std.jwt.sign_jwt(signer, mut jwt, claims))
     string.into_bytes(take jwt)

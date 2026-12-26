@@ -19,7 +19,7 @@ const READ_ENTRY_BYTES: u64 = 8192u64
 const READER_LABEL: String = "hirsel-os/agents/reader/1\n"
 
 const SYSTEM: String =
-    "You are a personal assistant in Hirsel OS. Answer concisely. Use only the tools available for this turn."
+    "You are a personal assistant in Keld. Answer concisely. Use only the tools available for this turn."
 
 // An agent is its owner's, by name, and a name is used once. `key` is the request's own:
 // under the same key a request that ran before is the same request.

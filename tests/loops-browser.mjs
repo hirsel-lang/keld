@@ -1,6 +1,6 @@
 // Loops in the sandboxed Chrome: the app is served at its own origin from loops/web with its CSP,
 // and driven by keyboard, mouse and touch on a laptop and a phone viewport.
-// Run: /home/sam/.cache/hirsel-scratch/hirsel-os/browser --test tests/loops-browser.mjs
+// Run: /home/sam/.cache/hirsel-scratch/keld/browser --test tests/loops-browser.mjs
 import {test, after, before} from "node:test";
 import assert from "node:assert/strict";
 import {readdir, readFile, mkdir} from "node:fs/promises";

@@ -1,6 +1,6 @@
-// An artist session binds an EdDSA JWT: issuer hirsel-os, audience mosaic, subject
+// An artist session binds an EdDSA JWT: issuer keld, audience mosaic, subject
 // artist, exp required, at most eight hours of life and no clock leeway. An agent call
-// binds a session JWT: issuer hirsel-agents, audience hirsel-app-mosaic, at most 60
+// binds a session JWT: issuer keld-agents, audience keld-app-mosaic, at most 60
 // seconds of life, whose subject the agent entry checks against the exact call. The bind
 // ties that subject to this installation's own birth, which only the launcher's seed gives.
 const CREDENTIAL_MAX_LIFE_S: u64 = 28800u64

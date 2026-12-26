@@ -1,4 +1,4 @@
-# HirselOS bounded safety checks
+# Keld bounded safety checks
 
 Run from the repository root with Java and the absolute path to the TLC 1.8.0 jar in `TLA_JAR`. Each invocation uses a fresh scratch copy. TLC writes its metadata and any counterexample there.
 

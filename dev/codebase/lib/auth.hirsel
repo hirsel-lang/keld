@@ -2,7 +2,7 @@ pub const ISSUER: u8 = 2u8
 
 const NAME_MAX: u64 = 58u64
 
-pub const ISSUER_URL: String = "hirsel-os"
+pub const ISSUER_URL: String = "keld"
 
 pub const AUDIENCE: String = "codebase"
 

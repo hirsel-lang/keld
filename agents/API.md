@@ -150,7 +150,7 @@ grant IDs.
 
 Use the [native owner and MCP commands](../docs/agent-mcp.md) on the trusted
 host. Expose only the two granted entries below. The manager independently enforces the same restriction. The operator signs a
-15-minute `hirsel-os` JWT for `agent-mcp` with the agent key. The subject is the
+15-minute `keld` JWT for `agent-mcp` with the agent key. The subject is the
 agent's name. The manager resolves that agent on each call. Removing the agent
 ends the credential's use, since its name is never given to another.
 
@@ -226,7 +226,7 @@ resends anything.
 
 ## Identity and approval
 
-For user connections the manager accepts Ed25519 JWTs issued by `hirsel-os` for `agent` with at most
+For user connections the manager accepts Ed25519 JWTs issued by `keld` for `agent` with at most
 one hour of validity and zero leeway. Operator files expire after 15 minutes.
 Each browser has its own approved origin. Native callers omit Origin.
 The checked-in trust files contain no usable public key.
@@ -238,7 +238,7 @@ composition must state how many a host may hold, and this one says 4,096. The ma
 cannot publish new session programs.
 
 A session signs short-lived tickets with sealed `agents_session_seed` as
-`hirsel-agents`. For an app, a 60-second ticket targets `hirsel-app-<app>`.
+`keld-agents`. For an app, a 60-second ticket targets `keld-app-<app>`.
 The subject binds the exact encoded app, birth, key, action, grant ID,
 request ID and argument text by SHA-256. The receiving app authenticates this
 tuple, enforces its key semantics and deduplicates the request ID.

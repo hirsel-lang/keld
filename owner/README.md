@@ -42,7 +42,7 @@ hirsel run owner --frozen -- hex agent-mcp NAME
 Each command requires private capture of stdout and refuses terminal output.
 Use the seed matching that service's installed verifier. The single output line
 is a bearer credential, valid for 900 seconds from issuance. The issuer is
-`hirsel-os`, the algorithm is EdDSA and the key ID is `local`. No command accepts
+`keld`, the algorithm is EdDSA and the key ID is `local`. No command accepts
 a custom lifetime, additional audience, or arbitrary claims.
 
 | Audience | Subjects | Output |

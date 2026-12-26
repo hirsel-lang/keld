@@ -7,7 +7,7 @@ import {makeClient} from "../dev/web/test/fixture.js";
 
 let win;
 before(() => {
-  win = new Window({url: "https://inbox.os.test/"});
+  win = new Window({url: "https://inbox.keld.test/"});
   for (const key of ["document", "Node", "CSS"]) globalThis[key] = win[key];
 });
 after(() => win.happyDOM.close());
@@ -24,7 +24,7 @@ async function open(t, prepare) {
     proposer: "<button>agent</button>", state: "pending"};
   cb.proposals.set(p.id, p);
   prepare?.(cb);
-  const app = mount(document.body, client, {surfaceView: "https://surface.os.test/"});
+  const app = mount(document.body, client, {surfaceView: "https://surface.keld.test/"});
   t.after(() => app.unmount());
   await settle();
   return {cb, change, p, app};
@@ -33,7 +33,7 @@ async function open(t, prepare) {
 test("a current proposal opens the exact Surface revision without a credential or a write", async t => {
   const {cb, change, p} = await open(t);
   const url = new URL(action().href);
-  assert.equal(url.origin, "https://surface.os.test");
+  assert.equal(url.origin, "https://surface.keld.test");
   assert.equal(url.search, "");
   assert.equal(action().rel, "noopener noreferrer");
   assert.deepEqual(parseReview(url.hash), {change: change.name, tip: change.tip, proposal: 0});

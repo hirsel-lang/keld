@@ -32,7 +32,7 @@ const client = {
   },
 };
 
-const source = new Codebase(new Wire(client, base.bind(client), "codebase"), "owner", "Hirsel");
+const source = new Codebase(new Wire(client, base.bind(client), "codebase"), "owner", "Keld");
 const ref = await source.openChange({name: "edit", target: "main"});
 assert.deepEqual(guard(ref), head);
 const result = await source.write({change: "edit", expected: ref, onto: ref, writes: [

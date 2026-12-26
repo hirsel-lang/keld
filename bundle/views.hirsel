@@ -143,7 +143,7 @@ fn essentials(input: Dir) -> Result[Bundle, String] waits {
             string.push(mut catalog, ",")
         }
         string.push(
-            mut catalog, "{\"name\":\"\(title)\",\"icon\":\"\(name)\",\"view\":\"https://\(name).os.test/\"}",
+            mut catalog, "{\"name\":\"\(title)\",\"icon\":\"\(name)\",\"view\":\"https://\(name).keld.test/\"}",
         )
     }
     string.push(mut catalog, "]}")

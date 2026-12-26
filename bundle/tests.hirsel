@@ -315,7 +315,7 @@ fn essentials_are_separate_and_installed_together(dir: Dir) waits {
     let links = result
         .unwrap(string.from_utf8(result.unwrap(read(installed, "catalog.json", 4096))))
     for name in ["conversation", "inbox", "surface"] {
-        assert(string.contains(links, "https://\(name).os.test/"))
+        assert(string.contains(links, "https://\(name).keld.test/"))
         let root = result.unwrap(std.dir.narrow(installed, "\(name)/web"))
         assert(result.unwrap(read(root, "index.html", 128)) == b"selected html")
         let registration = result.unwrap(read(root, "bindings/view.js", 2048))

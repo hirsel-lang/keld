@@ -1,4 +1,4 @@
-# Hirsel Dev analysis
+# Keld Dev analysis
 
 The [engine](engine/engine.hirsel) is a grant-free library over Hirsel's `workspace_analysis@1` toolchain package. It takes explicit toolchain inputs and workspace bytes and holds no capability. The [data types](lib/analysis.hirsel) and [typed calls](lib/service.hirsel) form a separate library that reaches no capability. A batch answers up to sixteen questions on one immutable snapshot. The library opens the base, applies any whole-file puts and deletes together, and queries the resulting snapshot. Callers that need to retain both revisions can call `open`, `edit` and `ask` directly. A refused edit never falls back to querying the base.
 
@@ -62,7 +62,7 @@ report cannot establish that the saved revision has no diagnostics.
 
 ## Installed service
 
-The Hub pins the [analysis Place](place/main.hirsel) in its own process. It accepts an issuer key specific to that service. The browser origin comes from the creation seed. The operator issuer is `hirsel-os`. The session issuer is `hirsel-agents` with a separate verifier. Both use the audience `compiler`.
+The Hub pins the [analysis Place](place/main.hirsel) in its own process. It accepts an issuer key specific to that service. The browser origin comes from the creation seed. The operator issuer is `keld`. The session issuer is `keld-agents` with a separate verifier. Both use the audience `compiler`.
 
 - The `installer` role can only deposit canonical library contents. `main/deposit` takes the lowercase root without a prefix, a byte offset, the total length and a 64 KiB part. Only the final part may be shorter. The returned boolean confirms whether the whole package has been verified and atomically stored. The package limit is 8 MiB.
 - The `installer` role also deposits the toolchain inputs. `main/deposit_toolchain` takes the input `id` (`std@1` for the raw standard library capture, otherwise `<package>@1` for a toolchain package archive), the lowercase SHA-256 of the whole input as `digest`, a byte offset, the total length and a 64 KiB part. An input is limited to 32 MiB and all inputs together to 96 MiB. The service checks the digest and decodes the input before atomically replacing the stored one. The next query loads the replaced set. Queries are refused until `std@1` is present.
@@ -73,7 +73,7 @@ The Hub pins the [analysis Place](place/main.hirsel) in its own process. It acce
 
 Dev requires saving edits to `hirsel.hdata`, `hirsel.lock` and
 `hirsel.test.lock` before checking a draft. The current clients read the
-member and library inventory from `hirsel.lock`. The [OS inventory test](../../tests/analysis.test.mjs)
+member and library inventory from `hirsel.lock`. The [Keld inventory test](../../tests/analysis.test.mjs)
 checks that the owner test dependency leaves those members and roots
 unchanged. The installed clients still need the new Compiler operation
 before they can check workspaces with additional test-only roots.

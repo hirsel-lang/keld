@@ -122,7 +122,7 @@ fn endpoint(url: String) -> Result[std.websocket.Endpoint, String] {
             peer.host == "127.0.0.1"
                 || peer.host == "localhost"
                 || string.ends_with(peer.host, ".localhost")
-                || string.ends_with(peer.host, ".apps.os.test")
+                || string.ends_with(peer.host, ".apps.keld.test")
         ) {
         return Error("expected a loopback Codebase URL with path /hirsel")
     }

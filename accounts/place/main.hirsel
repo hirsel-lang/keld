@@ -395,8 +395,8 @@ fn provide(
     take inputs: (Clock, inference.main.Grant),
 ) -> Result[runner.StartupLive[inference.main.Grant, (), inference.main.Grant, ()], Exit] {
     let (clock, take access) = take inputs
-    let owner = verifier(clock, "hirsel-os", 2u8, trust.ISSUER_JWKS)?
-    let session = verifier(clock, "hirsel-agents", 3u8, trust.SESSION_JWKS)?
+    let owner = verifier(clock, "keld", 2u8, trust.ISSUER_JWKS)?
+    let session = verifier(clock, "keld-agents", 3u8, trust.SESSION_JWKS)?
     let keys: inference.main.Grant = Verify(
         jwtbind.public_grant(owner),
         jwtbind.public_grant(session),

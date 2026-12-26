@@ -18,7 +18,7 @@ const showcases = [
 
 for (const {script, trust, origins} of showcases) {
   test(script + " stages a private Place trusting only its own fresh key and page origins", async t => {
-    const root = await mkdtemp(join(tmpdir(), "hirsel-showcase-"));
+    const root = await mkdtemp(join(tmpdir(), "keld-showcase-"));
     t.after(() => rm(root, {recursive: true, force: true}));
     const committed = await readFile(join(repo, trust), "utf8");
     const stage = dir => spawnSync(process.execPath, [join(repo, "tests", script + ".live.mjs"), "stage", dir], {encoding: "utf8"});

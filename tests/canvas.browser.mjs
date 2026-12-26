@@ -16,7 +16,7 @@ const assets = new Set(["canvas/index.html", "canvas/canvas.css", "canvas/canvas
   "mark.svg", ...["dev", "conversation", "inbox", "surface", "accounts", "loops", "mosaic", "app", "service", "link"].map(k => `canvas/art/${k}.svg`)]);
 const hex = text => Buffer.from(text).toString("hex");
 const links = [
-  {name: "Hirsel Dev", view: "https://dev.example.test/", icon: "dev", description: "Edit and review projects", access: "Owner"},
+  {name: "Keld Dev", view: "https://dev.example.test/", icon: "dev", description: "Edit and review projects", access: "Owner"},
   {name: "agents", view: "https://agents.example.test/"},
   {name: "ACCOUNTS — sign-in & keys", view: "https://accounts.example.test/"},
   {name: "Loops", view: "https://loops.example.test/", description: "Recurring jobs"},
@@ -82,7 +82,7 @@ try {
   const {context, page} = await open({viewport: {width: 1440, height: 900}, colorScheme: "light"});
   assert.equal(await page.locator(".tile").count(), 9);
   const kinds = await page.$$eval(".tile", ts => Object.fromEntries(ts.map(t => [t.querySelector("h3").textContent, t.dataset.kind])));
-  assert.deepEqual(kinds, {"Hirsel Dev": "dev", agents: "conversation", "ACCOUNTS — sign-in & keys": "accounts", Loops: "loops",
+  assert.deepEqual(kinds, {"Keld Dev": "dev", agents: "conversation", "ACCOUNTS — sign-in & keys": "accounts", Loops: "loops",
     "mosaic-board": "mosaic", "<img src=x onerror=alert(1)>": "link", "Café": "app", agent: "conversation", compiler: "service"});
   assert.equal(await page.locator("#world img:not(.tile img)").count(), 0, "A catalog name became markup");
   const srcs = await page.$$eval("img", xs => xs.map(x => new URL(x.src).pathname));
@@ -116,7 +116,7 @@ try {
   assert.ok(Math.abs(after.x - before.x - 220) < 12 && Math.abs(after.y - before.y - 120) < 12, JSON.stringify([before, after]));
   assert.equal(await page.locator("#inspector").isHidden(), true, "A drag must not also select");
   await settle(page);
-  const stored = JSON.parse(await page.evaluate(() => localStorage.getItem("hirsel-os.canvas")));
+  const stored = JSON.parse(await page.evaluate(() => localStorage.getItem("keld.canvas")));
   const numbers = JSON.stringify(stored, (k, v) => typeof v === "object" ? v : typeof v === "number" ? 0 : "BAD");
   assert.ok(!numbers.includes("BAD"), numbers);
   assert.deepEqual(Object.keys(stored.items).sort(), (await page.$$eval(".tile", ts => ts.map(t => t.dataset.id))).sort());

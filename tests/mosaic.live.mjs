@@ -53,7 +53,7 @@ const priv = createPrivateKey({key: JSON.parse(await readFile(join(dir, "key.jso
 const b64 = s => Buffer.from(s).toString("base64url");
 function token(sub = "artist") {
   const head = b64(JSON.stringify({alg: "EdDSA", typ: "JWT"}));
-  const body = b64(JSON.stringify({iss: "hirsel-os", aud: "mosaic", sub, exp: Math.floor(Date.now() / 1000) + 3600}));
+  const body = b64(JSON.stringify({iss: "keld", aud: "mosaic", sub, exp: Math.floor(Date.now() / 1000) + 3600}));
   return head + "." + body + "." + sign(null, Buffer.from(head + "." + body), priv).toString("base64url");
 }
 const web = join(dir, "web");

@@ -16,9 +16,9 @@ pub fn verifier(
     kind: Kind,
 ) -> Result[jwtbind.PublicVerifier, jwtbind.ConfigError] {
     let (take issued_by, take audience, id, life) = match kind {
-        User => ("hirsel-os", "agent", ISSUER, 3600u64),
-        Client => ("hirsel-os", "agent-mcp", MCP, 900u64),
-        Agent => ("hirsel-agents", "agents", AGENT, 120u64),
+        User => ("keld", "agent", ISSUER, 3600u64),
+        Client => ("keld", "agent-mcp", MCP, 900u64),
+        Agent => ("keld-agents", "agents", AGENT, 120u64),
     }
     let mut issuer = jwtbind.issuer_defaults(
         take issued_by,

@@ -58,6 +58,9 @@ test("Saved project context accepts only a saved revision with relative UTF-8 ra
 test("A message with context reads back as the same text and context", () => {
   const context = {change: "c", tip: {rev: REV, generation: "4"}, selections: [{path: "a.txt", start: 0, end: 2}]};
   assert.deepEqual(decompose(compose("line one\nline two", context)), {text: "line one\nline two", context});
+  const previous = 'Hirsel Dev saved context {"change":"c","tip":"' + REV + ':4","selections":[{"path":"a.txt","start":0,"end":2}]}\nhello';
+  assert.deepEqual(decompose(previous), {text: "hello", context});
+  assert.match(compose("hello", context), /^Keld Dev saved context /);
   assert.deepEqual(decompose("plain"), {text: "plain", context: null});
 });
 
@@ -289,7 +292,7 @@ test("Stop cancels exactly the active run", async () => {
 });
 
 // Design 5: an app-defined key is the unit of consent. Two keys may name the
-// same callable, and HirselOS never merges or interprets them.
+// same callable, and Keld never merges or interprets them.
 const MOSAIC = "mosaic-birth-1";
 const perm = (key, action, tool, name) => ({app: "mosaic", birth: MOSAIC, key, action, name, description: name + " on the board",
   tool, input: '{"type":"object"}'});

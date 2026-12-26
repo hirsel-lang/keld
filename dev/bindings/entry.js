@@ -47,7 +47,7 @@ form.addEventListener("submit", async event => {
     app = mount(workbench, active, {conversationView: data.conversationView, review});
     review = null;
     login.hidden = true;
-    document.title = data.project + " · Hirsel Dev";
+    document.title = data.project + " · Keld Dev";
   } catch (error) {
     if (active) await active.close();
     active = undefined;
@@ -67,5 +67,5 @@ window.addEventListener("pagehide", () => {
   status.textContent = "";
   workbench.hidden = true;
   login.hidden = false;
-  document.title = "Hirsel Dev";
+  document.title = "Keld Dev";
 });

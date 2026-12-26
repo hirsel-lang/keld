@@ -104,7 +104,7 @@ fn respond(
 }
 
 fn title(_tx: store.Tx, _state: (), take _arg: ()) -> Result[runner.Answer[String], Capacity] {
-    Ok(runner.Answer(value: "HirselOS", covers: runner.covers()))
+    Ok(runner.Answer(value: "Keld", covers: runner.covers()))
 }
 
 fn place(mut reg: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {

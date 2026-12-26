@@ -13,7 +13,7 @@ const head = {rev: digest(empty), generation: 2n};
 
 test("a credential for the Hub cannot open a Codebase session", () => {
   const credential = aud => "e30." + Buffer.from(JSON.stringify({
-    iss: "hirsel-os", aud, sub: "owner", exp: Math.floor(Date.now() / 1000) + 60,
+    iss: "keld", aud, sub: "owner", exp: Math.floor(Date.now() / 1000) + 60,
   })).toString("base64url") + ".signed";
   assert.equal(principal(credential("codebase"), "codebase"), "owner");
   assert.throws(() => principal(credential("hub"), "codebase"), {code: "forbidden"});
@@ -152,11 +152,11 @@ test("a recovered symbolic link reaches Codebase with its original kind and targ
 
 test("a connection file grants Dev no agent authority and opens Agents only at a plain secure address", () => {
   const credential = (aud, sub) => "e30." + Buffer.from(JSON.stringify({
-    iss: "hirsel-os", aud, sub, exp: Math.floor(Date.now() / 1000) + 60,
+    iss: "keld", aud, sub, exp: Math.floor(Date.now() / 1000) + 60,
   })).toString("base64url") + ".signed";
   const browser = "https://desk.test";
   const base = {
-    version: 1, project: "OS", browser,
+    version: 1, project: "Keld", browser,
     codebase: {url: "wss://source.test/hirsel", token: credential("codebase", "reader:user")},
   };
   const read = file => profile(JSON.stringify(file), browser);
@@ -165,7 +165,7 @@ test("a connection file grants Dev no agent authority and opens Agents only at a
   assert.equal(read({...base, conversationView: "http://agents.localhost:4000/"}).conversationView, "http://agents.localhost:4000/");
   assert.equal(read(base).conversationView, undefined);
   for (const view of ["http://agents.test/", "https://u:p@agents.test/", "https://agents.test/#context=x",
-    "javascript:alert(1)", "https://agents.test/ x", "https://agents.test/?project=OS", "https://agents.test/path",
+    "javascript:alert(1)", "https://agents.test/ x", "https://agents.test/?project=Keld", "https://agents.test/path",
     "https://agents.test:0/", "https://source.test/", browser, 7]) {
     assert.throws(() => read({...base, conversationView: view}), {code: "invalid"}, String(view));
   }

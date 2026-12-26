@@ -30,21 +30,21 @@ fn only_the_artist_binds(clock: Clock, random: Random) {
     let now = host.wall_ms(clock) / 1000u64
     let end = now + 600u64
     for bad in [
-        signed(signer, "hirsel-os", "mosaic", "owner", end),
-        signed(signer, "hirsel-os", "mosaic", "Artist", end),
-        signed(signer, "hirsel-os", "mosaic", "artist:x", end),
-        signed(signer, "hirsel-os", "codebase", "artist", end),
-        signed(signer, "hirsel-agents", "mosaic", "artist", end),
-        signed(signer, "hirsel-os", "mosaic", "artist", now - 1u64),
-        signed(signer, "hirsel-os", "mosaic", "artist", now + 28801u64 + 60u64),
-        signed(stranger, "hirsel-os", "mosaic", "artist", end),
+        signed(signer, "keld", "mosaic", "owner", end),
+        signed(signer, "keld", "mosaic", "Artist", end),
+        signed(signer, "keld", "mosaic", "artist:x", end),
+        signed(signer, "keld", "codebase", "artist", end),
+        signed(signer, "keld-agents", "mosaic", "artist", end),
+        signed(signer, "keld", "mosaic", "artist", now - 1u64),
+        signed(signer, "keld", "mosaic", "artist", now + 28801u64 + 60u64),
+        signed(stranger, "keld", "mosaic", "artist", end),
         b"",
     ] {
         let Error(Rejected) = bind(g, bad) else {
             fail("bound a credential that is not this deployment's artist")
         }
     }
-    let Ok(Named(bound)) = bind(g, signed(signer, "hirsel-os", "mosaic", "artist", end)) else {
+    let Ok(Named(bound)) = bind(g, signed(signer, "keld", "mosaic", "artist", end)) else {
         fail("refused the deployment's artist credential")
     }
     assert(bound.caller.issuer == 2u8 && bound.caller.subject == b"artist")

@@ -1,4 +1,4 @@
-# Optional Hirsel Dev workbench
+# Optional Keld Dev workbench
 
 Dev includes the specialist editor, compiler views, recovery and review. Surface shares the review selection, comparison and landing modules under [web/lib](../../web/lib). The default apps omit the editor. Vanilla ES modules, no build step, no dependencies at runtime.
 The interface it needs from the binding is in [API.md](API.md).

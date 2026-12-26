@@ -106,10 +106,7 @@ fn agent(rig: Rig, c: mosaic.Call) -> store.Caller {
     let sub = subject(c)
     let Some(
         caller,
-    ) = bound(
-        rig,
-        token(rig.signer, "hirsel-agents", "hirsel-app-mosaic", sub, rig.now + 60u64),
-    ) else {
+    ) = bound(rig, token(rig.signer, "keld-agents", "keld-app-mosaic", sub, rig.now + 60u64)) else {
         fail("the session's agent credential did not bind")
     }
     caller
@@ -220,28 +217,28 @@ fn agent_keys_are_separate_exact_and_paint_once(
     let small = call(rig, "sketch_small", "paint", 2u64, cells(2u64, 0u64, 4u64))
     let sub = subject(small)
     for bad in [
-        token(rig.stranger, "hirsel-agents", "hirsel-app-mosaic", sub, rig.now + 60u64),
-        token(rig.signer, "hirsel-agents", "hirsel-app-notes", sub, rig.now + 60u64),
-        token(rig.signer, "hirsel-os", "hirsel-app-mosaic", sub, rig.now + 60u64),
-        token(rig.signer, "hirsel-agents", "hirsel-app-mosaic", sub, rig.now + 61u64),
-        token(rig.signer, "hirsel-agents", "hirsel-app-mosaic", "artist", rig.now + 60u64),
-        token(rig.signer, "hirsel-agents", "mosaic", sub, rig.now + 60u64),
+        token(rig.stranger, "keld-agents", "keld-app-mosaic", sub, rig.now + 60u64),
+        token(rig.signer, "keld-agents", "keld-app-notes", sub, rig.now + 60u64),
+        token(rig.signer, "keld", "keld-app-mosaic", sub, rig.now + 60u64),
+        token(rig.signer, "keld-agents", "keld-app-mosaic", sub, rig.now + 61u64),
+        token(rig.signer, "keld-agents", "keld-app-mosaic", "artist", rig.now + 60u64),
+        token(rig.signer, "keld-agents", "mosaic", sub, rig.now + 60u64),
     ] {
         assert(option.is_none(bound(rig, bad)))
     }
     // The session key cannot mint an artist, and the artist key cannot mint an agent.
     let Some(
         artist,
-    ) = bound(rig, token(artist_signer, "hirsel-os", "mosaic", "artist", rig.now + 600u64)) else {
+    ) = bound(rig, token(artist_signer, "keld", "mosaic", "artist", rig.now + 600u64)) else {
         fail("the artist credential no longer binds")
     }
     assert(option
         .is_none(bound(
         rig,
-        token(artist_signer, "hirsel-agents", "hirsel-app-mosaic", sub, rig.now + 60u64),
+        token(artist_signer, "keld-agents", "keld-app-mosaic", sub, rig.now + 60u64),
     )))
     assert(option
-        .is_none(bound(rig, token(rig.signer, "hirsel-os", "mosaic", "artist", rig.now + 600u64))))
+        .is_none(bound(rig, token(rig.signer, "keld", "mosaic", "artist", rig.now + 600u64))))
 
     // A bound caller acts only on the exact call it was signed for.
     let Error(_) = act(mut db, h, artist, small) else {

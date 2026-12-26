@@ -4,7 +4,7 @@ import {connections, renewable, start} from "../dev/bindings/start.js";
 
 const browser = "https://agents.test";
 const issue = (aud, sub, nonce = "one") => "e30." + Buffer.from(JSON.stringify({
-  iss: "hirsel-os", aud, sub, exp: Math.floor(Date.now() / 1000) + 60,
+  iss: "keld", aud, sub, exp: Math.floor(Date.now() / 1000) + 60,
 })).toString("base64url") + "." + nonce;
 function input(nonce) {
   return {
@@ -85,7 +85,7 @@ test("renewal refuses changes to either service, role or project without sending
   }
 });
 
-test("a distinct opted-in app connects with exact validated metadata and no implicit OS authority", async () => {
+test("a distinct opted-in app connects with exact validated metadata and no implicit Keld authority", async () => {
   const notesOrigin = "http://notes-ui.localhost:5000";
   const notesView = {app: "notes", subject: "writer"};
   const makeNotes = (nonce = "one") => ({
@@ -153,7 +153,7 @@ test("a distinct opted-in app connects with exact validated metadata and no impl
     p => {p.accountsView = "https://billing.test/";},
     p => {p.conversationView = "https://agents.test/";},
     p => {p.surfaceView = "https://dev.test/";},
-    p => {p.project = "Hirsel";},
+    p => {p.project = "Keld";},
     p => {p.forkReady = true;},
     p => {p.providerReady = true;},
     p => {p.home = "http://n1.localhost:5000/";},
@@ -218,7 +218,7 @@ test("start validates registered view metadata, matching data-app and exact SDK 
     globalThis.location = {origin};
     globalThis.fetch = async (url, opts) => {
       assert.equal(url, "./session.json");
-      assert.equal(opts.headers["X-Hirsel-App"], dataset.app);
+      assert.equal(opts.headers["X-Keld-App"], dataset.app);
       return {ok: true, json: async () => sessionBody};
     };
     return {
@@ -275,22 +275,22 @@ test("start validates registered view metadata, matching data-app and exact SDK 
 
 test("Essentials profiles have independent origins and explicit Codebase authority", () => {
   const appProfile = (app, role = "reader:dev") => ({
-    app, browser: "https://" + app + ".os.test", project: "HirselOS", version: 1,
-    codebase: {url: "wss://source.os.test/hirsel", token: issue("codebase", role)},
+    app, browser: "https://" + app + ".keld.test", project: "Keld", version: 1,
+    codebase: {url: "wss://source.keld.test/hirsel", token: issue("codebase", role)},
   });
   const forApp = (p, view = p.app) => connections(p, view, p.browser);
-  const inbox = {...appProfile("inbox"), surfaceView: "https://surface.os.test"};
-  assert.equal(forApp(inbox).surfaceView, "https://surface.os.test/");
+  const inbox = {...appProfile("inbox"), surfaceView: "https://surface.keld.test"};
+  assert.equal(forApp(inbox).surfaceView, "https://surface.keld.test/");
   assert.equal(forApp(inbox).codebase.sub, "reader:dev");
   assert.equal(forApp(appProfile("surface", "owner")).codebase.sub, "owner");
-  assert.equal(forApp({...appProfile("surface"), conversationView: "https://conversation.os.test"}).conversationView,
-    "https://conversation.os.test/");
+  assert.equal(forApp({...appProfile("surface"), conversationView: "https://conversation.keld.test"}).conversationView,
+    "https://conversation.keld.test/");
   for (const bad of [appProfile("inbox", "owner"), appProfile("surface", "agent:project"),
     {...inbox, project: ""}, {...inbox, agent: input().agent}, {...inbox, browser: inbox.surfaceView},
-    {...inbox, surfaceView: "https://source.os.test"}, {...inbox, surfaceView: "https://surface.os.test/#private"},
+    {...inbox, surfaceView: "https://source.keld.test"}, {...inbox, surfaceView: "https://surface.keld.test/#private"},
     {...appProfile("surface"), accounts: input().accounts}, {...input(), app: "agents"}]) {
     assert.throws(() => forApp(bad), forbidden);
   }
   assert.throws(() => forApp(inbox, "surface"), forbidden);
-  assert.throws(() => forApp({...input(), devView: "https://dev.os.test"}), forbidden);
+  assert.throws(() => forApp({...input(), devView: "https://dev.keld.test"}), forbidden);
 });

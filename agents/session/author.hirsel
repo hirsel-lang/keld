@@ -152,7 +152,7 @@ fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         let rev = hex_of(head)
         list.push(
             mut calls,
-            ask("old-os", "read_file", "{\"rev\":\"\(rev)\",\"path\":\"os/hub/laws.hirsel\"}"),
+            ask("old-keld", "read_file", "{\"rev\":\"\(rev)\",\"path\":\"os/hub/laws.hirsel\"}"),
         )
         list.push(
             mut calls,
@@ -171,7 +171,7 @@ fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         return Error("the project moved")
     }
     let Some(saved) = returned(r, "edit") else {
-        let Some(hub) = returned(r, "old-os") else {
+        let Some(hub) = returned(r, "old-keld") else {
             return Error("missing Hub source")
         }
         let Some(desk) = returned(r, "old-dev") else {
@@ -192,7 +192,7 @@ fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         directory,
         identity,
     ) in [
-        ("check-os", ".", 32u64, "ws/os/hub", "local/hub@1"),
+        ("check-keld", ".", 32u64, "ws/os/hub", "local/hub@1"),
         ("check-mosaic", "mosaic", 2u64, "ws/place", "local/mosaic@1"),
     ] {
         let Some(report) = returned(r, id) else {

@@ -32,6 +32,32 @@ async function boot(opts, { change = "fix-parser", setup, conversationView, revi
   return { el, app, client, cb };
 }
 
+test("Keld Dev restores saved preferences and respects later choices including a closed change", async () => {
+  const values = {theme: "dark", "nav-w": "320", "side-w": "460", change: "fix-parser"};
+  const {el, app} = await boot({}, {setup() {
+    for (const [key, value] of Object.entries(values)) win.localStorage.setItem("hirsel-dev:" + key, value);
+  }});
+  const root = el.querySelector(".hd");
+  assert.equal(root.dataset.theme, "dark");
+  assert.equal(root.style.getPropertyValue("--nav-w"), "320px");
+  assert.equal(root.style.getPropertyValue("--side-w"), "460px");
+  assert.equal(el.querySelector(".deck-name").textContent, "fix-parser");
+  for (const [key, value] of Object.entries(values)) {
+    assert.equal(win.localStorage.getItem("keld-dev:" + key), value);
+    assert.equal(win.localStorage.getItem("hirsel-dev:" + key), value);
+  }
+  app.unmount();
+  const next = await boot({}, {setup() {
+    win.localStorage.setItem("hirsel-dev:change", "fix-parser");
+    win.localStorage.setItem("keld-dev:change", "");
+    win.localStorage.setItem("hirsel-dev:theme", "dark");
+    win.localStorage.setItem("keld-dev:theme", "light");
+  }});
+  assert.equal(next.el.querySelector(".hd").dataset.theme, "light");
+  assert.equal(next.el.querySelector(".deck-name").textContent, "Keld");
+  next.app.unmount();
+});
+
 const cmds = (el) => [...el.querySelectorAll("button.cmd")];
 const button = (el, label) => {
   const b = cmds(el).find((x) => x.querySelector(".cmd-label").firstChild.textContent.trim() === label);
@@ -825,7 +851,7 @@ test("incomplete coverage cannot prove absence and authority reports its witness
 
 // ── Conversation handoff ───────────────────────────────────────────────────────
 
-const CONVERSATION = "https://conversation.example.test/view?project=hirsel";
+const CONVERSATION = "https://conversation.example.test/view?project=keld";
 
 test("asking an agent opens a separate tab with only the saved tip and exact UTF-8 ranges", async () => {
   const { el, cb } = await boot({ files: { ...FILES, "src/lex.hirsel": "// é✓\nfn lex() {}\n" } }, { conversationView: CONVERSATION });
@@ -1023,7 +1049,7 @@ test("the compiler groups refusals by workspace and shows the shared reason once
     package: name, workspace: "agents", coverage: "unavailable", reason: "Compiler limit reached (wall).",
   }));
   cb.report = {
-    members: [...missing, {package: "hub", workspace: "os", coverage: "complete"}],
+    members: [...missing, {package: "hub", workspace: "keld", coverage: "complete"}],
     diagnostics: [], truncated: false,
   };
   await openChange(el, "fix-parser");
@@ -1036,7 +1062,7 @@ test("the compiler groups refusals by workspace and shows the shared reason once
   assert.match(groups[0].textContent, /agents/);
   assert.equal(groups[0].querySelectorAll(".cov-unavailable").length, 3);
   assert.equal(groups[0].textContent.match(/Compiler limit reached/g).length, 1);
-  assert.match(groups[1].textContent, /os/);
+  assert.match(groups[1].textContent, /keld/);
   assert.equal(groups[1].querySelectorAll(".cov-complete").length, 1);
   assert.doesNotMatch(statusText(el), /CLEAN/);
 });

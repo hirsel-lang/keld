@@ -5,9 +5,9 @@ pub const APP: String = "mosaic"
 
 pub const AGENT_ISSUER: u8 = 3u8
 
-pub const AGENT_ISSUER_URL: String = "hirsel-agents"
+pub const AGENT_ISSUER_URL: String = "keld-agents"
 
-pub const AGENT_AUDIENCE: String = "hirsel-app-mosaic"
+pub const AGENT_AUDIENCE: String = "keld-app-mosaic"
 
 pub const KEY_READ: String = "board_read"
 

@@ -107,5 +107,5 @@ changes. Refresh reconnects a closed connection. Only a host with provider acces
 disconnected and offline entries can show a saved allowance but cannot edit
 it or send requests.
 
-Hirsel OS sign-in does not authorize model use. ChatGPT sign-in and plan access
+Keld sign-in does not authorize model use. ChatGPT sign-in and plan access
 are unavailable. There is no automatic provider selection or fallback.

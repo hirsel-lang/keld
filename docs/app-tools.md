@@ -1,6 +1,6 @@
 # Opening an app to agents
 
-An installed HirselOS app can offer actions to Agents. The owner sees one
+An installed Keld app can offer actions to Agents. The owner sees one
 catalog of permissions per agent session and allows or revokes each one. Native
 agent turns and [external MCP clients](agent-mcp.md) use the same grants and
 the same dispatch path. There is no second registry. An app never registers
@@ -20,7 +20,7 @@ name. Keep the roles apart.
 | Field | Who reads it | What it is |
 | --- | --- | --- |
 | `action` | The app | Names the typed callable the app runs. The model never sees it. |
-| `key` | Owner, HirselOS, app | The unit of consent and revocation. Agents titles the card with the humanized key. |
+| `key` | Owner, Keld, app | The unit of consent and revocation. Agents titles the card with the humanized key. |
 | `tool` | Model, MCP client | The name the model calls. It starts with `app_` and is unique across every selected app. |
 | `input` | Model, MCP client | JSON Schema object describing the arguments. Guidance for the model, not enforcement. |
 | `name` | Owner | Label for the row under its key card in Agents. |
@@ -29,7 +29,7 @@ name. Keep the roles apart.
 All offers for an app share one `entry` field. It is the full identity of
 the app's agent entry, and every row reaches the app through it.
 
-HirselOS carries the key, the grant and the request but never interprets the
+Keld carries the key, the grant and the request but never interprets the
 key. It checks only that arguments are a JSON object of at most 16,384 bytes
 with no duplicate members. The app decodes the arguments against its own type,
 checks the key and action, and refuses anything outside the key.
@@ -119,8 +119,8 @@ The session calls `entry` at the pinned `url` with this tuple.
   call's request is `external/` plus the client's ID.
 - `arguments` is the JSON object text from the model or client.
 
-The credential is an EdDSA JWT with issuer `hirsel-agents`, audience
-`hirsel-app-<app>`, issuer id 3 and at most 60 s of life. Its subject is the
+The credential is an EdDSA JWT with issuer `keld-agents`, audience
+`keld-app-<app>`, issuer id 3 and at most 60 s of life. Its subject is the
 lowercase hex SHA-256 of `std.codec.encode` of the exact tuple, so every field
 including the arguments is authenticated.
 
@@ -149,7 +149,7 @@ The app must do the following.
 | No confirmed reply | `Unknown` | The call is left in doubt and the session asks Accounts for no further generation | `Unknown` |
 
 Refusal text reaches the model or client as written. Keep it free of secrets
-and of data outside the key. HirselOS also returns `Denied` when a grant is
+and of data outside the key. Keld also returns `Denied` when a grant is
 missing, revoked or inactive, or when the app does not admit the session.
 
 An external request is recorded with its exact fields before dispatch and runs
@@ -165,7 +165,7 @@ dispatch.
 
 | | Native agent turn | External MCP client |
 | --- | --- | --- |
-| Started by | Owner's message in Agents | [Scoped Hirsel MCP](agent-mcp.md) |
+| Started by | Owner's message in Agents | [Scoped Keld MCP](agent-mcp.md) |
 | Tools offered | Active grants become Lash tools | `main/app_tools` lists active grants |
 | Call | The model calls the tool by name | `main/app_call({request, tool, arguments})` |
 | Request ID | Derived from the Lash effect | Chosen by the client |

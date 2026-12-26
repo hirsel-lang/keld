@@ -30,7 +30,7 @@ before App inspection. Keep it immutable. The catalog contains only display
 links to the three sites declared in the App. Supply its links to [Home](../home)
 alongside the live Hub inventory. Its initial `hub: null` indicates that
 no inventory has been read. The sites use separate HTTPS hosts under
-`os.test`. Use the actual issued browser origins for connection profiles.
+`keld.test`. Use the actual issued browser origins for connection profiles.
 
 `hirsel inspect app.hirsel --frozen --json` checks the composition. Hosting and
 activation still require operator approval. To exercise the assembled views

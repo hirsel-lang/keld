@@ -24,7 +24,7 @@ export function principal(token, audience) {
     if (!header || !signature || extra !== undefined) throw new Error();
     const claims = JSON.parse(decoder.decode(Uint8Array.from(
       atob(payload.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0))));
-    if (claims.iss !== "hirsel-os" || claims.aud !== audience || typeof claims.sub !== "string"
+    if (claims.iss !== "keld" || claims.aud !== audience || typeof claims.sub !== "string"
       || !claims.sub || !Number.isSafeInteger(claims.exp) || claims.exp * 1000 <= Date.now()) throw new Error();
     return claims.sub;
   } catch {

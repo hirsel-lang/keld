@@ -40,11 +40,11 @@ Checked with Hirsel `6ec2ccd99294609226a1bcb3f386478b93c29860`. No lane passes y
 
 Run `npm ci` once. Set `CHROME` if a sandbox-capable Chromium is outside the
 default location. Set `STAGE` to a new private directory outside the checkout
-and `OS` to the checkout. Hirsel accepts only paths below its working
+and `KELD` to the checkout. Hirsel accepts only paths below its working
 directory, so the commands change directory where needed.
 
 ```sh
-OS=$PWD
+KELD=$PWD
 STAGE=$(mktemp -d)
 ```
 
@@ -55,7 +55,7 @@ The composed App also needs the [assembled assets](../bundle/README.md) under
 `out/essentials`.
 
 ```sh
-hirsel vendor import . --archive vendor/os.hpkg-set --package-store .hirsel/showcase-store
+hirsel vendor import . --archive vendor/keld.hpkg-set --package-store .hirsel/showcase-store
 hirsel inspect headless.hirsel --frozen --package-store .hirsel/showcase-store --json
 hirsel inspect app.hirsel --frozen --package-store .hirsel/showcase-store --json
 ```
@@ -101,7 +101,7 @@ The [drive step](../tests/essentials.live.mjs) checks that:
 ## 3. Paint on two devices
 
 ```sh
-cd "$OS"
+cd "$KELD"
 node tests/mosaic.live.mjs stage "$STAGE/mosaic"
 cd "$STAGE/mosaic"
 mkdir web/sdk
@@ -123,11 +123,11 @@ the wrong subject.
 
 [Release 1.0.0](../tests/customize/release-v1), [release 1.1.0](../tests/customize/release-v2)
 and your [private checks](../tests/customize/checks) are separate packages
-outside the OS workspace. Hirsel refuses to run an unlisted package inside a
+outside the Keld workspace. Hirsel refuses to run an unlisted package inside a
 workspace, so copy them out first.
 
 ```sh
-cp -R "$OS/tests/customize" "$STAGE/customize"
+cp -R "$KELD/tests/customize" "$STAGE/customize"
 cd "$STAGE/customize"
 hirsel lock release-v1 --offline
 hirsel test --all release-v1 --offline -j 2

@@ -20,7 +20,7 @@ fn rules(aud: String, now: u64) -> std.jwt.Rules {
         allow: std.jwt.allow(EdDsa),
         now_secs: now,
         leeway_secs: 0,
-        iss: Some("hirsel-os"),
+        iss: Some("keld"),
         aud: Some(clone(aud)),
         require_exp: true,
     )
@@ -55,7 +55,7 @@ fn stock_credential_scoped_and_expiring() {
     assert(
         jwt.header.alg == EdDsa && jwt.header.kid == Some("local") && jwt.header.typ == Some("JWT"),
     )
-    assert(jwt.claims.iss == Some("hirsel-os") && jwt.claims.sub == Some("admin"))
+    assert(jwt.claims.iss == Some("keld") && jwt.claims.sub == Some("admin"))
     assert(
         jwt.claims.aud == ["hub"]
             && jwt.claims.iat == Some(1000u64)
@@ -228,7 +228,7 @@ fn linked_views_do_not_add_authority() {
         "wss://agent.test/hirsel",
         "wss://payer.test/hirsel",
         "--project",
-        "HirselOS",
+        "Keld",
         "--surface",
         "https://surface.test",
         "--accounts",
@@ -294,7 +294,7 @@ fn essentials_profiles_bind_one_view_and_explicit_review_authority() {
         assert(req.audience == "codebase" && req.subject == role && req.output == Compact)
         assert(
             profile_header(p)
-                == "{\"version\":1,\"browser\":\"https://ui.test\",\"app\":\"\(app)\",\"project\":\"HirselOS\"",
+                == "{\"version\":1,\"browser\":\"https://ui.test\",\"app\":\"\(app)\",\"project\":\"Keld\"",
         )
         let browser = option
             .unwrap(codebase_profile(

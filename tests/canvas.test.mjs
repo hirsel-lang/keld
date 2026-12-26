@@ -11,7 +11,7 @@ const apart = (a, b) => Math.abs(a.x - b.x) >= TILE.w || Math.abs(a.y - b.y) >= 
 
 test("Operator icons pick art only from the fixed set and inconsistent names still find their family", () => {
   const cases = [
-    ["Hirsel Dev", "dev"], ["DEV", "dev"], ["dev-workbench", "dev"], ["Development", "dev"],
+    ["Keld Dev", "dev"], ["DEV", "dev"], ["dev-workbench", "dev"], ["Development", "dev"],
     ["Conversation", "conversation"], ["Agent Pool 3", "conversation"], ["Lash", "conversation"], ["ACCOUNTS — sign-in & keys", "accounts"],
     ["loop_7", "loops"], ["Loops2", "loops"], ["🙂 mosaic", "mosaic"], ["Mosaic", "mosaic"],
     ["Devonshire", "link"], ["loophole", "link"], ["agentless", "link"], ["<img src=x>", "link"],
@@ -94,22 +94,13 @@ test("Fit keeps every tile in the visible area and never enlarges a lone tile", 
   assert.equal(zoomAt(view, 0.001, 0, 0).z, ZOOM.min);
 });
 
-test("The page shows real catalog items only, isolates every launch and drops old targets on refresh", async t => {
+async function canvasWindow(t, catalog) {
   const win = new Window({url: home.href, width: 1280, height: 800, settings: {disableJavaScriptEvaluation: true,
     disableCSSFileLoading: true, disableJavaScriptFileLoading: true, disableIframePageLoading: true}});
   t.after(() => win.happyDOM.close());
   const doc = win.document;
   doc.body.innerHTML = (await readFile(new URL("../home/canvas/index.html", import.meta.url), "utf8"))
     .split("<body>")[1].split("</body>")[0];
-  win.localStorage.setItem("hirsel-os.canvas", JSON.stringify({view: {x: "1px;background:url(x)", y: 0, z: 1},
-    items: {"link/https://gone.example.test/": {x: 10, y: 10}}}));
-  const label = "<b>Inspect</b>";
-  const hex = text => Buffer.from(text).toString("hex");
-  const reach = {place: {text: "p1"}, base: "https://p1.apps.example.test:8443/hirsel"};
-  const hub = {apps: [{key: hex(label), activation: "18446744073709551615", reach}],
-    services: [{name: "compiler", reach: {tag: "None"}}]};
-  const links = [link("Hirsel Dev", "dev", {icon: "dev", access: "Owner"}), link("Mosaic", "mosaic", {icon: "javascript:x"})];
-  let pending = {hub, links};
   Object.assign(globalThis, {
     document: doc, window: win, location: win.location, localStorage: win.localStorage,
     matchMedia: q => win.matchMedia(q), requestAnimationFrame: f => win.requestAnimationFrame(f),
@@ -117,9 +108,42 @@ test("The page shows real catalog items only, isolates every launch and drops ol
     fetch: async (url, opts) => {
       assert.equal(url, "../catalog.json");
       assert.equal(opts.cache, "no-store");
+      const pending = catalog();
       return pending === null ? {ok: false} : {ok: true, json: async () => pending};
     },
   });
+  return win;
+}
+
+test("Keld Canvas keeps the saved view and moves only layout coordinates to current Essentials links", async t => {
+  const links = ["conversation", "inbox", "surface"].map(name => ({name, view: `https://${name}.keld.test/`}));
+  const win = await canvasWindow(t, () => ({hub: {apps: [], services: []}, links}));
+  const view = {x: 17, y: -81, z: 1.25};
+  const items = Object.fromEntries(links.map(({name}, i) => [`link/https://${name}.os.test/`, {x: i * 400, y: 29}]));
+  const previous = JSON.stringify({view, items});
+  win.localStorage.setItem("hirsel-os.canvas", previous);
+  await import("../home/canvas/canvas.js?migration");
+  await new Promise(resolve => setTimeout(resolve, 220));
+  assert.equal(win.localStorage.getItem("hirsel-os.canvas"), previous);
+  const saved = JSON.parse(win.localStorage.getItem("keld.canvas"));
+  assert.deepEqual(saved.view, view);
+  assert.deepEqual(saved.items, Object.fromEntries(links.map(({view}, i) => ["link/" + view, {x: i * 400, y: 29}])));
+  assert.deepEqual([...win.document.querySelectorAll(".tile a")].map(a => a.href), links.map(row => row.view));
+});
+
+test("The page shows real catalog items only, isolates every launch and drops old targets on refresh", async t => {
+  const label = "<b>Inspect</b>";
+  const hex = text => Buffer.from(text).toString("hex");
+  const reach = {place: {text: "p1"}, base: "https://p1.apps.example.test:8443/hirsel"};
+  const hub = {apps: [{key: hex(label), activation: "18446744073709551615", reach}],
+    services: [{name: "compiler", reach: {tag: "None"}}]};
+  const links = [link("Keld Dev", "dev", {icon: "dev", access: "Owner"}), link("Mosaic", "mosaic", {icon: "javascript:x"})];
+  let pending = {hub, links};
+  const win = await canvasWindow(t, () => pending);
+  const doc = win.document;
+  win.localStorage.setItem("hirsel-os.canvas", JSON.stringify({view: {x: 99, y: 21, z: 2}}));
+  win.localStorage.setItem("keld.canvas", JSON.stringify({view: {x: "1px;background:url(x)", y: 0, z: 1},
+    items: {"link/https://gone.example.test/": {x: 10, y: 10}}}));
   await import("../home/canvas/canvas.js");
   const settle = () => new Promise(resolve => setTimeout(resolve, 200));
   const byId = id => doc.getElementById(id);
@@ -132,7 +156,7 @@ test("The page shows real catalog items only, isolates every launch and drops ol
   }
   await settle();
   assert.deepEqual(tiles().map(n => [n.dataset.kind, n.querySelector("h3").textContent]),
-    [["dev", "Hirsel Dev"], ["mosaic", "Mosaic"], ["app", label], ["service", "compiler"]]);
+    [["dev", "Keld Dev"], ["mosaic", "Mosaic"], ["app", label], ["service", "compiler"]]);
   assert.equal(doc.querySelector("#world b"), null, "An app name became markup");
   assert.ok(!byId("world").style.transform.includes("url"), "A stored string reached the style");
   assert.ok([...doc.querySelectorAll("#world img")].every(img => Object.values(ART).includes(img.getAttribute("src"))));
@@ -142,7 +166,8 @@ test("The page shows real catalog items only, isolates every launch and drops ol
   assert.equal(doc.querySelectorAll("iframe, object, embed").length, 0);
 
   // A complete read forgets layout for items that are gone and stores numbers only.
-  const stored = JSON.parse(win.localStorage.getItem("hirsel-os.canvas"));
+  const stored = JSON.parse(win.localStorage.getItem("keld.canvas"));
+  assert.notEqual(stored.view.z, 2, "A previous layout replaced the current one");
   assert.deepEqual(Object.keys(stored.items).sort(), tiles().map(n => n.dataset.id).sort());
   assert.ok(Object.values(stored.items).every(at => Number.isInteger(at.x) && Number.isInteger(at.y)));
 
@@ -165,7 +190,7 @@ test("The page shows real catalog items only, isolates every launch and drops ol
   assert.equal(byId("inspector").hidden, true);
   assert.equal(byId("state").dataset.live, "no");
   // An outage must not erase the saved spots of apps that are only temporarily missing.
-  assert.ok(Object.keys(JSON.parse(win.localStorage.getItem("hirsel-os.canvas")).items).some(id => id.startsWith("app/")));
+  assert.ok(Object.keys(JSON.parse(win.localStorage.getItem("keld.canvas")).items).some(id => id.startsWith("app/")));
 
   // A failed read removes every launch target, including the operator links.
   await refresh(null);

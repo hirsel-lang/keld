@@ -2,7 +2,7 @@ pkg_v1.Package(
     name: "hirsel.ai/codebase",
     version: "1.0.0",
     min_hirsel: "0.6.0",
-    description: Some("Typed entries and transactions of the hirsel-os Codebase Place."),
+    description: Some("Typed entries and transactions of the Keld Codebase Place."),
     charge: ChargeV1,
     sources: [
         ("codebase.hirsel", "codebase"),

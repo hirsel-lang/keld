@@ -148,7 +148,7 @@ fn codebase_place(
     issuer.leeway_s = 0u64
     let owner = jwtbind.static_verifier(take issuer, owner_keys, clock) ?=> |_| "codebase verifier"
     let mut sessions = jwtbind.issuer_defaults(
-        "hirsel-agents",
+        "keld-agents",
         codebase.auth.AUDIENCE,
         3u8,
         std.jwt.allow(EdDsa),

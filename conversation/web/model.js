@@ -5,7 +5,7 @@ import { handoffName } from "../../web/lib/review.js";
 export { reviewLink } from "../../web/lib/review.js";
 
 export const DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1214";
-export const CONTEXT_PREFIX = "Hirsel Dev saved context ";
+export const CONTEXT_PREFIX = "Keld Dev saved context ";
 export const SCOPES = ["Chat", "ReadProject", "Propose"];
 // Project access for one message. Allowed apps stay available under every
 // choice, including "No project".
@@ -152,9 +152,10 @@ export function compose(text, context) {
 
 export function decompose(text) {
   const end = text.indexOf("\n");
-  if (text.startsWith(CONTEXT_PREFIX) && end > 0) {
+  const prefix = [CONTEXT_PREFIX, "Hirsel Dev saved context "].find(value => text.startsWith(value));
+  if (prefix && end > 0) {
     try {
-      const saved = JSON.parse(text.slice(CONTEXT_PREFIX.length, end));
+      const saved = JSON.parse(text.slice(prefix.length, end));
       if (typeof saved?.change === "string" && typeof saved.tip === "string" && Array.isArray(saved.selections)) {
         const [rev, generation] = saved.tip.split(":");
         return {text: text.slice(end + 1), context: {change: saved.change, tip: {rev, generation}, selections: saved.selections}};
@@ -476,7 +477,7 @@ export function activeApps(value) {
   return accessGroups(value).filter(g => g.active).map(g => g.label);
 }
 
-// Issue a scoped credential for one agent from the owner’s HirselOS checkout, or
+// Issue a scoped credential for one agent from the owner’s Keld checkout, or
 // null when the name isn't valid or would read as an option.
 export function mcpCommand(name) {
   if (!validName(name) || name[0] === "-") return null;

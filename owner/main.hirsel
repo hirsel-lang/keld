@@ -101,7 +101,7 @@ fn render(
     let signer = std.jwt.signer_with_kid(std.jwt.signer(EdDsa, random, take key), "local")
     let now = host.wall_ms(clock) / 1000u64
     let end = now + 900u64
-    let claims = "{\"iss\":\"hirsel-os\",\"aud\":\"\(request.audience)\",\"sub\":\"\(request.subject)\",\"iat\":\(now),\"exp\":\(end)}"
+    let claims = "{\"iss\":\"keld\",\"aud\":\"\(request.audience)\",\"sub\":\"\(request.subject)\",\"iat\":\(now),\"exp\":\(end)}"
     let mut token = string.new()
     std.jwt.sign_jwt(signer, mut token, claims) ?=> |_| "Signing failed."
     if request.output == Compact {

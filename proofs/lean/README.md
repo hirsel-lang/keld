@@ -1,4 +1,4 @@
-# Hirsel OS acceptance proofs
+# Keld acceptance proofs
 
 These standalone Lean 4.35.0 files use only the bundled standard library.
 From this directory, check each file separately.

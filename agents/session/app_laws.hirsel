@@ -78,8 +78,8 @@ fn start_counter(
     keys: String,
 ) -> Result[runner.fixture.Fixture, String] waits {
     let mut issuer = jwtbind.issuer_defaults(
-        "hirsel-agents",
-        "hirsel-app-counter",
+        "keld-agents",
+        "keld-app-counter",
         3u8,
         std.jwt.allow(EdDsa),
     )

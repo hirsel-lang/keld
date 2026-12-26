@@ -277,8 +277,8 @@ fn ticket(k: std.jwt.Signer, issuer: String, sub: String, end: u64) -> Bytes {
 fn session_issuer_cannot_manage_the_account(clock: Clock, random: Random) {
     let (a, admin) = signer(random)
     let (b, agent) = signer(random)
-    let owner = result.unwrap(verifier(clock, "hirsel-os", 2u8, a))
-    let delegate = result.unwrap(verifier(clock, "hirsel-agents", 3u8, b))
+    let owner = result.unwrap(verifier(clock, "keld", 2u8, a))
+    let delegate = result.unwrap(verifier(clock, "keld-agents", 3u8, b))
     let g: inference.main.Grant = Verify(
         jwtbind.public_grant(owner),
         jwtbind.public_grant(delegate),
@@ -286,21 +286,21 @@ fn session_issuer_cannot_manage_the_account(clock: Clock, random: Random) {
     let end = host.wall_ms(clock) / 1000 + 60
     let writer = "agent:0011223344556677889900112233445566778899"
     for credential in [
-        ticket(agent, "hirsel-agents", "owner", end),
-        ticket(agent, "hirsel-os", "owner", end),
-        ticket(admin, "hirsel-os", writer, end),
-        ticket(agent, "hirsel-agents", writer, end + 180),
-        ticket(agent, "hirsel-agents", "agent:dev", end),
-        ticket(agent, "hirsel-agents", "agent:001122334455667788990011223344556677889x", end),
+        ticket(agent, "keld-agents", "owner", end),
+        ticket(agent, "keld", "owner", end),
+        ticket(admin, "keld", writer, end),
+        ticket(agent, "keld-agents", writer, end + 180),
+        ticket(agent, "keld-agents", "agent:dev", end),
+        ticket(agent, "keld-agents", "agent:001122334455667788990011223344556677889x", end),
     ] {
         let Error(Rejected) = verify(g, credential) else {
             fail("credential crossed roles")
         }
     }
-    let Ok(Named(payer)) = verify(g, ticket(admin, "hirsel-os", "owner", end)) else {
+    let Ok(Named(payer)) = verify(g, ticket(admin, "keld", "owner", end)) else {
         fail("owner")
     }
-    let Ok(Named(user)) = verify(g, ticket(agent, "hirsel-agents", writer, end)) else {
+    let Ok(Named(user)) = verify(g, ticket(agent, "keld-agents", writer, end)) else {
         fail("session")
     }
     assert(payer.caller.issuer == 2u8 && user.caller.issuer == 3u8)

@@ -62,7 +62,7 @@ The empty tree is
 
 ## Credentials
 
-Every session binds an EdDSA JWT with `jwtbind`: issuer `hirsel-os`, audience
+Every session binds an EdDSA JWT with `jwtbind`: issuer `keld`, audience
 `codebase`, `exp` required, at most one hour of life, no clock leeway. The public
 key set is the constant `ISSUER_JWKS` in `place/trust.hirsel`. The checked-in set is
 empty, so a Place built from this tree refuses to serve. The operator writes the
@@ -79,7 +79,7 @@ workspace and child. The subject decides the role:
 Any other subject, issuer or audience is refused at bind, before any entry runs.
 Agents never land. Each entry checks the role again, so a refusal commits nothing.
 
-The session issuer `hirsel-agents` has its own public verifier. Session subjects
+The session issuer `keld-agents` has its own public verifier. Session subjects
 are `agent:` or `reader:` followed by 40 lowercase hex digits derived from the
 session Store. Codebase reserves both forms for this issuer and rejects them
 under the operator issuer. Each agent can write only changes it opened.
@@ -263,7 +263,7 @@ installation configuration, credential environment variable or automatic upgrade
 to owner. Keep private deployment files outside the granted directory.
 
 The URL must use `ws`, a local authority (`127.0.0.1`, `localhost`,
-`*.localhost` or the Hub's `*.apps.os.test`) and the exact path `/hirsel`.
+`*.localhost` or the Hub's `*.apps.keld.test`) and the exact path `/hirsel`.
 The client connects directly to
 127.0.0.1 with the supplied HTTP authority so Front can select the project.
 It uses the library's typed Runner entries for all calls and queries.

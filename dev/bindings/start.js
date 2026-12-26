@@ -9,7 +9,7 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const RESERVED_APPS = new Set([
   "accounts", "agent", "conversation", "client", "codebase", "compiler", "agents", "inbox", "surface",
   "desktop", "dev", "distribution", "docs", "home", "hub", "loops",
-  "os", "session", "tests", "tools",
+  "keld", "os", "session", "tests", "tools",
 ]);
 
 const CORE_VIEWS = new Map([
@@ -165,7 +165,7 @@ export function connections(input, view, origin) {
 async function personal(view) {
   const spec = resolveView(view);
   const response = await fetch("./session.json", {
-    cache: "no-store", mode: "same-origin", redirect: "error", headers: {"X-Hirsel-App": spec.app},
+    cache: "no-store", mode: "same-origin", redirect: "error", headers: {"X-Keld-App": spec.app},
     signal: AbortSignal.timeout(10000),
   });
   if (!response.ok) throw problem("forbidden", "Sign in on your personal network and reopen the app.");

@@ -152,7 +152,7 @@ const frozen = () => imported ??= (async () => {
   await mkdir(join(repo, ".hirsel"), {recursive: true});
   home = await mkdtemp(join(repo, ".hirsel/acceptance-"));
   const store = relative(repo, join(home, "store"));
-  await run("archive", hirsel, ["vendor", "import", ".", "--archive", "vendor/os.hpkg-set", "--package-store", store]);
+  await run("archive", hirsel, ["vendor", "import", ".", "--archive", "vendor/keld.hpkg-set", "--package-store", store]);
   return ["--frozen", "--package-store", store];
 })();
 
@@ -263,7 +263,7 @@ if (!existsSync(env.CHROME)) {
 }
 await import("playwright-core");
 
-stage = await mkdtemp(join(tmpdir(), "hirsel-acceptance-"));
+stage = await mkdtemp(join(tmpdir(), "keld-acceptance-"));
 const clean = async () => {
   for (const child of running) signal(child, "SIGKILL");
   const left = strays();

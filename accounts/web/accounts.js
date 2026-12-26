@@ -119,9 +119,9 @@ export class Accounts {
   build() {
     const {h, who} = {h: this.h.bind(this), who: this.who};
     const brand = who.home
-      ? h("a", {class: "brand", href: who.home, "aria-label": "Hirsel OS home"})
+      ? h("a", {class: "brand", href: who.home, "aria-label": "Keld home"})
       : h("span", {class: "brand"});
-    brand.append(h("img", {src: "mark.svg", alt: "", width: 34, height: 22}), "HIRSEL", h("span", {}, "/"), "OS");
+    brand.append(h("img", {src: "mark.svg", alt: "", width: 34, height: 22}), "KELD");
     this.live = h("div", {class: "live", role: "status"}, "Connecting");
     this.refresh = h("button", {type: "button", class: "square", "aria-label": "Refresh status", title: "Refresh status",
       onclick: () => this.wire && this.link !== "closed" ? this.read(true) : this.retry()}, svg(this.doc, "M21 5v6h-6M3 19v-6h6M4 8a9 9 0 0 1 16-1l1 4M3 13l1 4a9 9 0 0 0 16-1"));
@@ -152,7 +152,7 @@ export class Accounts {
     this.signIn = h("h2", {id: "acct-access", class: "small"});
     const access = h("aside", {class: "card", "aria-labelledby": "acct-access"},
       h("div", {class: "card-body"},
-        h("p", {class: "eyebrow"}, "Hirsel OS sign-in"), this.signIn,
+        h("p", {class: "eyebrow"}, "Keld sign-in"), this.signIn,
         h("p", {class: "lede"}, who.providerReady
           ? "You can create agents and write drafts without a model. Sending a message needs an active allowance."
           : "Agent sending is off. You can create agents and write drafts."),
@@ -169,7 +169,7 @@ export class Accounts {
           h("span", {class: "role", "data-owner": who.owner ? "yes" : "no"}, who.owner ? "Owner" : "View only")),
         this.alert, this.notice,
         h("div", {class: "grid"}, this.allowance, access),
-        h("footer", {}, h("span", {}, "HIRSEL OS · ACCOUNTS"), this.checked)));
+        h("footer", {}, h("span", {}, "KELD · ACCOUNTS"), this.checked)));
     this.root.replaceChildren(this.page);
   }
 

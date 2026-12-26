@@ -132,7 +132,7 @@ async function project(dir, url) {
   const b64 = text => Buffer.from(text).toString("base64url");
   const token = (sub, {aud = "codebase", unknown = false} = {}) => {
     const unsigned = b64(JSON.stringify({alg: "EdDSA", typ: "JWT"})) + "." +
-      b64(JSON.stringify({iss: "hirsel-os", aud, sub, exp: Math.floor(Date.now() / 1000) + 3000}));
+      b64(JSON.stringify({iss: "keld", aud, sub, exp: Math.floor(Date.now() / 1000) + 3000}));
     return unsigned + "." + sign(null, Buffer.from(unsigned), unknown ? stranger : issuer).toString("base64url");
   };
   const clients = [];

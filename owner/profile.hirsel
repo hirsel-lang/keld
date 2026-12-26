@@ -163,7 +163,7 @@ fn profile(words: List[String]) -> Option[Profile] {
         at += 2
     }
     if project_view && !project {
-        list.push(mut fields, ("project", "HirselOS"))
+        list.push(mut fields, ("project", "Keld"))
     }
     Some(Profile(
         app: take app,

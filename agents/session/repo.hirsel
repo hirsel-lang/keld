@@ -111,7 +111,7 @@ fn sign_ticket(g: Grants, link: Link, audience: String, id: String) -> Result[By
         } else {
             60u64
         }
-    let claims = "{\"iss\":\"hirsel-agents\",\"aud\":\"\(audience)\",\"sub\":\"\(id)\",\"iat\":\(now),\"exp\":\(end)}"
+    let claims = "{\"iss\":\"keld-agents\",\"aud\":\"\(audience)\",\"sub\":\"\(id)\",\"iat\":\(now),\"exp\":\(end)}"
     let mut token = string.new()
     std.jwt.sign_jwt(signer, mut token, claims) ?=> |_| Unavailable
     Ok(string.into_bytes(take token))

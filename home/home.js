@@ -4,7 +4,7 @@ import {kindOf} from "./canvas/model.js";
 const byId = id => document.getElementById(id);
 const search = byId("search");
 const refresh = byId("refresh");
-const trot = byId("trot");
+const refreshMark = byId("refresh-mark");
 const results = byId("results");
 const filters = byId("filters");
 const expanded = new Set();
@@ -209,8 +209,8 @@ function signedIn(info) {
 async function load(quiet = false) {
   if (refresh.disabled) return;
   refresh.disabled = true;
-  // The first read already shows the large ram. A manual check that is still waiting shows the small one.
-  const waiting = quiet || previous === undefined ? undefined : setTimeout(() => { trot.hidden = false; }, 350);
+  // The first read already shows the large monogram. A manual check that is still waiting shows the small one.
+  const waiting = quiet || previous === undefined ? undefined : setTimeout(() => { refreshMark.hidden = false; }, 350);
   if (!quiet) {
     byId("state").textContent = "Checking Hub";
     delete byId("state").dataset.live;
@@ -233,7 +233,7 @@ async function load(quiet = false) {
   } finally {
     refresh.disabled = false;
     clearTimeout(waiting);
-    trot.hidden = true;
+    refreshMark.hidden = true;
   }
   error.hidden = online;
   error.textContent = online ? "" : available ? "Hub inventory unavailable. Refresh to check again." :

@@ -32,9 +32,9 @@ export function renderMast(ws, el, ui) {
     { class: "mast-ident" },
     h(
       "a",
-      { class: "mark", href: "#", "aria-label": "Hirsel Dev, close the open change", onClick: (e) => { e.preventDefault(); ui.home(); } },
+      { class: "mark", href: "#", "aria-label": "Keld Dev, close the open change", onClick: (e) => { e.preventDefault(); ui.home(); } },
       h("span", { class: "mark-sigil", "aria-hidden": "true", title: "The sigil of the empty tree" }, ui.emptySigil || "    "),
-      h("span", { class: "mark-word" }, "HIRSEL", h("span", { class: "mark-slash", "aria-hidden": "true" }, "/"), "DEV"),
+      h("span", { class: "mark-word" }, "KELD", h("span", { class: "mark-slash", "aria-hidden": "true" }, "/"), "DEV"),
     ),
     h("span", { class: "mast-sep", "aria-hidden": "true" }, "·"),
     h("span", { class: "mast-project" }, s.session ? s.session.project : s.boot.status === "error" ? "not connected" : "connecting"),
@@ -62,7 +62,7 @@ export function renderMast(ws, el, ui) {
     deck = h(
       "div",
       { class: "mast-deck mast-deck-empty" },
-      h("div", { class: "deck-title" }, h("span", { class: "eyebrow" }, "WORKBENCH"), h("h1", { class: "deck-name" }, s.session ? s.session.project : "Hirsel Dev")),
+      h("div", { class: "deck-title" }, h("span", { class: "eyebrow" }, "WORKBENCH"), h("h1", { class: "deck-name" }, s.session ? s.session.project : "Keld Dev")),
       h("p", { class: "deck-lede" }, s.boot.status !== "ready" ? " " : ws.can("codebase.open_change")
         ? "Choose a change, or open a new one against a target." : "Choose a change to read its source and review its edits."),
     );

@@ -51,28 +51,28 @@ test("cancelled and oversized locks cannot start a call or deliver late answers"
   assert.equal(calls, 1);
 });
 
-test("the OS lock links its own libraries directly and imports the Lash closure", async () => {
+test("the Keld lock links its own libraries directly and imports the Lash closure", async () => {
   const lock = await locked(".");
-  const os = layout(lock);
+  const keld = layout(lock);
   const rootOf = id => lock.toString().split(`("${id}", LockRow(`)[1].match(/sha256:([0-9a-f]{64})/)[1];
   // The owner test adds a toolchain edge. Dev still needs the same files and pinned frames.
-  assert.deepEqual(layout(await readFile(new URL("../hirsel.test.lock", import.meta.url))), os);
-  assert.deepEqual(os.dirs, [
+  assert.deepEqual(layout(await readFile(new URL("../hirsel.test.lock", import.meta.url))), keld);
+  assert.deepEqual(keld.dirs, [
     "accounts/lib", "accounts/place", "agents/manager", "agents/offers", "agents/session", "bundle",
     "dev/analysis/cli", "dev/analysis/engine", "dev/analysis/lib", "dev/analysis/place", "dev/analysis/reader",
     "dev/codebase/cli", "dev/codebase/lib", "dev/codebase/place", "dev/codebase/served", "dev/desktop/place", "os/hub", "owner", "tests/site"
   ]);
   // Every library a manifest pins, and Lash's own libraries, but none that the toolchain supplies.
   const pinned = [];
-  for (const dir of [".", ...os.dirs]) {
+  for (const dir of [".", ...keld.dirs]) {
     const manifest = await readFile(new URL("../" + dir + "/hirsel.hdata", import.meta.url), "utf8");
     pinned.push(...[...manifest.matchAll(/root: "sha256:([0-9a-f]{64})"/g)].map(m => m[1]));
   }
   assert.ok(pinned.length >= 2);
-  for (const root of [...pinned, rootOf("hirsel.ai/mcp@2")]) assert.ok(os.roots.includes(root), root);
+  for (const root of [...pinned, rootOf("hirsel.ai/mcp@2")]) assert.ok(keld.roots.includes(root), root);
   const h2 = lock.toString().match(/\("(hirsel\.ai\/h2@\d+)", LockRow\(/);
   assert.ok(h2);
-  assert.ok(!os.roots.includes(rootOf(h2[1])));
+  assert.ok(!keld.roots.includes(rootOf(h2[1])));
   assert.throws(() => layout(bytes("// unfinished")), {code: "invalid"});
 });
 
@@ -315,11 +315,11 @@ test("incomplete symbol answers expose missing members and reject unusable range
 
 test("the browser cannot use an installer token, read-only account or shared origin for analysis", () => {
   const token = (aud, sub) => "x." + Buffer.from(JSON.stringify({
-    aud, sub, iss: "hirsel-os", exp: Math.floor(Date.now()/1000) + 60,
+    aud, sub, iss: "keld", exp: Math.floor(Date.now()/1000) + 60,
   })).toString("base64url") + ".x";
   const browser = "https://desk.test";
   const make = (subject, host = "compiler.test", reader = false) => profile(JSON.stringify({
-    version: 1, project: "OS", browser,
+    version: 1, project: "Keld", browser,
     codebase: {url: "wss://source.test/hirsel", token: token("codebase", reader ? "reader:user" : "owner")},
     compiler: {url: "wss://" + host + "/hirsel", token: token("compiler", subject)},
   }), browser);
@@ -330,7 +330,7 @@ test("the browser cannot use an installer token, read-only account or shared ori
   assert.throws(() => make("dev", "compiler.test", true));
 });
 
-test("a failed OS workspace leaves both sibling inventories complete", async () => {
+test("a failed Keld workspace leaves both sibling inventories complete", async () => {
   const {data, client} = await fixture();
   const lock = await locked(".");
   const {names, roots} = inspectLock(lock);

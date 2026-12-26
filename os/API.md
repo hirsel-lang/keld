@@ -7,7 +7,7 @@ operation from a browser request.
 
 The checked-in [trust set](hub/trust.hirsel) is empty. A deployment needs its own
 Ed25519 public JWKS. Keep the signing key outside the workspace and applications.
-Only issuer `hirsel-os` (issuer number 2), audience `hub`, subject `admin` binds.
+Only issuer `keld` (issuer number 2), audience `hub`, subject `admin` binds.
 Expiry is required, at most an hour ahead, with zero clock skew allowance.
 The [owner program](../owner) issues a 15-minute credential with `hex hub admin`.
 
@@ -351,7 +351,7 @@ to 768 MiB. Retired data is retained. Applications can request their own
 directory, clock, randomness, tasks, stderr and the read-only directory `web`.
 No provider, network or manager binding passes to an application. Each asset generation allows up to 16 MiB under `web`.
 
-The hosted wildcard is `*.apps.os.test`. Keep the issued `reach.base` path
+The hosted wildcard is `*.apps.keld.test`. Keep the issued `reach.base` path
 including `/hirsel` and change only the scheme from HTTP(S) to WS(S) for
 Place Wire. A new incarnation needs a new origin. Never derive it from a
 display name or send a Hub credential to an application.

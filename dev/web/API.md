@@ -1,4 +1,4 @@
-# Hirsel Dev web: workspace client interface
+# Keld Dev web: workspace client interface
 
 The Dev web UI is one ES module, `dev/web/dev.js`, with its stylesheet `dev/web/dev.css` and
 helper modules beside it. It exports one function:

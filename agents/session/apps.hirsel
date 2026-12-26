@@ -652,7 +652,7 @@ fn dispatch(
         return Unknown
     }
     let sub = hex(codebase.digest_of(raw))
-    let Ok(token) = sign_ticket(g, link, "hirsel-app-\(p.app)", sub) else {
+    let Ok(token) = sign_ticket(g, link, "keld-app-\(p.app)", sub) else {
         return Denied("cannot sign app call")
     }
     let entry = action_entry(b.installed.entry)

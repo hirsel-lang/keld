@@ -261,7 +261,7 @@ fn setup(
 }
 
 fn trust(keys: String, clock: Clock) -> Result[jwtbind.PublicVerifier, Exit] {
-    let mut issuer = jwtbind.issuer_defaults("hirsel-os", "hub", 2u8, std.jwt.allow(EdDsa))
+    let mut issuer = jwtbind.issuer_defaults("keld", "hub", 2u8, std.jwt.allow(EdDsa))
     issuer.leeway_s = 0u64
     Ok(jwtbind.static_verifier(take issuer, keys, clock) ?=> |_| Exit(status: 2u8))
 }

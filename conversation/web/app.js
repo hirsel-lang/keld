@@ -1,4 +1,4 @@
-// Hirsel Conversation. mount(root, profile, sdk) opens the agent manager and
+// Keld Conversation. mount(root, profile, sdk) opens the agent manager and
 // Accounts, then renders the agent list, transcript, plan and composer.
 // Credentials stay in memory; nothing is written to browser storage.
 import {Agents} from "./client.js";
@@ -89,7 +89,7 @@ class View {
   }
 
   build() {
-    const nav = h("nav", {class: "links", "aria-label": "Hirsel"},
+    const nav = h("nav", {class: "links", "aria-label": "Keld"},
       h("strong", {"aria-current": "page"}, "Conversation"),
       this.links.home && h("a", {href: this.links.home, rel: "noopener noreferrer"}, "Home"),
       this.links.surface && h("a", {href: this.links.surface, target: "_blank", rel: "noopener noreferrer"}, "Surface"),
@@ -931,7 +931,7 @@ class View {
           ? [h("div", {class: "command-row"}, code,
               h("button", {type: "button", class: "secondary", "aria-label": "Copy command", onclick: copy}, "Copy")),
             this.mcpNote,
-            h("p", {class: "muted"}, "Set AGENTS_URL to your trusted Agents Wire URL. Run from the HirselOS root with tracing off. Enter the Agents seed at the private terminal prompt. The credential lasts 15 minutes.")]
+            h("p", {class: "muted"}, "Set AGENTS_URL to your trusted Agents Wire URL. Run from the Keld root with tracing off. Enter the Agents seed at the private terminal prompt. The credential lasts 15 minutes.")]
           : h("p", {class: "muted"}, "This agent's name can't be passed to the command safely, so no command is offered.")));
   }
 

@@ -2,7 +2,7 @@ pkg_v1.Package(
     name: "hirsel.ai/analysis",
     version: "1.0.0",
     min_hirsel: "0.6.0",
-    description: Some("Workspace diagnostics and semantic queries for Hirsel Dev."),
+    description: Some("Workspace diagnostics and semantic queries for Keld Dev."),
     charge: ChargeV1,
     sources: [("analysis.hirsel", "analysis"), ("service.hirsel", "main")],
     dependencies: [

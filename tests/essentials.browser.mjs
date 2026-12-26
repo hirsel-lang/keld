@@ -8,12 +8,12 @@ import {catalog} from "../home/catalog.js";
 import {projectSDK, source, tip} from "./project-sdk.mjs";
 
 const root = resolve(process.argv[2] || "out/essentials");
-const rows = catalog(JSON.parse(await readFile(resolve(root, "catalog.json"))), new URL("https://home.os.test"));
+const rows = catalog(JSON.parse(await readFile(resolve(root, "catalog.json"))), new URL("https://home.keld.test"));
 assert.deepEqual(rows.map(row => row.name), ["Conversation", "Inbox", "Surface"]);
 const sites = new Map();
 for (const row of rows) {
   const name = row.name.toLowerCase();
-  assert.equal(row.view, "https://" + name + ".os.test/");
+  assert.equal(row.view, "https://" + name + ".keld.test/");
   const path = resolve(root, name, "web");
   const routes = new Set((await readFile(resolve(path, "routes"), "utf8")).split("|"));
   assert.ok(![...routes].some(file => /editor|workspace|analysis|compiler/.test(file)));
@@ -74,12 +74,12 @@ const sdk = {
   }`,
 };
 function service(aud, sub) {
-  const payload = {iss:"hirsel-os", aud, sub, exp:Math.floor(Date.now()/1000) + 60};
+  const payload = {iss:"keld", aud, sub, exp:Math.floor(Date.now()/1000) + 60};
   return {url:"wss://" + aud + ".example.test/hirsel",
     token:"test." + Buffer.from(JSON.stringify(payload)).toString("base64url") + ".fixture"};
 }
 async function signIn(page, app, fields) {
-  const browser = "https://" + app + ".os.test";
+  const browser = "https://" + app + ".keld.test";
   const input = page.locator("input[type=file]");
   await input.waitFor();
   assert.equal(await page.evaluate(() => window.opener), null);

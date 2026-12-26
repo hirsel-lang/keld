@@ -1,6 +1,6 @@
-# Frozen OS packages
+# Frozen Keld packages
 
-[os.hpkg-set](os.hpkg-set) is a private Hirsel vendor archive for the
+[keld.hpkg-set](keld.hpkg-set) is a private Hirsel vendor archive for the
 [workspace lock](../hirsel.lock). Import it into an empty package store
 using the [frozen setup](../README.md#frozen-inputs). It includes the
 Desktop assets library and the Lash harness. Its embedded lock must match
@@ -31,7 +31,7 @@ ships. Copy the toolchain's `core-packages/vendor` frames into it first.
 hirsel lock . --offline --package-store "$STORE"
 hirsel lock mosaic --offline --package-store "$STORE"
 hirsel check --workspace --offline --package-store "$STORE"
-hirsel vendor . --archive vendor/os.hpkg-set --package-store "$STORE"
+hirsel vendor . --archive vendor/keld.hpkg-set --package-store "$STORE"
 ```
 
 Check a fresh import, the affected frozen checks, both App definitions

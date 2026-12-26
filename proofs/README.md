@@ -1,4 +1,4 @@
-# Verifying HirselOS
+# Verifying Keld
 
 Start with the [native checks](../README.md#native-checks) and the rows
 affected by the change. Run from the repository root with the frozen package
@@ -160,8 +160,8 @@ landing. All three native selectors passed uncached.
 - `independent_reviews` kept the first review intact through a second edit,
   missing manifest and fresh compiler open.
 
-The earlier isolated Analysis checks left a mismatch between the OS
-locks and the compiler's networking libraries. Use the complete OS
+The earlier isolated Analysis checks left a mismatch between the Keld
+locks and the compiler's networking libraries. Use the complete Keld
 workspace when checking dependency selection. Import the [vendor archive](../vendor/README.md)
 into an empty store before running the frozen tests.
 
@@ -171,7 +171,7 @@ Hirsel `a5086f7c` aligned Runner with HTTP/3 1.0.10 and QUIC 1.8.0. The
 root lock, test lock and Mosaic lock must use those same roots. Check all
 three with the matching compiler
 and libraries. The [archive](../vendor/README.md) includes the exact
-published frames. Updating those inputs leaves OS networking paused.
+published frames. Updating those inputs leaves Keld networking paused.
 
 Leave path selection to Fleet. `path_driver.begin_round` reads authenticated
 endpoint state. The caller no longer supplies an advertisement. QUIC now
@@ -190,7 +190,7 @@ stream from direct to relay and back to a changed direct address.
 The newer iroh source `b9c02505135635f0f0687ebbbef75bf37c6ca2ad` selects
 QUIC `980eedff3cb8249a4537caaa956d2addb6e3e468`
 (`sha256:704ffaff8dd23ccc26aa91646cdf73b2713a45f07a28cc4aa73c6d14350bf4f9`).
-The OS does not depend on iroh directly. This pairing is for upstream planning.
+Keld does not depend on iroh directly. This pairing is for upstream planning.
 
 After confirming multipath, validating paths and resolving staged batches,
 Fleet calls `path_driver.observe_path(mut d, mut ep, id, boot)` once each
@@ -211,7 +211,7 @@ one sustained improvement led to one move, with 4,096 unique stream bytes
 delivered before it and another 4,096 afterward. Authenticated Fleet operation,
 placement and installed wake remain unqualified.
 
-Keep OS networking paused. On an authorized integrated run, check that the
+Keep Keld networking paused. On an authorized integrated run, check that the
 original operation has one effect and its own receipt, or remains explicitly
 unconfirmed pending reconciliation. Keep installed wake, G7 and interrupted
 operations on hold.

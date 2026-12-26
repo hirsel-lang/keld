@@ -171,7 +171,7 @@ async function conversations() {
   {
     const p = await page({width: 1280, height: 800});
     await p.goto("http://conversation.localhost/");
-    assert.equal(await p.title(), "Conversation · HirselOS");
+    assert.equal(await p.title(), "Conversation · Keld");
     await p.locator(".account .dot.enabled").waitFor();
     const message = p.getByRole("textbox", {name: "Message"});
     await message.fill("Help me plan the launch");
@@ -273,7 +273,7 @@ async function conversations() {
     assert.deepEqual(second, first);
     assert.deepEqual(first.scope, {tag: "Propose"});
     assert.deepEqual(first.offer, {generation: "3n", model: "acme/large-1"});
-    assert.ok(first.text.startsWith("Hirsel Dev saved context {\"change\":\"home-menu\",\"tip\":\"" + REV + ":7\""));
+    assert.ok(first.text.startsWith("Keld Dev saved context {\"change\":\"home-menu\",\"tip\":\"" + REV + ":7\""));
     assert.equal(await p.locator(".chips .chip").count(), 0);
 
     await p.locator(".head").getByText("Working").waitFor();
@@ -751,7 +751,7 @@ try {
     await dev.goto("https://dev.example.test/" + new URL(expected).hash);
     await dev.waitForFunction(() => !location.hash && document.querySelector("#profile"));
     assert.equal(await dev.evaluate(() => window.opener), null);
-    const claims = {iss:"hirsel-os", aud:"codebase", sub:"owner", exp:Math.floor(Date.now()/1000) + 60};
+    const claims = {iss:"keld", aud:"codebase", sub:"owner", exp:Math.floor(Date.now()/1000) + 60};
     const token = "test." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".fixture";
     const profile = {browser:"https://dev.example.test", project:"Home", version:1,
       codebase:{url:"wss://codebase.example.test/hirsel", token}};
@@ -776,7 +776,7 @@ try {
     const dev = await page({width: 1280, height: 800});
     await dev.goto("https://dev.example.test/?draft");
     const place = (aud, sub) => {
-      const claims = {iss:"hirsel-os", aud, sub, exp:Math.floor(Date.now()/1000) + 60};
+      const claims = {iss:"keld", aud, sub, exp:Math.floor(Date.now()/1000) + 60};
       return {url:"wss://" + aud + ".example.test/hirsel",
         token:"test." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".fixture"};
     };

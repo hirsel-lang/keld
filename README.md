@@ -1,6 +1,6 @@
-# HirselOS
+# Keld
 
-**Essentials** is the default HirselOS desktop. Its three applications use
+**Essentials** is the default Keld desktop. Its three applications use
 ordinary hosted Places. Each serves a web view on its own origin using
 the same [Desktop program](dev/desktop/place/main.hirsel) with a different
 read-only asset directory. Each can be selected independently by member key.
@@ -61,13 +61,13 @@ The [vendor archive](vendor/README.md) contains the pinned Lash revision,
 Desktop assets and dependencies selected by the workspace lock.
 
 Set STORE to a fresh package store beneath the checkout, such as the ignored
-`.hirsel/os-store`, and run the commands from the repository root. Archive
+`.hirsel/keld-store`, and run the commands from the repository root. Archive
 import accepts only paths relative to the working directory. Import the whole
 archive once and use this store for every frozen command. No provider
 connection is required.
 
 ```sh
-hirsel vendor import . --archive vendor/os.hpkg-set --package-store "$STORE"
+hirsel vendor import . --archive vendor/keld.hpkg-set --package-store "$STORE"
 hirsel check --workspace --frozen --package-store "$STORE"
 (cd mosaic && hirsel check place --frozen --package-store "../$STORE")
 hirsel inspect headless.hirsel --frozen --package-store "$STORE" --json

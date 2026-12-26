@@ -101,7 +101,7 @@ fn provide(
         None
     } else {
         let mut policy = jwtbind.issuer_defaults(
-            "hirsel-agents",
+            "keld-agents",
             codebase.auth.AUDIENCE,
             3u8,
             std.jwt.allow(EdDsa),

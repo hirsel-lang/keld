@@ -4,7 +4,7 @@
 @font-face { font-family: "Inter Fallback"; src: local("Arial"), local("Liberation Sans"), local("Arimo"), local("Helvetica"); size-adjust: 106.59%; ascent-override: 90.89%; descent-override: 22.63%; line-gap-override: 0% }
 :root {
   --cream: #fbf6ec; --paper: #f4ede0; --ground: #ece3cf; --ink: #11110f; --body: #2b2a26; --mute: #5e5a50;
-  --red: #cb271f; --ok: #2f6a4a; --ram: var(--red);
+  --red: #cb271f; --ok: #2f6a4a;
   --ink-rgb: 17 17 15; --red-rgb: 203 39 31; --shade-rgb: 17 17 15;
   --move-rgb: 92 79 134; --ok-rgb: 47 106 74; --replay-rgb: 143 99 18; --umber-rgb: 128 85 42; --nvme-rgb: 76 106 136; --remote-rgb: 42 70 101;
   --rule: rgb(var(--ink-rgb) / .14); --rule-strong: rgb(var(--ink-rgb) / .26);
@@ -39,7 +39,6 @@ a { text-decoration: none }
 header { border-bottom: 1px solid var(--rule) }
 .top { height: 58px; display: flex; align-items: center; gap: 14px; padding: 0 24px }
 .brand { display: inline-flex; align-items: center; gap: 9px; color: var(--ink); font: 400 18px/1 var(--display); letter-spacing: -.02em; font-synthesis: none; white-space: nowrap }
-.brand span { color: var(--red) }
 .session { position: relative; margin-left: auto }
 #identity { display: flex; gap: 7px; align-items: center; height: 32px; padding: 0 12px 0 10px; border: 1px solid var(--rule); border-radius: 999px; color: var(--mute); font-size: 13px; font-weight: 500; white-space: nowrap; transition: color .22s var(--ease), border-color .22s var(--ease) }
 #identity:hover, #identity[aria-expanded=true] { color: var(--ink); border-color: var(--rule-strong) }
@@ -59,36 +58,20 @@ header { border-bottom: 1px solid var(--rule) }
 #refresh:disabled { cursor: wait }
 @media (scripting:none) { #results .loading, #state, #refresh { display: none } }
 .loading { display:grid; justify-items:center; gap:14px; padding:26px 0 40px; color:var(--mute); font-size:14px }
-/* The ram is the Hirsel mark grazing as hirsel-site 037c762c draws it (site/home-hill.js MARK, HEAD, BODY,
-   HULL and sheep(), head-down curve from crop(), 60 ticks/s, one 245-tick stand sampled every 15 ticks).
-   Each pose was rasterised offline and every 0.6em x 1em cell took the printable glyph nearest its coverage. */
-.ram { display:grid; margin:0 4ch 0 0; color:var(--ram); font:bold 8px/1 var(--mono); white-space:pre; pointer-events:none; user-select:none }
-.ram > span { grid-area:1/1 }
-.ram > span + span { visibility:hidden }
-.trot { width:18px; height:18px; border-radius:4px; pointer-events:none }
-.trot:not([hidden]) + svg { display:none }
+.monogram { display:grid; margin:0; color:var(--red); font:bold 10px/1 var(--mono); white-space:pre; pointer-events:none; user-select:none }
+.monogram > span { grid-area:1/1 }
+.monogram > span + span { visibility:hidden }
+.refresh-mark { width:18px; height:18px; border-radius:4px; pointer-events:none }
+.refresh-mark:not([hidden]) + svg { display:none }
 @media (prefers-reduced-motion:no-preference) {
-  /* Start just before the first dip so short loads see motion too. */
-  .ram > span { animation:4.25s step-end -2.1s infinite }
-  .ram > span:nth-child(1) { animation-name:ram0 }
-  .ram > span:nth-child(2) { animation-name:ram1 }
-  .ram > span:nth-child(3) { animation-name:ram2 }
-  .ram > span:nth-child(4) { animation-name:ram3 }
-  .ram > span:nth-child(5) { animation-name:ram4 }
-  .ram > span:nth-child(6) { animation-name:ram5 }
-  .ram > span:nth-child(7) { animation-name:ram6 }
-  .ram > span:nth-child(8) { animation-name:ram7 }
-  .trot { animation:graze 1.2s ease-in-out infinite alternate }
+  .monogram > span { animation:shine 1.2s step-end infinite }
+  .monogram > span:nth-child(2) { animation-delay:-.9s }
+  .monogram > span:nth-child(3) { animation-delay:-.6s }
+  .monogram > span:nth-child(4) { animation-delay:-.3s }
+  .refresh-mark { animation:pulse .6s ease-in-out infinite alternate }
 }
-@keyframes ram0 { 0% { visibility:visible } 52.94% { visibility:hidden } }
-@keyframes ram1 { 0% { visibility:hidden } 52.94% { visibility:visible } 58.82% { visibility:hidden } }
-@keyframes ram2 { 0% { visibility:hidden } 58.82% { visibility:visible } 64.71% { visibility:hidden } }
-@keyframes ram3 { 0% { visibility:hidden } 64.71% { visibility:visible } 70.59% { visibility:hidden } }
-@keyframes ram4 { 0% { visibility:hidden } 70.59% { visibility:visible } 76.47% { visibility:hidden } }
-@keyframes ram5 { 0% { visibility:hidden } 76.47% { visibility:visible } 82.35% { visibility:hidden } }
-@keyframes ram6 { 0% { visibility:hidden } 82.35% { visibility:visible } 94.12% { visibility:hidden } }
-@keyframes ram7 { 0% { visibility:hidden } 94.12% { visibility:visible } }
-@keyframes graze { from { transform:none } to { transform:translate(-1px,1.5px) rotate(-9deg) } }
+@keyframes shine { 0% { visibility:visible } 25%,100% { visibility:hidden } }
+@keyframes pulse { from { opacity:.5 } to { opacity:1 } }
 
 main { width: min(808px, calc(100% - 48px)); margin-inline: auto; min-height: calc(100svh - 59px); display: flex; flex-direction: column }
 .heading { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: center; justify-content: space-between; margin: clamp(40px, 8vh, 80px) 0 28px }

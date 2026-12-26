@@ -1,4 +1,4 @@
-// Hirsel Dev web workbench. See API.md for the client interface.
+// Keld Dev web workbench. See API.md for the client interface.
 //
 //   import { mount } from "./dev.js";
 //   const app = mount(element, client, { conversationView });
@@ -14,7 +14,7 @@ import { renderNav } from "./views/nav.js";
 import { createCenter } from "./views/center.js";
 import { createSide } from "./views/side.js";
 
-const STYLE_ID = "hirsel-dev-style";
+const STYLE_ID = "keld-dev-style";
 const NARROW = "(max-width: 899px)";
 const THEMES = ["auto", "light", "dark"];
 
@@ -54,9 +54,10 @@ export function mount(element, client, { conversationView = null, review = null 
   const root = h("div", { class: "hd" }, mast, work, status, switcher, live, dialog);
   element.replaceChildren(root);
 
+  const theme = ws.recall("theme");
   const ui = {
     root,
-    theme: THEMES.includes(read("theme")) ? read("theme") : "auto",
+    theme: THEMES.includes(theme) ? theme : "auto",
     activePane: "code",
     filter: "",
     selection: null,
@@ -68,7 +69,7 @@ export function mount(element, client, { conversationView = null, review = null 
     leaveTo,
     cycleTheme() {
       ui.theme = THEMES[(THEMES.indexOf(ui.theme) + 1) % THEMES.length];
-      write("theme", ui.theme);
+      ws.remember("theme", ui.theme);
       applyTheme();
       paint(new Set(["mast"]));
     },
@@ -89,9 +90,6 @@ export function mount(element, client, { conversationView = null, review = null 
     jumpTo,
   };
 
-  function read(k) { try { return storage ? storage.getItem(`hirsel-dev:${k}`) : null; } catch { return null; } }
-  function write(k, v) { try { if (storage) storage.setItem(`hirsel-dev:${k}`, v); } catch { /* ignore */ } }
-
   function applyTheme() {
     if (ui.theme === "auto") delete root.dataset.theme;
     else root.dataset.theme = ui.theme;
@@ -104,7 +102,7 @@ export function mount(element, client, { conversationView = null, review = null 
   side.append(sidePane.el);
 
   // ── widths and splitters ──
-  const widths = { nav: clampNum(Number(read("nav-w")) || 272, 200, 480), side: clampNum(Number(read("side-w")) || 400, 300, 640) };
+  const widths = { nav: clampNum(Number(ws.recall("nav-w")) || 272, 200, 480), side: clampNum(Number(ws.recall("side-w")) || 400, 300, 640) };
   function clampNum(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function applyWidths() {
     root.style.setProperty("--nav-w", `${widths.nav}px`);
@@ -125,7 +123,7 @@ export function mount(element, client, { conversationView = null, review = null 
       e.preventDefault();
       widths[which] = clampNum(v, lo, hi);
       applyWidths();
-      write(`${which}-w`, String(widths[which]));
+      ws.remember(`${which}-w`, String(widths[which]));
     });
     el.addEventListener("pointerdown", (e) => {
       e.preventDefault();
@@ -138,7 +136,7 @@ export function mount(element, client, { conversationView = null, review = null 
         el.removeEventListener("pointerup", up);
         el.removeEventListener("pointercancel", up);
         root.classList.remove("is-resizing");
-        write(`${which}-w`, String(widths[which]));
+        ws.remember(`${which}-w`, String(widths[which]));
       };
       el.addEventListener("pointermove", move);
       el.addEventListener("pointerup", up);

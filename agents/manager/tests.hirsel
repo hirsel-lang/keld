@@ -30,7 +30,7 @@ fn test_signer(random: Random) -> (String, std.jwt.Signer) {
 }
 
 fn test_ticket(k: std.jwt.Signer, audience: String, subject: String, end: u64) -> Bytes {
-    issued(k, "hirsel-os", audience, subject, end)
+    issued(k, "keld", audience, subject, end)
 }
 
 fn issued(k: std.jwt.Signer, issuer: String, audience: String, subject: String, end: u64) -> Bytes {
@@ -66,11 +66,11 @@ fn each_sign_in_reaches_only_its_own_entries(clock: Clock, random: Random) waits
         test_ticket(signer, "agent-mcp", "alpha", end - 120),
         test_ticket(signer, "accounts", "alpha", end),
         // An agent signs with the sessions' key, for this audience only.
-        issued(signer, "hirsel-agents", "agents", "alpha", end),
-        issued(agent_signer, "hirsel-agents", "accounts", "alpha", end),
-        issued(agent_signer, "hirsel-agents", "agents", "Not A Name", end),
-        issued(agent_signer, "hirsel-agents", "agents", "alpha", end + 100),
-        issued(agent_signer, "hirsel-os", "agent", "personal", end),
+        issued(signer, "keld-agents", "agents", "alpha", end),
+        issued(agent_signer, "keld-agents", "accounts", "alpha", end),
+        issued(agent_signer, "keld-agents", "agents", "Not A Name", end),
+        issued(agent_signer, "keld-agents", "agents", "alpha", end + 100),
+        issued(agent_signer, "keld", "agent", "personal", end),
     ] {
         let Error(Rejected) = bind(g, bad) else {
             fail("unexpected caller")
@@ -81,7 +81,7 @@ fn each_sign_in_reaches_only_its_own_entries(clock: Clock, random: Random) waits
     }
     let Ok(
         Named(agent),
-    ) = bind(g, issued(agent_signer, "hirsel-agents", "agents", "alpha", end)) else {
+    ) = bind(g, issued(agent_signer, "keld-agents", "agents", "alpha", end)) else {
         fail("valid agent refused")
     }
     let Ok(Named(owner)) = bind(g, test_ticket(signer, "agent", "personal", end)) else {

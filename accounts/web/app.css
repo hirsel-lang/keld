@@ -30,7 +30,6 @@ header { border-bottom: 1px solid var(--rule) }
 .top { height: 66px; display: flex; align-items: center; gap: 18px }
 .brand { display: inline-flex; align-items: center; font: bold 15px var(--mono); letter-spacing: .12em; white-space: nowrap }
 .brand img { margin-right: 12px }
-.brand span { color: var(--accent); margin: 0 2px }
 .divider { height: 16px; width: 1px; background: var(--rule) }
 .location { font: 14px var(--mono); color: var(--dim) }
 .live { display: flex; gap: 9px; align-items: center; margin-left: auto; font: 12px var(--mono); white-space: nowrap }

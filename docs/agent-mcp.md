@@ -4,7 +4,7 @@ In Conversation, open the agent's app access dialog and expand **Use from an MCP
 The command names that agent. A deleted agent's name is never used again, so an old
 command can't reach a different agent. Set AGENTS_URL to the trusted Agents Wire URL on
 the owner's host. Use a private terminal with tracing off. Run from the
-HirselOS root with the frozen packages available.
+Keld root with the frozen packages available.
 
 ```sh
 AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp NAME)" \
@@ -16,7 +16,7 @@ The [owner program](../owner/README.md) reads the Agents seed from a
 terminal. For a client that starts the bridge over stdio, issue the credential
 separately and supply it only to the bridge process as AGENT_MCP_JWT_HEX.
 Never give the client the seed. Issue a new credential after 15 minutes.
-The manager checks issuer `hirsel-os`, audience `agent-mcp` and the agent's name
+The manager checks issuer `keld`, audience `agent-mcp` and the agent's name
 in the subject on every connection.
 
 The Agents service decides everything else. It accepts this credential only
@@ -50,7 +50,7 @@ text.
   `request`, `tool` and `arguments` until it returns another outcome. Keep the same request ID throughout.
 - `Unknown`: the outcome cannot be confirmed. Stop. Do not retry, and never
   resend the action with a new `request`, because it may already have taken
-  effect. Ask the owner to check the app in HirselOS.
+  effect. Ask the owner to check the app in Keld.
 
 Changing permissions in Agents takes effect for the next call, and the next
 `app_tools` listing shows the change.

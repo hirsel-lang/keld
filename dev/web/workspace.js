@@ -111,10 +111,17 @@ export class Workspace {
   }
 
   remember(key, value) {
-    try { if (this.storage) this.storage.setItem(`hirsel-dev:${key}`, value); } catch { /* storage may be unavailable */ }
+    try { if (this.storage) this.storage.setItem(`keld-dev:${key}`, value); } catch { /* storage may be unavailable */ }
   }
   recall(key) {
-    try { return this.storage ? this.storage.getItem(`hirsel-dev:${key}`) : null; } catch { return null; }
+    if (!this.storage) return null;
+    try {
+      const current = this.storage.getItem(`keld-dev:${key}`);
+      if (current !== null) return current;
+      const previous = this.storage.getItem(`hirsel-dev:${key}`);
+      if (previous !== null) this.remember(key, previous);
+      return previous;
+    } catch { return null; }
   }
 
   // ── boot and lists ─────────────────────────────────────────────────────

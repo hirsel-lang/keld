@@ -21,7 +21,7 @@ const five = [
   {name: "Agents", icon: "conversation", view: "https://agents.example.test/", access: "Personal",
     description: "Name an agent, give it instructions and write a draft."},
   {name: "Accounts", icon: "accounts", view: "https://accounts.example.test/", access: "View only"},
-  {name: "Hirsel Dev", icon: "dev", view: "https://dev.example.test/", access: "Read only"},
+  {name: "Keld Dev", icon: "dev", view: "https://dev.example.test/", access: "Read only"},
   {name: "Loops", icon: "loops", view: "https://loops.example.test/", access: "Saved in this browser"},
   {name: "Mosaic", icon: "mosaic", view: "https://mosaic.example.test/", access: "Shared board"},
 ];
@@ -74,7 +74,7 @@ async function open(options) {
   page.on("pageerror", e => faults.push(String(e)));
   page.on("console", m => { if (m.type() === "error" && !/503/.test(m.text())) faults.push(m.text()); });
   await page.goto(origin + "/");
-  if (!gate) await page.waitForFunction(() => !document.querySelector("#results .ram"));
+  if (!gate) await page.waitForFunction(() => !document.querySelector("#results .monogram"));
   await page.evaluate(() => document.fonts.ready);
   const typography = await page.evaluate(() => {
     const faces = [...document.fonts].map(f => ({family: f.family.replace(/^["']|["']$/g, ""), weight: f.weight, status: f.status}));
@@ -229,7 +229,7 @@ try {
     await fits(page, label);
     await context.close();
   }
-  // The official ram grazes while the first read waits and holds its first pose under reduced motion.
+  // The Keld monogram animates while the first read waits and holds its first pose under reduced motion.
   for (const [label, viewport, colorScheme, reducedMotion] of [
     ["loading-1440-light", {width: 1440, height: 900}, "light", "no-preference"], ["loading-390-dark", {width: 390, height: 844}, "dark", "reduce"],
   ]) {
@@ -237,17 +237,17 @@ try {
     let release;
     gate = new Promise(resolve => { release = resolve; });
     const {context, page} = await open({viewport, colorScheme, reducedMotion});
-    await page.locator("#results .ram").waitFor();
+    await page.locator("#results .monogram").waitFor();
     const poses = new Set();
     for (let i = 0; i < 12; i++) {
-      poses.add(await page.$$eval(".ram > span", spans => spans.findIndex(span => getComputedStyle(span).visibility === "visible")));
+      poses.add(await page.$$eval(".monogram > span", spans => spans.findIndex(span => getComputedStyle(span).visibility === "visible")));
       await page.waitForTimeout(120);
     }
-    assert.equal(poses.size > 1, reducedMotion !== "reduce", "Ram motion in " + label);
+    assert.equal(poses.size > 1, reducedMotion !== "reduce", "Monogram motion in " + label);
     await fits(page, label);
     gate = null;
     release();
-    await page.waitForFunction(() => !document.querySelector("#results .ram"));
+    await page.waitForFunction(() => !document.querySelector("#results .monogram"));
     assert.equal(await items(page).count(), five.length);
     await context.close();
   }
