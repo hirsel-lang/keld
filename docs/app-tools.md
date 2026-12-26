@@ -55,7 +55,9 @@ its sibling. An owner may select several operations under one key.
 Only the personal owner can read or edit an agent's catalog. The choice is
 `{app, birth, key, expected, allow}`. Copy the opaque `expected` value from
 the reviewed catalog's `version`. It covers both the session book revision
-and the current installation rows. A stale review returns `Conflict`.
+and the current installation rows. A stale review returns `Conflict`. Read
+the grant number from the matching active row in the consent reply. The
+review version cannot be used to calculate it.
 
 One grant covers the selected operations under that key. The session saves
 the exact serialized host selections with the reviewed rows. A changed
@@ -71,11 +73,21 @@ grant and the session checks the caller and current selection again.
 
 ## Execution boundary
 
-A hosted selection requires the serving Place's authenticated App permission
-exchange. The manager can project its inventory from the installation
-snapshot. **Hosted invocation currently returns a denial** until the runtime
-exposes that exchange to serving Places. A signed seven-string Wire call
-cannot stand in for the host's permission caller or bound grant.
+**Hosted calls from Lash and MCP currently return a denial.** A checked
+tool can appear in the inventory before the host authorizes its caller.
+
+Both clients run the tool in the [session Place](../agents/session/main.hirsel).
+The [App](../app.hirsel) gives the manager a `Places` grant to create
+sessions. A session receives its own `places.Seed`. Hirsel's
+`places.hosted_exchange` requires an existing `Places` grant narrowed
+to `Hosted`. Using the manager's grant would identify the manager as the
+caller. The session needs an exchange bound to its own serving birth
+without gaining permission to create Places.
+
+The host also requires the caller and the selected member to belong to
+the same installation. A separately installed app therefore needs explicit
+host support for consent across installations. Neither the manager's
+inventory nor a session signing key can grant that consent.
 
 | Limit | Value |
 | --- | --- |

@@ -45,19 +45,31 @@ fn grant(mut owner: Bridge, name: String, birth: String) -> Result[String, Strin
     }
     let choice = "{\"app\":\"mosaic\",\"birth\":\(std.json.quote(birth)),\"key\":\"sketch_small\",\"allow\":true,\"expected\":\(expected)}"
     let result = call(mut owner, "consent", "{\"name\":\"\(name)\",\"choice\":\(choice)}")?
+    let issued = active_grant(result, birth, tool)?
+    let saved = call(mut owner, "permissions", "{\"arg\":\"\(name)\"}")?
+    if active_grant(saved, birth, tool)? != issued {
+        return Error("grant changed after consent")
+    }
+    Ok(take tool)
+}
+
+fn active_grant(reply: String, birth: String, tool: String) -> Result[u64, String] {
     region r {
-        let doc = std.json.parse(r, result) ?=> |_| "consent"
+        let doc = std.json.parse(r, reply) ?=> |_| "consent"
         let row = at(doc, "/allowed/0")?
+        let id = number(row, "/grant")?
         if size(at(doc, "/allowed")?)? != 1
             || std.json.bool_field(row, "active") != Ok(true)
-            || number(row, "/grant")? != expected + 1
+            || id == 0
+            || label(row, "/permission/app")? != "mosaic"
+            || label(row, "/permission/action")? != "sketch_small"
             || label(row, "/permission/tool")? != tool
             || label(row, "/permission/birth")? != birth
             || label(row, "/permission/key")? != "sketch_small" {
             return Error("wrong grant")
         }
+        Ok(id)
     }
-    Ok(take tool)
 }
 
 fn inventory(mut external: Bridge, tool: String) -> Result[(), String] waits {

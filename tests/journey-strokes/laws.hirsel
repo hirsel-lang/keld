@@ -117,3 +117,25 @@ fn evidence_contract(before: Board, refused: String) -> Result[(), String] {
     }
     Ok(())
 }
+
+@test
+fn consent_uses_the_active_grant_independently_of_review_version() -> Result[(), String] {
+    let permission =
+        "{\"app\":\"mosaic\",\"action\":\"sketch_small\",\"key\":\"sketch_small\",\"birth\":\"board\",\"tool\":\"app_draw\"}"
+    for version in [0u64, 931784127036491u64, int.U64_MAX] {
+        for id in [1u64, 27u64] {
+            let row = "{\"active\":true,\"grant\":\(id),\"permission\":\(permission)}"
+            let reply = "{\"version\":\(version),\"allowed\":[\(row)]}"
+            assert(active_grant(reply, "board", "app_draw")? == id)
+            assert(result.is_err(active_grant(reply, "other", "app_draw")))
+            assert(result.is_err(active_grant(reply, "board", "app_other")))
+            assert(result
+                .is_err(active_grant("{\"allowed\":[\(row),\(row)]}", "board", "app_draw")))
+        }
+    }
+    for bad in ["\"active\":false,\"grant\":1", "\"active\":true,\"grant\":0", "\"active\":true"] {
+        let reply = "{\"allowed\":[{\(bad),\"permission\":\(permission)}]}"
+        assert(result.is_err(active_grant(reply, "board", "app_draw")))
+    }
+    Ok(())
+}
