@@ -18,7 +18,19 @@ fn site_asset(name: String) -> Option[assets.SiteAsset] {
     if string.ends_with(name, ".svg") {
         return Some(assets.SiteAsset(name: string.from(name), content_type: "image/svg+xml"))
     }
-    None
+    let file = match string.strip_prefix(name, "ui/") {
+        Some(rest) => rest,
+        None => string.strip_prefix(name, "essentials-ui/dist/")?,
+    }
+    let content_type = match file {
+        "sdk/compute.wasm" => "application/wasm",
+        "fonts/Geist-Regular.ttf" | "fonts/Geist-SemiBold.ttf" => "font/ttf",
+        "fonts/OFL.txt"
+            | "ui_host_web/web/shaders/post.wgsl"
+            | "ui_host_web/web/shaders/uber.wgsl" => "text/plain; charset=utf-8",
+        _ => return None,
+    }
+    Some(assets.SiteAsset(name: string.from(name), content_type: take content_type))
 }
 
 fn allowlisted(allowlist: String, name: String) -> bool {
@@ -77,6 +89,16 @@ fn respond(
     path: String,
     errors: Stderr,
 ) -> Result[std.http.Response, std.http.HandlerError] waits {
+    serve_asset(std.http.method(req), std.http.target(req), dir, path, Some(errors))
+}
+
+fn serve_asset(
+    method: Bytes,
+    target: Bytes,
+    dir: Dir,
+    path: String,
+    errors: Option[Stderr],
+) -> Result[std.http.Response, std.http.HandlerError] waits {
     let mut routes: Bytes = list.new()
     let Ok(()) = std.file.read_bounded(dir, mut routes, "routes", 4096) else {
         return std.http.response(503, b"", true)
@@ -84,22 +106,31 @@ fn respond(
     let Some(allow) = string.view_utf8(routes) else {
         return std.http.response(503, b"", true)
     }
-    if !permitted(std.http.target(req), allow) {
+    if !permitted(target, allow) {
         return std.http.response(404, b"", true)
     }
     let mut reply = assets.respond_site(
-        std.http.method(req),
-        std.http.target(req),
+        method,
+        target,
         assets.Site(dir, path: string.from(path), find: asset, sdk: true),
-        Some(errors),
+        errors,
     )?
     std.http.header(mut reply, b"Referrer-Policy", b"no-referrer")?
     std.http.header(mut reply, b"Cross-Origin-Opener-Policy", b"same-origin")?
-    std.http.header(
-        mut reply,
-        b"Content-Security-Policy",
-        b"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src wss: ws://127.0.0.1:* ws://localhost:* ws://*.localhost:*; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-    )?
+    if !allowlisted(allow, "essentials-ui/dist/sdk/compute.wasm")
+        && !allowlisted(allow, "ui/sdk/compute.wasm") {
+        std.http.header(
+            mut reply,
+            b"Content-Security-Policy",
+            b"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src wss: ws://127.0.0.1:* ws://localhost:* ws://*.localhost:*; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        )?
+    } else {
+        std.http.header(
+            mut reply,
+            b"Content-Security-Policy",
+            b"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' wss: ws://127.0.0.1:* ws://localhost:* ws://*.localhost:*; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        )?
+    }
     Ok(take reply)
 }
 

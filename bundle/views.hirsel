@@ -94,6 +94,42 @@ fn shared(app: String) -> List[String] {
     }
 }
 
+fn ui_assets(app: String) -> List[(String, String, bool)] {
+    let (source, root) = match app {
+        "mosaic" => ("mosaic/web/ui", "ui"),
+        "conversation" | "inbox" | "surface" => ("essentials-ui/dist", "essentials-ui/dist"),
+        _ => return list.new(),
+    }
+    let mut files: List[(String, String, bool)] = list.new()
+    if app != "mosaic" {
+        list.push(mut files, ("essentials-ui/host.js", "essentials-ui/host.js", false))
+    }
+    for (
+        name,
+        binary,
+    ) in [
+        ("fonts/Geist-Regular.ttf", true),
+        ("fonts/Geist-SemiBold.ttf", true),
+        ("fonts/OFL.txt", false),
+        ("sdk/codec.js", false),
+        ("sdk/compute.wasm", true),
+        ("sdk/index.js", false),
+        ("ui_host_web/web/a11y_dom.js", false),
+        ("ui_host_web/web/frame_trace.js", false),
+        ("ui_host_web/web/host.js", false),
+        ("ui_host_web/web/notify.js", false),
+        ("ui_host_web/web/outcome.js", false),
+        ("ui_host_web/web/presenter.js", false),
+        ("ui_host_web/web/renderer_webgl2.js", false),
+        ("ui_host_web/web/renderer_webgpu.js", false),
+        ("ui_host_web/web/shaders/post.wgsl", false),
+        ("ui_host_web/web/shaders/uber.wgsl", false),
+    ] {
+        list.push(mut files, ("\(source)/\(name)", "\(root)/\(name)", binary))
+    }
+    take files
+}
+
 fn view_files(input: Dir, p: Plan, mut bundle: Bundle) -> Result[(), String] waits {
     let dev = p.app == "dev"
     let root = if dev {
@@ -109,6 +145,14 @@ fn view_files(input: Dir, p: Plan, mut bundle: Bundle) -> Result[(), String] wai
     capture(input, html, "index.html", mut bundle)?
     for name in p.assets {
         capture(input, "\(root)/\(name)", name, mut bundle)?
+    }
+    for (source, path, binary) in ui_assets(p.app) {
+        if binary {
+            let body = read_bytes(input, source, 8388608u64)?
+            add(mut bundle, path, take body)?
+        } else {
+            capture(input, source, path, mut bundle)?
+        }
     }
     for name in shared(p.app) {
         capture(input, name, name, mut bundle)?

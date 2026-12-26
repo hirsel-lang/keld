@@ -36,7 +36,7 @@ fn plain(path: String) -> bool {
 // Check every directory on the way down. Even a link to another public input
 // directory must not substitute a different application's files. A narrowed
 // Dir stays open until the program ends, so stat each one instead.
-fn read(input: Dir, path: String, ceiling: u64) -> Result[Bytes, String] waits {
+fn read_bytes(input: Dir, path: String, ceiling: u64) -> Result[Bytes, String] waits {
     if !plain(path) {
         return Error("invalid input path")
     }
@@ -59,7 +59,15 @@ fn read(input: Dir, path: String, ceiling: u64) -> Result[Bytes, String] waits {
     }
     let mut body: Bytes = list.new()
     std.file.read_bounded(input, mut body, path, ceiling) ?=> |_| "unreadable or oversized \(path)"
-    if list.len(body) == 0 || option.is_none(string.view_utf8(body)) {
+    if list.len(body) == 0 {
+        return Error("empty asset at \(path)")
+    }
+    Ok(take body)
+}
+
+fn read(input: Dir, path: String, ceiling: u64) -> Result[Bytes, String] waits {
+    let body = read_bytes(input, path, ceiling)?
+    if option.is_none(string.view_utf8(body)) {
         return Error("expected nonempty UTF-8 at \(path)")
     }
     Ok(take body)

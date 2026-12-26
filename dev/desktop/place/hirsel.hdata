@@ -31,6 +31,14 @@ pkg_v1.Package(
         sources: [("tests.hirsel", "main")],
         root_limit: Some(67108864),
         grants: [],
-        runs: [],
+        runs: [
+            (
+                "local/desktop@1/main/installed_mosaic_routes",
+                TestRun(
+                    group: Some("mosaic"),
+                    grant_change: Some(ReplaceDirs([ReadOnlyDir("out/web")])),
+                ),
+            ),
+        ],
     )),
 )

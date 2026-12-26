@@ -13,7 +13,9 @@ Use a fresh staging directory, with no existing `out/essentials`. For example,
 with the populated default package store and STAGE outside the checkout:
 
 ```sh
-mkdir -p "$STAGE/input/dev" "$STAGE/input/clients" "$STAGE/out"
+node essentials-ui/build.mjs
+mkdir -p "$STAGE/input/dev" "$STAGE/input/clients" "$STAGE/input/essentials-ui" "$STAGE/out"
+cp -R essentials-ui/host.js essentials-ui/dist "$STAGE/input/essentials-ui/"
 cp -R conversation inbox surface web "$STAGE/input/"
 cp -R dev/bindings "$STAGE/input/dev/"
 hirsel sdk ts agents/manager --frozen --browser-only --output "$STAGE/input/clients/agent/sdk/agent"
@@ -56,7 +58,6 @@ Hirsel toolchain and the frozen dependencies available, run
 
 ```sh
 hirsel check bundle --frozen
-hirsel test --all bundle --frozen --grant Fs --rerun
 hirsel build bundle --frozen --output "$STAGE/bundle"
 ```
 
@@ -83,15 +84,33 @@ bundle, use a fresh output directory and pass the recorded digest. A mismatch
 fails before writing. Files are staged in a temporary directory, then renamed
 together without replacing an existing `out/web`.
 
+### Mosaic
+
+Build the Hirsel UI view before staging `mosaic/web`. Generate the service SDK
+inside Mosaic's workspace. The UI compute SDK lives separately under `web/ui/sdk`.
+
+```sh
+node mosaic/ui/build.mjs
+mkdir -p "$STAGE/input/mosaic" "$STAGE/input/dev" "$STAGE/input/clients/mosaic" "$STAGE/out"
+cp -R mosaic/web "$STAGE/input/mosaic/"
+cp -R dev/bindings "$STAGE/input/dev/"
+(cd mosaic && hirsel sdk ts place --browser-only --output sdk/mosaic)
+cp -R mosaic/sdk "$STAGE/input/clients/mosaic/"
+(cd "$STAGE" && ./bundle mosaic)
+```
+
+With the resulting tree at `out/web` under the Keld root, exercise the installed
+desktop handler with `hirsel test --all dev/desktop/place --grant Fs --exact local/desktop@1/main/installed_mosaic_routes`.
+
 ## Public inputs
 
 | VIEW | Browser sources under input | Required SDK components |
 | --- | --- | --- |
 | loops | loops/web | none |
 | accounts | accounts/web and dev/bindings | accounts |
-| conversation | conversation/web, web/lib and dev/bindings | agent, accounts |
-| inbox | inbox/web, web/lib and dev/bindings | codebase |
-| surface | surface/web, web/lib and dev/bindings | codebase |
+| conversation | conversation/web, essentials-ui, web/lib and dev/bindings | agent, accounts |
+| inbox | inbox/web, essentials-ui, web/lib and dev/bindings | codebase |
+| surface | surface/web, essentials-ui, web/lib and dev/bindings | codebase |
 | mosaic | mosaic/web and dev/bindings | mosaic |
 | dev | dev/web, web/lib and dev/bindings | codebase |
 | dev-compiler | dev/web, web/lib and dev/bindings | codebase, compiler |
@@ -120,8 +139,10 @@ version 2 manifest and its component-specific entry identity. The copy of the
 manifest in the generated `codec.js`, which `entries.js` reads, must match. Mosaic requires its board query and
 uses the artist subject. Review the inventory and `codec.js` format when upgrading
 Hirsel. Limits are 16 KiB per module list, 2 MiB per SDK manifest, 8 MiB per
-other file and 32 MiB for the assembled tree. Inputs must be nonempty UTF-8
-regular files. No symlink component is accepted below the granted roots.
+other file and 32 MiB for the assembled tree. Inputs must be nonempty regular
+files. Only the two Geist fonts and the compute Wasm module in each reviewed
+UI inventory accept binary data. All other inputs require UTF-8. No symlink
+component is accepted below the granted roots.
 
 Keep both trees quiescent and exclusive to the build. Supply only reviewed
 public files. Never stage credentials, operator state, private configuration

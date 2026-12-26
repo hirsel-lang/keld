@@ -18,6 +18,15 @@ fn stage_view(dir: Dir, name: String) waits {
     for path in p.assets {
         fixture(dir, "\(root)/\(path)", path)
     }
+    for (source, path, binary) in ui_assets(p.app) {
+        if result.is_err(std.dir.stat(dir, source)) {
+            if binary {
+                result.unwrap(write_asset(dir, source, b"\x00\xff\x80"))
+            } else {
+                fixture(dir, source, path)
+            }
+        }
+    }
     for path in shared(p.app) {
         if result.is_err(std.dir.stat(dir, path)) {
             fixture(dir, path, path)
@@ -228,7 +237,7 @@ fn conversation_clients_must_agree(dir: Dir) waits {
     assert(result.is_err(public_files(dir, "conversation")))
     stage_sdk(dir, "accounts", "\x03hirsel%2Eai%2Finference@1/main/status()->()")
     let bundle = result.unwrap(public_files(dir, "conversation"))
-    assert(list.len(bundle.files) == 12 + 10 + list.len(browser_modules()))
+    assert(list.len(bundle.files) == 12 + 17 + 10 + list.len(browser_modules()))
     let client = result.unwrap(std.dir.narrow(dir, "clients/accounts/sdk/client"))
     result.unwrap(std.file.replace(client, "live.js", b"different"))
     let _ = result.unwrap(std.dir.create_dir_all(dir, "out"))
@@ -269,12 +278,41 @@ fn mosaic_requires_the_reviewed_identity_in_both_files(dir: Dir) waits {
     stage_view(dir, "mosaic")
     let board = "\x03local%2Fmosaic@1/mosaic/board()->()"
     stage_sdk(dir, "mosaic", board)
+    let source = result.unwrap(std.dir.narrow(dir, "mosaic/web"))
+    let binaries = [
+        "ui/sdk/compute.wasm",
+        "ui/fonts/Geist-Regular.ttf",
+        "ui/fonts/Geist-SemiBold.ttf",
+    ]
+    fixture(source, "ui/sdk/extra.wasm", "unlisted")
+    let sha = receipt(result.unwrap(public_files(dir, "mosaic")))
     let line = result.unwrap(assemble(dir, dir, "mosaic", None))
     assert(string.contains(line, "mosaic"))
-    assert(
-        result.unwrap(read(dir, "web/routes", 4096u64))
-            == b"|app.css|app.js|bindings/start.js|bindings/view.js|bindings/wire.js|entry.js|model.js|",
-    )
+    assert(string.contains(line, sha))
+    let routes = result.unwrap(string.from_utf8(result.unwrap(read(dir, "web/routes", 4096u64))))
+    assert(string.starts_with(
+        routes,
+        "|app.css|app.js|bindings/start.js|bindings/view.js|bindings/wire.js|entry.js|model.js|ui/",
+    ))
+    assert(!string.contains(routes, "extra.wasm"))
+    assert(result.is_err(std.dir.stat(dir, "web/ui/sdk/extra.wasm")))
+    for path in binaries {
+        let parent = result.unwrap(std.dir.narrow(source, option.unwrap(std.path.parent(path))))
+        assert(string.contains(routes, "|\(path)|"))
+        assert(result.unwrap(read_bytes(dir, "web/\(path)", 3u64)) == b"\x00\xff\x80")
+        result.unwrap(std.file.replace(parent, std.path.name(path), b"\x00\xfe\x80"))
+        assert(receipt(result.unwrap(public_files(dir, "mosaic"))) != sha)
+        result.unwrap(std.file.replace(parent, std.path.name(path), b""))
+        assert(result.is_err(public_files(dir, "mosaic")))
+        result.unwrap(std.file.replace(parent, std.path.name(path), b"\x00\xff\x80"))
+    }
+    for path in ["ui/fonts/OFL.txt", "ui/ui_host_web/web/shaders/post.wgsl", "ui/sdk/index.js"] {
+        let parent = result.unwrap(std.dir.narrow(source, option.unwrap(std.path.parent(path))))
+        result.unwrap(std.file.replace(parent, std.path.name(path), b"\xff"))
+        assert(result.is_err(public_files(dir, "mosaic")))
+        result.unwrap(std.file.replace(parent, std.path.name(path), string.as_bytes(path)))
+    }
+    assert(receipt(result.unwrap(public_files(dir, "mosaic"))) == sha)
     let js = result
         .unwrap(string.from_utf8(result.unwrap(read(dir, "web/bindings/view.js", 1024u64))))
     assert(string.contains(js, "subject: \"artist\""))
@@ -326,6 +364,12 @@ fn essentials_are_separate_and_installed_together(dir: Dir) waits {
         let routes = result.unwrap(string.from_utf8(result.unwrap(read(root, "routes", 4096))))
         assert(string.contains(routes, "|web/lib/review.js|"))
         assert(!string.contains(routes, "editor.js"))
+        assert(string.contains(routes, "|essentials-ui/host.js|"))
+        assert(string.contains(routes, "|essentials-ui/dist/sdk/compute.wasm|"))
+        assert(
+            result.unwrap(read_bytes(root, "essentials-ui/dist/sdk/compute.wasm", 3))
+                == b"\x00\xff\x80",
+        )
         for component in ["codebase", "agent", "accounts", "compiler"] {
             let present = result.is_ok(std.dir.stat(root, "sdk/\(component)/entries.js"))
             assert(
