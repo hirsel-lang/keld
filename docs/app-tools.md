@@ -84,10 +84,17 @@ to `Hosted`. Using the manager's grant would identify the manager as the
 caller. The session needs an exchange bound to its own serving birth
 without gaining permission to create Places.
 
-The host also requires the caller and the selected member to belong to
-the same installation. A separately installed app therefore needs explicit
-host support for consent across installations. Neither the manager's
-inventory nor a session signing key can grant that consent.
+Hirsel `e58ee7476a27` lets an operator who owns both installations on
+the same host approve an exact offer on a separately installed app. Set
+`AppHostedCaller.install_id` to the installation that owns the session
+Place and supply that Place's physical name and current birth. Keep the
+target app's installation ID in `AppSelection.scope.install_id`. A paired
+caller remains limited to its paired installation.
+
+The host checks both sides on every use, including receipt recovery.
+Withdrawing the selection, ending the session, or replacing either birth
+or activation stops pending calls and prevents further recovery. Fresh
+consent cannot revive a request made under withdrawn consent.
 
 | Limit | Value |
 | --- | --- |
