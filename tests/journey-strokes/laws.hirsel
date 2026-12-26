@@ -1,0 +1,49 @@
+// Check the oracle independently, with no grants, endpoints or journey output.
+@test
+fn guarded_boundary_and_readback() -> Result[(), String] {
+    let mut cells: Bytes = []
+    for i in 0u64 .. 432u64 {
+        list.push(mut cells, int.narrow(i % 13))
+    }
+    let before = Board(version: 23, cells: take cells, history: "[]")
+    let ok = "{\"ok\":{\"Applied\":{\"stroke\":\"23\",\"version\":\"24\"}}}"
+    let refused = "{\"error\":{\"Invalid\":\"small stroke limit is 16 cells\"}}"
+    receipt(ok, 16, before)?
+    receipt(refused, 17, before)?
+    assert(!result.is_ok(receipt(ok, 17, before)))
+    assert(!result.is_ok(receipt(refused, 16, before)))
+    assert(!result.is_ok(receipt("{\"error\":{\"Invalid\":\"bad request\"}}", 17, before)))
+    assert(!result.is_ok(receipt("{\"tag\":\"Denied\"}", 17, before)))
+    let mut ids: List[String] = []
+    for lash in [true, false] {
+        for n in [16u64, 17u64] {
+            let wanted = stroke(before, lash, n)
+            assert(!list.contains(ids, wanted.request))
+            list.push(mut ids, clone(wanted.request))
+            let mut changed = 0u64
+            for i in 0u64 .. 432u64 {
+                if before.cells[i] != wanted.cells[i] {
+                    changed += 1
+                }
+            }
+            assert(changed == n)
+            region r {
+                let doc = std.json.parse(r, wanted.arguments) ?=> |_| "arguments"
+                let pixels = at(doc, "/pixels")?
+                assert(size(pixels)? == n)
+                for i in 0u64 .. n {
+                    let p = at(pixels, "/\(i)")?
+                    let index = number(p, "/at")?
+                    assert(number(p, "/from")? == int.widen(before.cells[index]))
+                    assert(number(p, "/to")? == int.widen(wanted.cells[index]))
+                }
+            }
+            let mut damaged = clone(before)
+            damaged.cells = clone(wanted.cells)
+            assert(!result.is_ok(unchanged(before, damaged)))
+            damaged.version += 1
+            assert(!result.is_ok(committed(before, damaged, wanted)))
+        }
+    }
+    Ok(())
+}

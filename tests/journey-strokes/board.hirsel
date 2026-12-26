@@ -1,0 +1,165 @@
+type Board {
+    version: u64,
+    cells: Bytes,
+    history: String,
+}
+
+type Stroke {
+    arguments: String,
+    pixels: String,
+    request: String,
+    device: String,
+    cells: Bytes,
+}
+
+// Use current logical colours, including nonempty boards left by the touch clients.
+// Both boundaries use the same prefix. Every guard is current and every tile changes.
+fn stroke(before: Board, lash: bool, n: u64) -> Stroke {
+    let device = if lash {
+        "journey-lash"
+    } else {
+        "journey-mcp"
+    }
+    let start = if lash {
+        384u64
+    } else {
+        408u64
+    }
+    let mut cells = clone(before.cells)
+    let mut pixels = "["
+    let mut id: Bytes = []
+    for i in 0u64 .. 16u64 {
+        list.push(mut id, int.narrow(start + n + i - 256))
+    }
+    for i in 0u64 .. n {
+        let index = start + i
+        let old = cells[index]
+        let colour = old % 12u8 + 1u8
+        cells[index] = colour
+        if i != 0 {
+            string.push(mut pixels, ",")
+        }
+        string.push(mut pixels, "{\"at\":\(index),\"from\":\(old),\"to\":\(colour)}")
+    }
+    string.push(mut pixels, "]")
+    let encoded = std.base64.encode_string(id)
+    let arguments = "{\"request\":\"\(encoded)\",\"device\":\"\(device)\",\"pixels\":\(pixels)}"
+    Stroke(
+        arguments: take arguments,
+        pixels: take pixels,
+        request: std.hex.encode(id),
+        device: take device,
+        cells: take cells,
+    )
+}
+
+fn rows(mut artist: Bridge, slot: String) -> Result[String, String] waits {
+    let uri = "hirsel://place/mosaic/\(slot)"
+    let reply = rpc(mut artist, "resources/read", "{\"uri\":\"\(uri)\"}")?
+    region r {
+        let doc = std.json.parse(r, reply) ?=> |_| "invalid resource"
+        if label(doc, "/contents/0/uri")? != uri {
+            return Error("wrong resource")
+        }
+        let cut = std.json.parse(r, label(doc, "/contents/0/text")?) ?=> |_| "invalid image"
+        if label(cut, "/tag")? != "Cut"
+            || std.json.bool_field(cut, "complete") != Ok(true)
+            || label(cut, "/value/tag")? != "Allowed"
+            || label(cut, "/coverage/0/slot")? != slot {
+            return Error("artist query incomplete")
+        }
+        Ok(json(at(cut, "/rows")?))
+    }
+}
+
+fn snapshot(mut artist: Bridge) -> Result[Board, String] waits {
+    let board = rows(mut artist, "board")?
+    let history = rows(mut artist, "strokes")?
+    region r {
+        let data = std.json.parse(r, board) ?=> |_| "invalid board"
+        let log = std.json.parse(r, history) ?=> |_| "invalid history"
+        let mut version = 0u64
+        let mut cells: Bytes = []
+        if size(data)? == 0 {
+            for _i in 0u64 .. 432u64 {
+                list.push(mut cells, 0u8)
+            }
+        } else {
+            if size(data)? != 1
+                || label(data, "/0/slot")? != "board"
+                || label(data, "/0/value/tag")? != "Some" {
+                return Error("board rows")
+            }
+            version = number(data, "/0/value/value/version")?
+            cells = std.hex.decode_string(label(data, "/0/value/value/cells")?) ?=> |_| "cell bytes"
+        }
+        if list.len(cells) != 432 || size(log)? != order.min(version, 96u64) {
+            return Error("board/history dimensions")
+        }
+        for colour in cells {
+            if colour > 12u8 {
+                return Error("invalid colour")
+            }
+        }
+        Ok(Board(version, cells: take cells, history: take history))
+    }
+}
+
+fn unchanged(before: Board, after: Board) -> Result[(), String] {
+    if before.version != after.version
+        || before.cells != after.cells
+        || before.history != after.history {
+        return Error("refusal or replay mutated Mosaic")
+    }
+    Ok(())
+}
+
+fn committed(before: Board, after: Board, wanted: Stroke) -> Result[(), String] {
+    if after.version != before.version + 1 || after.cells != wanted.cells {
+        return Error("unexpected version or cells")
+    }
+    region r {
+        let log = std.json.parse(r, after.history) ?=> |_| "history JSON"
+        let mut found = 0u64
+        for i in 0u64 .. size(log)? {
+            let item = at(log, "/\(i)/value/value")?
+            if label(item, "/request")? == wanted.request {
+                found += 1
+                if number(item, "/version")? != after.version
+                    || label(item, "/device")? != wanted.device
+                    || json(at(item, "/pixels")?) != wanted.pixels
+                    || label(item, "/undoes/tag")? != "None"
+                    || label(item, "/undone_by/tag")? != "None" {
+                    return Error("wrong stroke readback")
+                }
+            }
+        }
+        if found != 1 {
+            return Error("expected one matching stroke")
+        }
+    }
+    Ok(())
+}
+
+type Receipt: codec {
+    stroke: u64,
+    version: u64,
+}
+
+type Accepted: codec = Applied(Receipt)
+
+type Rejected: codec = Invalid(String)
+
+fn receipt(text: String, n: u64, before: Board) -> Result[(), String] {
+    let format: std.json.Format[
+        Result[Accepted, Rejected],
+    ] = std.json.typed() ?=> |_| "receipt schema"
+    let answer = std.json.from_string(format, text, 65536) ?=> |_| "invalid Mosaic result"
+    match answer {
+        Error(Invalid("small stroke limit is 16 cells")) if n == 17 => Ok(()),
+        Ok(
+            Applied(r),
+        ) if n == 16 && r.stroke == before.version && r.version == before.version + 1 => Ok(()),
+        _ => Error("wrong Mosaic receipt or limit refusal"),
+    }
+}

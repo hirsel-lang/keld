@@ -1,0 +1,21 @@
+pkg_v1.Workspace(
+    members: [],
+    root_package: Some(Package(
+        name: "local/journey_strokes",
+        version: "1.0.0",
+        min_hirsel: "0.6.0",
+        charge: ChargeV1,
+        sources: [
+            ("main.hirsel", "main"),
+            ("bridge.hirsel", "main"),
+            ("board.hirsel", "main"),
+            ("agents.hirsel", "main"),
+        ],
+        dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+        program: Some(Program(grants: Some([
+            Clock, HostExec, Stdin, Stdout, Stderr,
+        ]))),
+        tests: Some(Tests(sources: [("laws.hirsel", "main")], grants: [], runs: [])),
+        build: Some(Build(root_limit: Some(134217728))),
+    )),
+)
