@@ -29,10 +29,38 @@ function mark(item, kind) {
   return node;
 }
 function status(item) {
+  if (item.recovery) return item.access + " · " + item.recovery;
   if (item.type === "Linked") return item.access || "Linked";
   if (!item.birth) return "Not provisioned";
   if (item.remoteLocal) return "Local to the Hub machine";
   return item.type === "Installed" ? "Site access unavailable" : "No browser view";
+}
+function destinations(choices, id) {
+  const group = el("div", "destinations");
+  const preview = el("div", "preview");
+  preview.id = id;
+  preview.hidden = true;
+  preview.setAttribute("aria-live", "polite");
+  const controls = choices.map(choice => {
+    const control = button(choice.label, "pill", () => {
+      const open = control.getAttribute("aria-expanded") !== "true";
+      for (const other of controls) other.setAttribute("aria-expanded", String(open && other === control));
+      preview.hidden = !open;
+      preview.replaceChildren();
+      if (!open) return;
+      const launch = el("a", "pill", "Continue ↗");
+      launch.href = choice.href;
+      launch.target = "_blank";
+      launch.rel = "noopener noreferrer";
+      launch.setAttribute("aria-label", "Continue · " + choice.title);
+      preview.append(el("strong", "", choice.title), el("p", "", choice.detail), launch);
+    });
+    control.setAttribute("aria-expanded", "false");
+    control.setAttribute("aria-controls", id);
+    return control;
+  });
+  group.append(...controls, preview);
+  return group;
 }
 function details(item, id) {
   const panel = el("div", "details");
@@ -42,12 +70,16 @@ function details(item, id) {
   if (!item.view) panel.append(el("p", "", unavailableReason(item)));
   const facts = el("dl");
   for (const [label, value] of [
+    ["View revision", item.revision], ["Accepted source", item.acceptedSource],
+    ["Running release", item.release], ["Requested release", item.target], ["Operation", item.operation],
     ["Address", item.view && new URL(item.view).host], ["Instance", item.birth],
     ["Activation", item.activation], ["Endpoint", item.endpoint], ["Key", item.key],
   ]) {
     if (value) facts.append(el("dt", "", label), el("dd", "", value));
   }
   if (facts.childElementCount) panel.append(facts);
+  if (item.recovery) panel.append(button("Check running release", "pill", () => load()));
+  if (item.choices?.length) panel.append(destinations(item.choices, id + "-choice"));
   if (item.view) {
     const copy = button("Copy link", "copy", async () => {
       try { await navigator.clipboard.writeText(item.view); copy.textContent = "Copied"; }
@@ -110,7 +142,7 @@ function render() {
   } else results.replaceChildren(...empty());
   if (focused) {
     const again = [...results.querySelectorAll(".item")].find(node => node.dataset.id === focused.dataset.id);
-    (again?.querySelector("." + focusRole) ?? search).focus();
+    (again?.querySelector("." + (focusRole || "more")) ?? search).focus();
   }
   for (const btn of filters.children) btn.setAttribute("aria-pressed", btn.dataset.category === category);
 }

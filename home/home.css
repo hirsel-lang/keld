@@ -143,6 +143,13 @@ a.go { transition: color .22s var(--ease) }
 .details dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 18px; margin-bottom: 14px; font-size: 13px }
 .details dt { color: var(--mute) }
 .details dd { color: var(--body); font: 12px/1.66 var(--mono); overflow-wrap: anywhere; user-select: all }
+.destinations { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 14px; overflow-wrap: anywhere }
+.destinations .pill { white-space: normal; text-align: left }
+.destinations [aria-expanded=true] { color: var(--ink); background: var(--ground); border-color: var(--ink) }
+.destinations .preview { flex: 1 0 100%; min-width: 0; padding: 14px 16px; background: var(--paper); border-radius: 8px }
+.preview strong { color: var(--ink); font-weight: 600 }
+.preview p { margin-top: 4px; color: var(--mute); font-size: 14px }
+.details > .pill + .copy { margin-left: 8px }
 .empty { padding: 40px 0; color: var(--mute); text-align: center; font-size: 15px }
 footer { margin-top: auto; padding: 48px 0 28px; color: var(--mute); font-size: 12px }
 @media (hover: none) { kbd, .arrow { display: none } }

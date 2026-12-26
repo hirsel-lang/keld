@@ -33,13 +33,87 @@ function instance(reach, home) {
   return {birth, endpoint: url.href, remoteLocal};
 }
 
+function displayLink(raw, home) {
+  const url = address(raw, home);
+  if (url.pathname === "/hirsel/handoff") throw new Error("Handoff is not a display link");
+  if (local(url.hostname) && !local(home.hostname)) throw new Error("Local link on a remote home");
+  return url.href;
+}
+
+const named = value => typeof value === "string" && value.trim() !== "";
+const decimal = value => typeof value === "string" && /^\d+$/.test(value);
+
+function recovery(upgrade, running) {
+  if (!named(upgrade.operation) || !decimal(upgrade.generation) || !named(upgrade.expected) || !named(upgrade.template) ||
+      !decimal(upgrade.activation)) throw new Error("Invalid saved upgrade");
+  const pending = "Activation unconfirmed. Check the running release before making another change.";
+  if (!running) return pending;
+  if (running.birth !== upgrade.expected || running.generation !== upgrade.generation)
+    return "The instance changed. Review the replacement.";
+  if (BigInt(running.activation) <= BigInt(upgrade.activation)) return pending;
+  return running.release === upgrade.template ? "The requested release is running." :
+    "A different release is running. Review it before making another change.";
+}
+
+function destination(link, home) {
+  const d = link.destination;
+  if (!named(d.id) || !["reference", "copy"].includes(d.kind)) throw new Error("Invalid destination");
+  const remote = d.kind === "reference";
+  const row = {
+    id: d.kind + "/" + d.id, type: "Linked", icon: link.icon, description: link.description,
+    name: link.name + (remote ? " · My view" : " · My Home"),
+    access: remote ? "Saved reference" : "Independent copy", view: null,
+  };
+  if (d.state !== "available") {
+    row.access += d.state === "revoked" ? " · Access revoked" : " · Unavailable";
+    row.reason = d.state === "revoked" ? "Access ended. Independent copies are unchanged." :
+      "This destination is unavailable. Refresh to check again.";
+    return row;
+  }
+  row.view = displayLink(link.view, home);
+  if (link.access) row.access += " · " + link.access;
+  const {running, owner, upgrade} = d;
+  if (running) {
+    if (!named(running.birth) || !decimal(running.generation) || !decimal(running.activation) || !named(running.release))
+      throw new Error("Invalid running release");
+    row.generation = running.generation;
+    row.birth = running.birth;
+    row.activation = running.activation;
+    row.release = running.release;
+  }
+  if (named(d.revision)) row.revision = d.revision;
+  if (named(d.acceptedSource)) row.acceptedSource = d.acceptedSource;
+  if (upgrade) {
+    row.recovery = recovery(upgrade, running);
+    row.operation = upgrade.operation;
+    row.target = upgrade.template;
+  }
+  const choices = row.choices = [];
+  if (d.editView) choices.push({label: "Change my view", title: "Changing my view",
+    detail: "Only my presentation changes. The app and its data stay where they are.", href: displayLink(d.editView, home)});
+  if (!upgrade && running && owner?.canActivate === true && owner.generation === running.generation && owner.birth === running.birth &&
+      owner.activation === running.activation && owner.review) {
+    choices.push({label: "Change for everyone", title: "Changing " + link.name + " for everyone",
+      detail: "Review the release in the owner client. A proposal still needs approval.", href: displayLink(owner.review, home)});
+  }
+  if (d.fresh) choices.push({label: "Start my own", title: "Start fresh in My Home",
+    detail: "Install a separate app with blank data.", href: displayLink(d.fresh, home)});
+  const offer = d.export;
+  if (named(offer?.key) && named(offer.content) && offer.view) {
+    choices.push({key: offer.key, label: "Copy " + offer.content, title: "Copy " + offer.content + " to My Home",
+      detail: "Import only the offered content. History and future changes stay with the original.",
+      href: displayLink(offer.view, home)});
+  }
+  return row;
+}
+
 export function catalog(data, home) {
   const rows = [];
   if (!Array.isArray(data.links) || (data.hub !== null &&
       (!Array.isArray(data.hub.apps) || !Array.isArray(data.hub.services)))) throw new Error("Invalid catalog");
   if (data.hub !== null) {
     for (const app of data.hub.apps) {
-      if (typeof app.activation !== "string" || !/^\d+$/.test(app.activation)) throw new Error("Invalid activation");
+      if (!decimal(app.activation)) throw new Error("Invalid activation");
       rows.push({id: "app/" + app.key, type: "Installed", name: appName(app.key), key: app.key,
         activation: app.activation, ...instance(app.reach, home), view: null});
     }
@@ -52,11 +126,12 @@ export function catalog(data, home) {
   }
   for (const link of data.links) {
     if (typeof link.name !== "string" || !link.name) throw new Error("Invalid link");
-    const url = address(link.view, home);
-    // Front reserves this path for a private form POST from the owner page.
-    if (url.pathname === "/hirsel/handoff") throw new Error("Handoff is not a display link");
-    if (local(url.hostname) && !local(home.hostname)) throw new Error("Local link on a remote home");
-    rows.push({id: "link/" + url.href, name: link.name, type: "Linked", view: url.href,
+    if (link.destination !== undefined) {
+      rows.push(destination(link, home));
+      continue;
+    }
+    const view = displayLink(link.view, home);
+    rows.push({id: "link/" + view, name: link.name, type: "Linked", view,
       description: link.description, access: link.access, icon: link.icon});
   }
   if (new Set(rows.map(r => r.id)).size !== rows.length) throw new Error("Duplicate catalog item");
@@ -64,6 +139,7 @@ export function catalog(data, home) {
 }
 
 export function unavailableReason(item) {
+  if (item.reason) return item.reason;
   if (!item.birth) return "This service has not been provisioned.";
   if (item.remoteLocal) return "This address is local to the Hub machine.";
   if (item.type === "Installed") return "Opening this app requires owner approval. This catalog can only show its details.";
@@ -73,5 +149,5 @@ export function unavailableReason(item) {
 export function matching(rows, category, query) {
   const terms = query.trim().toLowerCase().split(/\s+/);
   return rows.filter(r => (category === "All" || r.type === category) && terms.every(term =>
-    [r.name, r.description, r.birth, r.key, r.view, r.endpoint, r.type].join(" ").toLowerCase().includes(term)));
+    [r.name, r.access, r.description, r.birth, r.key, r.view, r.endpoint, r.type].join(" ").toLowerCase().includes(term)));
 }

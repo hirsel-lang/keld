@@ -258,3 +258,134 @@ test("Home bundles local WOFF2 fonts with official @font-face declarations and n
     assert.equal(bytes.subarray(0, 4).toString("ascii"), "wOF2", file + " must be valid WOFF2");
   }
 });
+
+const running = {birth: "board", generation: "5", activation: "9007199254740992", release: "v1"};
+const owner = {...running, canActivate: true, review: "https://owner.example.test/review"};
+const drawing = {key: "drawing-v1", content: "the drawing", view: "https://copy.example.test/drawing"};
+const board = destination => ({
+  name: "Ada’s board", view: "https://board.example.test/", icon: "mosaic",
+  destination: {id: "grid", kind: "reference", state: "available", running,
+    revision: "grid-1", editView: "https://edit.example.test/grid", ...destination},
+});
+const inventory = (...links) => ({hub: {apps: [], services: []}, links,
+  session: {label: "Owner", name: "Ada", method: "Signed in"}});
+const upgrade = {expected: running.birth, generation: running.generation, activation: running.activation,
+  operation: "op-17", template: "v2"};
+
+test("Only a current owner review is selectable and only a named export can copy data", () => {
+  const choices = d => catalog(inventory(board(d)), home)[0].choices;
+  for (const change of [{canActivate: false}, {canActivate: "true"}, {canActivate: undefined, canPropose: true},
+    {birth: "replacement"}, {activation: "9007199254740993"}, {generation: "6"}, {review: null}]) {
+    assert.deepEqual(choices({owner: {...owner, ...change}}).map(c => c.href), [board().destination.editView]);
+  }
+  assert.equal(choices({owner}).at(-1).href, owner.review);
+  for (const offer of [undefined, {}, {...drawing, key: ""}, {...drawing, view: null}]) {
+    const fresh = "https://copy.example.test/new";
+    assert.deepEqual(choices({editView: null, fresh, export: offer}).map(c => c.href), [fresh]);
+  }
+  for (const url of ["https://board.example.test/hirsel/handoff", home.href, "javascript:void(0)"]) {
+    for (const action of [{editView: url}, {owner: {...owner, review: url}}, {fresh: url}, {export: {...drawing, view: url}}])
+      assert.throws(() => choices(action));
+  }
+  assert.throws(() => catalog(inventory(board(), board()), home));
+});
+
+test("Historical activation replies cannot stand in for the current serving observation", () => {
+  for (const receipt of ["Moved", "Current", undefined]) {
+    for (const [observation, expected] of [
+      [null, /unconfirmed/], [running, /unconfirmed/],
+      [{...running, activation: "9007199254740991", release: "v2"}, /unconfirmed/],
+      [{...running, activation: "9007199254740993", release: "v2"}, /requested release is running/],
+      [{...running, activation: "9007199254740994", release: "v3"}, /different release/],
+      [{...running, birth: "other", activation: "9007199254740993", release: "v2"}, /instance changed/],
+      [{...running, generation: "6", activation: "9007199254740993", release: "v2"}, /instance changed/],
+    ]) {
+      const [row] = catalog(inventory(board({running: observation, owner, upgrade: {...upgrade, receipt}})), home);
+      assert.match(row.recovery, expected);
+      assert.equal(row.release, observation?.release);
+      assert.ok(!row.choices.some(c => c.href === owner.review));
+    }
+  }
+});
+
+test("Independent views, copy choices, access loss and replacement Home follow the display catalog", async t => {
+  const grid = board({fresh: "https://copy.example.test/new", export: drawing});
+  const dots = board({id: "dots", revision: "dots-2", editView: "https://edit.example.test/dots", owner});
+  const copy = {...board({id: "mine", kind: "copy", running: {...running, birth: "mine"}, editView: null}),
+    name: "Ben’s board", view: "https://mine.example.test/"};
+  let feed = inventory(grid, dots, copy);
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  async function openHome(key) {
+    const win = new Window({url: home.href, settings: {disableJavaScriptEvaluation: true,
+      disableCSSFileLoading: true, disableJavaScriptFileLoading: true, disableIframePageLoading: true}});
+    t.after(() => win.happyDOM.close());
+    const doc = win.document;
+    doc.body.innerHTML = (await readFile(new URL("../home/index.html", import.meta.url), "utf8"))
+      .split("<body>")[1].split("</body>")[0];
+    Object.assign(globalThis, {document: doc, window: win, location: win.location, fetch: async (url, opts) => {
+      assert.equal(url, "./catalog.json");
+      assert.equal(opts.method ?? "GET", "GET");
+      return {ok: true, json: async () => feed};
+    }});
+    await import("../home/home.js?" + key);
+    await settle();
+    return doc;
+  }
+  let doc = await openHome("destinations");
+  const item = id => doc.querySelector('[data-id="' + id + '"]');
+  const first = () => item("reference/grid");
+  const second = () => item("reference/dots");
+  const action = (row, label) => [...row.querySelectorAll("button")].find(b => b.textContent === label);
+  async function refresh(next) {
+    feed = next;
+    doc.getElementById("refresh").click();
+    await settle();
+  }
+  assert.equal(first().querySelector(".go").firstChild.textContent, "Ada’s board · My view");
+  assert.match(first().textContent, /Saved reference/);
+  assert.match(item("copy/mine").textContent, /My Home.*Independent copy/);
+  for (const row of [first(), second()]) {
+    row.querySelector(".more").click();
+    action(row, "Change my view").click();
+    assert.equal(row.querySelector(".preview strong").textContent, "Changing my view");
+  }
+  assert.equal(first().querySelector(".preview a").href, grid.destination.editView);
+  assert.equal(second().querySelector(".preview a").href, dots.destination.editView);
+  assert.equal(action(first(), "Change for everyone"), undefined);
+  action(second(), "Change for everyone").click();
+  assert.equal(second().querySelector(".preview strong").textContent, "Changing Ada’s board for everyone");
+  assert.equal(second().querySelector(".preview a").href, owner.review);
+  assert.equal(first().querySelector(".preview a").href, grid.destination.editView);
+  assert.equal(action(second(), "Copy the drawing"), undefined);
+  action(first(), "Start my own").click();
+  assert.equal(first().querySelector(".preview a").href, grid.destination.fresh);
+  action(first(), "Copy the drawing").click();
+  assert.equal(first().querySelector(".preview a").href, drawing.view);
+  assert.equal(first().querySelector(".preview a").rel, "noopener noreferrer");
+  await refresh(inventory(board({...grid.destination, export: {...drawing, key: "drawing-v2"}}), dots, copy));
+  assert.equal(first().querySelector(".preview a"), null);
+  for (const state of ["revoked", "unavailable"]) {
+    await refresh(inventory(board({...grid.destination, state}), dots, copy));
+    assert.match(first().textContent, state === "revoked" ? /Access revoked/ : /Unavailable/);
+    assert.equal(first().querySelector("a, .copy, .destinations"), null);
+    assert.equal(second().querySelector(".go").href, dots.view);
+    assert.equal(item("copy/mine").querySelector(".go").href, copy.view);
+  }
+
+  await refresh(inventory(board({upgrade, acceptedSource: "source-2", owner})));
+  assert.match(first().textContent, /Activation unconfirmed/);
+  await doc.defaultView.happyDOM.close();
+  doc = await openHome("replacement");
+  assert.match(first().textContent, /Activation unconfirmed/);
+  first().querySelector(".more").click();
+  const fact = label => [...first().querySelectorAll("dt")].find(dt => dt.textContent === label).nextElementSibling.textContent;
+  assert.equal(fact("Accepted source"), "source-2");
+  assert.equal(fact("Running release"), "v1");
+  assert.equal(fact("Operation"), upgrade.operation);
+  feed = inventory(board({upgrade, running: {...running, activation: "9007199254740993", release: "v2"}}));
+  action(first(), "Check running release").click();
+  await settle();
+  assert.equal(fact("Running release"), "v2");
+  assert.match(first().textContent, /requested release is running/);
+  assert.doesNotMatch(first().textContent, /activated|succeeded/i);
+});
