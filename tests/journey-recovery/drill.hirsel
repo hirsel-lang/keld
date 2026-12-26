@@ -271,6 +271,12 @@ fn drill(
         (child, "\(receipt.child.hi:016x)\(receipt.child.lo:016x)")
     } else {
         let id = publish_child(d, name, option.unwrap(clone(custody)), "\(name)/replacement")?
+        check_adoption_receipts(scratch, id)?
+        stdout.write_line(
+            d.out,
+            "Sealed restore verified. Admission receipt fixtures checked. Live host admission unverified.",
+        )
+            ?=> |_| "report"
         let child = host.open_dir(scratch, "replacement") ?=> |_| "missing-child"
         (child, take id)
     }

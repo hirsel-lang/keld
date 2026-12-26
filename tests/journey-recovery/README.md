@@ -28,7 +28,7 @@ cp tests/journey-recovery/recovery.hdata "$work/hirsel.hdata"
 cp tests/journey-recovery/recovery.lock "$work/hirsel.lock"
 cd "$work"
 "$HIRSEL" build . --locked --grant Exec=host -o recovery \
-  --approve sha256:56df09d4a859dea5bd5e2314e25c5c475dce76f390f70ecec9bef7bd0dc0aeb2
+  --approve sha256:1911b59cd388c069a4de0de122c725d07810139c0dd9964a4d75f953b2afdf98
 ./recovery guards
 ```
 
@@ -80,35 +80,105 @@ directory including custody when done.
 
 ## Lifecycle commands for the host adapter
 
-Use a fresh private working directory per run. Pass only run-local paths
-and keep the same working directory and custody from capture through
-restore. These commands are silent on success and report a stage or child
-exit code on failure. Never forward a pointer, credential, URL or raw CLI
-reply as evidence.
+Use a kit that includes Hirsel `fb723fa56b21`. Kit `ffcb0f045d6` can run
+the sealed drill with the libraries above. It rejects `host adopt --recipe`
+and omits the absolute destination from its restore receipt. The sealed
+drill uses the actual plan, token and published child to check the admission
+parsers against in-memory examples of the newer replies. Those checks
+exercise changed grants, destinations, boundaries, releases and serving
+identities. They never submit an adoption or write a host receipt.
 
-1. After verifying Ben still has access, pause writes and call
-   `recovery capture STATE GROUP@INCARNATION STOREID` on Ada's machine.
-   Supply the pinned 32-hex source StoreId. The command uses online
-   `hirsel store backup`, checks the source and persists the pointer under
-   `recovery-cut/`. Compare authorized and durable drawing reads at that
-   capture before reporting `backup-saved`. Only then withdraw Ben.
-2. With the paired owner's `HUB_JWT_HEX` available to the trusted CLI,
-   run `recovery home HUB KEY CURRENT TARGET` using the pinned WSS Hub
-   address, hex Home key and reviewed 64-hex template hashes. Use a broken
-   edition first, then reverse the hashes for the repair. This path calls
-   the Hub directly, cancels held work on this disposable Home, checks the
-   saved plan, moves the same birth and compares the new activation,
-   template and first reference page. Independently observe the broken
-   and repaired Home in the browser.
-3. Run `recovery restore STATE DEST` for a new relative destination.
-   It plans against the saved pointer, selects that exact boundary,
-   compares parent and head, requires a different child identity and runs
-   Store verification. The local publication receipt stays in
-   `recovery-cut/restore.json`. Admit the verified child through the host
-   before comparing the restored board with the capture.
-4. Require the replacement host to demonstrate old-session refusal,
-   closure before owner confirmation, fresh selection and a new successful
-   authorized read alongside Ben's explicit refusal. If host admission,
-   pairing, UI or these readbacks are missing, return `unavailable`. Neither
-   a StoreId nor a successful command proves a serving Place birth.
-   Stop the installations and remove the private run directory on exit.
+Run the helper from a private disposable Keld archive on Ada’s machine.
+Keep the same physical working directory, exported `PWD`, backup custody
+and sealing configuration throughout. Use one fresh run directory per
+group. The CLI must have the original composition, reviewed code under
+`.hirsel/code` and packages under `.hirsel/keld-store`. The helper selects
+`headless.hirsel` for `hub` and `mosaic/app.hirsel` for `mosaic`, with the
+original `deploy.trusted=true` setting. Use this flow only for sources
+deployed with those settings. A Hub backup covers its references. The
+drawing and guest sessions belong to Mosaic and need their own capture.
+
+### Capture before withdrawal
+
+Sign in to the source host in a disposable operator profile. Pin the
+source group and numeric incarnation, 32-hex StoreId and reviewed 64-hex
+build recipe. Pause writes while Ben still has access.
+
+```sh
+"$HIRSEL" login "$STATE" --local
+"$work/recovery" capture "$STATE" "$GROUP@$INCARNATION" "$STOREID" "$RECIPE"
+```
+
+The helper checks `status --ready` before and after the online backup.
+It saves the source Catalog, birth, generation, activation, assembly and
+recipe in `recovery-cut/` before shutdown. Compare authorized and durable
+drawing reads at that capture before reporting `backup-saved`. Only then
+withdraw Ben and publish the distinct drawing change.
+
+### Repair Home independently
+
+With the paired owner's `HUB_JWT_HEX` available to the trusted CLI,
+run `recovery home HUB KEY CURRENT TARGET` using the pinned WSS Hub
+address, hex Home key and reviewed 64-hex template hashes. Use a broken
+edition first, then reverse the hashes for the repair. This path calls
+the Hub directly, cancels held work on this disposable Home, checks the
+saved plan, moves the same birth and compares the new activation,
+template and first reference page. Independently observe the broken
+and repaired Home in the browser.
+
+### Admit the replacement
+
+Start a separate empty replacement host with a fresh Catalog. Use relative
+state paths. Keep the target group directory absent. Sign in locally to
+the replacement, record its 32-hex Catalog ID as `CATALOG` and keep that
+operator context selected through readback.
+
+```sh
+"$work/recovery" restore "$STATE" replacement
+"$HIRSEL" login replacement --local
+"$work/recovery" adopt-plan replacement "$CATALOG"
+"$HIRSEL" op inspect @recovery-cut/adoption.json
+```
+
+Restore uses the saved pointer and the exact boundary from the restore
+plan. It checks the committed child, absolute destination under
+`replacement/groups/` and Store verification. The helper keeps the
+original receipt in `recovery-cut/restore.json`. The creation plan must
+name that child, restore attempt, release, boundary, source assembly and
+host-relative destination. The Store's recorded recipe is checked against
+the restore plan separately from the build recipe passed to the CLI.
+
+Review the operation, source, requested grants and settings. Only if the
+creation plan matches the intended installation, supply its exact
+`result.plan_digest` as `CREATION_DIGEST`.
+
+```sh
+"$work/recovery" adopt-apply replacement "$CATALOG" "$CREATION_DIGEST"
+```
+
+Apply checks the saved plan against a new plan before submitting the
+reviewed creation with the same request ID. Exit 75 with
+`admission-awaits-operator` leaves a later decision in
+`recovery-cut/held.json`. Inspect its `operation.id` as `OP` with
+`hirsel op inspect "$OP" --context local`. Only after a separate review
+of that decision, use its own `result.plan_digest` as `ADMISSION_DIGEST`.
+
+```sh
+"$HIRSEL" op decide "$OP" --approve "$ADMISSION_DIGEST" --context local --json
+"$work/recovery" adopt-read replacement "$CATALOG"
+```
+
+An immediately installed apply performs the same readback automatically.
+After a lost reply, use `adopt-read` for the recorded operation. The helper
+compares `op get --wait` with a separate `status --group NAME@INCARNATION
+--ready` read. It requires the replacement Catalog, fresh birth and
+generation, matching child StoreId, activation, assembly, release binding
+and serving health. Local readbacks stay in `recovery-cut/installed.json`
+and `recovery-cut/ready.json`.
+
+Serving proves host admission only. Check closed references and old-session
+refusal before fresh owner confirmation. Then verify fresh selection, a
+new authorized drawing read matching the backup, and Ben’s explicit refusal.
+Return `unavailable` for missing admission, pairing, UI or readbacks.
+Never forward pointers, credentials, URLs or raw CLI replies as evidence.
+Stop both hosts and remove the private run directory on exit.

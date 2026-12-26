@@ -25,6 +25,8 @@ pkg_v1.Workspace(
             ("tests/journey-recovery/guards.hirsel", "main"),
             ("tests/journey-recovery/drill.hirsel", "main"),
             ("tests/journey-recovery/host.hirsel", "main"),
+            ("tests/journey-recovery/adoption.hirsel", "main"),
+            ("tests/journey-recovery/receipt_check.hirsel", "main"),
         ],
         dependencies: [
             ("std", Toolchain(package: "std", major: 1, authority: [])),
@@ -44,7 +46,7 @@ pkg_v1.Workspace(
                 HostExec,
                 Stdout,
                 Stderr,
-                Env(["HIRSEL"]),
+                Env(["HIRSEL", "PWD"]),
             ]),
         )),
         build: Some(Build(root_limit: Some(805306368))),

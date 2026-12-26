@@ -1,4 +1,12 @@
 fn cli(d: Device, step: String, words: List[String]) -> Result[String, String] waits {
+    let (code, take line) = invoke(d, step, words)?
+    if code != 0 {
+        return Error("\(step)-exit-\(code)")
+    }
+    Ok(take line)
+}
+
+fn invoke(d: Device, step: String, words: List[String]) -> Result[(u64, String), String] waits {
     let mut argv: List[Bytes] = []
     for word in words {
         list.push(mut argv, clone(string.as_bytes(word)))
@@ -39,10 +47,7 @@ fn cli(d: Device, step: String, words: List[String]) -> Result[String, String] w
     let Exited(code) = usage.termination else {
         return Error("\(step)-signal")
     }
-    if code != 0 {
-        return Error("\(step)-exit-\(code)")
-    }
-    Ok(string.from_utf8(take raw) ?=> |_| "\(step)-encoding")
+    Ok((int.widen(code), string.from_utf8(take raw) ?=> |_| "\(step)-encoding"))
 }
 
 fn is_hex(value: String, n: u64) -> bool {
@@ -81,17 +86,27 @@ fn before_withdrawal(
     state: String,
     group: String,
     parent: String,
+    recipe: String,
 ) -> Result[(), String] waits {
     let Some((name, version)) = string.split_once(group, "@") else {
         return Error("missing-group-incarnation")
     }
     if !std.path.is_valid(state)
         || !is_hex(parent, 32)
-        || string.is_empty(name)
+        || !is_hex(recipe, 64)
+        || (name != "hub" && name != "mosaic")
         || result.is_err(int.parse_uint(version, 10)) {
         return Error("expected-scratch-state-incarnation-and-store-id")
     }
+    let status = ready_status(d, group)?
+    let source = status_identity(status)?
+    if source.id != parent || source.group != name || source.birth != version {
+        return Error("different-source")
+    }
     host.mkdir(d.root, "recovery-cut") ?=> |_| "need-fresh-run-directory"
+    let cut = host.open_dir(d.root, "recovery-cut") ?=> |_| "open-cut"
+    std.file.replace(cut, "source.json", string.as_bytes(status)) ?=> |_| "save-source"
+    std.file.replace(cut, "recipe", string.as_bytes(recipe)) ?=> |_| "save-recipe"
     let line = cli(
         d,
         "backup",
@@ -105,6 +120,9 @@ fn before_withdrawal(
             "recovery-cut/sealed",
         ],
     )?
+    if status_identity(ready_status(d, group)?)? != source {
+        return Error("source-changed-during-capture")
+    }
     save_capture(d, "recovery-cut", line, parent)
 }
 
@@ -137,11 +155,25 @@ fn verify_point(raw: String, capture: Capture, plan: Option[String]) -> Result[S
         let Some(token) = store.decode_restore_token(boundary) else {
             return Error(bad)
         }
-        if std.json.text_field(doc, "command") != Ok("store restore")
+        let effect = if option.is_some(plan) {
+            "committed"
+        } else {
+            "none"
+        }
+        if !unique_fields(doc)
+            || !unique_fields(outcome)
+            || !unique_fields(point)
+            || std.json.u64_field(doc, "v") != Ok(2)
+            || std.json.text_field(doc, "contract") != Ok("submit")
+            || std.json.text_field(outcome, "effect") != Ok(effect)
+            || std.json.text_field(doc, "command") != Ok("store restore")
             || std.json.u64_field(doc, "exit") != Ok(0)
             || std.json.text_field(outcome, "kind") != Ok(kind)
             || std.json.text_field(point, "parent") != Ok(clone(capture.parent))
             || "\(token.parent.hi:016x)\(token.parent.lo:016x)" != capture.parent
+            || std.json.text_field(point, "base") != Ok("\(token.boundary.base_ordinal)")
+            || std.json.text_field(point, "unit") != Ok("\(token.boundary.unit)")
+            || std.json.text_field(point, "frame_end") != Ok("\(token.boundary.frame_end)")
             || std.json.text_field(point, "main_version") != Ok("\(capture.head)") {
             return Error("different-restore-source")
         }
@@ -154,7 +186,8 @@ fn verify_point(raw: String, capture: Capture, plan: Option[String]) -> Result[S
                 || !is_hex(attempt, 32) {
                 return Error("different-restore-point")
             }
-        } else if option.is_some(std.json.field(point, "child"))
+        } else if option.is_some(std.json.field(point, "destination"))
+            || option.is_some(std.json.field(point, "child"))
             || option.is_some(std.json.field(point, "attempt")) {
             return Error("published-during-plan")
         }
@@ -231,36 +264,43 @@ pub fn recovery(
         (1, Some("guards")) => guards(device, None),
         (2, Some("sealed")) => guards(device, Some(string.from(option.unwrap(args.get(argv, 1))))),
         (
-            4,
+            5,
             Some("capture")
         ) => before_withdrawal(
             device,
             option.unwrap(args.get(argv, 1)),
             option.unwrap(args.get(argv, 2)),
             option.unwrap(args.get(argv, 3)),
+            option.unwrap(args.get(argv, 4)),
         ),
         (
             3,
             Some("restore")
-        ) => match publish_child(
+        ) => restore_group(
             device,
-            "recovery-cut",
+            vars,
             option.unwrap(args.get(argv, 1)),
             option.unwrap(args.get(argv, 2)),
-        ) {
-            Ok(_) => Ok(()),
-            Error(take why) => Error(take why),
-        },
+        ),
+        (3, Some("adopt-plan")) => adopt_group(device, vars, argv, Review),
+        (4, Some("adopt-apply")) => adopt_group(device, vars, argv, Apply),
+        (3, Some("adopt-read")) => adopt_group(device, vars, argv, Readback),
         (5, Some("home")) => change_home(device, argv),
         _ => Error(
-            "usage: recovery guards | sealed STATE | capture STATE GROUP@INCARNATION STOREID | restore STATE DEST | home HUB KEY CURRENT TARGET",
+            "usage: recovery guards | sealed STATE | capture STATE GROUP@INCARNATION STOREID RECIPE | restore STATE REPLACEMENT | adopt-plan REPLACEMENT CATALOG | adopt-apply REPLACEMENT CATALOG DIGEST | adopt-read REPLACEMENT CATALOG | home HUB KEY CURRENT TARGET",
         ),
     }
     match take result {
         Ok(()) => Ok(()),
         Error(why) => {
             let _ = stderr.write_line(err, why)
-            Error(Exit(status: 1))
+            Error(Exit(
+                status: if why == "admission-awaits-operator" {
+                    75
+                } else {
+                    1
+                },
+            ))
         },
     }
 }
