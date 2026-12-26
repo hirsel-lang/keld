@@ -130,7 +130,7 @@ and single use.
 
 ## Verification
 
-Run `hirsel test --all owner --frozen --rerun` with a toolchain providing
+Run `hirsel test --all owner --frozen` with a toolchain providing
 `platform@1/browser`. The workspace's `hirsel.test.lock` supplies the extra
 test dependency. The offline executable still builds with `hirsel.lock`.
 The native tests use a published Ed25519 test vector, virtual time and synthetic

@@ -5,6 +5,14 @@ a displayed QR in a separate touch-enabled Chromium context. The browser
 decodes the QR from pixels, rotates the viewport and reconnects. This covers
 mobile browser behavior without a physical phone.
 
+## Current coverage
+
+The [host adapter](../tests/journey-hosts/README.md) checks two isolated hosts,
+App archives, offers and Hub startup. It cannot yet pair owners or install
+the Apps. Install therefore cannot pass yet. The [guest adapter](../tests/journey-hosts/guest/README.md),
+[stroke checks](../tests/journey-strokes/README.md) and edit driver have
+separate exercises. They do not establish a continuous run on the same board.
+
 ## Run the journey
 
 Follow the [native setup](../journey/README.md) to install the browser
@@ -12,7 +20,7 @@ dependencies and build the driver and two-host executable.
 From the Keld checkout, capture the complete run with
 
 ```sh
-node tests/acceptance.mjs > out/receipt.ndjson
+node tests/acceptance.mjs > out/receipt.ndjson 2> out/journey.log
 ```
 
 With no arguments the dispatcher invokes `out/keld-journey run` with its

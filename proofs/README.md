@@ -16,40 +16,30 @@ store populated. Keep installed tests separate from tests using local doubles.
 
 ## Essentials source check
 
-With the [pinned Hirsel build](../README.md#frozen-inputs), the archive imports
-into a fresh store and every root member and Mosaic passes a frozen check.
-App previews fail on this build, whose worker refuses sources above 4 MiB.
-[Dependency review](../dev/analysis/API.md#installed-checks) has not run
-against an installed worker. Both App inspections and the install plan pass.
-No service can be packaged yet: recipes refuse the operations that read a
-Place's seed, so the plan lists every recipe as unresolved.
-
-The bundler assembles the full Essentials bundle from freshly generated
-SDKs, and its [packaged browser test](../tests/essentials.browser.mjs) passes
-on desktop and phone.
+Prepare the [frozen inputs](../README.md#frozen-inputs) and assemble the
+[Essentials bundle](../bundle/README.md). Run `node tests/acceptance.mjs frozen`
+to inspect the two App definitions. The [browser test](../tests/essentials.browser.mjs)
+checks presentation with synthetic services. The [two-host journey](../docs/showcase.md)
+tracks installed observations separately.
 
 ## Seeded native checks
 
 These commands need a build whose simulation supplies directories, clocks and
-random numbers. The pinned build refuses them with `simulation of live test
-grants is unsupported`. Until then, run the same selectors without `--sim`
-and `--seeds`. The Accounts and Codebase orderings are enumerated inside each
-test and still run in full.
+random numbers. Choose the selector for the changed package. If the kit refuses
+simulation, record that limitation separately from a native result.
 
 ```sh
-set -e
-hirsel check --workspace --frozen
-hirsel test --all dev/codebase/lib --frozen --grant Clock --grant Random --grant Tasks --grant Fs --rerun --sim --seeds 16 -j 2
-hirsel test --all os/hub --frozen --grant Clock --grant Random --grant Tasks --grant Fs --rerun --sim --seeds 8 -j 2 \
+hirsel test --all dev/codebase/lib --frozen --grant Clock --grant Random --grant Tasks --grant Fs --sim --seeds 16 -j 2
+hirsel test --all os/hub --frozen --grant Clock --grant Random --grant Tasks --grant Fs --sim --seeds 8 -j 2 \
   --filter publication_survives_reopen --filter lost_publication_reply \
   --filter upgrade_intent_binds
-hirsel test --all accounts/place --frozen --grant Clock --grant Random --grant Tasks --grant Fs --rerun --sim --seeds 8 -j 2 \
+hirsel test --all accounts/place --frozen --grant Clock --grant Random --grant Tasks --grant Fs --sim --seeds 8 -j 2 \
   --filter delayed_allowance_edits --filter allowance_survives_reopen --filter generation_
-hirsel test --all agents/manager --frozen --grant Clock --grant Random --grant Net --rerun --sim --seeds 8 -j 2 \
+hirsel test --all agents/manager --frozen --grant Clock --grant Random --grant Net --sim --seeds 8 -j 2 \
   --filter each_sign_in_reaches --filter only_current_exact_permissions \
   --filter only_pinned_apps
 cd mosaic
-hirsel test --all place --frozen --grant Clock --grant Random --grant Tasks --grant Fs --rerun --sim --seeds 8 -j 2 \
+hirsel test --all place --frozen --grant Clock --grant Random --grant Tasks --grant Fs --sim --seeds 8 -j 2 \
   --filter strokes_are_guarded --filter two_stale_artists --filter only_the_artist \
   --filter agent_keys_are_separate --filter artist_receipts
 ```
@@ -121,13 +111,9 @@ reply can leave the key enrolled. Recover with a fresh invitation for the
 same key. Never replay the old invitation. Check operator enrollment,
 pinned web access and app consent separately.
 
-Upstream reported seven Catalog laws, 23 launcher checks and operator ingress
-with simulated peers. Installed qualification still requires a compatible
-kit and clearance. Issuance, wake and withdrawal remain on hold.
-
-From Hirsel `1245d3cd`, `hirsel test <package> --store .rel-store` resolves
-the store from the invocation directory. Upstream exercised two tests.
-The adjacent `hirsel-worker` and `places_harness` remain separate requirements.
+A successful local login identifies the Catalog. Verify pairing independently
+by enrolling a separate operator, reading back its key fingerprint and
+checking access from the new context.
 
 ## Dev completion inputs
 
@@ -211,15 +197,14 @@ one sustained improvement led to one move, with 4,096 unique stream bytes
 delivered before it and another 4,096 afterward. Authenticated Fleet operation,
 placement and installed wake remain unqualified.
 
-Keep Keld networking paused. On an authorized integrated run, check that the
-original operation has one effect and its own receipt, or remains explicitly
-unconfirmed pending reconciliation. Keep installed wake, G7 and interrupted
-operations on hold.
+When interrupting a connection, check that the original operation has one
+effect and its own receipt. Keep the outcome unconfirmed until readback
+settles it.
 
 ## Installed acceptance
 
-The [showcase](../docs/showcase.md) drives Essentials and Mosaic on live Places
-and lists what still awaits the installed kit.
+The [showcase](../docs/showcase.md) records each installed observation.
+A blocked scene leaves its dependent scenes unverified.
 
 Use one matching Hirsel installation with the Places harness, compiler worker
 and checked images. Run loopback tests with isolated stores. A missing harness
@@ -227,12 +212,12 @@ is a blocked test even if the package compiled.
 
 ```sh
 set -e
-hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/independent_reviews
-hirsel test --all dev/codebase/served --frozen --grant Clock --grant Random --grant Tasks --grant Net --grant Telemetry --rerun
-hirsel test --all agents/session --frozen --rerun --exact local/agent_session@1/agent/test_codebase_tool_round
-hirsel test --all agents/session --frozen --rerun --exact local/agent_session@1/agent/app_permissions_round
+hirsel test --all dev/analysis/cli --frozen --exact local/analysis_cli@1/main/independent_reviews
+hirsel test --all dev/codebase/served --frozen --grant Clock --grant Random --grant Tasks --grant Net --grant Telemetry
+hirsel test --all agents/session --frozen --exact local/agent_session@1/agent/test_codebase_tool_round
+hirsel test --all agents/session --frozen --exact local/agent_session@1/agent/app_permissions_round
 cd mosaic
-hirsel test --all place --frozen --grant Clock --grant Random --grant Tasks --grant Fs --rerun
+hirsel test --all place --frozen --grant Clock --grant Random --grant Tasks --grant Fs
 ```
 
 On a disposable project with the editable `improve-discovery` change, the

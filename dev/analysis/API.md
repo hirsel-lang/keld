@@ -115,9 +115,9 @@ frame from the read-only package store. The workspaces under review are
 created in memory. Use a matching worker and frozen Analysis workspace.
 
 ```sh
-hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/dependency_review \
+hirsel test --all dev/analysis/cli --frozen --exact local/analysis_cli@1/main/dependency_review \
   --rebind-dir "packages=$STORE"
-hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/app_preview_after_test_edit \
+hirsel test --all dev/analysis/cli --frozen --exact local/analysis_cli@1/main/app_preview_after_test_edit \
   --rebind-dir "packages=$STORE"
 ```
 
@@ -130,8 +130,8 @@ The CLI and this test allow up to 16 GiB for the in-memory workspace,
 which retains checked syntax trees for all members.
 
 ```sh
-hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/semantic_edits
-hirsel test --all dev/analysis/cli --frozen --rerun --exact local/analysis_cli@1/main/independent_reviews
+hirsel test --all dev/analysis/cli --frozen --exact local/analysis_cli@1/main/semantic_edits
+hirsel test --all dev/analysis/cli --frozen --exact local/analysis_cli@1/main/independent_reviews
 hirsel test --all dev/analysis/cli --release --frozen --exact local/analysis_cli@1/main/frozen_workspaces \
   --package-store "$STORE" --grant Compiler --grant Fs --grant Stdout \
   --rebind-dir "source=$PWD" --rebind-dir "packages=$(realpath "$STORE")" --rebind-dir "toolchain=$KIT"

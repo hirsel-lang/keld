@@ -13,8 +13,9 @@ read-only asset directory. Each can be selected independently by member key.
 
 The editor and compiler panels are an optional [Dev workbench](dev/web/README.md).
 Accounts, Mosaic and Loops also have separate bundles. The Hub, Agents,
-Accounts and Analysis services retain their own grants. Only views and
-browser tests use JavaScript. The [root workspace](hirsel.hdata) owns Desktop
+Accounts and Analysis services retain their own grants. Home, Mosaic, invitations,
+Essentials and the [journey viewer](journey-viewer/README.md) use Hirsel UI. Browser adapters
+and automation use JavaScript. The [root workspace](hirsel.hdata) owns Desktop
 and those services. Mosaic has an independent workspace.
 
 | Task | Native entry point |
@@ -54,9 +55,16 @@ remain in Conversation.
 
 ## Frozen inputs
 
-Use [Hirsel](https://github.com/hirsel-lang/hirsel/commit/7b7de3c8936aa39d5423f661e6726fbd56b4a6bf)
-at `7b7de3c8936aa39d5423f661e6726fbd56b4a6bf` with its matching libraries,
-worker and runtime. Installed qualification requires a matching kit.
+Use the shared Hirsel kit with its matching libraries, worker and runtime.
+For the [two-host journey](docs/showcase.md), use the same kit revision on
+both hosts. Record that revision alongside the Keld commit.
+
+Mosaic needs Runner’s live grant binding (`2d0f5f3ea2c`) and guest recovery
+(`1736e36f1f6`). If `sharing.hirsel` reports unknown fields on `GrantOrigin`,
+check the kit’s Store and Runner versions. Packing the App needs cross-module
+Place offer resolution (`cde6c3726d3`). Serving the headless Hub through
+`hirsel dev` needs entry selection (`5d44079b39d`).
+
 The [vendor archive](vendor/README.md) contains the pinned Lash revision,
 Desktop assets and dependencies selected by the workspace lock.
 
@@ -67,9 +75,10 @@ archive once and use this store for every frozen command. No provider
 connection is required.
 
 ```sh
+STORE=.hirsel/keld-store
 hirsel vendor import . --archive vendor/keld.hpkg-set --package-store "$STORE"
-hirsel check --workspace --frozen --package-store "$STORE"
-(cd mosaic && hirsel check place --frozen --package-store "../$STORE")
+hirsel fetch mosaic/place --locked --package-store "$STORE"
+hirsel check mosaic/place --frozen --package-store "$STORE"
 hirsel inspect headless.hirsel --frozen --package-store "$STORE" --json
 
 # After assembling the Essentials assets under out/essentials
@@ -112,40 +121,38 @@ hirsel build dev/analysis/place --emit recipe --frozen --compile-timeout 30m --c
 ```
 
 Review the hosted release with the four hashes, each under its member name.
-This step reads the populated default package store and refuses `--package-store`
-and `--code-store`, so it lists the recipes as unverified. It uses no network
-and starts nothing.
+Use the same package and code stores so the planner can verify the recipes.
+An offline plan starts no services.
 
 ```sh
-hirsel deploy app.hirsel --plan --offline \
+hirsel deploy app.hirsel --plan --offline --package-store "$STORE" --code-store "$CODE" \
   --recipe "agents=$AGENTS" --recipe "sessions=$SESSIONS" \
   --recipe "accounts=$ACCOUNTS" --recipe "compilers=$COMPILERS"
 ```
 
-A passing plan does not mean the App can be installed: it does not check the
-hosted release limits in the Hirsel App specification. The agent manager
-creates its own sessions, which needs Hirsel `9f59028dc5` or later.
+Inspect any remaining unchecked entries before relying on the plan. The
+agent manager creates its own sessions during operation.
 
 Do not reset existing state to recover an uncertain operation. Use the
 [Hub protocol](os/API.md) for staging, publication, readback and recovery.
 
 ## Native checks
 
-Use the [verification guide](proofs/README.md) to select the matching
-simulations, proof checks and end-to-end exercises for a change.
+Choose the command for the changed package. The [verification guide](proofs/README.md)
+lists matching simulations and end-to-end exercises.
 
 Each test run must approve every grant kind its package's tests declare with
 `--grant KIND`. A run that lacks one stops before building and names it.
 
 ```sh
-hirsel test --all owner --frozen --rerun
-hirsel test --all bundle --frozen --rerun --grant Fs
-hirsel test --all os/hub --frozen --rerun --grant Clock --grant Random --grant Tasks --grant Fs
-hirsel test --all agents/manager --frozen --rerun --grant Clock --grant Random --grant Net
-hirsel test --all accounts/place --frozen --rerun --grant Clock --grant Random --grant Tasks --grant Fs
-hirsel test --all dev/codebase/lib --frozen --rerun --grant Clock --grant Random --grant Tasks --grant Fs
-hirsel test --all dev/codebase/cli --frozen --rerun --grant Fs
-hirsel test --all dev/desktop/place --frozen --rerun
+hirsel test --all owner --frozen
+hirsel test --all bundle --frozen --grant Fs
+hirsel test --all os/hub --frozen --grant Clock --grant Random --grant Tasks --grant Fs
+hirsel test --all agents/manager --frozen --grant Clock --grant Random --grant Net
+hirsel test --all accounts/place --frozen --grant Clock --grant Random --grant Tasks --grant Fs
+hirsel test --all dev/codebase/lib --frozen --grant Clock --grant Random --grant Tasks --grant Fs
+hirsel test --all dev/codebase/cli --frozen --grant Fs
+hirsel test --all dev/desktop/place --frozen
 ```
 
 The served Codebase, session and Mosaic integration laws need the installed
@@ -157,12 +164,13 @@ exercise UI behavior without an installed Hub.
 
 ## Installation limits
 
-The shared installed kit still needs end-to-end qualification. Automatic
+The [two-host adapter](tests/journey-hosts/README.md) probes installation.
+It still needs owner pairing and live App installation to complete Install. Automatic
 host setup, local workspace upload, Home catalog refresh and personal session
 renewal require host integration. [Home](home) and [Canvas](home/canvas)
 consume a display catalog. Never distribute a Hub credential to them.
 Dev works directly on verified Codebase bytes without a filesystem checkout.
-Compiler diagnostics include test sources. Project builds and test execution
-from those bytes still need upstream Hirsel support. A successful recipe
+Compiler diagnostics include test sources. Keld still needs to demonstrate a
+build and test of the frozen proposal through the installed service. A successful recipe
 build or SDK export does not establish an installed service, a working
 provider or a deployment.
