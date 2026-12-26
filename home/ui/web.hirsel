@@ -1,0 +1,452 @@
+pub type Choice: codec + key {
+    key: String,
+    label: String,
+    title: String,
+    detail: String,
+    href: String,
+}
+
+pub type Row: codec + key {
+    id: String,
+    name: String,
+    category: String,
+    icon: String,
+    access: String,
+    description: String,
+    url: String,
+    address: String,
+    reason: String,
+    local: bool,
+    revision: String,
+    accepted: String,
+    release: String,
+    target: String,
+    operation: String,
+    recovery: String,
+    birth: String,
+    generation: String,
+    activation: String,
+    endpoint: String,
+    key: String,
+    choices: List[Choice],
+}
+
+pub type Inventory: codec + key {
+    available: bool,
+    online: bool,
+    label: String,
+    principal: String,
+    method: String,
+    accounts: String,
+    rows: List[Row],
+}
+
+type Panel {
+    expanded: bool,
+    choice: u64,
+    search: String,
+}
+
+type Msg: plain =
+    Session
+    | Refresh
+    | Canvas
+    | Accounts
+    | First
+    | Category(u64)
+    | Launch(u64)
+    | Details(u64)
+    | Choose(u64, u64)
+    | ContinueTo(u64)
+    | CopyLink(u64)
+
+pub type Request: codec = Idle | Fetch | Navigate(String) | Clipboard(String, String)
+
+pub type Home {
+    host: ui_host_web.protocol.WebHostState,
+    root: ui_core.root.RenderRoot[Msg],
+    body: u32,
+    display: u32,
+    dark: bool,
+    inventory: Inventory,
+    version: u64,
+    panels: List[Panel],
+    shown: List[u64],
+    counts: List[u64],
+    query: String,
+    category: u64,
+    session: bool,
+    checked: String,
+    checking: bool,
+    copy_id: String,
+    feedback: String,
+    outgoing: Request,
+    dirty: bool,
+    pressed: bool,
+    drag: bool,
+    y: f32,
+}
+
+const SEARCH: u64 = 1
+
+const SCROLL: u64 = 2
+
+const IDENTITY: u64 = 3
+
+pub fn open(width: f32, height: f32, scale: f32) -> Home {
+    Home(
+        host: ui_host_web.protocol.host_new(width, height, scale, "Home · Keld"),
+        root: ui_core.root.root_new(width, height, scale),
+        body: 0,
+        display: 0,
+        dark: false,
+        version: 0,
+        inventory: Inventory(
+            available: false,
+            online: false,
+            label: "",
+            principal: "",
+            method: "",
+            accounts: "",
+            rows: [],
+        ),
+        panels: [],
+        shown: [],
+        counts: [0, 0, 0, 0],
+        query: "",
+        category: 0,
+        session: false,
+        checked: "",
+        checking: true,
+        copy_id: "",
+        feedback: "",
+        outgoing: Idle,
+        dirty: true,
+        pressed: false,
+        drag: false,
+        y: 0.0,
+    )
+}
+
+pub fn scheme(mut home: Home, dark: bool) {
+    home.dark = dark
+    home.dirty = true
+}
+
+pub fn stage_font_chunk(mut home: Home, chunk: Bytes) -> u64 {
+    ui_host_web.protocol.stage_font_chunk(mut home.host, chunk)
+}
+
+pub fn commit_font(mut home: Home, slot: u32) -> u32 {
+    let raw = ui_host_web.protocol.take_staged_font(mut home.host)
+    let id = result.unwrap(ui_text.text.register_ttf(mut home.root.fonts, take raw))
+    if slot == 0 {
+        home.body = id
+    } else {
+        home.display = id
+    }
+    id
+}
+
+fn lower(text: String) -> String {
+    let mut folded = ""
+    string.push_lower(mut folded, text)
+    take folded
+}
+
+fn includes(search: String, query: String) -> bool {
+    let mut at = 0u64
+    while let Some((word, next)) = string.next_word(query, at, char.is_whitespace) {
+        if !string.contains(search, word) {
+            return false
+        }
+        at = next
+    }
+    true
+}
+
+fn category_name(index: u64) -> String {
+    match index {
+        1 => "Installed",
+        2 => "Linked",
+        3 => "Services",
+        _ => "All",
+    }
+}
+
+fn scroll_top(mut home: Home) {
+    let scroll = ui_core.root.node_of_key(home.root, SCROLL)
+    ui_core.root.set_scroll(mut home.root, scroll, 0.0, 0.0)
+}
+
+fn filter_rows(mut home: Home, reset: bool) {
+    let query = lower(home.query)
+    let group = category_name(home.category)
+    home.shown = []
+    for i in 0 .. list.len(home.panels) {
+        if (home.category == 0 || home.inventory.rows[i].category == group)
+            && includes(home.panels[i].search, query) {
+            list.push(mut home.shown, i)
+        }
+    }
+    if reset {
+        scroll_top(mut home)
+    }
+    home.dirty = true
+}
+
+fn panel(home: Home, index: u64, row: Row, same_user: bool) -> Panel {
+    let old = view home.inventory.rows
+    let prior = if index < list.len(old) && old[index].id == row.id {
+        Some(index)
+    } else {
+        list.position(
+            old,
+            scoped fn(item: Row) -> bool {
+                item.id == row.id
+            },
+        )
+    }
+    let mut expanded = false
+    if let Some(i) = prior {
+        if same_user && home.inventory.rows[i] == row {
+            return clone(home.panels[i])
+        }
+        expanded = home.panels[i].expanded
+    }
+    Panel(
+        expanded: expanded,
+        choice: 0,
+        search: lower(
+            "\(row.name) \(row.access) \(row.description) \(row.birth) \(row.key) \(row.url) \(row.endpoint) \(row.category)",
+        ),
+    )
+}
+
+pub fn receive(mut home: Home, take data: Inventory, take checked: String) {
+    home.checked = take checked
+    home.checking = false
+    home.dirty = true
+    if home.inventory == data {
+        return
+    }
+    home.version += 1
+    let same_user = home.inventory.principal == data.principal && home.inventory.label == data.label
+    if data.label == "" || !same_user {
+        home.session = false
+    }
+    let mut panels: List[Panel] = []
+    let mut counts: List[u64] = [list.len(data.rows), 0u64, 0u64, 0u64]
+    for row in data.rows {
+        let index = list.len(panels)
+        list.push(mut panels, panel(home, index, row, same_user))
+        for i in 1u64 .. 4 {
+            if row.category == category_name(i) {
+                counts[i] += 1
+            }
+        }
+    }
+    if counts[home.category] == 0 || counts[home.category] == counts[0] {
+        home.category = 0
+    }
+    home.panels = take panels
+    home.counts = take counts
+    home.inventory = take data
+    home.copy_id = ""
+    filter_rows(mut home, false)
+}
+
+pub fn request(mut home: Home) -> Request {
+    replace(mut home.outgoing, Idle)
+}
+
+pub fn copied(mut home: Home, id: String, take feedback: String) {
+    if home.copy_id == id {
+        home.feedback = take feedback
+        home.dirty = true
+    }
+}
+
+fn primary(row: Row) -> u64 {
+    ui_core.vnode.key_str("primary/\(row.id)")
+}
+
+fn focus(mut home: Home, key: u64) {
+    home.root.last_input_was_keyboard = true
+    if ui_core.root.focus_key(mut home.root, key) {
+        let _ = ui_core.root.scroll_into_view(mut home.root, SCROLL, key)
+    }
+}
+
+fn move_focus(mut home: Home, down: bool) -> bool {
+    let current = ui_core.root.focused_key(home.root)
+    let mut previous = SEARCH
+    for index in home.shown {
+        let key = primary(home.inventory.rows[index])
+        if down && previous == current {
+            focus(mut home, key)
+            return true
+        }
+        if !down && key == current {
+            focus(mut home, previous)
+            return true
+        }
+        previous = key
+    }
+    false
+}
+
+fn activate(mut home: Home, msg: Msg) {
+    home.dirty = true
+    match msg {
+        Session => {
+            home.session = !home.session
+            if home.session {
+                scroll_top(mut home)
+            }
+        },
+        Refresh => {
+            home.checking = true
+            home.outgoing = Fetch
+        },
+        Canvas => {
+            home.outgoing = Navigate("./canvas/")
+        },
+        Accounts => {
+            home.outgoing = Navigate(clone(home.inventory.accounts))
+        },
+        First => {
+            let _ = move_focus(mut home, true)
+        },
+        Category(n) => {
+            home.category = n
+            filter_rows(mut home, true)
+        },
+        Launch(i) => {
+            home.outgoing = Navigate(clone(home.inventory.rows[i].url))
+        },
+        Details(i) => {
+            home.panels[i].expanded = !home.panels[i].expanded
+        },
+        Choose(i, n) => {
+            home.panels[i].choice = if home.panels[i].choice == n + 1 {
+                0
+            } else {
+                n + 1
+            }
+        },
+        ContinueTo(i) => {
+            let at = home.panels[i].choice
+            if at > 0 {
+                home.outgoing = Navigate(clone(home.inventory.rows[i].choices[at - 1].href))
+            }
+        },
+        CopyLink(i) => {
+            home.copy_id = clone(home.inventory.rows[i].id)
+            home.feedback = ""
+            home.outgoing = Clipboard(clone(home.copy_id), clone(home.inventory.rows[i].url))
+        },
+    }
+}
+
+fn dispatch(mut home: Home, take event: ui_host_web.protocol.WebEvent) {
+    match view event {
+        EvResize(..) => {
+            home.dirty = true
+        },
+        EvKeyDown(key_code: code, mods: 0, ..) => {
+            if code == 47 && ui_core.root.focused_key(home.root) != SEARCH {
+                focus(mut home, SEARCH)
+                return
+            }
+            if (code == ui_core.root.KEY_DOWN || code == ui_core.root.KEY_UP)
+                && move_focus(mut home, code == ui_core.root.KEY_DOWN) {
+                return
+            }
+        },
+        EvPointerDown(y, button: 0, ..) => {
+            home.pressed = true
+            home.y = y
+            home.drag = false
+        },
+        EvPointerMove(x, y) => {
+            let delta = y - home.y
+            if home.pressed && (home.drag || float.gt(float.abs(delta), 6.0f32)) {
+                if !home.drag {
+                    let _ = ui_host_web.protocol.dispatch_event(
+                        mut home.host,
+                        mut home.root,
+                        EvPointerUp(x: -1.0, y: -1.0, button: 0, mods: 0),
+                    )
+                }
+                home.drag = true
+                home.y = y
+                let _ = ui_host_web.protocol.dispatch_event(
+                    mut home.host,
+                    mut home.root,
+                    EvWheel(x: x, y: y, dx: 0.0, dy: delta, mods: 0),
+                )
+                return
+            }
+        },
+        EvPointerUp(..) => {
+            home.pressed = false
+        },
+        EvPointerLeave => {
+            home.pressed = false
+        },
+        _ => {},
+    }
+    let _ = ui_host_web.protocol.dispatch_event(mut home.host, mut home.root, take event)
+}
+
+fn update(mut home: Home) {
+    if home.dirty || home.root.view_due {
+        home.dirty = false
+        let page = render(home)
+        ui_core.root.set_view(mut home.root, take page)
+    }
+}
+
+pub fn step(
+    mut home: Home,
+    take events: List[ui_host_web.protocol.WebEvent],
+    now_ms: f64,
+) -> ui_host_web.protocol.WebFrame {
+    ui_core.root.reset_stats(mut home.root)
+    ui_core.root.tick(mut home.root, now_ms / 1000.0)
+    update(mut home)
+    for take event in take events {
+        dispatch(mut home, take event)
+        let signals = ui_core.root.drain_signals(mut home.root)
+        for take signal in take signals {
+            match take signal {
+                SigAction(msg) => {
+                    activate(mut home, msg)
+                },
+                SigTextChanged(value: take query, ..) => {
+                    home.query = take query
+                    filter_rows(mut home, true)
+                },
+                SigEscape => {
+                    if home.session {
+                        home.session = false
+                        focus(mut home, IDENTITY)
+                        home.dirty = true
+                    } else if home.query != "" {
+                        home.query = ""
+                        filter_rows(mut home, true)
+                        focus(mut home, SEARCH)
+                    }
+                },
+                take other => {
+                    ui_host_web.protocol.handle_host_signal(mut home.host, take other)
+                },
+            }
+        }
+        update(mut home)
+    }
+    let bg = palette(home).paper
+    let moving = ui_core.root.in_motion(home.root)
+    ui_host_web.protocol.build_frame(mut home.host, mut home.root, bg, moving)
+}

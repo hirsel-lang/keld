@@ -1,4 +1,4 @@
-// Drive Home in a sandboxed browser under the production CSP with test-only catalog data.
+// UI check against the display catalog. Build with node home/build.mjs first.
 // Usage: node tests/home.browser.mjs OUTPUT_DIR
 import assert from "node:assert/strict";
 import {mkdir} from "node:fs/promises";
@@ -9,12 +9,8 @@ import {chromium} from "playwright-core";
 const output = process.argv[2];
 assert.ok(output, "Pass a directory for screenshots");
 await mkdir(output, {recursive: true});
-const root = resolve(import.meta.dirname, "../home");
+const root = resolve(import.meta.dirname, "../out/home");
 const origin = "http://home.localhost";
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; " +
-  "frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
-const fonts = new Set(["fonts/archivo-black-latin.woff2", "fonts/inter-latin.woff2"]);
-const assets = new Set(["index.html", "home.css", "home.js", "catalog.js", "canvas/model.js", "mark.svg", ...fonts]);
 const hex = text => Buffer.from(text).toString("hex");
 const session = {name: "Personal", label: "Signed in", method: "Your own device."};
 const five = [
@@ -38,231 +34,348 @@ const many = {session, hub, links: [...five, ...Array.from({length: 40}, (_, i) 
   ({name: `Tool ${i + 1}`, view: `https://tool${i + 1}.example.test/`, access: i % 3 ? "Personal" : undefined}))]};
 let feed = linked, gate = null;
 const faults = [];
-
+const csp = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; " +
+  "font-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const types = {wasm: "application/wasm", ttf: "font/ttf", wgsl: "text/plain"};
+const running = {birth: "board", generation: "5", activation: "9007199254740992", release: "v1"};
+const owner = {...running, canActivate: true, review: "https://owner.example.test/review"};
+const drawing = {key: "drawing-v1", content: "the drawing", view: "https://copy.example.test/drawing"};
+const board = destination => ({
+  name: "Ada’s board", view: "https://board.example.test/", icon: "mosaic",
+  destination: {id: "grid", kind: "reference", state: "available", running,
+    revision: "grid-1", editView: "https://edit.example.test/grid", ...destination},
+});
+const grid = board({fresh: "https://copy.example.test/new", export: drawing});
+const dots = board({id: "dots", revision: "dots-2", editView: "https://edit.example.test/dots", owner});
+const mine = {...board({id: "mine", kind: "copy", running: {...running, birth: "mine"}, editView: null}),
+  name: "Ben’s board", view: "https://mine.example.test/"};
+const inventory = (...links) => ({...linked, links});
+const upgrade = {expected: running.birth, generation: running.generation, activation: running.activation,
+  operation: "op-17", template: "v2"};
+const role = (root, type, name) => root.getByRole(type, {name, exact: true});
+const button = (root, name) => role(root, "button", name);
+const link = (root, name) => role(root, "link", name);
+const row = (page, name) => role(page, "listitem", name);
+const details = (page, name) => button(page, "Details for " + name);
+const names = page => page.getByRole("listitem").evaluateAll(nodes => nodes.map(n => n.ariaLabel));
+const focus = page => page.evaluate(() => document.getElementById(document.querySelector("canvas").getAttribute("aria-activedescendant"))?.ariaLabel);
+const painted = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 const browser = await chromium.launch({
   headless: true, chromiumSandbox: true,
-  args: ["--disable-gpu", "--disable-software-rasterizer", "--num-raster-threads=1", "--renderer-process-limit=2"],
+  args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
   executablePath: process.env.CHROME || resolve(homedir(), ".local/share/hirsel-browser/current/chrome"),
 });
-async function open(options) {
-  const context = await browser.newContext(options);
+async function open(width, height, colorScheme, reducedMotion = "no-preference") {
+  const touch = width < 700;
+  const context = await browser.newContext({viewport: {width, height}, colorScheme, reducedMotion,
+    hasTouch: touch, isMobile: touch, deviceScaleFactor: touch ? 2 : 1});
+  context.setDefaultTimeout(10000);
   context.on("request", r => {
-    if (r.method() !== "GET" || new URL(r.url()).pathname === "/hirsel/handoff") faults.push("unexpected owner request");
+    const url = new URL(r.url());
+    if (r.method() !== "GET" || url.pathname === "/hirsel/handoff" || url.search || url.hash)
+      faults.push("unexpected request");
   });
-  const servedFonts = new Map();
   await context.route(/^https:\/\/[a-z0-9.-]+\.example\.test\//, route =>
-    route.fulfill({contentType: "text/html", body: "<title>child</title><main>child</main>"}));
+    route.fulfill({contentType: "text/plain", body: "Destination"}));
   await context.route(origin + "/**", route => {
     const file = new URL(route.request().url()).pathname.slice(1).replace(/^$|\/$/, "$&index.html");
     if (file === "catalog.json") {
       const answer = () => feed ? route.fulfill({json: feed}) : route.fulfill({status: 503, body: ""});
       return gate ? gate.then(answer) : answer();
     }
-    assert.ok(assets.has(file), "Unexpected asset " + file);
-    if (fonts.has(file)) {
-      servedFonts.set(file, "font/woff2");
-      return route.fulfill({path: resolve(root, file), contentType: "font/woff2", headers: {"content-security-policy": csp}});
-    }
-    return route.fulfill({path: resolve(root, file), headers: {"content-security-policy": csp}});
+    const contentType = types[file.split(".").at(-1)];
+    return route.fulfill({path: resolve(root, file), ...(contentType ? {contentType} : {}),
+      headers: {"content-security-policy": csp}});
   });
   await context.addInitScript(() => {
     window.violations = [];
-    document.addEventListener("securitypolicyviolation", e => window.violations.push(e.violatedDirective + " " + e.blockedURI));
+    document.addEventListener("securitypolicyviolation", e => window.violations.push(e.violatedDirective));
+    const fetch = window.fetch;
+    window.fetch = (...args) => {
+      if (args[0] === "./catalog.json" && args[1]?.cache !== "no-store") window.violations.push("cached catalog");
+      return fetch(...args);
+    };
   });
   const page = await context.newPage();
-  page.setDefaultTimeout(10000);
   page.on("pageerror", e => faults.push(String(e)));
   page.on("console", m => { if (m.type() === "error" && !/503/.test(m.text())) faults.push(m.text()); });
   await page.goto(origin + "/");
-  if (!gate) await page.waitForFunction(() => !document.querySelector("#results .monogram"));
-  await page.evaluate(() => document.fonts.ready);
-  const typography = await page.evaluate(() => {
-    const faces = [...document.fonts].map(f => ({family: f.family.replace(/^["']|["']$/g, ""), weight: f.weight, status: f.status}));
-    return {
-      faces,
-      brand: {family: getComputedStyle(document.querySelector(".brand")).fontFamily, weight: getComputedStyle(document.querySelector(".brand")).fontWeight},
-      h1: {family: getComputedStyle(document.querySelector("h1")).fontFamily, weight: getComputedStyle(document.querySelector("h1")).fontWeight},
-      body: getComputedStyle(document.body).fontFamily,
-      mono: getComputedStyle(document.querySelector("kbd")).fontFamily,
-      violations: window.violations,
-    };
-  });
-  assert.deepEqual(typography.violations, [], "CSP violations on load");
-  assert.deepEqual([...servedFonts.keys()].sort(), [...fonts].sort(), "Local font files must be served");
-  assert.ok(typography.faces.some(f => f.family === "Archivo Black" && f.weight === "400" && f.status === "loaded"),
-    "Archivo Black 400 did not load: " + JSON.stringify(typography.faces));
-  assert.ok(typography.faces.some(f => f.family === "Inter" && f.status === "loaded"),
-    "Inter did not load: " + JSON.stringify(typography.faces));
-  assert.match(typography.brand.family, /^"Archivo Black"/);
-  assert.equal(typography.brand.weight, "400");
-  assert.match(typography.h1.family, /^"Archivo Black"/);
-  assert.equal(typography.h1.weight, "400");
-  assert.match(typography.body, /^Inter,/);
-  assert.doesNotMatch(typography.mono, /JetBrains Mono/);
+  await role(page, "application", "Keld Home").waitFor();
+  await role(page, "heading", "Applications").waitFor();
+  await role(page, "status", gate ? "Reading the Hub…" : feed?.hub ? "Hub connected" : "Hub unavailable").waitFor();
   return {context, page};
 }
-const items = page => page.locator("#results .item");
-const names = page => items(page).evaluateAll(nodes => nodes.map(node => node.querySelector("a.go, .name").firstChild.textContent));
+
+async function press(page, target, navigating = false) {
+  await target.waitFor();
+  const touch = await page.evaluate(() => navigator.maxTouchPoints > 0);
+  const {width, height} = page.viewportSize();
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const box = await target.boundingBox();
+    assert.ok(box && box.width >= 32 && box.height >= 32, "Usable touch target");
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    assert.ok(x > 0 && x < width, "Target is on screen");
+    if (y >= 0 && y < height && (y >= 57 || await target.evaluate(n => !n.closest('[role="list"]')))) {
+      if (touch) await page.touchscreen.tap(x, y);
+      else await page.mouse.click(x, y);
+      if (!navigating) await painted(page);
+      return;
+    }
+    await page.mouse.move(width / 2, height / 2);
+    await page.mouse.wheel(0, y - height / 2);
+    await painted(page);
+  }
+  assert.fail("Cannot reach control");
+}
+
 async function refresh(page, next) {
   feed = next;
-  await page.locator("#refresh").click();
-  await page.waitForFunction(() => !document.querySelector("#refresh").disabled);
+  const reply = page.waitForResponse(origin + "/catalog.json");
+  await press(page, button(page, "Refresh catalog"));
+  await reply;
+  await role(page, "status", feed?.hub ? "Hub connected" : "Hub unavailable").waitFor();
 }
-async function popupFrom(page, action) {
+
+async function popupFrom(page, action, expected) {
   const popup = page.waitForEvent("popup");
   await action();
   const child = await popup;
   await child.waitForLoadState("load");
-  const result = {url: child.url(), opener: await child.evaluate(() => window.opener)};
+  assert.equal(child.url(), expected);
+  assert.equal(await child.evaluate(() => window.opener), null);
   await child.close();
-  return result;
 }
+
 async function fits(page, label) {
-  await page.evaluate(() => document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))));
-  const violations = await page.evaluate(() => window.violations);
-  assert.deepEqual(violations, [], "CSP violations in " + label);
-  const box = await page.evaluate(() => {
-    const out = [...document.querySelectorAll(".top > *, .heading > *, .tools > *, .item, .item .head > *, footer")]
-      .filter(node => node.checkVisibility() && node.getBoundingClientRect().right > innerWidth + 0.5).map(node => node.className || node.id);
-    const rect = selector => document.querySelector(selector).getBoundingClientRect();
-    const top = [...document.querySelectorAll(".top > *")].filter(node => node.checkVisibility()).map(node => node.getBoundingClientRect());
-    return {scroll: document.documentElement.scrollWidth - innerWidth, out,
-      headerRows: new Set(top.map(r => Math.round(r.top + r.height / 2))).size > 1 ? top.map(r => r.height) : [],
-      canvasBelowTitle: rect(".canvas-link").top >= rect("h1").bottom,
-      targets: [...document.querySelectorAll("#results .more")].map(node => node.getBoundingClientRect())
-        .filter(r => r.width < 32 || r.height < 32).length};
+  await painted(page);
+  const state = await page.evaluate(() => {
+    const canvas = document.querySelector("canvas");
+    const controls = [...document.querySelectorAll("#semantics [role=button], #semantics [role=link], #semantics [role=textbox]")];
+    const rects = controls.map(n => n.getBoundingClientRect());
+    return {violations: window.violations, overflow: document.documentElement.scrollWidth - innerWidth,
+      misfit: rects.filter(r => r.left < -0.5 || r.right > innerWidth + 0.5 || r.width < 32 || r.height < 32).length,
+      scaled: canvas.width === innerWidth * devicePixelRatio && canvas.height === innerHeight * devicePixelRatio};
   });
-  assert.equal(box.scroll, 0, "Document overflow in " + label);
-  assert.deepEqual(box.out, [], "Overflowing parts in " + label);
-  assert.equal(box.canvasBelowTitle, false, "Canvas wraps under the title in " + label);
-  assert.equal(box.targets, 0, "Small detail targets in " + label);
-  const heights = await page.locator(".top > *:visible").evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().height));
-  assert.ok(Math.max(...heights) <= 36, "Header controls wrap in " + label);
-  await page.waitForTimeout(260);
-  await page.screenshot({path: resolve(output, label + ".png"), fullPage: true});
+  assert.deepEqual(state, {violations: [], overflow: 0, misfit: 0, scaled: true}, label);
+  const png = await page.screenshot({path: resolve(output, label + ".png")});
+  const paintedPixels = await page.evaluate(async data => {
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.fromBase64(data)], {type: "image/png"}));
+    const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+    ctx.drawImage(bitmap, 0, 0);
+    const pixels = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    let ink = 0;
+    for (let i = 0; i < pixels.length; i += 4) if (Math.abs(pixels[i] - pixels[0]) > 120) ink++;
+    return ink;
+  }, png.toString("base64"));
+  assert.ok(paintedPixels > 800, "The canvas must paint readable content in " + label);
+}
+
+async function swipe(page, from, to) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    const send = (type, y) => session.send("Input.dispatchTouchEvent", {type, touchPoints: y ? [{x: 150, y}] : []});
+    await send("touchStart", from);
+    await send("touchMove", Math.round((from + to) / 2));
+    await send("touchMove", to);
+    await send("touchEnd");
+    await painted(page);
+  } finally { await session.detach(); }
 }
 
 try {
-  // Five linked apps: one entry each, no category filter, a single direct launch target per app.
   {
-    const {context, page} = await open({viewport: {width: 1440, height: 900}, colorScheme: "dark"});
+    const {context, page} = await open(1440, 900, "dark");
     assert.deepEqual(await names(page), five.map(app => app.name));
-    assert.equal(await page.locator("#filters").isHidden(), true);
-    assert.equal(await page.locator("#results img").count(), 0);
-    for (const app of five) {
-      assert.equal(await page.locator(`#results a[href="${app.view}"]`).count(), 1, "One launch target for " + app.name);
-    }
+    assert.equal(await role(page, "group", "Filter applications").count(), 0);
+    for (const app of five) assert.equal(await link(page, app.name).count(), 1);
     await fits(page, "five-1440-dark");
-    const agents = items(page).filter({hasText: "Agents"});
-    const box = await agents.locator(".status").boundingBox();
-    assert.deepEqual(await popupFrom(page, () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)),
-      {url: five[0].view, opener: null});
+    await popupFrom(page, () => press(page, link(page, "Agents")), five[0].view);
+    await press(page, button(page, "Signed in"));
+    const sessionInfo = role(page, "group", "Your session");
+    await sessionInfo.getByText("Personal", {exact: true}).waitFor();
+    await sessionInfo.getByText(session.method).waitFor();
+    await popupFrom(page, () => press(page, link(page, "Open Accounts ↗")), five[1].view);
+    await page.keyboard.press("Escape");
+    await sessionInfo.waitFor({state: "detached"});
+    assert.equal(await focus(page), "Signed in");
     await context.grantPermissions(["clipboard-read", "clipboard-write"], {origin});
-    const more = agents.getByRole("button", {name: "Details for Agents"});
-    await more.click();
-    assert.equal(await more.getAttribute("aria-expanded"), "true");
-    await agents.getByText(five[0].description).waitFor();
-    assert.deepEqual(await agents.locator(".details dd").allTextContents(), ["agents.example.test"]);
-    await agents.getByRole("button", {name: "Copy link"}).click();
-    await agents.getByRole("button", {name: "Copied"}).waitFor();
+    await press(page, details(page, "Agents"));
+    assert.equal(await details(page, "Agents").getAttribute("aria-expanded"), "true");
+    await page.getByText(five[0].description, {exact: true}).waitFor();
+    await page.getByText("agents.example.test", {exact: true}).waitFor();
+    await press(page, button(page, "Copy link"));
+    await button(page, "Copied").waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), five[0].view);
     await fits(page, "details-1440-dark");
-    await page.keyboard.press("Escape");
-    await page.locator("body").press("/");
-    assert.equal(await page.evaluate(() => document.activeElement.id), "search");
+    await page.keyboard.press("/");
+    await painted(page);
+    assert.equal(await focus(page), "Find an app");
     await page.keyboard.type("loo");
+    await link(page, "Agents").waitFor({state: "detached"});
     assert.deepEqual(await names(page), ["Loops"]);
     await page.keyboard.press("ArrowDown");
-    assert.equal(await page.evaluate(() => document.activeElement.href), five[3].view);
-    assert.equal(await page.evaluate(() => getComputedStyle(document.activeElement, "::after").outlineStyle), "solid");
-    assert.deepEqual(await popupFrom(page, () => page.keyboard.press("Enter")), {url: five[3].view, opener: null});
-    // A background read while a result has focus keeps the search, the focus and arrow navigation.
+    await painted(page);
+    assert.equal(await focus(page), "Loops");
+    await popupFrom(page, () => page.keyboard.press("Enter"), five[3].view);
     feed = {...linked, links: [...five, {name: "Loopback notes", view: "https://notes.example.test/"}]};
     await page.evaluate(() => dispatchEvent(new Event("focus")));
-    await page.waitForFunction(() => document.querySelectorAll("#results .item").length === 2);
-    assert.equal(await page.locator("#search").inputValue(), "loo");
+    await link(page, "Loopback notes").waitFor();
     assert.deepEqual(await names(page), ["Loops", "Loopback notes"]);
-    assert.equal(await page.evaluate(() => document.activeElement.href), five[3].view);
+    assert.equal(await focus(page), "Loops");
     await page.keyboard.press("ArrowDown");
-    assert.equal(await page.evaluate(() => document.activeElement.href), "https://notes.example.test/");
-    await page.locator("#search").fill("zzz");
-    await page.getByText("No apps match this search.").waitFor();
+    await painted(page);
+    assert.equal(await focus(page), "Loopback notes");
+    await page.keyboard.press("/");
+    await page.keyboard.type("zzz");
+    await role(page, "status", "No apps match this search.").waitFor();
+    await page.keyboard.press("Escape");
+    await link(page, "Agents").waitFor();
+    await press(page, details(page, "Agents"));
+    const hit = await link(page, "Agents").boundingBox();
+    await page.mouse.move(hit.x + 30, hit.y + 20);
+    await page.mouse.down();
+    await painted(page);
+    feed = inventory(five[3], five[0]);
+    await page.evaluate(() => dispatchEvent(new Event("focus")));
+    await link(page, "Accounts").waitFor({state: "detached"});
+    await page.mouse.up();
+    await painted(page);
+    assert.equal(context.pages().length, 1, "A press cannot activate the app replacing its row");
     await context.close();
   }
-  // Mixed inventory: filters appear, unavailable services stay non-links and open their details.
-  for (const [width, height, colorScheme] of [[1280, 900, "light"], [390, 844, "dark"], [320, 640, "light"], [768, 1024, "dark"]]) {
+  for (const [width, height, scheme] of [[1280, 900, "light"], [390, 844, "dark"], [320, 640, "light"], [768, 1024, "dark"]]) {
     feed = mixed;
-    const {context, page} = await open({viewport: {width, height}, colorScheme, hasTouch: width < 700, isMobile: width < 700});
-    assert.deepEqual(await page.locator("#filters button").allTextContents(), ["All9", "Installed2", "Linked5", "Services2"]);
-    await fits(page, `mixed-${width}-${colorScheme}`);
-    const agent = items(page).filter({has: page.locator(".name", {hasText: /^agent$/})});
-    assert.equal(await agent.locator("a").count(), 0);
-    assert.equal(await agent.locator(".status").textContent(), "No browser view");
-    const spot = await agent.locator(".status").boundingBox();
-    await page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2);
-    assert.ok((await agent.locator(".details dd").allTextContents()).includes("http://p2.localhost:31250/hirsel"));
-    const cafe = items(page).filter({hasText: "Café"});
-    assert.equal(await cafe.locator("a, .copy").count(), 0);
-    assert.equal(await cafe.locator(".status").textContent(), "Site access unavailable");
+    const {context, page} = await open(width, height, scheme);
+    const filters = role(page, "group", "Filter applications");
+    assert.deepEqual(await filters.getByRole("button").evaluateAll(nodes => nodes.map(n => n.ariaLabel)),
+      ["All 9", "Installed 2", "Linked 5", "Services 2"]);
+    await fits(page, "mixed-" + width + "-" + scheme);
+    const agent = details(page, "agent");
+    assert.equal(await agent.textContent(), "No browser view");
+    await press(page, agent);
+    await page.getByText("http://p2.localhost:31250/hirsel", {exact: true}).waitFor();
+    const cafe = row(page, "Café");
+    assert.equal(await details(cafe, "Café").textContent(), "Site access unavailable");
+    await press(page, details(cafe, "Café"));
+    await cafe.getByText(/requires owner approval/).waitFor();
+    assert.equal(await cafe.getByRole("link").count(), 0);
+    assert.equal(await button(cafe, "Copy link").count(), 0);
     assert.equal(await page.locator('form, input[name="code"]').count(), 0);
-    await cafe.getByRole("button", {name: "Details for Café"}).click();
-    assert.match(await cafe.locator(".details p").textContent(), /requires owner approval/);
-    assert.equal(await cafe.locator("form, input, a, .copy").count(), 0);
     assert.ok(!(await page.content()).includes("ignored-fixture"));
-    assert.ok((await cafe.locator(".details dd").allTextContents()).includes("18446744073709551615"));
-    await fits(page, `mixed-details-${width}-${colorScheme}`);
-    await page.getByRole("button", {name: /^Installed/}).click();
+    await cafe.getByText("18446744073709551615", {exact: true}).waitFor();
+    await fits(page, "mixed-details-" + width + "-" + scheme);
+    await press(page, button(page, "Installed 2"));
     assert.deepEqual(await names(page), ["Café", "Inventory ledger with a deliberately long descriptive name"]);
     await refresh(page, linked);
-    assert.equal(await page.locator("#filters").isHidden(), true);
+    assert.equal(await filters.count(), 0);
     assert.deepEqual(await names(page), five.map(app => app.name));
     await context.close();
   }
-  // Five apps on phones, a long catalog and the failure state.
-  for (const [label, next, viewport, colorScheme] of [
-    ["five-390-light", linked, {width: 390, height: 844}, "light"], ["five-320-dark", linked, {width: 320, height: 640}, "dark"],
-    ["many-1440-light", many, {width: 1440, height: 900}, "light"], ["many-390-dark", many, {width: 390, height: 844}, "dark"],
-  ]) {
+  for (const [width, height, scheme, next] of [[390, 844, "light", linked], [320, 640, "dark", linked],
+    [1440, 900, "light", many], [390, 844, "dark", many]]) {
     feed = next;
-    const {context, page} = await open({viewport, colorScheme, hasTouch: viewport.width < 700, isMobile: viewport.width < 700});
-    assert.equal(await items(page).count(), next.links.length + next.hub.apps.length + next.hub.services.length);
-    await fits(page, label);
+    const {context, page} = await open(width, height, scheme);
+    assert.equal((await names(page)).length, next.links.length + next.hub.apps.length + next.hub.services.length);
+    await fits(page, (feed === many ? "many-" : "five-") + width + "-" + scheme);
+    if (width === 390 && feed === many) {
+      const before = await details(page, "Café").boundingBox();
+      await swipe(page, 660, 240);
+      assert.ok((await details(page, "Café").boundingBox()).y < before.y - 100);
+      assert.equal(context.pages().length, 1, "A swipe cannot launch an app");
+      await page.setViewportSize({width: 844, height: 390});
+      await painted(page);
+      await fits(page, "many-landscape");
+      await page.setViewportSize({width: 390, height: 844});
+      await painted(page);
+      await fits(page, "many-portrait");
+    }
     await context.close();
   }
-  // The Keld monogram animates while the first read waits and holds its first pose under reduced motion.
-  for (const [label, viewport, colorScheme, reducedMotion] of [
-    ["loading-1440-light", {width: 1440, height: 900}, "light", "no-preference"], ["loading-390-dark", {width: 390, height: 844}, "dark", "reduce"],
-  ]) {
+  for (const [width, height, scheme, motion] of [[1440, 900, "light", "no-preference"], [390, 844, "dark", "reduce"]]) {
     feed = linked;
     let release;
     gate = new Promise(resolve => { release = resolve; });
-    const {context, page} = await open({viewport, colorScheme, reducedMotion});
-    await page.locator("#results .monogram").waitFor();
-    const poses = new Set();
-    for (let i = 0; i < 12; i++) {
-      poses.add(await page.$$eval(".monogram > span", spans => spans.findIndex(span => getComputedStyle(span).visibility === "visible")));
-      await page.waitForTimeout(120);
-    }
-    assert.equal(poses.size > 1, reducedMotion !== "reduce", "Monogram motion in " + label);
-    await fits(page, label);
+    const {context, page} = await open(width, height, scheme, motion);
+    await fits(page, "loading-" + width + "-" + scheme);
+    await page.keyboard.press("/");
+    await page.keyboard.type("loop");
     gate = null;
     release();
-    await page.waitForFunction(() => !document.querySelector("#results .monogram"));
-    assert.equal(await items(page).count(), five.length);
+    await link(page, "Loops").waitFor();
+    assert.deepEqual(await names(page), ["Loops"]);
     await context.close();
   }
   {
-    feed = null;
-    const {context, page} = await open({viewport: {width: 1280, height: 800}, colorScheme: "light", reducedMotion: "reduce"});
-    await page.getByRole("alert").filter({hasText: "Catalog unavailable"}).waitFor();
-    assert.equal(await page.locator("#results a").count(), 0);
-    await fits(page, "error-1280-light");
-    const violations = await page.evaluate(() => window.violations);
-    assert.deepEqual(violations, []);
+    feed = inventory(grid, dots, mine);
+    const {context, page} = await open(390, 844, "light");
+    const first = row(page, "Ada’s board · My view").nth(0);
+    const second = row(page, "Ada’s board · My view").nth(1);
+    assert.deepEqual(await names(page), ["Ada’s board · My view", "Ada’s board · My view", "Ben’s board · My Home"]);
+    assert.match(await link(first, "Ada’s board · My view").textContent(), /Saved reference/);
+    assert.match(await link(page, "Ben’s board · My Home").textContent(), /Independent copy/);
+    for (const item of [first, second]) {
+      await press(page, details(item, "Ada’s board · My view"));
+      await press(page, button(item, "Change my view"));
+      await link(item, "Continue · Changing my view").waitFor();
+    }
+    assert.equal(await button(first, "Change for everyone").count(), 0);
+    assert.equal(await button(second, "Copy the drawing").count(), 0);
+    await popupFrom(page, () => press(page, link(second, "Continue · Changing my view")), dots.destination.editView);
+    await press(page, button(second, "Change for everyone"));
+    await popupFrom(page, () => press(page, link(second, "Continue · Changing Ada’s board for everyone")), owner.review);
+    await popupFrom(page, () => press(page, link(first, "Continue · Changing my view")), grid.destination.editView);
+    await press(page, button(first, "Start my own"));
+    await popupFrom(page, () => press(page, link(first, "Continue · Start fresh in My Home")), grid.destination.fresh);
+    await press(page, button(first, "Copy the drawing"));
+    await popupFrom(page, () => press(page, link(first, "Continue · Copy the drawing to My Home")), drawing.view);
+    await fits(page, "copy-390");
+    await refresh(page, inventory(board({...grid.destination, export: {...drawing, key: "drawing-v2"}}), dots, mine));
+    assert.equal(await first.getByRole("link").count(), 1, "Changed exports require a fresh selection");
+    await link(second, "Continue · Changing Ada’s board for everyone").waitFor();
+    await press(page, button(first, "Change my view"));
+    await refresh(page, inventory(board({...grid.destination, running: {...running, generation: "6"}}), dots, mine));
+    assert.equal(await first.getByRole("link").count(), 1, "A new generation also requires a fresh selection");
+    for (const state of ["revoked", "unavailable"]) {
+      await refresh(page, inventory(board({...grid.destination, state}), dots, mine));
+      assert.equal(await first.getByRole("link").count(), 0);
+      assert.equal(await button(first, "Copy link").count(), 0);
+      assert.match(await details(first, "Ada’s board · My view").textContent(),
+        state === "revoked" ? /Access revoked/ : /Unavailable/);
+      await link(second, "Ada’s board · My view").waitFor();
+      await link(page, "Ben’s board · My Home").waitFor();
+    }
+    await popupFrom(page, () => press(page, link(page, "Ben’s board · My Home")), mine.view);
+    await refresh(page, inventory(board({upgrade, acceptedSource: "source-2", owner})));
+    const title = "Ada’s board · My view";
+    assert.match(await link(page, title).textContent(), /Activation unconfirmed/);
+    await page.reload();
+    await press(page, details(page, title));
+    const fact = (name, value) => role(page, "group", name).getByText(value, {exact: true}).waitFor();
+    await fact("Accepted source", "source-2");
+    await fact("Running release", "v1");
+    await fact("Operation", upgrade.operation);
+    feed = inventory(board({upgrade, running: {...running, activation: "9007199254740993", release: "v2"}}));
+    await press(page, button(page, "Check running release"));
+    await fact("Running release", "v2");
+    assert.match(await link(page, title).textContent(), /requested release is running/);
+    await fits(page, "recovery-390");
+    await refresh(page, {hub: null, links: [five[0]]});
+    await role(page, "alert", "Hub inventory unavailable. Refresh to check again.").waitFor();
+    await link(page, "Agents").waitFor();
+    await refresh(page, null);
+    await role(page, "alert", "Catalog unavailable. Refresh to check again.").waitFor();
+    assert.equal(await page.getByRole("listitem").count(), 0);
+    assert.equal(await button(page, session.label).count(), 0);
+    await fits(page, "error-390");
+    await refresh(page, inventory());
+    await role(page, "status", "No apps installed on this Hub.").waitFor();
+    await press(page, link(page, "Canvas"), true);
+    await page.waitForURL(origin + "/canvas/");
+    await button(page, "Zoom in").waitFor();
     await context.close();
   }
   assert.deepEqual(faults, []);
-  console.log("Home inspects installed endpoints, opens explicit links by pointer and keyboard, keeps search and focus through refresh, and fits phone and desktop in both themes");
+  console.log("Home Hirsel UI check passed with the browser test catalog on Chromium " + browser.version());
 } finally {
   await browser.close();
 }

@@ -1,18 +1,8 @@
-# Fonts
+# Home fonts
 
-Local font subsets copied verbatim from `hirsel-site/site/fonts` so Home renders
-offline with no remote requests. Both files are licensed under the SIL Open Font
-License 1.1 (https://openfontlicense.org/open-font-license-official-text/).
+The Hirsel UI font registry reads the two local TrueType faces without network access.
 
-- `archivo-black-latin.woff2`: Archivo Black 1.006 (`ArchivoBlack-Regular.ttf`),
-  display face (`font-weight: 400`).
-  Copyright 2017 The Archivo Black Project Authors
-  (https://github.com/Omnibus-Type/ArchivoBlack).
-- `inter-latin.woff2`: Inter 4.001 (`Inter[opsz,wght].ttf`, `opsz` pinned at 14,
-  variable `wght` axis used across `400 600`), UI text face.
-  Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter).
+- Archivo Black 1.006 is the Keld display subset from hirsel-site, decompressed from the original WOFF2 file. Copyright 2017 The Archivo Black Project Authors (https://github.com/Omnibus-Type/ArchivoBlack).
+- Geist Regular supplies body text, including accented application names. It comes from the Hirsel UI showcase at b7852dcd1e6fc386edf692623c8f3a12b778b543. Copyright 2026 The Geist Project Authors (https://github.com/vercel/geist-font).
 
-Both files preserve their upstream OpenType `name` table copyright and license
-metadata and cover printable ASCII, U+00A0, typographic punctuation, arrows
-(`← ↑ → ↓ ↗ ↳ ⌘`), and common mathematical marks. Metadata and the loading ram
-use the platform monospace stack rather than a bundled monospace face.
+Both fonts use the [SIL Open Font License 1.1](OFL.txt).

@@ -1,0 +1,739 @@
+type Palette {
+    paper: ui_core.geom.Color,
+    wash: ui_core.geom.Color,
+    rule: ui_core.geom.Color,
+    ink: ui_core.geom.Color,
+    muted: ui_core.geom.Color,
+    accent: ui_core.geom.Color,
+    ok: ui_core.geom.Color,
+    body: u32,
+    display: u32,
+    narrow: bool,
+    version: u64,
+    fact_width: f32,
+}
+
+fn palette(home: Home) -> Palette {
+    let dark = home.dark
+    Palette(
+        paper: ui_core.geom.hex(
+            if dark {
+                0x141311
+            } else {
+                0xfbf6ec
+            },
+        ),
+        wash: ui_core.geom.hex(
+            if dark {
+                0x28251f
+            } else {
+                0xefe6d6
+            },
+        ),
+        rule: ui_core.geom.hex(
+            if dark {
+                0x514b41
+            } else {
+                0xd5ccbb
+            },
+        ),
+        ink: ui_core.geom.hex(
+            if dark {
+                0xeee8de
+            } else {
+                0x151410
+            },
+        ),
+        muted: ui_core.geom.hex(
+            if dark {
+                0xb9b0a3
+            } else {
+                0x5e5a50
+            },
+        ),
+        accent: ui_core.geom.hex(
+            if dark {
+                0xff745a
+            } else {
+                0xb72d20
+            },
+        ),
+        ok: ui_core.geom.hex(
+            if dark {
+                0x7fcb9a
+            } else {
+                0x276042
+            },
+        ),
+        body: home.body,
+        display: home.display,
+        version: home.version,
+        fact_width: if float.lt(home.host.width, 360.0f32) {
+            92.0
+        } else if float.lt(home.host.width, 560.0f32) {
+            116.0
+        } else {
+            144.0
+        },
+        narrow: float.lt(home.host.width, 560.0f32),
+    )
+}
+
+fn text(
+    p: Palette,
+    take value: String,
+    size: f32,
+    ink: ui_core.geom.Color,
+) -> ui_core.vnode.Element[Msg] {
+    ui_core.vnode.text_v(
+        take value,
+        [FontId(p.body), FontSize(size), TextColor(ink), LineHeight(size + 5.0)],
+    )
+}
+
+fn heading(p: Palette, take value: String, size: f32) -> ui_core.vnode.Element[Msg] {
+    ui_core.vnode.text_v(take value, [FontId(p.display), FontSize(size), TextColor(p.ink), NoWrap])
+}
+
+fn control(
+    p: Palette,
+    key: u64,
+    label: String,
+    msg: Msg,
+    selected: bool,
+    extra: List[ui_core.style.StyleOp],
+) -> ui_core.vnode.Element[Msg] {
+    let mut ops: List[
+        ui_core.style.StyleOp,
+    ] = [
+        Row,
+        AlignItems(AlignCenter),
+        JustifyContent(JustifyCenter),
+        MinH(42.0),
+        PadXY(
+            x: if p.narrow {
+                8.0
+            } else {
+                13.0
+            },
+            y: 7.0,
+        ),
+        Cursor(CursorPointer),
+        Radius(12.0),
+        SemRevision(p.version),
+        Border(
+            width: 1.0,
+            color: if selected {
+                p.ink
+            } else {
+                p.rule
+            },
+        ),
+        Bg(
+            if selected {
+                p.wash
+            } else {
+                p.paper
+            },
+        ),
+    ]
+    for op in extra {
+        list.push(mut ops, op)
+    }
+    ui_core.vnode.named(
+        ui_core.vnode.pressable(
+            key,
+            ops,
+            [Bg(p.wash)],
+            [Bg(p.rule)],
+            Some(msg),
+            [text(p, clone(label), 14.0, p.ink)],
+        ),
+        clone(label),
+    )
+}
+
+fn link(p: Palette, key: u64, label: String, msg: Msg) -> ui_core.vnode.Element[Msg] {
+    control(p, key, label, msg, false, [SemRole(RoleLink)])
+}
+
+fn header(home: Home, p: Palette) -> ui_core.vnode.Element[Msg] {
+    let mut items: List[
+        ui_core.vnode.Element[Msg],
+    ] = [
+        ui_core.vnode.row(
+            [AlignItems(AlignCenter), Gap(8.0), WGrow(1.0)],
+            [
+                ui_core.vnode.box_v([W(9.0), H(21.0), Radius(2.0), Bg(p.accent)], []),
+                heading(p, "KELD", 18.0),
+            ],
+        ),
+    ]
+    let data = view home.inventory
+    if data.label != "" {
+        list.push(
+            mut items,
+            control(
+                p,
+                IDENTITY,
+                data.label,
+                Session,
+                home.session,
+                [
+                    SemExpanded(home.session),
+                    MaxW(
+                        if p.narrow {
+                            120.0
+                        } else {
+                            210.0
+                        },
+                    ),
+                ],
+            ),
+        )
+    }
+    let status = if home.checking {
+        "Checking Hub"
+    } else if data.online {
+        "Hub connected"
+    } else {
+        "Hub unavailable"
+    }
+    let color = if home.checking {
+        p.muted
+    } else if data.online {
+        p.ok
+    } else {
+        p.accent
+    }
+    let mut indicator: List[
+        ui_core.vnode.Element[Msg],
+    ] = [ui_core.vnode.box_v([W(9.0), H(9.0), Radius(5.0), Bg(color)], [])]
+    if !p.narrow {
+        list.push(mut indicator, text(p, clone(status), 13.0, p.muted))
+    }
+    list.push(
+        mut items,
+        ui_core.vnode.named(
+            ui_core.vnode.row(
+                [Gap(7.0), AlignItems(AlignCenter), SemRole(RoleStatus)],
+                take indicator,
+            ),
+            take status,
+        ),
+    )
+    list.push(
+        mut items,
+        ui_core.vnode.named(
+            control(
+                p,
+                4,
+                if home.checking {
+                    "…"
+                } else {
+                    "Refresh"
+                },
+                Refresh,
+                false,
+                [MinW(42.0)],
+            ),
+            "Refresh catalog",
+        ),
+    )
+    ui_core.vnode.row(
+        [
+            PadXY(x: 12.0, y: 7.0),
+            AlignItems(AlignCenter),
+            Gap(
+                if p.narrow {
+                    8.0
+                } else {
+                    16.0
+                },
+            ),
+        ],
+        take items,
+    )
+}
+
+fn session(home: Home, p: Palette) -> ui_core.vnode.Element[Msg] {
+    let data = view home.inventory
+    let mut children: List[
+        ui_core.vnode.Element[Msg],
+    ] = [text(p, clone(data.principal), 17.0, p.ink), text(p, clone(data.method), 14.0, p.muted)]
+    if data.accounts != "" {
+        list.push(mut children, link(p, 5, "Open Accounts ↗", Accounts))
+    }
+    ui_core.vnode.named(
+        ui_core.vnode.col(
+            [SemRole(RoleGroup), Bg(p.wash), Radius(12.0), Pad(16.0), Gap(8.0)],
+            take children,
+        ),
+        "Your session",
+    )
+}
+
+fn status(row: Row) -> String {
+    if row.recovery != "" {
+        "\(row.access) · \(row.recovery)"
+    } else if row.category == "Linked" {
+        if row.access == "" {
+            "Linked"
+        } else {
+            clone(row.access)
+        }
+    } else if row.birth == "" {
+        "Not provisioned"
+    } else if row.local {
+        "Local to the Hub machine"
+    } else if row.category == "Installed" {
+        "Site access unavailable"
+    } else {
+        "No browser view"
+    }
+}
+
+fn fact(mut items: List[ui_core.vnode.Element[Msg]], p: Palette, label: String, value: String) {
+    if value != "" {
+        list.push(
+            mut items,
+            ui_core.vnode.named(
+                ui_core.vnode.row(
+                    [Gap(10.0), SemRole(RoleGroup)],
+                    [
+                        ui_core.vnode.box_v(
+                            [W(p.fact_width)],
+                            [text(p, clone(label), 13.0, p.muted)],
+                        ),
+                        ui_core.vnode.box_v(
+                            [WGrow(1.0), MinW(0.0)],
+                            [text(p, clone(value), 14.0, p.ink)],
+                        ),
+                    ],
+                ),
+                clone(label),
+            ),
+        )
+    }
+}
+
+fn details(home: Home, p: Palette, index: u64) -> ui_core.vnode.Element[Msg] {
+    let row = view home.inventory.rows[index]
+    let mut items: List[ui_core.vnode.Element[Msg]] = []
+    for line in [clone(row.description), clone(row.reason)] {
+        if line != "" {
+            list.push(mut items, text(p, clone(line), 15.0, p.ink))
+        }
+    }
+    fact(mut items, p, "View revision", row.revision)
+    fact(mut items, p, "Accepted source", row.accepted)
+    fact(mut items, p, "Running release", row.release)
+    fact(mut items, p, "Requested release", row.target)
+    fact(mut items, p, "Operation", row.operation)
+    fact(mut items, p, "Address", row.address)
+    fact(mut items, p, "Instance", row.birth)
+    fact(mut items, p, "Generation", row.generation)
+    fact(mut items, p, "Activation", row.activation)
+    fact(mut items, p, "Endpoint", row.endpoint)
+    fact(mut items, p, "Key", row.key)
+    if row.recovery != "" {
+        list.push(
+            mut items,
+            control(
+                p,
+                ui_core.vnode.key_str("check/\(row.id)"),
+                "Check running release",
+                Refresh,
+                false,
+                [],
+            ),
+        )
+    }
+    let at = home.panels[index].choice
+    if list.len(row.choices) > 0 {
+        let mut buttons: List[ui_core.vnode.Element[Msg]] = []
+        for j in 0 .. list.len(row.choices) {
+            let selected = at == j + 1
+            let key = ui_core.vnode.key_str("choice/\(j)/\(row.id)")
+            list.push(
+                mut buttons,
+                control(
+                    p,
+                    key,
+                    row.choices[j].label,
+                    Choose(index, j),
+                    selected,
+                    [SemExpanded(selected)],
+                ),
+            )
+        }
+        list.push(mut items, ui_core.vnode.row([Wrap, Gap(8.0)], take buttons))
+        if at > 0 {
+            let target = view row.choices[at - 1]
+            let key = ui_core.vnode.key_str("continue/\(row.id)/\(at)")
+            list.push(
+                mut items,
+                ui_core.vnode.col(
+                    [Gap(7.0), Radius(10.0), Pad(14.0), Bg(p.wash)],
+                    [
+                        ui_core.vnode.named(
+                            ui_core.vnode.box_v(
+                                [SemRole(RoleStatus)],
+                                [text(p, clone(target.title), 16.0, p.ink)],
+                            ),
+                            clone(target.title),
+                        ),
+                        text(p, clone(target.detail), 14.0, p.muted),
+                        ui_core.vnode.named(
+                            link(
+                                p,
+                                key,
+                                "Continue ↗",
+                                ContinueTo(index),
+                            ), "Continue · \(target.title)",
+                        ),
+                    ],
+                ),
+            )
+        }
+    }
+    if row.url != "" {
+        let copy_label = if home.copy_id == row.id && home.feedback != "" {
+            clone(home.feedback)
+        } else {
+            "Copy link"
+        }
+        list.push(
+            mut items,
+            ui_core.vnode.row(
+                [],
+                [
+                    control(
+                        p,
+                        ui_core.vnode.key_str("copy/\(row.id)"),
+                        copy_label,
+                        CopyLink(index),
+                        false,
+                        [],
+                    ),
+                ],
+            ),
+        )
+    }
+    ui_core.vnode.named(
+        ui_core.vnode.col(
+            [
+                Gap(9.0),
+                PadXY(
+                    x: if p.narrow {
+                        4.0
+                    } else {
+                        52.0
+                    },
+                    y: 12.0,
+                ),
+                SemRole(RoleGroup),
+            ],
+            take items,
+        ), "About \(row.name)",
+    )
+}
+
+fn entry(home: Home, p: Palette, i: u64) -> ui_core.vnode.Element[Msg] {
+    let row = view home.inventory.rows[i]
+    let expanded = home.panels[i].expanded
+    let mut ops: List[
+        ui_core.style.StyleOp,
+    ] = [
+        Row,
+        Gap(12.0),
+        AlignItems(AlignCenter),
+        MinH(62.0),
+        PadXY(x: 4.0, y: 9.0),
+        WGrow(1.0),
+        MinW(0.0),
+        Radius(9.0),
+        FocusRingInset,
+        Cursor(CursorPointer),
+        SemRevision(p.version),
+    ]
+    let info = status(row)
+    let name = "Details for \(row.name)"
+    let mut head: List[ui_core.vnode.Element[Msg]] = []
+    let mut body: List[ui_core.vnode.Element[Msg]] = []
+    let letter = if let Some((c, _)) = string.next_scalar(row.name, 0) {
+        "\(c)"
+    } else {
+        "·"
+    }
+    let glyph = if row.icon == "dev" {
+        ">_"
+    } else if row.icon == "service" {
+        "::"
+    } else {
+        clone(letter)
+    }
+    let color = if row.icon == "accounts" || row.icon == "inbox" {
+        p.ok
+    } else if row.icon == "app" || row.icon == "service" {
+        p.muted
+    } else {
+        p.accent
+    }
+    let mark = ui_core.vnode.box_v(
+        [
+            Row,
+            W(36.0),
+            H(36.0),
+            Bg(ui_core.geom.color_scale_alpha(color, 0.12)),
+            Radius(10.0),
+            AlignItems(AlignCenter),
+            JustifyContent(JustifyCenter),
+            SemHidden,
+        ],
+        [text(p, take glyph, 17.0, color)],
+    )
+    let description = ui_core.vnode.col(
+        [Gap(3.0), WGrow(1.0), MinW(0.0)],
+        [text(p, clone(row.name), 17.0, p.ink), text(p, clone(info), 13.0, p.muted)],
+    )
+    let symbol = if expanded {
+        "−"
+    } else {
+        "+"
+    }
+    if row.url == "" {
+        list.push(mut ops, SemExpanded(expanded))
+        list.push(
+            mut head,
+            ui_core.vnode.described(
+                ui_core.vnode.pressable(
+                    primary(row),
+                    ops,
+                    [Bg(p.wash)],
+                    [Bg(p.rule)],
+                    Some(Details(i)),
+                    [
+                        take mark,
+                        take description,
+                        ui_core.vnode.box_v(
+                            [Row, W(36.0), JustifyContent(JustifyCenter)],
+                            [text(p, take symbol, 20.0, p.muted)],
+                        ),
+                    ],
+                ),
+                take name,
+                take info,
+            ),
+        )
+    } else {
+        list.push(mut ops, SemRole(RoleLink))
+        list.push(
+            mut head,
+            ui_core.vnode.described(
+                ui_core.vnode.pressable(
+                    primary(row),
+                    ops,
+                    [Bg(p.wash)],
+                    [Bg(p.rule)],
+                    Some(Launch(i)),
+                    [take mark, take description, text(p, "↗", 17.0, p.muted)],
+                ),
+                clone(row.name),
+                take info,
+            ),
+        )
+        list.push(
+            mut head,
+            ui_core.vnode.named(
+                control(
+                    p,
+                    ui_core.vnode.key_str("details/\(row.id)"),
+                    symbol,
+                    Details(i),
+                    expanded,
+                    [W(44.0), SemExpanded(expanded)],
+                ),
+                take name,
+            ),
+        )
+    }
+    list.push(mut body, ui_core.vnode.row([AlignItems(AlignCenter), Gap(6.0)], take head))
+    if expanded {
+        list.push(mut body, details(home, p, i))
+    }
+    list.push(mut body, ui_core.vnode.box_v([H(1.0), Bg(p.rule)], []))
+    ui_core.vnode.named(
+        ui_core.vnode.keyed_box(
+            ui_core.vnode.key_str("entry/\(row.id)"),
+            [Col, SemRole(RoleListItem)],
+            take body,
+        ),
+        clone(row.name),
+    )
+}
+
+fn render(home: Home) -> ui_core.vnode.Element[Msg] {
+    let p = palette(home)
+    let mut content: List[ui_core.vnode.Element[Msg]] = []
+    if home.session {
+        list.push(mut content, session(home, p))
+    }
+    list.push(
+        mut content,
+        ui_core.vnode.row(
+            [AlignItems(AlignCenter), JustifyContent(JustifyBetween)],
+            [
+                ui_core.vnode.named(
+                    ui_core.vnode.box_v(
+                        [SemRole(RoleHeading), SemLevel(1)],
+                        [
+                            heading(
+                                p,
+                                "Applications",
+                                if p.narrow {
+                                    26.0
+                                } else {
+                                    40.0
+                                },
+                            ),
+                        ],
+                    ),
+                    "Applications",
+                ),
+                link(p, 6, "Canvas", Canvas),
+            ],
+        ),
+    )
+    list.push(
+        mut content,
+        ui_core.vnode.named(
+            ui_core.vnode.text_input(
+                SEARCH,
+                clone(home.query),
+                "Find an app",
+                [
+                    H(46.0),
+                    PadXY(x: 14.0, y: 8.0),
+                    Bg(p.paper),
+                    FontSize(16.0),
+                    FontId(p.body),
+                    TextColor(p.ink),
+                    Border(width: 1.0, color: p.rule),
+                    Radius(10.0),
+                    Cursor(CursorText),
+                ],
+                [Border(width: 2.0, color: p.ink)],
+                Some(First),
+            ),
+            "Find an app",
+        ),
+    )
+    let mut tabs: List[ui_core.vnode.Element[Msg]] = []
+    for i in 0u64 .. 4 {
+        let n = home.counts[i]
+        if n > 0 {
+            let active = i == home.category
+            let label = category_name(i)
+            list.push(
+                mut tabs,
+                control(p, 10 + i, "\(label) \(n)", Category(i), active, [SemPressed(active)]),
+            )
+        }
+    }
+    if list.len(tabs) > 2 {
+        list.push(
+            mut content,
+            ui_core.vnode.named(
+                ui_core.vnode.row([Wrap, Gap(6.0), SemRole(RoleGroup)], take tabs),
+                "Filter applications",
+            ),
+        )
+    }
+    if home.checked == "" {
+        list.push(
+            mut content,
+            ui_core.vnode.named(
+                ui_core.vnode.col(
+                    [Pad(28.0), Gap(12.0), AlignItems(AlignCenter), SemRole(RoleStatus)],
+                    [heading(p, "K", 48.0), text(p, "Reading the Hub…", 15.0, p.muted)],
+                ),
+                "Reading the Hub…",
+            ),
+        )
+    } else if !home.inventory.online {
+        let reason = if home.inventory.available {
+            "Hub inventory unavailable. Refresh to check again."
+        } else {
+            "Catalog unavailable. Refresh to check again."
+        }
+        list.push(
+            mut content,
+            ui_core.vnode.named(
+                ui_core.vnode.box_v(
+                    [Pad(12.0), Bg(p.wash), Radius(9.0), SemRole(RoleAlert)],
+                    [text(p, clone(reason), 15.0, p.accent)],
+                ),
+                take reason,
+            ),
+        )
+    }
+    if list.len(home.shown) > 0 {
+        let mut items: List[ui_core.vnode.Element[Msg]] = []
+        for i in home.shown {
+            list.push(mut items, entry(home, p, i))
+        }
+        list.push(
+            mut content,
+            ui_core.vnode.named(ui_core.vnode.col([SemRole(RoleList)], take items), "Applications"),
+        )
+    } else if home.inventory.online || (home.inventory.available && string.trim(home.query) != "") {
+        let empty = if string.trim(home.query) != "" {
+            "No apps match this search."
+        } else {
+            "No apps installed on this Hub."
+        }
+        list.push(
+            mut content,
+            ui_core.vnode.named(
+                ui_core.vnode.box_v([SemRole(RoleStatus)], [text(p, clone(empty), 15.0, p.muted)]),
+                take empty,
+            ),
+        )
+    }
+    if home.checked != "" {
+        list.push(mut content, text(p, "Last checked \(home.checked)", 12.0, p.muted))
+    }
+    let width = std.float.min_f32(home.host.width, 840.0f32)
+    ui_core.vnode.col(
+        [W(home.host.width), H(home.host.height), Bg(p.paper)],
+        [
+            header(home, p),
+            ui_core.vnode.box_v([H(1.0), Bg(p.rule)], []),
+            ui_core.vnode.scroll_free(
+                SCROLL,
+                [HGrow(1.0), MinH(0.0)],
+                ui_core.vnode.col(
+                    [AlignItems(AlignCenter)],
+                    [
+                        ui_core.vnode.col(
+                            [
+                                W(width),
+                                Gap(14.0),
+                                PadXY(
+                                    x: 16.0,
+                                    y: if p.narrow {
+                                        22.0
+                                    } else {
+                                        42.0
+                                    },
+                                ),
+                            ],
+                            take content,
+                        ),
+                    ],
+                ),
+            ),
+        ],
+    )
+}

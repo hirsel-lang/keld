@@ -1,9 +1,10 @@
-// Check actual issued origins with the same browser profile and real HTTP responses.
+// Build with node home/build.mjs before checking the two installed origins.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
+import { press } from "./journey-browser/devices.mjs";
 
 const pair = JSON.parse(await readFile(resolve(process.argv[2], "origins.json"), "utf8"));
 assert.deepEqual(Object.keys(pair).sort(), ["copper", "indigo"]);
@@ -15,48 +16,56 @@ assert.equal(inventory.apps.length, 2);
 async function openFromHome(profile) {
   // Only Home uses the test transport. Both children still serve their own HTTP responses.
   const home = await profile.newPage();
+  const click = target => press({page: home, name: "owner"}, target);
   const links = [];
   const assets = new Set([
-    "index.html", "home.css", "home.js", "catalog.js", "canvas/model.js", "mark.svg",
-    "fonts/archivo-black-latin.woff2", "fonts/inter-latin.woff2",
+    "index.html", "home.css", "home.js", "catalog.js", "inventory.js", "canvas/model.js", "mark.svg",
+    "fonts/archivo-black-latin.ttf", "fonts/Geist-Regular.ttf",
+    "sdk/index.js", "sdk/codec.js", "sdk/compute.wasm",
+    "web/host.js", "web/outcome.js", "web/a11y_dom.js", "web/frame_trace.js", "web/notify.js",
+    "web/presenter.js", "web/renderer_webgl2.js", "web/renderer_webgpu.js",
+    "web/shaders/uber.wgsl", "web/shaders/post.wgsl",
   ]);
+  const types = {wasm: "application/wasm", ttf: "font/ttf", wgsl: "text/plain"};
   await home.route("http://home.localhost/**", route => {
     const file = new URL(route.request().url()).pathname.slice(1) || "index.html";
     if (file === "catalog.json") return route.fulfill({json: {hub: inventory, links}});
     assert.ok(assets.has(file));
-    const contentType = file.endsWith(".woff2") ? "font/woff2" : undefined;
-    return route.fulfill({path: resolve(import.meta.dirname, "../home", file), ...(contentType ? {contentType} : {})});
+    const contentType = types[file.split(".").at(-1)];
+    return route.fulfill({path: resolve(import.meta.dirname, "../out/home", file), ...(contentType ? {contentType} : {})});
   });
   await home.goto("http://home.localhost/");
-  const entries = home.locator("#results .item");
+  const entries = home.getByRole("listitem");
   await entries.first().waitFor();
   assert.equal(await entries.count(), 2);
-  assert.equal(await home.locator("#filters").isHidden(), true);
+  assert.equal(await home.getByRole("group", {name: "Filter applications"}).count(), 0);
   for (const [site, origin] of Object.entries(pair)) {
     const entry = inventory.apps.find(item => item.key === Buffer.from(site).toString("hex"));
     assert.equal(entry.reach.base, origin + "/hirsel");
-    const row = entries.filter({hasText: site});
+    const row = home.getByRole("listitem", {name: site, exact: true});
     const more = row.getByRole("button", {name: "Details for " + site});
-    await more.click();
-    const facts = await row.locator(".details dd").allTextContents();
-    assert.ok(facts.includes(entry.reach.place.text) && facts.includes(entry.activation));
-    await more.click();
-    assert.equal(await row.locator(".details").isHidden(), true);
-    assert.equal(await row.locator("a, .copy").count(), 0);
-    assert.equal(await row.locator(".status").textContent(), "Site access unavailable");
+    assert.equal(await more.textContent(), "Site access unavailable");
+    await click(more);
+    const instance = row.getByText(entry.reach.place.text, {exact: true});
+    await instance.waitFor();
+    await row.getByText(String(entry.activation), {exact: true}).waitFor();
+    assert.equal(await row.getByRole("link").count(), 0);
+    assert.equal(await row.getByRole("button", {name: "Copy link"}).count(), 0);
     assert.equal(await row.locator("form, input").count(), 0);
+    await click(more);
+    await instance.waitFor({state: "detached"});
   }
   // These ordinary test sites were read independently before this check. Only explicit
   // links can launch them. This does not exercise a private site handoff.
   for (const [site, origin] of Object.entries(pair)) links.push({name: site, view: origin + "/"});
   await home.reload();
-  await home.getByRole("button", {name: /^Linked/}).click();
+  await click(home.getByRole("button", {name: "Linked 2", exact: true}));
+  await entries.getByRole("link").first().waitFor();
   assert.equal(await entries.count(), 2);
   for (const [site, origin] of Object.entries(pair)) {
     const open = entries.getByRole("link", {name: site, exact: true});
-    assert.equal(await open.getAttribute("href"), origin + "/");
     const popup = home.waitForEvent("popup");
-    await open.click();
+    await click(open);
     const child = await popup;
     await child.waitForLoadState("load");
     assert.equal(child.url(), origin + "/");

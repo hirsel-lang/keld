@@ -6,8 +6,9 @@ import {extname} from "node:path";
 import {portrait, press, reconnect, viewport, visit} from "./devices.mjs";
 import {session} from "./session.mjs";
 
-const root = new URL("../../home/", import.meta.url);
-const types = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2"};
+const root = new URL("../../out/home/", import.meta.url);
+const types = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".ttf": "font/ttf",
+  ".wasm": "application/wasm", ".wgsl": "text/plain"};
 const server = createServer(async (req, res) => {
   const file = new URL("." + req.url, root);
   if (file.pathname.endsWith("/")) file.pathname += "index.html";
@@ -34,7 +35,8 @@ try {
     step("open-canvas");
     for (const client of Object.values(clients)) {
       await visit(client, url);
-      await client.page.getByRole("alert").filter({hasText: "Catalog unavailable"}).waitFor();
+      await client.page.getByRole("application", {name: "Keld Home"}).waitFor();
+      await client.page.getByRole("alert", {name: /Catalog unavailable/}).waitFor();
       await press(client, client.page.getByRole("link", {name: "Canvas"}));
       await client.page.getByRole("status").filter({hasText: "Hub unavailable"}).waitFor();
       await checkZoom(client, 100);
