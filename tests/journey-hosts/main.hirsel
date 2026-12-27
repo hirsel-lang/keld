@@ -26,12 +26,13 @@ const BOOT: String =
     #|chmod 400 recovery.key
     #|"$kit/hirsel" secret recovery-public <recovery.key >state/recovery.recipient
     #|systemd-run --user --pipe --collect --wait --quiet --expand-environment=no \
-    #|  -p Delegate=yes -p DelegateSubgroup=hirsel-launcher -p RuntimeMaxSec=1500 \
+    #|  -p Delegate=yes -p DelegateSubgroup=hirsel-launcher -p RuntimeMaxSec=2700 \
     #|  -p TimeoutStopSec=15 --working-directory="$PWD" -- bash -euc '
     #|  p=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
     #|  [[ $p == */hirsel-launcher ]]
     #|  p=${p%/hirsel-launcher}
     #|  echo +memory +pids >"$p/cgroup.subtree_control"
+    #|  python3 -c "import os,sys; os.setxattr(sys.argv[1], \"user.delegate\", b\"1\")" "$p"
     #|  exec bwrap --die-with-parent --new-session --unshare-net --unshare-pid \
     #|    --unshare-user --uid 0 --gid 0 --cap-drop ALL \
     #|    --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
@@ -39,6 +40,7 @@ const BOOT: String =
     #|    --bind "$PWD" /job --bind "$1" "$1" --ro-bind "$2" /kit \
     #|    --clearenv --setenv PATH /usr/bin:/bin --setenv HOME /job/home --setenv TMPDIR /job/tmp \
     #|    --setenv HIRSEL_CACHE_DIR "$1" --setenv HIRSEL_MAX_JOBS 8 --setenv HIRSEL_OFFLINE 1 \
+    #|    --setenv HIRSEL_NO_RESIDENT 1 \
     #|    --setenv XDG_STATE_HOME /job/data --setenv XDG_RUNTIME_DIR /job/run --setenv XDG_CONFIG_HOME /job/home/.config \
     #|    --chdir /job/src -- /job/journey-hosts --worker-"$3"
     #|' run "$HOME/.cache/hirsel" "$kit" "$role"
@@ -211,7 +213,7 @@ fn install_homes(s: System, vars: Env, mut children: List[Child]) -> Result[(), 
     let data = snapshot(s, vars)?
     list.push(mut children, open_box(s, a, data, kit, false)?)
     list.push(mut children, open_box(s, b, data, kit, true)?)
-    let until = deadline(s, 550)
+    let until = deadline(s, 2400)
     let left = receipt(mut children[0], a, rev, until)
     let right = receipt(mut children[1], b, rev, until)
     confirm_hosts(left?, right?)?

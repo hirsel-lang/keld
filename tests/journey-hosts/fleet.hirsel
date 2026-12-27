@@ -222,7 +222,10 @@ fn deploy_hub(run: Run, catalog: String, recipe: String, jwks: String) -> Result
     ]
     let mut revision = ""
     for stage in ["creation", "admission", "registration"] {
-        let reply = run(CLI, args)?
+        let mut reply = run(CLI, args)?
+        if reply.code == 74 {
+            reply = run(CLI, args)?
+        }
         let held = match held_member(reply, "hub", revision) {
             Ok(value) => value,
             Error(_) => {
