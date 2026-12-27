@@ -107,6 +107,7 @@ fn observe(apps: places.Places, key: Bytes) -> Result[Description, Refusal] wait
         Error(Full(take limit)) => Error(Registry(Full(take limit))),
         Error(Conflict) => Error(Registry(Conflict)),
         Error(Denied) => Error(Registry(Denied)),
+        Error(NoFrontPolicy) => Error(Registry(NoFrontPolicy)),
         Error(Unavailable) => Error(Registry(Unavailable)),
         Error(Unpublished) => Error(Registry(Unpublished)),
         Error(Busy) => Error(Registry(Busy)),

@@ -33,6 +33,7 @@ fn read_catalog(hub: Hub) -> Result[Catalog, Refusal] waits {
                 Error(Gone) | Error(Conflict) => return Error(Stale),
                 Error(Full(take limit)) => return Error(Registry(Full(take limit))),
                 Error(Denied) => return Error(Registry(Denied)),
+                Error(NoFrontPolicy) => return Error(Registry(NoFrontPolicy)),
                 Error(Unavailable) => return Error(Registry(Unavailable)),
                 Error(Unpublished) => return Error(Registry(Unpublished)),
                 Error(Busy) => return Error(Registry(Busy)),
