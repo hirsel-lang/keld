@@ -104,6 +104,7 @@ fn provenance(d: Driver, seed: u64) -> Result[(), String] waits {
     let lock = lock_id(d, "journey/hirsel.lock")
     let root = lock_id(d, "hirsel.lock")
     let mosaic = lock_id(d, "mosaic/hirsel.lock")
+    let calendar = lock_id(d, "calendar/hirsel.lock")
     let invitations = lock_id(d, "os/invitations/hirsel.lock")
     let compiler = if let Some(dir) = string.strip_suffix(d.hirsel, "/hirsel") {
         lookup(d, "head", ["-1", "\(dir)/revision"], 40)
@@ -112,7 +113,7 @@ fn provenance(d: Driver, seed: u64) -> Result[(), String] waits {
     }
     stdout.write_line(
         d
-            .out, "{\"scene\":\"driver\",\"event\":\"inputs\",\"seed\":\(seed),\"revision\":\"\(revision)\",\"kit_revision\":\"\(compiler)\",\"kit_sha256\":\"\(kit)\",\"artifact_sha256\":\"\(artifact)\",\"adapter_sha256\":\"\(adapter)\",\"locks\":{\"hosts\":\"\(hosts)\",\"journey\":\"\(lock)\",\"root\":\"\(root)\",\"mosaic\":\"\(mosaic)\",\"invitations\":\"\(invitations)\"}}",
+            .out, "{\"scene\":\"driver\",\"event\":\"inputs\",\"seed\":\(seed),\"revision\":\"\(revision)\",\"kit_revision\":\"\(compiler)\",\"kit_sha256\":\"\(kit)\",\"artifact_sha256\":\"\(artifact)\",\"adapter_sha256\":\"\(adapter)\",\"locks\":{\"hosts\":\"\(hosts)\",\"journey\":\"\(lock)\",\"root\":\"\(root)\",\"mosaic\":\"\(mosaic)\",\"calendar\":\"\(calendar)\",\"invitations\":\"\(invitations)\"}}",
     )
         ?=> |_| "cannot write provenance"
     Ok(())

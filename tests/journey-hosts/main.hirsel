@@ -5,7 +5,7 @@ const BOOT: String =
     #|umask 077
     #|mkdir -p "$HOME/.cache/hirsel-scratch"
     #|cd "$HOME/.cache/hirsel-scratch"
-    #|job=$(mktemp -d keld-journey.XXXXXXXX)
+    #|job=$(mktemp -d "$PWD/keld-journey.XXXXXXXX")
     #|trap 'rm -rf -- "$job" || exit 74' EXIT
     #|trap 'exit 1' HUP INT TERM
     #|mkdir "$job/home" "$job/home/.config" "$job/owner" "$job/owner/.config" "$job/tmp"
@@ -13,13 +13,32 @@ const BOOT: String =
     #|test "$(stat -c %s "$job/input.tar")" = "$size"
     #|tar -xf "$job/input.tar" -C "$job"
     #|rm "$job/input.tar"
-    #|bwrap --die-with-parent --new-session --unshare-net --unshare-pid \
-    #|  --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
-    #|  --dev /dev --proc /proc --bind "$PWD/$job" /job --bind "$HOME/.cache/hirsel" /cache \
-    #|  --ro-bind "$(readlink -f "$HOME/.cache/hirsel/self-host")" /kit \
-    #|  --clearenv --setenv PATH /usr/bin:/bin --setenv HOME /job/home --setenv TMPDIR /job/tmp \
-    #|  --setenv HIRSEL_CACHE_DIR /cache --setenv HIRSEL_MAX_JOBS 8 --setenv XDG_CONFIG_HOME /job/home/.config \
-    #|  --chdir /job/src -- /usr/bin/timeout 1500 /job/journey-hosts --worker-"$role"
+    #|kit=$(readlink -f "$HOME/.cache/hirsel/self-host")
+    #|if [ "$(head -1 "$kit/revision")" != "$revision" ]; then kit="$PWD/keld-kit-$revision"; fi
+    #|test "$(head -1 "$kit/revision")" = "$revision"
+    #|printf '%s  %s\n' "$digest" "$kit/hirsel" | sha256sum --check --status
+    #|cd "$job"
+    #|mkdir -m700 run run/hirsel home/.config/hirsel owner/.config/hirsel data state state/bucket
+    #|head -c 32 /dev/urandom >recovery.key
+    #|chmod 400 recovery.key
+    #|"$kit/hirsel" secret recovery-public <recovery.key >state/recovery.recipient
+    #|systemd-run --user --pipe --collect --wait --quiet --expand-environment=no \
+    #|  -p Delegate=yes -p DelegateSubgroup=hirsel-launcher -p RuntimeMaxSec=1500 \
+    #|  -p TimeoutStopSec=15 --working-directory="$PWD" -- bash -euc '
+    #|  p=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+    #|  [[ $p == */hirsel-launcher ]]
+    #|  p=${p%/hirsel-launcher}
+    #|  echo +memory +pids >"$p/cgroup.subtree_control"
+    #|  exec bwrap --die-with-parent --new-session --unshare-net --unshare-pid \
+    #|    --unshare-user --uid 0 --gid 0 --cap-drop ALL \
+    #|    --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+    #|    --dev /dev --proc /proc --ro-bind /etc /etc --ro-bind /sys /sys --bind "$p" "$p" \
+    #|    --bind "$PWD" /job --bind "$1" "$1" --ro-bind "$2" /kit \
+    #|    --clearenv --setenv PATH /usr/bin:/bin --setenv HOME /job/home --setenv TMPDIR /job/tmp \
+    #|    --setenv HIRSEL_CACHE_DIR "$1" --setenv HIRSEL_MAX_JOBS 8 --setenv HIRSEL_OFFLINE 1 \
+    #|    --setenv XDG_STATE_HOME /job/data --setenv XDG_RUNTIME_DIR /job/run --setenv XDG_CONFIG_HOME /job/home/.config \
+    #|    --chdir /job/src -- /job/journey-hosts --worker-"$3"
+    #|' run "$HOME/.cache/hirsel" "$kit" "$role"
 
 fn hex(value: String, n: u64) -> bool {
     string.byte_len(value) == n && result.is_ok(std.hex.decode_string(value))
@@ -62,7 +81,7 @@ fn box(name: String) -> bool {
 
 fn pick(s: System) -> Result[(String, String), String] waits {
     let picked = command(s, PICK, ["2"], "")?
-    if picked.code == 75 {
+    if picked.code == 75 || (picked.code == 0 && !string.contains(string.trim(picked.body), "\n")) {
         return Error("unavailable")
     }
     let Some((a, b)) = string.split_once(string.trim(picked.body), "\n") else {
@@ -74,13 +93,19 @@ fn pick(s: System) -> Result[(String, String), String] waits {
     Ok((clone(a), clone(b)))
 }
 
-fn open_box(s: System, name: String, data: Bytes, ben: bool) -> Result[Child, String] waits {
+fn open_box(
+    s: System,
+    name: String,
+    data: Bytes,
+    kit: String,
+    ben: bool,
+) -> Result[Child, String] waits {
     let role = if ben {
         "ben"
     } else {
         "ada"
     }
-    let cmd = "size=\(list.len(data))\nrole=\(role)\n\(BOOT)"
+    let cmd = "\(kit)\nsize=\(list.len(data))\nrole=\(role)\n\(BOOT)"
     let mut child = start(
         s,
         "/usr/bin/ssh",
@@ -93,77 +118,68 @@ fn open_box(s: System, name: String, data: Bytes, ben: bool) -> Result[Child, St
 }
 
 type Receipt {
-    kit: String,
     pin: String,
     catalog: String,
     hub: String,
-    owner: Option[String],
+    app: String,
+    owner: String,
 }
 
-fn receipt(mut c: Child, name: String, until: Until) -> Result[Receipt, String] waits {
-    if line(mut c, until)? != name {
-        return Error("wrong host")
+fn receipt(mut c: Child, name: String, rev: String, until: Until) -> Result[Receipt, String] waits {
+    if line(mut c, until)? != name || line(mut c, until)? != rev {
+        return Error("wrong host or kit")
     }
-    let kit = line(mut c, until)?
     let pin = line(mut c, until)?
-    if !hex(kit, 40) || !hex(pin, 64) {
-        return Error("invalid host identity")
+    if line(mut c, until)? != "recovered" {
+        return Error("remote install or restart failed")
     }
-    let outcome = line(mut c, until)?
-    if outcome == "failed" {
-        return Error("remote check failed")
-    }
-    if outcome == "unavailable" {
-        return Ok(Receipt(kit, pin, catalog: "", hub: "", owner: None))
-    }
-    let owner = match outcome {
-        "paired" => {
-            let key = line(mut c, until)?
-            if !hex(key, 64) {
-                return Error("invalid operator fingerprint")
-            }
-            Some(take key)
-        },
-        "observed" => None,
-        _ => return Error("invalid worker result"),
-    }
+    let owner = line(mut c, until)?
     let catalog = line(mut c, until)?
     let hub = line(mut c, until)?
-    if !hex(catalog, 32) || !hex(hub, 64) {
+    let app = line(mut c, until)?
+    if !hex(pin, 64) || !hex(owner, 64) || !hex(catalog, 32) || !hex(hub, 64) {
         return Error("invalid readback")
     }
-    Ok(Receipt(kit, pin, catalog, hub, owner: take owner))
+    Ok(Receipt(pin, catalog, hub, app, owner))
 }
 
-fn observe_hubs(s: System, vars: Env, mut children: List[Child]) -> Result[(), String] waits {
+fn install_homes(s: System, vars: Env, mut children: List[Child]) -> Result[(), String] waits {
     let (a, b) = pick(s)?
-    let data = snapshot(s, vars)?
-    list.push(mut children, open_box(s, a, data, false)?)
-    list.push(mut children, open_box(s, b, data, true)?)
-    let until = deadline(s, 450)
-    let left = receipt(mut children[0], a, until)
-    let right = receipt(mut children[1], b, until)
-    let ada = left?
-    let ben = right?
-    if ada.kit != ben.kit || ada.pin == ben.pin {
-        return Error("kit mismatch or shared trust")
+    let Ok(Some(cli)) = env.get(vars, "HIRSEL") else {
+        return Error("set HIRSEL to the absolute kit executable")
     }
-    let _ = stderr.write_line(s.err, "\(a) \(b) kit=\(ada.kit) distinct-admin-keys")
-    confirm_hosts(ada, ben)
+    let Some(dir) = string.strip_suffix(cli, "/hirsel") else {
+        return Error("invalid kit path")
+    }
+    let rev = info(s, "/usr/bin/head", ["-1", "\(dir)/revision"])?
+    let sum = info(s, "/usr/bin/sha256sum", [clone(cli)])?
+    let Some((digest, _)) = string.split_once(sum, " ") else {
+        return Error("cannot identify compiler")
+    }
+    if !hex(rev, 40) || !hex(digest, 64) {
+        return Error("invalid kit identity")
+    }
+    let kit = "revision=\(rev)\ndigest=\(digest)"
+    let data = snapshot(s, vars)?
+    list.push(mut children, open_box(s, a, data, kit, false)?)
+    list.push(mut children, open_box(s, b, data, kit, true)?)
+    let until = deadline(s, 550)
+    let left = receipt(mut children[0], a, rev, until)
+    let right = receipt(mut children[1], b, rev, until)
+    confirm_hosts(left?, right?)?
+    let _ = stderr.write_line(s.err, "\(a) \(b) kit=\(rev) distinct paired homes recovered")
+    Ok(())
 }
 
 fn confirm_hosts(ada: Receipt, ben: Receipt) -> Result[(), String] {
-    if ada.hub == "" || ben.hub == "" {
-        return Error("unavailable")
+    if ada.pin == ben.pin
+        || ada.catalog == ben.catalog
+        || ada.hub == ben.hub
+        || ada.owner == ben.owner {
+        return Error("shared home identity")
     }
-    if ada.catalog == ben.catalog || ada.hub == ben.hub {
-        return Error("shared catalog or Hub Store")
-    }
-    let (Some(a), Some(b)) = (clone(ada.owner), clone(ben.owner)) else {
-        return Error("unavailable")
-    }
-    if a == b {
-        return Error("shared owner operator key")
+    if ada.app != "mosaic" || ben.app != "calendar" {
+        return Error("wrong installed App assignment")
     }
     Ok(())
 }
@@ -184,17 +200,23 @@ fn drive(
         let mut reply = "unavailable"
         if !used && (request == "scene install" || request == "replay install") {
             used = true
-            match observe_hubs(s, vars, mut children) {
+            match install_homes(s, vars, mut children) {
                 Error("unavailable") => {},
                 Error(why) => {
                     let _ = stderr.write_line(s.err, why)
                     reply = "failed"
                 },
                 Ok(()) => {
-                    let _ = stderr.write_line(
-                        s.err,
-                        "distinct paired operators, Catalogs and Hub Stores, App installation pending",
-                    )
+                    for event in [
+                        "ada-ready",
+                        "ben-ready",
+                        "mosaic-installed",
+                        "calendar-installed",
+                        "unreachable-refused",
+                    ] {
+                        emit(s, "event \(event)")?
+                    }
+                    reply = "done"
                 },
             }
         }

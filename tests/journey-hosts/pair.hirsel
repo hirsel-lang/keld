@@ -1,13 +1,8 @@
-const PAIR_ADDRESS: String = "127.0.0.1:17443"
+const PAIR_ADDRESS: String = "127.0.0.1:17444"
 
 const INVITATION: String = "owner.invitation"
 
 type Run = scoped fn(String, List[String]) -> Result[Reply, String] waits
-
-type Operator {
-    catalog: String,
-    fingerprint: Option[String],
-}
 
 fn workstation(run: Run, words: List[String]) -> Result[Reply, String] waits {
     let mut args: List[String] = ["HOME=/job/owner", "XDG_CONFIG_HOME=/job/owner/.config", CLI]
@@ -122,10 +117,8 @@ fn pair(run: Run, catalog: String) -> Result[String, String] waits {
     Ok(clone(key))
 }
 
-fn operator(run: Run, listener: bool) -> Result[Operator, String] waits {
-    let digest = std.sha256.hex(b"keld")
-    let name = string.slice(digest, 0, 32)
-    let login = run(CLI, ["login", ".hirsel-dev/apps/\(name)", "--local"])?
+fn login_host(run: Run) -> Result[String, String] waits {
+    let login = run(CLI, ["login", "/job/state", "--local"])?
     let Some(tail) = string.strip_prefix(login.body, "Signed in to host ") else {
         return Error("no operator context")
     }
@@ -137,14 +130,5 @@ fn operator(run: Run, listener: bool) -> Result[Operator, String] waits {
     if login.code != 0 || !hex(id, 32) {
         return Error("invalid operator context")
     }
-    let ready = run(CLI, ["status", "--group", "hub", "--ready", "--context", "local", "--json"])?
-    if !observed(ready, "status", id, None) {
-        return Error("host cannot confirm the Hub")
-    }
-    let fingerprint = if listener {
-        Some(pair(run, id)?)
-    } else {
-        None
-    }
-    Ok(Operator(catalog: clone(id), fingerprint: take fingerprint))
+    Ok(clone(id))
 }

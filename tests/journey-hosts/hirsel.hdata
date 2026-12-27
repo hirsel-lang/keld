@@ -10,15 +10,20 @@ pkg_v1.Workspace(
             ("process.hirsel", "main"),
             ("install.hirsel", "main"),
             ("pair.hirsel", "main"),
+            ("fleet.hirsel", "main"),
+            ("apps.hirsel", "main"),
         ],
-        dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+        dependencies: [
+            ("std", Toolchain(package: "std", major: 1, authority: [])),
+            ("platform", Toolchain(package: "platform", major: 1, authority: [])),
+        ],
         program: Some(Program(grants: Some([
             Args, Clock, Random, HostExec, Stdin, Stdout, Stderr,
-            Env(["KELD_HOSTS", "KELD_REVISION"]),
+            Env(["HIRSEL", "KELD_HOSTS", "KELD_REVISION"]),
         ]))),
         build: Some(Build(root_limit: Some(268435456))),
         tests: Some(Tests(
-            sources: [("pair_laws.hirsel", "main")],
+            sources: [("pair_laws.hirsel", "main"), ("apps_laws.hirsel", "main")],
             grants: [],
             runs: [],
         )),

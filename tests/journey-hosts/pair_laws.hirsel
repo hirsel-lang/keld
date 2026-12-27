@@ -4,7 +4,6 @@ const FOREIGN: String = "000000000000000b0000000000000026"
 
 type Case: key =
     Valid
-    | LocalOnly
     | Occupied
     | LoginFailed
     | WrongLogin
@@ -30,21 +29,13 @@ fn observation(name: String, catalog: String, result: String) -> Reply {
 fn transcript(which: Case, step: u64, path: String, words: List[String]) -> Reply {
     let key = std.sha256.hex(b"workstation")
     let hub = "{\"group\":\"hub\",\"health\":\"Serving\"}"
-    let endpoint = "127.0.0.1:17443"
+    let endpoint = "127.0.0.1:17444"
     let owner: List[
         String,
     ] = ["HOME=/job/owner", "XDG_CONFIG_HOME=/job/owner/.config", "/kit/hirsel"]
     match step {
         0 => {
-            assert(
-                path == "/kit/hirsel"
-                    && words
-                        == [
-                            "login",
-                            ".hirsel-dev/apps/951f307e3bffedd8afe32aef1afe3724",
-                            "--local",
-                        ],
-            )
+            assert(path == "/kit/hirsel" && words == ["login", "/job/state", "--local"])
             Reply(
                 code: 0,
                 body: "Signed in to host \(CATALOG) and saved it as the active context `local`.\n",
@@ -145,11 +136,16 @@ fn transcript(which: Case, step: u64, path: String, words: List[String]) -> Repl
     }
 }
 
+fn check_pair(run: Run) -> Result[String, String] waits {
+    let catalog = login_host(run)?
+    hub_ready(run, catalog)?
+    pair(run, catalog)
+}
+
 @test
 fn paired_owner_requires_independent_readback() waits {
     for which in [
         Valid,
-        LocalOnly,
         Occupied,
         LoginFailed,
         WrongLogin,
@@ -161,24 +157,15 @@ fn paired_owner_requires_independent_readback() waits {
         NoHub,
     ] {
         let mut step = 0u64
-        let actual = operator(
+        let actual = check_pair(
             scoped fn(path: String, words: List[String]) -> Result[Reply, String] waits {
                 let out = transcript(which, step, path, words)
                 step += 1
                 Ok(take out)
             },
-            which != LocalOnly,
         )
-        if which == LocalOnly {
-            let local = result.unwrap(actual)
-            assert(step == 2 && option.is_none(local.fingerprint))
-        } else if which == Valid {
-            let owner = result.unwrap(actual)
-            assert(
-                step == 9
-                    && owner.catalog == CATALOG
-                    && owner.fingerprint == Some(std.sha256.hex(b"workstation")),
-            )
+        if which == Valid {
+            assert(step == 9 && actual == Ok(std.sha256.hex(b"workstation")))
         } else {
             let Error(reason) = view actual else {
                 fail("accepted missing or inconsistent pairing evidence")
@@ -189,13 +176,48 @@ fn paired_owner_requires_independent_readback() waits {
             }
         }
     }
-    let ada = Receipt(kit: "kit", pin: "a", catalog: CATALOG, hub: "one", owner: Some("first"))
-    let mut ben = Receipt(kit: "kit", pin: "b", catalog: FOREIGN, hub: "two", owner: None)
-    let Error("unavailable") = confirm_hosts(ada, ben) else {
-        fail("local bootstrap counted as owner pairing")
-    }
-    ben.owner = Some("first")
-    assert(result.is_err(confirm_hosts(ada, ben)))
-    ben.owner = Some("second")
+    let ada = Receipt(pin: "a", catalog: CATALOG, hub: "one", app: "mosaic", owner: "first")
+    let ben = Receipt(pin: "b", catalog: FOREIGN, hub: "two", app: "calendar", owner: "second")
     assert(result.is_ok(confirm_hosts(ada, ben)))
+    assert(result.is_err(confirm_hosts(ben, ada)))
+    for other in [
+        Receipt(pin: "a", catalog: FOREIGN, hub: "two", app: "calendar", owner: "second"),
+        Receipt(pin: "b", catalog: CATALOG, hub: "two", app: "calendar", owner: "second"),
+        Receipt(pin: "b", catalog: FOREIGN, hub: "one", app: "calendar", owner: "second"),
+        Receipt(pin: "b", catalog: FOREIGN, hub: "two", app: "mosaic", owner: "second"),
+        Receipt(pin: "b", catalog: FOREIGN, hub: "two", app: "calendar", owner: "first"),
+    ] {
+        assert(result.is_err(confirm_hosts(ada, other)))
+    }
+}
+
+@test
+fn fleet_requires_bound_decisions_placement_and_explicit_refusal() {
+    let digest = std.sha256.hex(b"revision")
+    let decision = std.sha256.hex(b"decision")
+    let member = "{\"member\":\"hub\",\"request\":\"\(FOREIGN)\",\"decision\":\"\(decision)\",\"operation\":\"host/\(CATALOG)/\(FOREIGN)\",\"revision\":\"\(digest)\",\"state\":\"held\",\"stage\":\"registration\"}"
+    let held = Reply(
+        code: 75,
+        body: "{\"exit\":75,\"outcome\":{\"kind\":\"AwaitDecision\",\"effect\":\"none\"},\"result\":{\"catalog\":\"\(CATALOG)\",\"revision\":\"\(digest)\",\"members\":[\(member)]}}",
+    )
+    assert(result.is_ok(held_member(held, "hub", digest)))
+    assert(result.is_err(held_member(held, "mosaic", digest)))
+    assert(result.is_err(held_member(held, "hub", decision)))
+    assert(result.is_err(held_member(Reply(code: 0, body: clone(held.body)), "hub", "")))
+    let placed = Reply(
+        code: 0,
+        body: "{\"exit\":0,\"outcome\":{\"kind\":\"PlacementAccepted\",\"effect\":\"committed\"},\"result\":{\"request_id\":\"\(FOREIGN)\",\"group\":\"hub\",\"node\":1,\"incarnation\":1}}",
+    )
+    assert(placement_reply(placed, "hub", FOREIGN, true))
+    assert(!placement_reply(placed, "hub", FOREIGN, false))
+    assert(!placement_reply(placed, "hub", CATALOG, true))
+    assert(!placement_reply(placed, "calendar", FOREIGN, true))
+    let refusal = Reply(
+        code: 75,
+        body: "{\"exit\":75,\"command\":\"host show\",\"error\":{\"code\":\"unavailable\"},\"outcome\":{\"kind\":\"Blocked\",\"effect\":\"none\"}}",
+    )
+    assert(offline_owner(refusal))
+    assert(!offline_owner(Reply(code: 1, body: clone(refusal.body))))
+    assert(!offline_owner(Reply(code: 75, body: "")))
+    assert(!offline_owner(held))
 }

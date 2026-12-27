@@ -69,9 +69,9 @@ uses the issuer's invitation Store.
    and complete the owner's durable `invite_owner` withdrawal. A lost close
    reply blocks new strokes and recovery while the issuer retries closure.
 
-The install worker still needs paired profiles, installed selections, the
-manager's publication, authenticated form delivery and the receiver's
-invitation exchange. The Hub admin JWKS cannot supply those.
+The install worker checks paired profiles and installed selections. The
+guest adapter still needs those values from the live worker, the manager's
+publication, authenticated form delivery and the receiver's invitation exchange. The Hub admin JWKS cannot supply those.
 
 ## Focused check
 

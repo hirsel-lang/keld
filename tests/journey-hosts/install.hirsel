@@ -115,7 +115,7 @@ fn verify_app(
     member: String,
     interface: String,
     expected: List[String],
-) -> Result[(), String] waits {
+) -> Result[String, String] waits {
     let file = "\(member).hpkg"
     let made = command(
         s,
@@ -132,7 +132,17 @@ fn verify_app(
         "",
     )?
     if made.code != 0 {
-        return Error("\(member) pack failed")
+        region r {
+            if let Ok(doc) = std.json.parse(r, made.body) {
+                if let Ok(issue) = std.json.object_field(doc, "error") {
+                    if std.json.text_field(issue, "message")
+                        == Ok("expected local permission operation") {
+                        return Error("\(member) pack requires cross-module permission resolution")
+                    }
+                }
+            }
+        }
+        return Error("\(member) pack failed, exit \(made.code)")
     }
     let inspected = command(s, CLI, ["inspect", take file, "--json"], "")?
     if inspected.code != 0 {
@@ -181,20 +191,19 @@ fn verify_app(
             return Error(clone(bad))
         }
     }
-    Ok(())
+    Ok(clone(inspected.body))
 }
 
-fn prepare(s: System, ben: bool) -> Result[(), String] waits {
+fn prepare(s: System, ben: bool) -> Result[(String, String), String] waits {
     plan(s)?
     let _ = stderr.write_line(s.err, "headless plan selects exactly main.headless")
-    if ben {
+    let archive = if ben {
         verify_app(
             s,
             "calendar",
             "agenda",
             ["calendar.create", "calendar.read", "calendar.subscription"],
         )?
-        let _ = stderr.write_line(s.err, "Ben verified Calendar archive and offers")
     } else {
         let fetched = command(
             s,
@@ -220,7 +229,6 @@ fn prepare(s: System, ben: bool) -> Result[(), String] waits {
                 "undo_own",
             ],
         )?
-        let _ = stderr.write_line(s.err, "Ada verified Mosaic archive and offers")
     }
     let recipe = command(
         s,
@@ -249,7 +257,7 @@ fn prepare(s: System, ben: bool) -> Result[(), String] waits {
         ],
         "",
     )?
-    region r {
+    let hash = region r {
         let doc = std.json.parse(r, recipe.body) ?=> |_| "invalid build response"
         if recipe.code != 0 {
             return Error("headless recipe failed")
@@ -282,91 +290,10 @@ fn prepare(s: System, ben: bool) -> Result[(), String] waits {
         if bound.code != 0 || std.json.array_len(pending) != Some(0u64) {
             return Error("unchecked Hub recipe")
         }
+        take hash
     }
-    let _ = stderr.write_line(s.err, "Hub recipe verified")
-    Ok(())
-}
-
-fn start_hub(s: System, jwks: String, listener: bool) -> Result[Child, String] waits {
-    let mut words: List[String] = ["dev", "headless.hirsel", "--no-reload", "--json"]
-    if listener {
-        list.push(mut words, "--set")
-        list.push(mut words, "host.operator_listen=\(PAIR_ADDRESS)")
-    }
-    list.push(mut words, "--")
-    list.push(mut words, "--admin-jwks")
-    list.push(mut words, clone(jwks))
-    start(s, CLI, words, false, "")
-}
-
-fn address(s: System, mut dev: Child) -> Result[String, String] waits {
-    let until = deadline(s, 300)
-    let mut unsupported = false
-    let mut serving = false
-    let mut address = ""
-    loop {
-        let record = line(mut dev, until)?
-        region r {
-            let doc = std.json.parse(r, record) ?=> |_| "invalid dev record"
-            let kind = std.json.text_field(doc, "kind") ?=> |_| "missing record kind"
-            let payload = std.json.object_field(doc, "payload") ?=> |_| "missing payload"
-            if kind == "end" {
-                let code = status(mut dev, until)?
-                if unsupported
-                    && code == 2
-                    && std.json.text_field(payload, "exit_class") == Ok("invalid") {
-                    return Error("unsupported operator listener")
-                }
-                if code == 75 && std.json.text_field(payload, "exit_class") == Ok("blocked") {
-                    let _ = stderr.write_line(s.err, "headless dev blocked (75)")
-                    return Error("unavailable")
-                }
-                return Error("dev exited without serving")
-            }
-            if kind == "refusal"
-                && std.json.text_field(payload, "code") == Ok("invalid_input")
-                && std.json.text_field(payload, "message")
-                    == Ok("unknown dev setting host.operator_listen") {
-                unsupported = true
-            }
-            if kind == "refusal" && std.json.text_field(payload, "code") == Ok("unavailable") {
-                if let Ok(reason) = std.json.text_field(payload, "message") {
-                    if string.contains(reason, "does not serve the function main.headless") {
-                        let _ = stderr.write_line(s.err, "dev does not serve main.headless")
-                    }
-                }
-            }
-            if kind == "address" || kind == "event" {
-                let subject = std.json.object_field(doc, "subject") ?=> |_| "missing subject"
-                if std.json.text_field(subject, "place") != Ok("hub") {
-                    return Error("unexpected dev member")
-                }
-                if kind == "event" {
-                    if std.json.text_field(payload, "state") == Ok("Failed") {
-                        return Error("Hub failed")
-                    }
-                    if std.json.text_field(payload, "state") == Ok("Serving") {
-                        serving = true
-                    }
-                } else {
-                    let at = std.json.text_field(payload, "address") ?=> |_| "missing address"
-                    let Some(port) = string.strip_prefix(at, "127.0.0.1:") else {
-                        return Error("not loopback")
-                    }
-                    let n = std.int.parse_uint(port, 10) ?=> |_| "bad port"
-                    if n == 0
-                        || n > 65535
-                        || std.json.text_field(payload, "service") != Ok("public") {
-                        return Error("unexpected Hub listener")
-                    }
-                    address = "ws://127.0.0.1:\(n)/hirsel"
-                }
-                if serving && !string.is_empty(address) {
-                    return Ok(take address)
-                }
-            }
-        }
-    }
+    let _ = stderr.write_line(s.err, "App archive and Hub recipe verified")
+    Ok((take archive, take hash))
 }
 
 fn inventory(
@@ -424,31 +351,110 @@ fn inventory(
     Ok("")
 }
 
-fn check(
+fn ready(s: System, part: String) -> Result[(), String] waits {
+    let mut args: List[String] = ["host", "ready", "--state", "/job/state"]
+    if part != "host" {
+        list.push(mut args, "--\(part)-only")
+    }
+    if command(s, CLI, args, "")?.code != 0 {
+        return Error("Fleet \(part) did not become ready")
+    }
+    Ok(())
+}
+
+fn serve(s: System) -> Result[(Child, String), String] waits {
+    let mut host_process = start(
+        s,
+        "/usr/bin/bash",
+        [
+            "-ec",
+            "echo $$; exec \"$@\"",
+            "keld",
+            CLI,
+            "host",
+            "run",
+            "--state",
+            "/job/state",
+            "--ports",
+            "18480",
+            "--external-controller",
+            "--set",
+            "host.bucket.cred=sealed:fleet_bucket",
+            "--set", "host.operator_listen=\(PAIR_ADDRESS)",
+        ],
+        false,
+        "",
+    )?
+    let pid = line(mut host_process, deadline(s, 10))?
+    ready(s, "host")?
+    Ok((take host_process, take pid))
+}
+
+fn drain(s: System, mut child: Child, pid: String) -> Result[(), String] waits {
+    let number = std.int.parse_uint(pid, 10) ?=> |_| "invalid Host pid"
+    if number < 2 || info(s, "/usr/bin/ps", ["-o", "comm=", "-p", clone(pid)])? != "host-run" {
+        return Error("not the started Host")
+    }
+    exec.signal(mut child.process, SigTerm) ?=> |_| "cannot drain Host"
+    if status(mut child, deadline(s, 45))? != 0 {
+        return Error("Host drain failed")
+    }
+    Ok(())
+}
+
+fn exercise(
     s: System,
     random: Random,
     take key: Secret[Bytes],
     jwks: String,
-    mut dev: Child,
-) -> Result[(Operator, String), String] waits {
-    let (url, listener) = match address(s, mut dev) {
-        Ok(take at) => (take at, true),
-        Error("unsupported operator listener") => {
-            let _ = stderr.write_line(
-                s.err,
-                "dev has no operator listener, checking local Hub only",
-            )
-            dev = start_hub(s, jwks, false)?
-            (address(s, mut dev)?, false)
-        },
-        Error(take why) => return Error(take why),
+    ben: bool,
+) -> Result[(Child, String, Child, Child), String] waits {
+    let mut missing: List[String] = []
+    for helper in [
+        "local_bucket",
+        "fleet_control",
+        "fleet_ask",
+        "fleet_pair",
+        "place-client",
+        "host-run",
+        "platform_main",
+        "code_publish",
+    ] {
+        if command(s, "/usr/bin/test", ["-x", "/kit/toolchain/libexec/hirsel/\(helper)"], "")?.code
+            != 0 {
+            list.push(mut missing, clone(helper))
+        }
     }
-    let authority = operator(
-        scoped fn(path: String, args: List[String]) -> Result[Reply, String] waits {
-            command(s, path, args, "")
-        },
-        listener,
+    if !list.is_empty(missing) {
+        let mut reason = "missing installed tools in the selected kit: "
+        string.join(mut reason, missing, ", ")
+        return Error(take reason)
+    }
+    let (archive, recipe) = prepare(s, ben)?
+    let member = if ben {
+        "calendar"
+    } else {
+        "mosaic"
+    }
+    let bucket = start(s, CLI, ["fleet", "bucket", "--state", "/job/state"], false, "")?
+    ready(s, "bucket")?
+    let controller = start(
+        s,
+        CLI,
+        ["fleet", "control", "--state", "/job/state", "--listen", "127.0.0.1:17443", "--founder"],
+        false,
+        "",
     )?
+    ready(s, "fleet")?
+    let (mut first, pid) = serve(s)?
+    let run = scoped fn(path: String, args: List[String]) -> Result[Reply, String] waits {
+        command(s, path, args, "")
+    }
+    let catalog = login_host(run)?
+    let _ = stderr.write_line(s.err, "\(member) Fleet founder serving")
+    deploy_hub(run, catalog, recipe, jwks)?
+    let owner = pair(run, catalog)?
+    let _ = stderr.write_line(s.err, "\(member) Hub serving and owner paired")
     let signer = std.jwt.signer_with_kid(std.jwt.signer(EdDsa, random, take key), "local")
     let now = host.wall_ms(s.clock) / 1000u64
     let exp = now + 900u64
@@ -456,10 +462,30 @@ fn check(
     let mut token = ""
     std.jwt.sign_jwt(signer, mut token, claims) ?=> |_| "owner sign failed"
     let credential = std.hex.encode(string.as_bytes(token))
+    let url = "ws://127.0.0.1:18481/hirsel"
     let _ = inventory(s, url, credential, "main/catalog")?
     let _ = inventory(s, url, credential, "main/list_apps")?
-    let id = inventory(s, url, credential, "main/references")?
-    Ok((authority, id))
+    let hub = inventory(s, url, credential, "main/references")?
+    let installed = install_app(run, member, archive, catalog)?
+    let _ = stderr.write_line(s.err, "\(member) reviewed selections active")
+    drain(s, mut first, pid)?
+    if !offline_owner(workstation(run, ["host", "show", "--json"])?) {
+        return Error("missing offline owner refusal")
+    }
+    let (second, next_pid) = serve(s)?
+    hub_ready(run, catalog)?
+    if !observed(workstation(run, ["host", "show", "--json"])?, "host show", catalog, None) {
+        return Error("paired Catalog not recovered")
+    }
+    enrolled(run, Some(clone(owner)))?
+    if inventory(s, url, credential, "main/references")? != hub {
+        return Error("Hub changed after restart")
+    }
+    recheck_app(run, member, installed)?
+    for item in ["recovered", owner, catalog, hub, member] {
+        emit(s, item)?
+    }
+    Ok((take second, take next_pid, take controller, take bucket))
 }
 
 fn wait_stop(input: Stdin) -> Result[(), String] waits {
@@ -488,52 +514,19 @@ fn worker(s: System, random: Random, input: Stdin, ben: bool) -> Result[(), Stri
     emit(s, name)?
     emit(s, rev)?
     emit(s, std.sha256.hex(public))?
-    let prepared = prepare(s, ben)
-    if let Error(why) = view prepared {
-        let _ = stderr.write_line(s.err, why)
+    match exercise(s, random, take key, jwks, ben) {
+        Error(why) => {
+            let _ = stderr.write_line(s.err, "\(name) \(why)")
+            emit(s, "failed")?
+            wait_stop(input)
+        },
+        Ok((take host_process, pid, take controller, take bucket)) => {
+            let mut active = take host_process
+            let stopped = wait_stop(input)
+            drain(s, mut active, pid)?
+            drop(take controller)
+            drop(take bucket)
+            take stopped
+        },
     }
-    let fleet = command(
-        s,
-        CLI,
-        ["fleet", "dev", "start", "--nodes", "1", "--state", "/job/fleet", "--json"],
-        "",
-    )?
-    let _ = stderr.write_line(s.err, "\(name) fleet dev exit=\(fleet.code)")
-    let mut dev = start_hub(s, jwks, true)?
-    let checked = check(s, random, take key, jwks, mut dev)
-    if result.is_err(prepared) || (fleet.code != 0 && fleet.code != 75) {
-        emit(s, "failed")?
-    } else {
-        match checked {
-            Ok((owner, hub)) => {
-                if let Some(key) = view owner.fingerprint {
-                    emit(s, "paired")?
-                    emit(s, key)?
-                } else {
-                    emit(s, "observed")?
-                }
-                emit(s, owner.catalog)?
-                emit(s, hub)?
-            },
-            Error("unavailable") => emit(s, "unavailable")?,
-            Error(why) => {
-                let _ = stderr.write_line(s.err, why)
-                emit(s, "failed")?
-            },
-        }
-    }
-    let stopped = wait_stop(input)
-    drop(take dev)
-    if fleet.code == 0 {
-        let ended = command(
-            s,
-            CLI,
-            ["fleet", "dev", "stop", "--state", "/job/fleet", "--json"],
-            "",
-        )?
-        if ended.code != 0 {
-            return Error("Fleet shutdown failed")
-        }
-    }
-    take stopped
 }

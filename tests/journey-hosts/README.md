@@ -2,7 +2,7 @@
 
 Build this adapter and the [journey driver](../../journey/README.md) from their own
 workspaces. These commands start in Keld's Git root on the SSH client. The
-adapter's environment grant reads `KELD_HOSTS` and `KELD_REVISION`. HostExec runs
+adapter's environment grant reads `HIRSEL`, `KELD_HOSTS` and `KELD_REVISION`. HostExec runs
 Git, the pool selector and SSH as the current user.
 
 ```sh
@@ -10,7 +10,7 @@ export HIRSEL="$HOME/.cache/hirsel/self-host/hirsel"
 export HIRSEL_CACHE_DIR="$HOME/.cache/hirsel"
 mkdir -p out
 (cd tests/journey-hosts && "$HIRSEL" build . --grant Exec=host \
-  --approve sha256:100c4e3d65b631ba82cfda5d711fddd78600abe56d8e1f6c822352ef4c9bb9d0 \
+  --approve sha256:cf66955322c3a6fb48c7502a7f62d01852264c7e021302332057fe2043746879 \
   -o "$OLDPWD/out/journey-hosts")
 export KELD_HOSTS="$PWD/out/journey-hosts"
 export KELD_REVISION="$(git rev-parse HEAD)"
@@ -28,8 +28,12 @@ nor a successful plan earns an event.
 
 The first install request invokes `/workspace/code/hirsel-briefs/tools/pick-box 2`.
 The first box is Ada's and the second is Ben's. Both need batch SSH, Linux
-x86-64, bubblewrap with a private network namespace, and the shared Hirsel
-kit and cache. One Git archive of the selected commit (default HEAD) carries
+x86-64, Bubblewrap, a systemd user manager with cgroup v2 delegation and a
+Hirsel kit with Fleet and App installation support. The adapter checks the
+revision and CLI digest against the local `HIRSEL`. If a remote shared kit
+has a different revision, the matching kit must already be staged there in
+`~/.cache/hirsel-scratch/keld-kit-REVISION`. Each host uses its own warm cache.
+One Git archive of the selected commit (default HEAD) carries
 the same executable to both. Uncommitted changes stay out. Each SSH command
 creates a fresh scratch directory and starts the worker with private process
 and network namespaces, loopback only, a disposable home and the shared
@@ -54,32 +58,39 @@ The workers check the exact key sets, callable paths in the checked
 identities, operation kinds and recovery modes. These checks do not deploy
 an App, grant access or earn an installation event.
 
-The live probes use `hirsel fleet dev start --nodes 1` and the installed
-`hirsel dev` host. A dev Catalog has no Fleet controller. Even a successful
-bucket probe does not establish that the Hub is deployed to Fleet. When
-dev announces a serving Hub, the worker logs in locally at the app's state
-directory and checks the Catalog and Hub readiness. It uses its short-lived
-admin credential for `main/catalog`, `main/list_apps` and `main/references`.
+Each worker runs a loopback bucket, a Fleet controller and a Host under a
+transient service. It creates a new recovery key and logs in locally to
+the new Catalog. It submits the Hub recipe, approves creation and admission,
+reviews the registration for node 1, approves it, places it and checks the
+installed operation and serving status. It uses its short-lived admin
+credential to read `main/catalog`, `main/list_apps` and `main/references`.
 
 Each worker requests a loopback operator listener in its own network namespace.
 It checks for an empty operator inventory and runs
 `hirsel host pair owner.invitation --context local`. With a separate, empty
 HOME and XDG_CONFIG_HOME it runs
-`hirsel login 127.0.0.1:17443 --invitation owner.invitation`. It checks that
+`hirsel login 127.0.0.1:17444 --invitation owner.invitation`. It checks that
 the CLI consumed the file, that active-context `host show` and explicit-context
 `ps --group hub` read the original Catalog, and that the Hub is serving.
 The local inventory must now contain only the new operator's fingerprint.
 The controller requires distinct operator fingerprints, Catalogs and Hub Store
 identities. No credential, Store content or launch URL goes into the receipt.
 
-The focused protocol test exercises the CLI arguments, profile separation and
-receipt checks using scripted replies. It also checks that a failed login,
-an unconsumed file, a different Catalog or a missing enrollment cannot count
-as pairing.
+Each worker plans its optional App from the archive and compares the plan's
+inputs and permissions with the inspected archive before submitting. It
+checks that the other App is absent, replays the reviewed plan, checks the
+serving group and verifies each active selection with `call --list`. After
+draining the Host, the paired profile must receive an explicit unavailable
+response. On restart the worker checks the same Hub Store, Catalog, operator
+and complete installation readback. Only then can the controller emit the
+five Install events. A command failure or a missing helper fails the scene.
+
+The focused tests exercise the CLI arguments, profile separation and
+receipt checks using scripted replies. They reject changes to the archive,
+member request, Catalog, permission selection or post-restart readback.
 
 ```sh
-(cd tests/journey-hosts && "$HIRSEL" test . --frozen --test-timeout 300 --all \
-  --exact local/journey_hosts@1/main/paired_owner_requires_independent_readback)
+(cd tests/journey-hosts && "$HIRSEL" test . --frozen --test-timeout 300 --all -j 4)
 ```
 
 The [guest adapter](guest/README.md) handles issuer approval, the one-use
@@ -87,28 +98,8 @@ browser form, Query pulls and recovered guest strokes. Its protocol tests
 use scripted operator replies. Live calls require a paired owner, deployed
 selections and a verified recipient.
 
-## Current boundary
+## Scope
 
-On shared kit `ffcb0f045d6`, both Hub recipes passed verification on separate
-machines, but the installed CLI predates Hirsel's unprivileged Fleet and
-operator-listener support. Hirsel landed that support at
-`9177c5c547788a408640001aac04773555e87ed5`. Re-run this adapter with a
-refreshed kit in a disposable, loopback-only namespace with a fresh HOME and
-fresh state.
-
-```sh
-"$HIRSEL" fleet dev start --state "$PWD/fleet" --nodes 1 --json
-"$HIRSEL" dev headless.hirsel --no-reload --json
-"$HIRSEL" dev headless.hirsel --set host.operator_listen=127.0.0.1:17443 --no-reload --json
-```
-
-On the old shared kit, the first command reports that startup requires daemon
-ownership and the second cannot serve `main.headless`. On a kit containing
-`9177c5c547788`, the same flow uses transient delegated user services and a
-loopback operator listener. The adapter still does not install units or start a
-public host. Live Keld pairing has not yet been rerun on the refreshed kit.
-
-The install scene returns `unavailable` until the host can prove owner pairing
-and recovery. Local operator login alone is insufficient. Real application
-installation, reachability checks and subsequent scenes remain unavailable.
-The driver stops at the first missing observation.
+The host adapter implements Install. Join and subsequent scenes require
+a live issuer and browser handoff. They report unavailable until connected.
+Use the driver's exit status and receipt for evidence of a particular run.

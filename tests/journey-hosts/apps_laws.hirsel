@@ -1,0 +1,1097 @@
+const APP_LAW_CATALOG: String = "000000000000000b0000000000000025"
+
+const APP_LAW_FOREIGN: String = "000000000000000b0000000000000026"
+
+const APP_LAW_INSTALL_ID: String = "11111111111111111111111111111111"
+
+const APP_LAW_REQUEST: String = "0123456789abcdef0123456789abcdef"
+
+const APP_LAW_OPERATION: String = "22222222222222222222222222222222"
+
+const APP_LAW_REVISION: String = "3333333333333333333333333333333333333333333333333333333333333333"
+
+const APP_LAW_ROOT_HEX: String = "4444444444444444444444444444444444444444444444444444444444444444"
+
+const APP_LAW_DECL_HEX: String = "5555555555555555555555555555555555555555555555555555555555555555"
+
+const APP_LAW_EVIDENCE_HEX: String =
+    "6666666666666666666666666666666666666666666666666666666666666666"
+
+const APP_LAW_DECISION_HEX: String =
+    "7777777777777777777777777777777777777777777777777777777777777777"
+
+const APP_LAW_OFFERS_HEX: String =
+    "8888888888888888888888888888888888888888888888888888888888888888"
+
+const APP_LAW_OTHER_HEX: String = "9999999999999999999999999999999999999999999999999999999999999999"
+
+type AppInstallFault: key =
+    PlanFailed
+    | PlanWrongRoot
+    | PlanWrongDeclarations
+    | PlanWrongArchiveDigest
+    | PlanExplicitContext
+    | PlanExtraSetting
+    | PlanExtraRecipe
+    | PlanWrongArchivePath
+    | PlanWrongNextContext
+    | PlanWrongGroup
+    | PlanDuplicateKey
+    | PlanTamperedOfferIdentity
+    | PlanTamperedOfferReview
+    | PlanMissingOffer
+    | OwnExistsAfterPlan
+    | OppositeExistsBefore
+    | OppositeBlockedBefore
+    | SubmitBlockedNotHeld
+    | ApproveFailed
+    | ApproveRepeatedStage
+    | ApproveEmptyStage
+    | SubmitNeverSettles
+    | ResubmitNotUnchanged
+    | StatusNotServing
+    | StatusWrongCatalog
+    | ReadbackNotSettled
+    | ReadbackActiveNull
+    | ReadbackActiveBool
+    | ReadbackWrongMember
+    | ReadbackWrongRevision
+    | ReadbackBadDecision
+    | ReadbackUppercaseKind
+    | ReadbackWrongRecovery
+    | ReadbackWrongIdentity
+    | ReadbackTamperedSelection
+    | ReadbackDuplicateSelection
+    | OppositeExistsAfter
+
+type AppRecheckFault: key =
+    RecheckStatusNotServing
+    | RecheckReadbackFailed
+    | RecheckBirthChanged
+    | RecheckActivationChanged
+    | RecheckOffersChanged
+    | RecheckDecisionChanged
+    | RecheckSelectionChanged
+    | RecheckReviewChanged
+    | RecheckExtraResultField
+    | RecheckCatalogChanged
+    | RecheckOppositeAppeared
+    | RecheckResubmitNotUnchanged
+
+fn app_law_offers(member: String) -> List[AppOffer] {
+    if member == "calendar" {
+        return [
+            AppOffer(
+                key: "calendar.create",
+                member: "calendar",
+                interface: "agenda",
+                identity: clone(string.as_bytes("\x03local%2Fcalendar@1/main/create()")),
+                kind: "Transact",
+                recovery: Some("Recovered"),
+                args_fp: 11,
+                result_fp: 12,
+                args_max: 4096,
+                reply_max: 4096,
+                review: "create a calendar event",
+            ),
+            AppOffer(
+                key: "calendar.read",
+                member: "calendar",
+                interface: "agenda",
+                identity: clone(string.as_bytes("\x03local%2Fcalendar@1/main/read()")),
+                kind: "Query",
+                recovery: None,
+                args_fp: 13,
+                result_fp: 14,
+                args_max: 1024,
+                reply_max: 8192,
+                review: "read calendar events",
+            ),
+        ]
+    }
+    [
+        AppOffer(
+            key: "board_read",
+            member: "mosaic",
+            interface: "drawing",
+            identity: clone(string.as_bytes("\x03local%2Fmosaic@1/mosaic/board_read()")),
+            kind: "Query",
+            recovery: None,
+            args_fp: 1,
+            result_fp: 2,
+            args_max: 1024,
+            reply_max: 16384,
+            review: "read board strokes",
+        ),
+        AppOffer(
+            key: "sketch_small",
+            member: "mosaic",
+            interface: "drawing",
+            identity: clone(string.as_bytes("\x03local%2Fmosaic@1/mosaic/sketch_small()")),
+            kind: "Transact",
+            recovery: Some("Recovered"),
+            args_fp: 3,
+            result_fp: 4,
+            args_max: 4096,
+            reply_max: 4096,
+            review: "add a guest stroke",
+        ),
+    ]
+}
+
+fn app_law_offer_json(o: AppOffer) -> String {
+    let mut id_arr = "["
+    for i in 0u64 .. list.len(o.identity) {
+        if i > 0u64 {
+            string.push(mut id_arr, ",")
+        }
+        string.push(mut id_arr, "\(o.identity[i])")
+    }
+    string.push(mut id_arr, "]")
+    let rec = match o.recovery {
+        Some(v) => std.json.quote(v),
+        None => "null",
+    }
+    "{\"key\":\(std.json.quote(o.key)),\"member\":\(std.json.quote(o.member)),\"interface\":\(std.json.quote(o.interface)),\"identity\":\(id_arr),\"kind\":\(std.json.quote(o.kind)),\"recovery\":\(rec),\"args_fp\":\(o.args_fp),\"result_fp\":\(o.result_fp),\"args_max\":\(o.args_max),\"reply_max\":\(o.reply_max),\"review\":\(std.json.quote(o.review))}"
+}
+
+fn app_law_offers_array_json(offers: List[AppOffer]) -> String {
+    let mut out = "["
+    for i in 0u64 .. list.len(offers) {
+        if i > 0u64 {
+            string.push(mut out, ",")
+        }
+        string.push(mut out, app_law_offer_json(offers[i]))
+    }
+    string.push(mut out, "]")
+    take out
+}
+
+fn app_law_archive_json(member: String, offers: List[AppOffer]) -> String {
+    "{\"v\":2,\"command\":\"inspect\",\"contract\":\"read\",\"exit\":0,\"exit_class\":\"ok\",\"outcome\":{\"kind\":\"Observed\",\"effect\":\"none\"},\"result\":{\"declarations\":\"\(APP_LAW_DECL_HEX)\",\"effects\":\"none\",\"evidence\":\"\(APP_LAW_EVIDENCE_HEX)\",\"permissions\":{\(std.json.quote(member)):\(app_law_offers_array_json(offers))},\"release\":null,\"root\":\"sha256:\(APP_LAW_ROOT_HEX)\"},\"diagnostics\":[],\"error\":null,\"next\":[]}\n"
+}
+
+fn app_law_unknown_reply(alias: String) -> Reply {
+    Reply(
+        code: 1,
+        body: "{\"v\":2,\"command\":\"call\",\"contract\":\"read\",\"exit\":1,\"exit_class\":\"negative\",\"outcome\":{\"kind\":\"Refused\",\"effect\":\"none\"},\"result\":null,\"diagnostics\":[],\"error\":{\"code\":\"failed\",\"exit_class\":\"negative\",\"message\":\"tenant default has no installation named \(alias) on this host\",\"retry\":\"none\"},\"next\":[]}\n",
+    )
+}
+
+fn app_law_status_reply(catalog: String, group: String, health: String) -> Reply {
+    Reply(
+        code: 0,
+        body: "{\"v\":2,\"command\":\"status\",\"contract\":\"wait\",\"target\":{\"kind\":\"host\",\"authority\":\"\(catalog)\"},\"exit\":0,\"exit_class\":\"ok\",\"outcome\":{\"kind\":\"Observed\",\"effect\":\"none\"},\"result\":{\"group\":\(std.json.quote(group)),\"health\":\(std.json.quote(health))},\"diagnostics\":[],\"error\":null,\"next\":[]}\n",
+    )
+}
+
+fn app_law_plan_reply(
+    member: String,
+    offers: List[AppOffer],
+    fault: Option[AppInstallFault],
+) -> Reply {
+    if fault == Some(PlanFailed) {
+        return Reply(code: 1, body: "do not forward plan failure")
+    }
+    let group = if fault == Some(PlanWrongGroup) {
+        "app-\(APP_LAW_INSTALL_ID)-other"
+    } else {
+        "app-\(APP_LAW_INSTALL_ID)-\(member)"
+    }
+    let root = if fault == Some(PlanWrongRoot) {
+        "sha256:\(APP_LAW_OTHER_HEX)"
+    } else {
+        "sha256:\(APP_LAW_ROOT_HEX)"
+    }
+    let decl = if fault == Some(PlanWrongDeclarations) {
+        "sha256:\(APP_LAW_OTHER_HEX)"
+    } else {
+        "sha256:\(APP_LAW_DECL_HEX)"
+    }
+    let digest = if fault == Some(PlanWrongArchiveDigest) {
+        "sha256:\(APP_LAW_OTHER_HEX)"
+    } else {
+        "sha256:\(APP_LAW_EVIDENCE_HEX)"
+    }
+    let archive_path = if fault == Some(PlanWrongArchivePath) {
+        "\(member).hpkg"
+    } else {
+        "/job/src/\(member).hpkg"
+    }
+    let context = if fault == Some(PlanExplicitContext) {
+        "\"local\""
+    } else {
+        "null"
+    }
+    let settings = if fault == Some(PlanExtraSetting) {
+        "[\"deploy.memory=1\"]"
+    } else {
+        "[]"
+    }
+    let recipes = if fault == Some(PlanExtraRecipe) {
+        "{\(std.json.quote(member)):\"\(APP_LAW_OTHER_HEX)\"}"
+    } else {
+        "{}"
+    }
+    let next_argv = if fault == Some(PlanWrongNextContext) {
+        "[\"hirsel\",\"op\",\"decide\",\"@\(member).review.json\",\"--context\",\"local\"]"
+    } else {
+        "[\"hirsel\",\"op\",\"decide\",\"@\(member).review.json\"]"
+    }
+    let mut plan_offers = clone(offers)
+    if fault == Some(PlanTamperedOfferIdentity) {
+        plan_offers[0].identity[0] = plan_offers[0].identity[0] ^ 1u8
+    } else if fault == Some(PlanTamperedOfferReview) {
+        plan_offers[0].review = "tampered review"
+    } else if fault == Some(PlanMissingOffer) {
+        let _ = list.pop(mut plan_offers)
+    }
+    let dup = if fault == Some(PlanDuplicateKey) {
+        ",\"alias\":\(std.json.quote(member))"
+    } else {
+        ""
+    }
+    let body = "{\"v\":2,\"command\":\"deploy\",\"contract\":\"plan\",\"exit\":0,\"exit_class\":\"ok\",\"outcome\":{\"kind\":\"Planned\",\"effect\":\"none\"},\"result\":{\"mode\":\"local\",\"catalog\":\"\(APP_LAW_CATALOG)\",\"revision\":\"\(APP_LAW_REVISION)\",\"members\":[{\"member\":\(std.json.quote(group)),\"state\":\"planned\",\"request\":\"\(APP_LAW_REQUEST)\",\"operation\":\"host/\(APP_LAW_CATALOG)/\(APP_LAW_REQUEST)\",\"revision\":\"\(APP_LAW_REVISION)\",\"stage\":null,\"decision\":null,\"asks\":[]}],\"installation\":{\"tenant\":\"default\",\"alias\":\(std.json.quote(member))\(dup),\"install_id\":\"\(APP_LAW_INSTALL_ID)\",\"operation\":\"\(APP_LAW_OPERATION)\",\"root\":\"\(root)\",\"declarations\":\"\(decl)\",\"members\":{\(std.json.quote(member)):\(std.json.quote(group))},\"inputs\":{\"archive\":\(std.json.quote(archive_path)),\"archive_digest\":\"\(digest)\",\"settings\":\(settings),\"recipes\":\(recipes),\"code_store\":null,\"package_store\":null,\"context\":\(context)},\"release\":null,\"permissions\":\(app_law_offers_array_json(plan_offers))}},\"diagnostics\":[],\"error\":null,\"next\":[{\"label\":\"submit this installation\",\"argv\":\(next_argv)}]}\n"
+    Reply(code: 0, body: take body)
+}
+
+fn app_law_held_reply(group: String, stage: String) -> Reply {
+    let op = "host/\(APP_LAW_CATALOG)/\(APP_LAW_REQUEST)"
+    Reply(
+        code: 75,
+        body: "{\"v\":2,\"command\":\"op decide\",\"contract\":\"submit\",\"exit\":75,\"exit_class\":\"blocked\",\"outcome\":{\"kind\":\"AwaitDecision\",\"effect\":\"none\"},\"result\":{\"mode\":\"local\",\"catalog\":\"\(APP_LAW_CATALOG)\",\"revision\":\"\(APP_LAW_REVISION)\",\"members\":[{\"member\":\(std.json.quote(group)),\"state\":\"held\",\"request\":\"\(APP_LAW_REQUEST)\",\"operation\":\"\(op)\",\"revision\":\"\(APP_LAW_REVISION)\",\"stage\":\(std.json.quote(stage)),\"decision\":\"\(APP_LAW_DECISION_HEX)\",\"asks\":[]}]},\"diagnostics\":[],\"error\":{\"code\":\"held\",\"concern\":\"policy\",\"retry\":\"after_change\",\"message\":\"held for review\"},\"next\":[]}\n",
+    )
+}
+
+fn app_law_decide_ok_reply(group: String, unchanged: bool) -> Reply {
+    let (kind, effect, state) = if unchanged {
+        ("AlreadyAt", "none", "unchanged")
+    } else {
+        ("Completed", "committed", "installed")
+    }
+    let op = "host/\(APP_LAW_CATALOG)/\(APP_LAW_REQUEST)"
+    Reply(
+        code: 0,
+        body: "{\"v\":2,\"command\":\"op decide\",\"contract\":\"submit\",\"exit\":0,\"exit_class\":\"ok\",\"outcome\":{\"kind\":\"\(kind)\",\"effect\":\"\(effect)\"},\"result\":{\"mode\":\"local\",\"catalog\":\"\(APP_LAW_CATALOG)\",\"revision\":\"\(APP_LAW_REVISION)\",\"members\":[{\"member\":\(std.json.quote(group)),\"state\":\"\(state)\",\"request\":\"\(APP_LAW_REQUEST)\",\"operation\":\"\(op)\",\"revision\":\"\(APP_LAW_REVISION)\",\"stage\":null,\"decision\":null,\"asks\":[]}]},\"diagnostics\":[],\"error\":null,\"next\":[]}\n",
+    )
+}
+
+type AppReadbackSpec {
+    catalog: String,
+    member_field: String,
+    revision: String,
+    decision: String,
+    settled: bool,
+    active_mode: u8,
+    birth: u64,
+    activation: u64,
+    generation: u64,
+    offers_hex: String,
+    uppercase_kind: bool,
+    wrong_recovery: bool,
+    wrong_identity: bool,
+    tamper_selection: bool,
+    duplicate_selection: bool,
+    review_override: Option[String],
+    extra_result_field: bool,
+}
+
+fn app_law_default_readback_spec(member: String) -> AppReadbackSpec {
+    AppReadbackSpec(
+        catalog: APP_LAW_CATALOG,
+        member_field: clone(member),
+        revision: APP_LAW_REVISION,
+        decision: APP_LAW_DECISION_HEX,
+        settled: true,
+        active_mode: 0,
+        birth: 5,
+        activation: 6,
+        generation: 7,
+        offers_hex: APP_LAW_OFFERS_HEX,
+        uppercase_kind: false,
+        wrong_recovery: false,
+        wrong_identity: false,
+        tamper_selection: false,
+        duplicate_selection: false,
+        review_override: None,
+        extra_result_field: false,
+    )
+}
+
+fn app_law_readback_body(member: String, offers: List[AppOffer], spec: AppReadbackSpec) -> String {
+    let group = "app-\(APP_LAW_INSTALL_ID)-\(member)"
+    let scope = platform.operator.AppScope(
+        tenant: "default",
+        alias: clone(member),
+        install_id: option.unwrap(app_decode_hex(APP_LAW_INSTALL_ID, 16)),
+        revision: option.unwrap(app_decode_hex(spec.revision, 32)),
+        root: option.unwrap(app_decode_hex(APP_LAW_ROOT_HEX, 32)),
+        release: None,
+        member: clone(spec.member_field),
+        birth: if spec.tamper_selection {
+            spec.birth + 1
+        } else {
+            spec.birth
+        },
+        activation: spec.activation,
+        generation: spec.generation,
+        digest: option.unwrap(app_decode_hex(spec.offers_hex, 32)),
+    )
+    let mut perms = "["
+    let mut first_sel = ""
+    for i in 0u64 .. list.len(offers) {
+        if i > 0u64 {
+            string.push(mut perms, ",")
+        }
+        let o = view offers[i]
+        let mut id = clone(o.identity)
+        if spec.wrong_identity && i == 0u64 {
+            id[0] = id[0] ^ 255u8
+        }
+        let kind = if spec.uppercase_kind && i == 0u64 {
+            clone(o.kind)
+        } else {
+            option.unwrap(app_lower_kind(o.kind))
+        }
+        let rec_json = if spec.wrong_recovery && i == 0u64 {
+            "\"recovered\""
+        } else {
+            match view o.recovery {
+                Some(r) => std.json.quote(option.unwrap(app_lower_recovery(r))),
+                None => "null",
+            }
+        }
+        let review = if i == 0u64 {
+            option.unwrap_or(clone(spec.review_override), clone(o.review))
+        } else {
+            clone(o.review)
+        }
+        let mut sel = result
+            .unwrap(app_encode_selection(clone(scope), clone(o.key), clone(o.interface), clone(id)))
+        if i == 0u64 {
+            first_sel = clone(sel)
+        } else if spec.duplicate_selection {
+            sel = clone(first_sel)
+        }
+        string.push(
+            mut perms, "{\"key\":\(std.json.quote(o.key)),\"interface\":\(std.json.quote(o.interface)),\"identity\":\"\(std.hex.encode(id))\",\"kind\":\(std.json.quote(kind)),\"recovery\":\(rec_json),\"review\":\(std.json.quote(review)),\"selection\":\"\(sel)\"}",
+        )
+    }
+    string.push(mut perms, "]")
+    let active_json = if spec.active_mode == 1u8 {
+        "null"
+    } else if spec.active_mode == 2u8 {
+        "true"
+    } else {
+        "{\"birth\":\(spec.birth),\"activation\":\(spec.activation),\"generation\":\(spec.generation),\"offers\":\"\(spec.offers_hex)\"}"
+    }
+    let extra = if spec.extra_result_field {
+        ",\"extra\":1"
+    } else {
+        ""
+    }
+    "{\"v\":2,\"command\":\"call\",\"contract\":\"read\",\"target\":{\"kind\":\"host\",\"authority\":\"\(spec.catalog)\"},\"exit\":0,\"exit_class\":\"ok\",\"outcome\":{\"kind\":\"Observed\",\"effect\":\"none\"},\"result\":{\"tenant\":\"default\",\"alias\":\(std.json.quote(member)),\"member\":\(std.json.quote(spec.member_field)),\"group\":\(std.json.quote(group)),\"revision\":\"\(spec.revision)\",\"install_id\":\"\(APP_LAW_INSTALL_ID)\",\"operation\":\"\(APP_LAW_OPERATION)\",\"root\":\"sha256:\(APP_LAW_ROOT_HEX)\",\"declarations\":\"sha256:\(APP_LAW_DECL_HEX)\",\"decision\":\"\(spec.decision)\",\"release\":null,\"settled\":\(spec.settled),\"active\":\(active_json),\"permissions\":\(perms)\(extra)},\"diagnostics\":[],\"error\":null,\"next\":[]}\n"
+}
+
+fn app_law_assert_no_context(words: List[String]) {
+    for w in words {
+        assert(w != "--context")
+    }
+}
+
+@test
+fn app_install_and_recheck_verify_plan_holds_readback_and_isolation() waits {
+    let offers = app_law_offers("mosaic")
+    let archive_json = app_law_archive_json("mosaic", offers)
+    let group = "app-\(APP_LAW_INSTALL_ID)-mosaic"
+    let expected_readback = app_law_readback_body(
+        "mosaic",
+        offers,
+        app_law_default_readback_spec("mosaic"),
+    )
+    let mut step = 0u64
+    let mut approved: List[String] = []
+    let installed = install_app_with(
+        scoped fn(path: String, words: List[String]) -> Result[Reply, String] waits {
+            assert(path == CLI)
+            app_law_assert_no_context(words)
+            let out = match step {
+                0 => {
+                    assert(
+                        words
+                            == [
+                                "deploy",
+                                "mosaic.hpkg",
+                                "--as",
+                                "mosaic",
+                                "--plan-out",
+                                "mosaic.review.json",
+                                "--json",
+                            ],
+                    )
+                    app_law_plan_reply("mosaic", offers, None)
+                },
+                1 => {
+                    assert(
+                        words
+                            == [
+                                "call",
+                                "--instance",
+                                "mosaic",
+                                "--tenant",
+                                "default",
+                                "--member",
+                                "mosaic",
+                                "--list",
+                                "--json",
+                            ],
+                    )
+                    app_law_unknown_reply("mosaic")
+                },
+                2 => {
+                    assert(
+                        words
+                            == [
+                                "call",
+                                "--instance",
+                                "calendar",
+                                "--tenant",
+                                "default",
+                                "--member",
+                                "calendar",
+                                "--list",
+                                "--json",
+                            ],
+                    )
+                    app_law_unknown_reply("calendar")
+                },
+                3 => {
+                    assert(words == ["op", "decide", "@mosaic.review.json", "--json"])
+                    app_law_held_reply(group, "creation")
+                },
+                4 => {
+                    assert(words == ["op", "decide", "@mosaic.review.json", "--json"])
+                    app_law_held_reply(group, "admission")
+                },
+                5 => {
+                    assert(words == ["op", "decide", "@mosaic.review.json", "--json"])
+                    app_law_held_reply(group, "registration")
+                },
+                6 => {
+                    assert(words == ["op", "decide", "@mosaic.review.json", "--json"])
+                    app_law_decide_ok_reply(group, true)
+                },
+                7 => {
+                    assert(words == ["op", "decide", "@mosaic.review.json", "--json"])
+                    app_law_decide_ok_reply(group, true)
+                },
+                8 => {
+                    assert(words == ["status", "--group", clone(group), "--ready", "--json"])
+                    app_law_status_reply(APP_LAW_CATALOG, group, "Serving")
+                },
+                9 => {
+                    assert(
+                        words
+                            == [
+                                "call",
+                                "--instance",
+                                "mosaic",
+                                "--tenant",
+                                "default",
+                                "--member",
+                                "mosaic",
+                                "--list",
+                                "--json",
+                            ],
+                    )
+                    Reply(code: 0, body: clone(expected_readback))
+                },
+                10 => {
+                    assert(
+                        words
+                            == [
+                                "call",
+                                "--instance",
+                                "calendar",
+                                "--tenant",
+                                "default",
+                                "--member",
+                                "calendar",
+                                "--list",
+                                "--json",
+                            ],
+                    )
+                    app_law_unknown_reply("calendar")
+                },
+                _ => fail("unexpected mosaic install command"),
+            }
+            step += 1
+            Ok(take out)
+        },
+        "mosaic",
+        archive_json,
+        APP_LAW_CATALOG,
+        scoped fn(
+            reply: Reply,
+            g: String,
+            rev: String,
+            place: String,
+        ) -> Result[String, String] waits {
+            assert(reply.code == 75 && g == group && rev == APP_LAW_REVISION && place == "2")
+            let stage = match list.len(approved) {
+                0 => "creation",
+                1 => "admission",
+                2 => "registration",
+                _ => fail("unexpected extra hold"),
+            }
+            list.push(mut approved, clone(stage))
+            Ok(take stage)
+        },
+    )
+    let prior = result.unwrap(installed)
+    assert(step == 11 && approved == ["creation", "admission", "registration"])
+    assert(prior == expected_readback)
+
+    let mut rstep = 0u64
+    let rechecked = recheck_app(
+        scoped fn(path: String, words: List[String]) -> Result[Reply, String] waits {
+            assert(path == CLI)
+            app_law_assert_no_context(words)
+            let out = match rstep {
+                0 => {
+                    assert(words == ["status", "--group", clone(group), "--ready", "--json"])
+                    app_law_status_reply(APP_LAW_CATALOG, group, "Serving")
+                },
+                1 => {
+                    assert(
+                        words
+                            == [
+                                "call",
+                                "--instance",
+                                "mosaic",
+                                "--tenant",
+                                "default",
+                                "--member",
+                                "mosaic",
+                                "--list",
+                                "--json",
+                            ],
+                    )
+                    Reply(code: 0, body: clone(expected_readback))
+                },
+                2 => {
+                    assert(
+                        words
+                            == [
+                                "call",
+                                "--instance",
+                                "calendar",
+                                "--tenant",
+                                "default",
+                                "--member",
+                                "calendar",
+                                "--list",
+                                "--json",
+                            ],
+                    )
+                    app_law_unknown_reply("calendar")
+                },
+                3 => {
+                    assert(words == ["op", "decide", "@mosaic.review.json", "--json"])
+                    app_law_decide_ok_reply(group, true)
+                },
+                _ => fail("unexpected mosaic recheck command"),
+            }
+            rstep += 1
+            Ok(take out)
+        },
+        "mosaic",
+        prior,
+    )
+    assert(result.is_ok(rechecked) && rstep == 4)
+
+    let cal_offers = app_law_offers("calendar")
+    let cal_archive = app_law_archive_json("calendar", cal_offers)
+    let cal_group = "app-\(APP_LAW_INSTALL_ID)-calendar"
+    let cal_readback = app_law_readback_body(
+        "calendar",
+        cal_offers,
+        app_law_default_readback_spec("calendar"),
+    )
+    let mut cstep = 0u64
+    let cal_prior = result
+        .unwrap(install_app(
+        scoped fn(path: String, words: List[String]) -> Result[Reply, String] waits {
+            assert(path == CLI)
+            app_law_assert_no_context(words)
+            let out = match cstep {
+                0 => {
+                    assert(
+                        words
+                            == [
+                                "deploy",
+                                "calendar.hpkg",
+                                "--as",
+                                "calendar",
+                                "--plan-out",
+                                "calendar.review.json",
+                                "--json",
+                            ],
+                    )
+                    app_law_plan_reply("calendar", cal_offers, None)
+                },
+                1 => {
+                    assert(
+                        words
+                            == [
+                                "call",
+                                "--instance",
+                                "calendar",
+                                "--tenant",
+                                "default",
+                                "--member",
+                                "calendar",
+                                "--list",
+                                "--json",
+                            ],
+                    )
+                    app_law_unknown_reply("calendar")
+                },
+                2 => {
+                    assert(
+                        words
+                            == [
+                                "call",
+                                "--instance",
+                                "mosaic",
+                                "--tenant",
+                                "default",
+                                "--member",
+                                "mosaic",
+                                "--list",
+                                "--json",
+                            ],
+                    )
+                    app_law_unknown_reply("mosaic")
+                },
+                3 => {
+                    assert(words == ["op", "decide", "@calendar.review.json", "--json"])
+                    app_law_decide_ok_reply(cal_group, false)
+                },
+                4 => {
+                    assert(words == ["op", "decide", "@calendar.review.json", "--json"])
+                    app_law_decide_ok_reply(cal_group, true)
+                },
+                5 => {
+                    assert(words == ["status", "--group", clone(cal_group), "--ready", "--json"])
+                    app_law_status_reply(APP_LAW_CATALOG, cal_group, "Serving")
+                },
+                6 => {
+                    assert(
+                        words
+                            == [
+                                "call",
+                                "--instance",
+                                "calendar",
+                                "--tenant",
+                                "default",
+                                "--member",
+                                "calendar",
+                                "--list",
+                                "--json",
+                            ],
+                    )
+                    Reply(code: 0, body: clone(cal_readback))
+                },
+                7 => {
+                    assert(
+                        words
+                            == [
+                                "call",
+                                "--instance",
+                                "mosaic",
+                                "--tenant",
+                                "default",
+                                "--member",
+                                "mosaic",
+                                "--list",
+                                "--json",
+                            ],
+                    )
+                    app_law_unknown_reply("mosaic")
+                },
+                _ => fail("unexpected calendar install command"),
+            }
+            cstep += 1
+            Ok(take out)
+        },
+        "calendar",
+        cal_archive,
+        APP_LAW_CATALOG,
+    ))
+    assert(cstep == 8 && cal_prior == cal_readback)
+}
+
+@test
+fn app_install_rejects_drift_forgeries_and_isolation_breaks() waits {
+    let offers = app_law_offers("mosaic")
+    let archive_json = app_law_archive_json("mosaic", offers)
+    let group = "app-\(APP_LAW_INSTALL_ID)-mosaic"
+
+    let misplaced = install_app(
+        scoped fn(_: String, words: List[String]) -> Result[Reply, String] waits {
+            assert(words[0] == "deploy")
+            Ok(app_law_plan_reply("mosaic", offers, None))
+        },
+        "mosaic",
+        archive_json,
+        APP_LAW_FOREIGN,
+    )
+    assert(misplaced == Error("App plan belongs to a different Catalog"))
+    assert(result
+        .is_err(app_check_decide_held(
+        app_law_held_reply(group, "admission"),
+        APP_LAW_OPERATION,
+        APP_LAW_CATALOG,
+        group,
+        APP_LAW_REVISION,
+    )))
+
+    for bad_member in ["drawing", "agenda", "hub", ""] {
+        let mut ran = 0u64
+        let res = install_app(
+            scoped fn(_: String, _: List[String]) -> Result[Reply, String] waits {
+                ran += 1
+                Ok(Reply(code: 0, body: ""))
+            },
+            bad_member,
+            archive_json,
+            APP_LAW_CATALOG,
+        )
+        assert(result.is_err(res) && ran == 0)
+    }
+
+    let dup_archive = "{\"v\":2,\"command\":\"inspect\",\"contract\":\"read\",\"exit\":0,\"exit_class\":\"ok\",\"outcome\":{\"kind\":\"Observed\",\"effect\":\"none\"},\"result\":{\"declarations\":\"\(APP_LAW_DECL_HEX)\",\"declarations\":\"\(APP_LAW_DECL_HEX)\",\"evidence\":\"\(APP_LAW_EVIDENCE_HEX)\",\"permissions\":{\"mosaic\":\(app_law_offers_array_json(offers))},\"release\":null,\"root\":\"sha256:\(APP_LAW_ROOT_HEX)\"}}\n"
+    let mut dup_ran = 0u64
+    let dup_res = install_app(
+        scoped fn(_: String, _: List[String]) -> Result[Reply, String] waits {
+            dup_ran += 1
+            Ok(Reply(code: 0, body: ""))
+        },
+        "mosaic",
+        dup_archive,
+        APP_LAW_CATALOG,
+    )
+    assert(result.is_err(dup_res) && dup_ran == 0)
+
+    let faults: List[
+        AppInstallFault,
+    ] = [
+        PlanFailed,
+        PlanWrongRoot,
+        PlanWrongDeclarations,
+        PlanWrongArchiveDigest,
+        PlanExplicitContext,
+        PlanExtraSetting,
+        PlanExtraRecipe,
+        PlanWrongArchivePath,
+        PlanWrongNextContext,
+        PlanWrongGroup,
+        PlanDuplicateKey,
+        PlanTamperedOfferIdentity,
+        PlanTamperedOfferReview,
+        PlanMissingOffer,
+        OwnExistsAfterPlan,
+        OppositeExistsBefore,
+        OppositeBlockedBefore,
+        SubmitBlockedNotHeld,
+        ApproveFailed,
+        ApproveRepeatedStage,
+        ApproveEmptyStage,
+        SubmitNeverSettles,
+        ResubmitNotUnchanged,
+        StatusNotServing,
+        StatusWrongCatalog,
+        ReadbackNotSettled,
+        ReadbackActiveNull,
+        ReadbackActiveBool,
+        ReadbackWrongMember,
+        ReadbackWrongRevision,
+        ReadbackBadDecision,
+        ReadbackUppercaseKind,
+        ReadbackWrongRecovery,
+        ReadbackWrongIdentity,
+        ReadbackTamperedSelection,
+        ReadbackDuplicateSelection,
+        OppositeExistsAfter,
+    ]
+
+    for fault in faults {
+        let mut step = 0u64
+        let mut approve_calls = 0u64
+        let mut spec = app_law_default_readback_spec("mosaic")
+        match fault {
+            ReadbackNotSettled => {
+                spec.settled = false
+            },
+            ReadbackActiveNull => {
+                spec.active_mode = 1
+            },
+            ReadbackActiveBool => {
+                spec.active_mode = 2
+            },
+            ReadbackWrongMember => {
+                spec.member_field = "drawing"
+            },
+            ReadbackWrongRevision => {
+                spec.revision = APP_LAW_OTHER_HEX
+            },
+            ReadbackBadDecision => {
+                spec.decision = "deadbeef"
+            },
+            ReadbackUppercaseKind => {
+                spec.uppercase_kind = true
+            },
+            ReadbackWrongRecovery => {
+                spec.wrong_recovery = true
+            },
+            ReadbackWrongIdentity => {
+                spec.wrong_identity = true
+            },
+            ReadbackTamperedSelection => {
+                spec.tamper_selection = true
+            },
+            ReadbackDuplicateSelection => {
+                spec.duplicate_selection = true
+            },
+            _ => {},
+        }
+        let readback = app_law_readback_body("mosaic", offers, spec)
+        let actual = install_app_with(
+            scoped fn(path: String, words: List[String]) -> Result[Reply, String] waits {
+                assert(path == CLI)
+                app_law_assert_no_context(words)
+                let out = match step {
+                    0 => app_law_plan_reply("mosaic", offers, Some(fault)),
+                    1 => if fault == OwnExistsAfterPlan {
+                        Reply(code: 0, body: clone(readback))
+                    } else {
+                        app_law_unknown_reply("mosaic")
+                    },
+                    2 => if fault == OppositeExistsBefore {
+                        Reply(code: 0, body: clone(readback))
+                    } else if fault == OppositeBlockedBefore {
+                        Reply(
+                            code: 75,
+                            body: "{\"v\":2,\"command\":\"call\",\"contract\":\"read\",\"exit\":75,\"exit_class\":\"blocked\",\"outcome\":{\"kind\":\"Blocked\",\"effect\":\"none\"},\"result\":null,\"diagnostics\":[],\"error\":{\"code\":\"unavailable\",\"exit_class\":\"blocked\",\"message\":\"do not forward unavailable\",\"retry\":\"after_change\"},\"next\":[]}\n",
+                        )
+                    } else {
+                        app_law_unknown_reply("calendar")
+                    },
+                    3 => if fault == SubmitBlockedNotHeld {
+                        Reply(
+                            code: 75,
+                            body: "{\"v\":2,\"command\":\"op decide\",\"contract\":\"submit\",\"exit\":75,\"exit_class\":\"blocked\",\"outcome\":{\"kind\":\"Blocked\",\"effect\":\"none\"},\"result\":null,\"diagnostics\":[],\"error\":{\"code\":\"unavailable\",\"exit_class\":\"blocked\",\"message\":\"do not forward blocked\",\"retry\":\"after_change\"},\"next\":[]}\n",
+                        )
+                    } else {
+                        app_law_held_reply(group, "creation")
+                    },
+                    4 => if fault == ApproveRepeatedStage || fault == SubmitNeverSettles {
+                        app_law_held_reply(group, "admission")
+                    } else {
+                        app_law_decide_ok_reply(group, false)
+                    },
+                    5 => if fault == SubmitNeverSettles {
+                        app_law_held_reply(group, "registration")
+                    } else if fault == ResubmitNotUnchanged {
+                        app_law_decide_ok_reply(group, false)
+                    } else {
+                        app_law_decide_ok_reply(group, true)
+                    },
+                    6 => if fault == SubmitNeverSettles {
+                        app_law_held_reply(group, "stage4")
+                    } else if fault == StatusNotServing {
+                        app_law_status_reply(APP_LAW_CATALOG, group, "Starting")
+                    } else if fault == StatusWrongCatalog {
+                        app_law_status_reply(APP_LAW_FOREIGN, group, "Serving")
+                    } else {
+                        app_law_status_reply(APP_LAW_CATALOG, group, "Serving")
+                    },
+                    7 => if fault == SubmitNeverSettles {
+                        app_law_held_reply(group, "stage5")
+                    } else {
+                        Reply(code: 0, body: clone(readback))
+                    },
+                    8 => if fault == OppositeExistsAfter {
+                        Reply(code: 0, body: clone(readback))
+                    } else {
+                        app_law_unknown_reply("calendar")
+                    },
+                    _ => fail("unexpected command for install fault"),
+                }
+                step += 1
+                Ok(take out)
+            },
+            "mosaic",
+            archive_json,
+            APP_LAW_CATALOG,
+            scoped fn(
+                _: Reply,
+                _: String,
+                _: String,
+                place: String,
+            ) -> Result[String, String] waits {
+                assert(place == "2")
+                approve_calls += 1
+                if fault == ApproveFailed {
+                    return Error("member approval failed")
+                }
+                if fault == ApproveEmptyStage {
+                    return Ok("")
+                }
+                if fault == ApproveRepeatedStage {
+                    return Ok("creation")
+                }
+                Ok("stage-\(approve_calls)")
+            },
+        )
+        let Error(reason) = view actual else {
+            fail("accepted invalid install fault")
+        }
+        assert(!string.contains(reason, "do not forward"))
+        if fault == SubmitBlockedNotHeld {
+            assert(approve_calls == 0)
+        }
+    }
+}
+
+@test
+fn app_recheck_rejects_post_restart_drift_and_forged_prior() waits {
+    let offers = app_law_offers("calendar")
+    let group = "app-\(APP_LAW_INSTALL_ID)-calendar"
+    let valid_prior = app_law_readback_body(
+        "calendar",
+        offers,
+        app_law_default_readback_spec("calendar"),
+    )
+
+    for bad_member in ["agenda", "drawing", ""] {
+        let mut ran = 0u64
+        let res = recheck_app(
+            scoped fn(_: String, _: List[String]) -> Result[Reply, String] waits {
+                ran += 1
+                Ok(Reply(code: 0, body: ""))
+            },
+            bad_member,
+            valid_prior,
+        )
+        assert(result.is_err(res) && ran == 0)
+    }
+
+    let mut unsettled_spec = app_law_default_readback_spec("calendar")
+    unsettled_spec.settled = false
+    let mut inactive_spec = app_law_default_readback_spec("calendar")
+    inactive_spec.active_mode = 1
+    for forged_prior in [
+        app_law_readback_body("calendar", offers, unsettled_spec),
+        app_law_readback_body("calendar", offers, inactive_spec),
+    ] {
+        let mut ran = 0u64
+        let res = recheck_app(
+            scoped fn(_: String, _: List[String]) -> Result[Reply, String] waits {
+                ran += 1
+                Ok(Reply(code: 0, body: clone(forged_prior)))
+            },
+            "calendar",
+            forged_prior,
+        )
+        assert(result.is_err(res) && ran == 0)
+    }
+
+    let faults: List[
+        AppRecheckFault,
+    ] = [
+        RecheckStatusNotServing,
+        RecheckReadbackFailed,
+        RecheckBirthChanged,
+        RecheckActivationChanged,
+        RecheckOffersChanged,
+        RecheckDecisionChanged,
+        RecheckSelectionChanged,
+        RecheckReviewChanged,
+        RecheckExtraResultField,
+        RecheckCatalogChanged,
+        RecheckOppositeAppeared,
+        RecheckResubmitNotUnchanged,
+    ]
+
+    for fault in faults {
+        let mut spec = app_law_default_readback_spec("calendar")
+        match fault {
+            RecheckBirthChanged => {
+                spec.birth = 99
+            },
+            RecheckActivationChanged => {
+                spec.activation = 99
+            },
+            RecheckOffersChanged => {
+                spec.offers_hex = APP_LAW_OTHER_HEX
+            },
+            RecheckDecisionChanged => {
+                spec.decision = APP_LAW_OTHER_HEX
+            },
+            RecheckSelectionChanged => {
+                spec.tamper_selection = true
+            },
+            RecheckReviewChanged => {
+                spec.review_override = Some("changed after restart")
+            },
+            RecheckExtraResultField => {
+                spec.extra_result_field = true
+            },
+            RecheckCatalogChanged => {
+                spec.catalog = APP_LAW_FOREIGN
+            },
+            _ => {},
+        }
+        let after_body = app_law_readback_body("calendar", offers, spec)
+        let mut step = 0u64
+        let actual = recheck_app(
+            scoped fn(path: String, words: List[String]) -> Result[Reply, String] waits {
+                assert(path == CLI)
+                app_law_assert_no_context(words)
+                let out = match step {
+                    0 => if fault == RecheckStatusNotServing {
+                        app_law_status_reply(APP_LAW_CATALOG, group, "Cold")
+                    } else {
+                        app_law_status_reply(APP_LAW_CATALOG, group, "Serving")
+                    },
+                    1 => if fault == RecheckReadbackFailed {
+                        Reply(code: 75, body: "do not forward readback error")
+                    } else {
+                        Reply(code: 0, body: clone(after_body))
+                    },
+                    2 => if fault == RecheckOppositeAppeared {
+                        Reply(code: 0, body: clone(valid_prior))
+                    } else {
+                        app_law_unknown_reply("mosaic")
+                    },
+                    3 => if fault == RecheckResubmitNotUnchanged {
+                        app_law_decide_ok_reply(group, false)
+                    } else {
+                        app_law_decide_ok_reply(group, true)
+                    },
+                    _ => fail("unexpected command for recheck fault"),
+                }
+                step += 1
+                Ok(take out)
+            },
+            "calendar",
+            valid_prior,
+        )
+        let Error(reason) = view actual else {
+            fail("accepted invalid post-restart state")
+        }
+        assert(!string.contains(reason, "do not forward"))
+    }
+}

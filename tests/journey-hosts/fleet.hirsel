@@ -1,0 +1,197 @@
+type Hold {
+    stage: String,
+    operation: String,
+    decision: String,
+    revision: String,
+}
+
+fn held_member(reply: Reply, group: String, revision: String) -> Result[Hold, String] {
+    let bad = "unexpected deployment hold for \(group)"
+    region r {
+        let doc = std.json.parse(r, reply.body) ?=> |_| clone(bad)
+        let answer = std.json.object_field(doc, "outcome") ?=> |_| clone(bad)
+        let result = std.json.object_field(doc, "result") ?=> |_| clone(bad)
+        let catalog = std.json.text_field(result, "catalog") ?=> |_| clone(bad)
+        let digest = std.json.text_field(result, "revision") ?=> |_| clone(bad)
+        let members = std.json.array_field(result, "members") ?=> |_| clone(bad)
+        let Some(row) = std.json.array_get(members, 0) else {
+            return Error(clone(bad))
+        }
+        let request = std.json.text_field(row, "request") ?=> |_| clone(bad)
+        let decision = std.json.text_field(row, "decision") ?=> |_| clone(bad)
+        let operation = std.json.text_field(row, "operation") ?=> |_| clone(bad)
+        let stage = std.json.text_field(row, "stage") ?=> |_| clone(bad)
+        if reply.code != 75
+            || std.json.u64_field(doc, "exit") != Ok(75)
+            || std.json.text_field(answer, "kind") != Ok("AwaitDecision")
+            || std.json.text_field(answer, "effect") != Ok("none")
+            || !hex(catalog, 32)
+            || !hex(request, 32)
+            || !hex(decision, 64)
+            || !hex(digest, 64)
+            || operation != "host/\(catalog)/\(request)"
+            || std.json.array_len(members) != Some(1u64)
+            || std.json.text_field(row, "member") != Ok(clone(group))
+            || std.json.text_field(row, "revision") != Ok(clone(digest))
+            || (!string.is_empty(revision) && revision != digest)
+            || std.json.text_field(row, "state") != Ok("held")
+            || (stage != "creation" && stage != "admission" && stage != "registration") {
+            return Error(clone(bad))
+        }
+        Ok(Hold(stage, operation, decision, revision: digest))
+    }
+}
+
+fn placement_reply(reply: Reply, group: String, parent: String, placing: bool) -> bool {
+    region r {
+        let Ok(doc) = std.json.parse(r, reply.body) else {
+            return false
+        }
+        let Ok(answer) = std.json.object_field(doc, "outcome") else {
+            return false
+        }
+        let Ok(row) = std.json.object_field(doc, "result") else {
+            return false
+        }
+        if reply.code != 0
+            || std.json.u64_field(doc, "exit") != Ok(0)
+            || std.json.text_field(answer, "effect") != Ok("committed")
+            || std.json.text_field(row, "request_id") != Ok(clone(parent)) {
+            return false
+        }
+        if placing {
+            return std.json.text_field(answer, "kind") == Ok("PlacementAccepted")
+                && std.json.text_field(row, "group") == Ok(clone(group))
+                && std.json.u64_field(row, "node") == Ok(1)
+                && result.is_ok(std.json.u64_field(row, "incarnation"))
+        }
+        let Ok(digest) = std.json.text_field(row, "digest") else {
+            return false
+        }
+        std.json.text_field(answer, "kind") == Ok("Reviewed") && hex(digest, 64)
+    }
+}
+
+fn approve_hold(run: Run, held: Hold, group: String, place: String) -> Result[(), String] waits {
+    let mut args: List[
+        String,
+    ] = ["op", "decide", clone(held.operation), "--approve", clone(held.decision), "--json"]
+    let id = std.sha256.hex(string.as_bytes("keld/seat/\(held.operation)/\(place)"))
+    let parent = string.slice(id, 0, 32)
+    if held.stage == "registration" {
+        let review = run(
+            CLI,
+            [
+                "fleet",
+                "review",
+                "--group",
+                clone(group),
+                "--registration",
+                clone(held.operation),
+                "--place",
+                clone(place),
+                "--node",
+                "1",
+                "--request-id",
+                clone(parent),
+                "--json",
+            ],
+        )?
+        if !placement_reply(review, group, parent, false) {
+            return Error("\(group) Fleet review failed")
+        }
+    } else {
+        list.push(mut args, "--revision")
+        list.push(mut args, clone(held.revision))
+    }
+    let accepted = run(CLI, args)?
+    if accepted.code != 0 {
+        return Error("\(group) \(held.stage) approval failed")
+    }
+    if held.stage == "registration" {
+        let placed = run(CLI, ["fleet", "place", "--request-id", clone(parent), "--json"])?
+        if !placement_reply(placed, group, parent, true) {
+            return Error("\(group) Fleet placement failed")
+        }
+        let end = run(CLI, ["op", "get", clone(held.operation), "--wait=90s", "--json"])?
+        region r {
+            let doc = std.json.parse(r, end.body) ?=> |_| "invalid operation reply"
+            let result = std.json.object_field(doc, "result") ?=> |_| "missing operation result"
+            if end.code != 0 || std.json.text_field(result, "phase") != Ok("installed") {
+                return Error("\(group) installation did not finish")
+            }
+        }
+    }
+    Ok(())
+}
+
+fn approve_member(
+    run: Run,
+    reply: Reply,
+    group: String,
+    revision: String,
+    place: String,
+) -> Result[String, String] waits {
+    let held = held_member(reply, group, revision)?
+    approve_hold(run, held, group, place)?
+    Ok(clone(held.stage))
+}
+
+fn deploy_hub(run: Run, catalog: String, recipe: String, jwks: String) -> Result[(), String] waits {
+    let arguments = "deploy.arguments=[\"--admin-jwks\",\(std.json.quote(jwks))]"
+    let args: List[
+        String,
+    ] = [
+        "deploy",
+        "headless.hirsel",
+        "--recipe", "hub=\(recipe)",
+        "--code-store",
+        ".hirsel/code",
+        "--package-store",
+        ".hirsel/keld-store",
+        "--set",
+        "deploy.listen=127.0.0.1:18481",
+        "--set",
+        arguments,
+        "--json",
+    ]
+    let mut revision = ""
+    for stage in ["creation", "admission", "registration"] {
+        let reply = run(CLI, args)?
+        let held = held_member(reply, "hub", revision)?
+        if held.stage != stage || !string.starts_with(held.operation, "host/\(catalog)/") {
+            return Error("unexpected Hub approval stage or Catalog")
+        }
+        revision = clone(held.revision)
+        approve_hold(run, held, "hub", "1")?
+    }
+    hub_ready(run, catalog)
+}
+
+fn hub_ready(run: Run, catalog: String) -> Result[(), String] waits {
+    let ready = run(CLI, ["status", "--group", "hub", "--ready", "--context", "local", "--json"])?
+    if !observed(ready, "status", catalog, None) {
+        return Error("host cannot confirm the Hub")
+    }
+    Ok(())
+}
+
+fn offline_owner(reply: Reply) -> bool {
+    region r {
+        let Ok(doc) = std.json.parse(r, reply.body) else {
+            return false
+        }
+        let Ok(err) = std.json.object_field(doc, "error") else {
+            return false
+        }
+        let Ok(answer) = std.json.object_field(doc, "outcome") else {
+            return false
+        }
+        reply.code == 75
+            && std.json.u64_field(doc, "exit") == Ok(75)
+            && std.json.text_field(doc, "command") == Ok("host show")
+            && std.json.text_field(answer, "kind") == Ok("Blocked")
+            && std.json.text_field(answer, "effect") == Ok("none")
+            && std.json.text_field(err, "code") == Ok("unavailable")
+    }
+}

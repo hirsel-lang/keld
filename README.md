@@ -16,7 +16,9 @@ Accounts, Mosaic and Loops also have separate bundles. The Hub, Agents,
 Accounts and Analysis services retain their own grants. Home, Mosaic, invitations,
 Essentials and the [journey viewer](journey-viewer/README.md) use Hirsel UI. Browser adapters
 and automation use JavaScript. The [root workspace](hirsel.hdata) owns Desktop
-and those services. Mosaic has an independent workspace.
+and those services. [Mosaic](mosaic/app.hirsel) and [Calendar](calendar/app.hirsel) are optional
+examples with independent workspaces. The [installation test](tests/journey-hosts/README.md)
+adds them separately to disposable homes. Neither ships with Essentials.
 
 | Task | Native entry point |
 | --- | --- |

@@ -22,7 +22,7 @@ production installs, saved profiles or provider accounts belong in this run.
 
 ```sh
 (cd tests/journey-hosts && "$HIRSEL" build . --grant Exec=host \
-  --approve sha256:100c4e3d65b631ba82cfda5d711fddd78600abe56d8e1f6c822352ef4c9bb9d0 \
+  --approve sha256:cf66955322c3a6fb48c7502a7f62d01852264c7e021302332057fe2043746879 \
   -o "$OLDPWD/out/journey-hosts")
 export KELD_HOSTS="$PWD/out/journey-hosts"
 out/keld-journey run 42 > out/receipt.ndjson
@@ -64,7 +64,7 @@ live scene. A missing adapter leaves Install unavailable. No link is invented.
 * `KELD_HOSTS` names one executable. Its only argument is the decimal seed.
   Own both scratch installations, stop them and delete scratch material on
   `stop`, EOF or interruption. Use UTF-8 lines and flush each reply. The
-  driver discards child stderr and never copies unknown lines to evidence.
+  driver forwards adapter diagnostics to stderr and keeps them out of the receipt.
 * Commands are `scene NAME` in order. For headless replay use `replay NAME`
   against the same public products. Reply with one `event NAME` per observed
   checkpoint below, in order, then `done`. Reply `unavailable` for missing
