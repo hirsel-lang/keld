@@ -2,15 +2,15 @@
 
 Build this adapter and the [journey driver](../../journey/README.md) from their own
 workspaces. These commands start in Keld's Git root on the SSH client. The
-adapter's environment grant reads `HIRSEL`, `KELD_HOSTS` and `KELD_REVISION`. HostExec runs
-Git, the pool selector and SSH as the current user.
+adapter's environment grant reads `HIRSEL`, `KELD_HOSTS`, `KELD_REVISION` and `KELD_BOAT`.
+HostExec runs Git, the pool selector and SSH or Boat as the current user.
 
 ```sh
 export HIRSEL="$HOME/.cache/hirsel/self-host/hirsel"
 export HIRSEL_CACHE_DIR="$HOME/.cache/hirsel"
 mkdir -p out
 (cd tests/journey-hosts && "$HIRSEL" build . --grant Exec=host \
-  --approve sha256:cf66955322c3a6fb48c7502a7f62d01852264c7e021302332057fe2043746879 \
+  --approve sha256:1df977a605e64c1adcea589b2f31faff64f4ced54deb750e6e75be68e46ebfdf \
   -o "$OLDPWD/out/journey-hosts")
 export KELD_HOSTS="$PWD/out/journey-hosts"
 export KELD_REVISION="$(git rev-parse HEAD)"
@@ -26,13 +26,28 @@ nor a successful plan earns an event.
 
 ## What runs
 
-The first install request invokes `/workspace/code/hirsel-briefs/tools/pick-box 2`.
-The first box is Ada's and the second is Ben's. Both need batch SSH, Linux
+By default the adapter runs `/workspace/code/hirsel-briefs/tools/pick-box 2`.
+Set `KELD_BOAT` to an existing Boat sandbox ID to use one pool machine for
+Ada and that sandbox for Ben. Two comma-separated sandbox IDs run Ada and
+Ben on Boat in that order. Use disposable VMs without saved credentials.
+The adapter removes its scratch Stores. The caller owns the VM lifetime.
+
+Both hosts need noninteractive SSH, Linux
 x86-64, Bubblewrap, a systemd user manager with cgroup v2 delegation and a
 Hirsel kit with Fleet and App installation support. The adapter checks the
 revision and CLI digest against the local `HIRSEL`. If a remote shared kit
 has a different revision, the matching kit must already be staged there in
 `~/.cache/hirsel-scratch/keld-kit-REVISION`. Each host uses its own warm cache.
+To stage the same installed kit on a fresh Boat sandbox, set `BOX` to its ID
+and run the following from the SSH client. This copies only the kit.
+
+```sh
+kit="$(dirname "$HIRSEL")"
+rev="$(head -1 "$kit/revision")"
+dest=".cache/hirsel-scratch/keld-kit-$rev"
+tar -C "$kit" -cf - . | boat ssh "$BOX" "mkdir -p .cache/hirsel '$dest' && tar -C '$dest' -xf -"
+```
+
 One Git archive of the selected commit (default HEAD) carries
 the same executable to both. Uncommitted changes stay out. Each SSH command
 creates a fresh scratch directory and starts the worker with private process

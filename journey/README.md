@@ -16,13 +16,13 @@ mkdir -p out
 ```
 
 For live scenes, build the [two-host adapter](../tests/journey-hosts/README.md). It
-requires the host pool selector, Git archive and SSH access to two machines.
+uses Git archive and two machines from the SSH pool or Boat.
 Use disposable installations with separate trust and storage. No live Stores,
 production installs, saved profiles or provider accounts belong in this run.
 
 ```sh
 (cd tests/journey-hosts && "$HIRSEL" build . --grant Exec=host \
-  --approve sha256:cf66955322c3a6fb48c7502a7f62d01852264c7e021302332057fe2043746879 \
+  --approve sha256:1df977a605e64c1adcea589b2f31faff64f4ced54deb750e6e75be68e46ebfdf \
   -o "$OLDPWD/out/journey-hosts")
 export KELD_HOSTS="$PWD/out/journey-hosts"
 out/keld-journey run 42 > out/receipt.ndjson

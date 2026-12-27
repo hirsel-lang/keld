@@ -502,7 +502,7 @@ fn wait_stop(input: Stdin) -> Result[(), String] waits {
 fn worker(s: System, random: Random, input: Stdin, ben: bool) -> Result[(), String] waits {
     let name = info(s, "/usr/bin/hostname", [])?
     let rev = info(s, "/usr/bin/head", ["-1", "/kit/revision"])?
-    if !box(name) || !hex(rev, 40) || info(s, "/usr/bin/pwd", [])? != "/job/src" {
+    if string.is_empty(name) || !hex(rev, 40) || info(s, "/usr/bin/pwd", [])? != "/job/src" {
         return Error("wrong scratch root or host")
     }
     let mut public: Bytes = list.with_capacity(32)

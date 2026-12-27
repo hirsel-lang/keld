@@ -13,8 +13,11 @@ const BOOT: String =
     #|test "$(stat -c %s "$job/input.tar")" = "$size"
     #|tar -xf "$job/input.tar" -C "$job"
     #|rm "$job/input.tar"
-    #|kit=$(readlink -f "$HOME/.cache/hirsel/self-host")
-    #|if [ "$(head -1 "$kit/revision")" != "$revision" ]; then kit="$PWD/keld-kit-$revision"; fi
+    #|kit="$HOME/.cache/hirsel/self-host"
+    #|if [ ! -r "$kit/revision" ] || [ "$(head -1 "$kit/revision")" != "$revision" ]; then
+    #|  kit="$PWD/keld-kit-$revision"
+    #|fi
+    #|kit=$(readlink -f "$kit")
     #|test "$(head -1 "$kit/revision")" = "$revision"
     #|printf '%s  %s\n' "$digest" "$kit/hirsel" | sha256sum --check --status
     #|cd "$job"
@@ -79,7 +82,47 @@ fn box(name: String) -> bool {
     string.byte_len(suffix) == 2 && result.is_ok(std.int.parse_uint(suffix, 10))
 }
 
-fn pick(s: System) -> Result[(String, String), String] waits {
+fn sandbox(id: String) -> bool {
+    let Some(suffix) = string.strip_prefix(id, "bx_") else {
+        return false
+    }
+    if string.byte_len(suffix) < 1 || string.byte_len(suffix) > 64 {
+        return false
+    }
+    for ch in string.as_bytes(suffix) {
+        if !(ch >= b'a' && ch <= b'z') && !(ch >= b'0' && ch <= b'9') {
+            return false
+        }
+    }
+    true
+}
+
+fn pick(s: System, vars: Env) -> Result[(String, String), String] waits {
+    let boats = match env.get(vars, "KELD_BOAT") {
+        Ok(Some(value)) => clone(value),
+        Ok(None) => "",
+        Error(_) => return Error("cannot read KELD_BOAT"),
+    }
+    if let Some((a, b)) = string.split_once(boats, ",") {
+        if !sandbox(a) || !sandbox(b) || a == b {
+            return Error("expected distinct Boat sandbox IDs")
+        }
+        return Ok((clone(a), clone(b)))
+    }
+    if !string.is_empty(boats) {
+        if !sandbox(boats) {
+            return Error("expected a Boat sandbox ID")
+        }
+        let one = command(s, PICK, ["1"], "")?
+        let name = string.trim(one.body)
+        if one.code == 75 {
+            return Error("unavailable")
+        }
+        if one.code != 0 || !box(name) {
+            return Error("invalid pool host")
+        }
+        return Ok((clone(name), take boats))
+    }
     let picked = command(s, PICK, ["2"], "")?
     if picked.code == 75 || (picked.code == 0 && !string.contains(string.trim(picked.body), "\n")) {
         return Error("unavailable")
@@ -106,13 +149,17 @@ fn open_box(
         "ada"
     }
     let cmd = "\(kit)\nsize=\(list.len(data))\nrole=\(role)\n\(BOOT)"
-    let mut child = start(
-        s,
-        "/usr/bin/ssh",
-        ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=12", clone(name), cmd],
-        true,
-        "",
-    )?
+    let mut child = if sandbox(name) {
+        start(s, "/usr/bin/env", ["boat", "ssh", clone(name), cmd], true, "")?
+    } else {
+        start(
+            s,
+            "/usr/bin/ssh",
+            ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=12", clone(name), cmd],
+            true,
+            "",
+        )?
+    }
     send(mut child, data, deadline(s, 75))?
     Ok(take child)
 }
@@ -126,7 +173,8 @@ type Receipt {
 }
 
 fn receipt(mut c: Child, name: String, rev: String, until: Until) -> Result[Receipt, String] waits {
-    if line(mut c, until)? != name || line(mut c, until)? != rev {
+    let actual = line(mut c, until)?
+    if (!sandbox(name) && actual != name) || string.is_empty(actual) || line(mut c, until)? != rev {
         return Error("wrong host or kit")
     }
     let pin = line(mut c, until)?
@@ -144,7 +192,7 @@ fn receipt(mut c: Child, name: String, rev: String, until: Until) -> Result[Rece
 }
 
 fn install_homes(s: System, vars: Env, mut children: List[Child]) -> Result[(), String] waits {
-    let (a, b) = pick(s)?
+    let (a, b) = pick(s, vars)?
     let Ok(Some(cli)) = env.get(vars, "HIRSEL") else {
         return Error("set HIRSEL to the absolute kit executable")
     }

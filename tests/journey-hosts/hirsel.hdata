@@ -19,7 +19,7 @@ pkg_v1.Workspace(
         ],
         program: Some(Program(grants: Some([
             Args, Clock, Random, HostExec, Stdin, Stdout, Stderr,
-            Env(["HIRSEL", "KELD_HOSTS", "KELD_REVISION"]),
+            Env(["HIRSEL", "KELD_BOAT", "KELD_HOSTS", "KELD_REVISION"]),
         ]))),
         build: Some(Build(root_limit: Some(268435456))),
         tests: Some(Tests(
