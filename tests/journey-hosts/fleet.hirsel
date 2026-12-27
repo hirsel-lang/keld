@@ -5,6 +5,69 @@ type Hold {
     revision: String,
 }
 
+fn hold_diagnostic(reply: Reply, expected: String) -> String {
+    region r {
+        let Ok(doc) = std.json.parse(r, reply.body) else {
+            return "hub \(expected) response is not JSON: exit=\(reply.code)"
+        }
+        let kind = match std.json.object_field(doc, "outcome") {
+            Ok(outcome) => match std.json.text_field(outcome, "kind") {
+                Ok(value) => value,
+                Error(_) => "<missing>",
+            },
+            Error(_) => "<missing>",
+        }
+        let error_code = match std.json.object_field(doc, "error") {
+            Ok(error) => match std.json.text_field(error, "code") {
+                Ok(value) => value,
+                Error(_) => "<missing>",
+            },
+            Error(_) => "<missing>",
+        }
+        let error_message = match std.json.object_field(doc, "error") {
+            Ok(error) => match std.json.text_field(error, "message") {
+                Ok(value) => value,
+                Error(_) => "<missing>",
+            },
+            Error(_) => "<missing>",
+        }
+        let mut members = ""
+        if let Ok(result) = std.json.object_field(doc, "result") {
+            if let Ok(rows) = std.json.array_field(result, "members") {
+                for i in 0u64 .. option.unwrap(std.json.array_len(rows)) {
+                    let Some(row) = std.json.array_get(rows, i) else {
+                        continue
+                    }
+                    if !string.is_empty(members) {
+                        string.push(mut members, ";")
+                    }
+                    let member = match std.json.text_field(row, "member") {
+                        Ok(value) => value,
+                        Error(_) => "<missing>",
+                    }
+                    let state = match std.json.text_field(row, "state") {
+                        Ok(value) => value,
+                        Error(_) => "<missing>",
+                    }
+                    let stage = match std.json.text_field(row, "stage") {
+                        Ok(value) => value,
+                        Error(_) => "<missing>",
+                    }
+                    let message = match std.json.text_field(row, "message") {
+                        Ok(value) => value,
+                        Error(_) => "<missing>",
+                    }
+                    string.push(mut members, "\(member):\(state):\(stage):\(message)")
+                }
+            }
+        }
+        if string.is_empty(members) {
+            members = "<none>"
+        }
+        "hub \(expected) response rejected: exit=\(reply.code) kind=\(kind) error.code=\(error_code) error.message=\(error_message) members=\(members)"
+    }
+}
+
 fn held_member(reply: Reply, group: String, revision: String) -> Result[Hold, String] {
     let bad = "unexpected deployment hold for \(group)"
     region r {
@@ -152,13 +215,21 @@ fn deploy_hub(run: Run, catalog: String, recipe: String, jwks: String) -> Result
         "--set",
         "deploy.listen=127.0.0.1:18481",
         "--set",
+        "deploy.trusted.hub=true",
+        "--set",
         arguments,
         "--json",
     ]
     let mut revision = ""
     for stage in ["creation", "admission", "registration"] {
         let reply = run(CLI, args)?
-        let held = held_member(reply, "hub", revision)?
+        let held = match held_member(reply, "hub", revision) {
+            Ok(value) => value,
+            Error(_) => {
+                let diagnostic = hold_diagnostic(reply, stage)
+                return Error(diagnostic)
+            }
+        }
         if held.stage != stage || !string.starts_with(held.operation, "host/\(catalog)/") {
             return Error("unexpected Hub approval stage or Catalog")
         }
