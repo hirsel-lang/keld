@@ -30,7 +30,7 @@ pkg_v1.Package(
             ),
         ),
     ],
-    program: Some(Program(grants: Some([Dir("."), Clock, Random, Tasks]))),
+    program: Some(Program(grants: Some([Dir("."), Clock, Random, Tasks, Stderr]))),
     build: Some(Build(root_limit: Some(805306368))),
     place: Some(Place(n_place: Some(16777216))),
     tests: Some(Tests(

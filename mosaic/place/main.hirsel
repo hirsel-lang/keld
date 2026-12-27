@@ -213,6 +213,7 @@ pub fn main(
     clock: Clock,
     random: Random,
     tasks: Tasks,
+    _stderr: Stderr,
     args: Args,
 ) -> Result[(), Exit] waits {
     let Some(
@@ -237,6 +238,7 @@ fn serve(
     clock: Clock,
     random: Random,
     tasks: Tasks,
+    _stderr: Stderr,
     argv: Args,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
