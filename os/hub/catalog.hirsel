@@ -31,7 +31,13 @@ fn read_catalog(hub: Hub) -> Result[Catalog, Refusal] waits {
             let inspected = match places.inspect(hub.apps, generation, child.key, birth) {
                 Ok(take found) => take found,
                 Error(Gone) | Error(Conflict) => return Error(Stale),
-                Error(take why) => return Error(Registry(take why)),
+                Error(Full(take limit)) => return Error(Registry(Full(take limit))),
+                Error(Denied) => return Error(Registry(Denied)),
+                Error(Unavailable) => return Error(Registry(Unavailable)),
+                Error(Unpublished) => return Error(Registry(Unpublished)),
+                Error(Busy) => return Error(Registry(Busy)),
+                Error(InDoubt) => return Error(Registry(InDoubt)),
+                Error(RequestTooLarge) => return Error(Registry(RequestTooLarge)),
             }
             list.push(
                 mut apps,

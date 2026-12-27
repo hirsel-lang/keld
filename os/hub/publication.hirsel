@@ -161,7 +161,14 @@ fn publication(
             let answer = std.codec.decode(codec, raw) ?=> |_| Storage
             Ok(Some((take answer)?))
         },
-        Some(_) => Error(InDoubt),
+        Some(BusinessError(_))
+            | Some(Raised(_))
+            | Some(OutOfTime(_))
+            | Some(OutOfBytes(_, _))
+            | Some(Gone)
+            | Some(Cancelled)
+            | Some(Cap)
+            | Some(ReplyMax(_, _)) => Error(InDoubt),
         None => {
             let Some(
                 p,
@@ -208,7 +215,15 @@ fn resolve_admission(
 ) -> Result[Publication, Refusal] waits {
     match take answer {
         Error(InDoubt) | Error(Unavailable) => host_receipt(read(intent)),
-        take other => describe_publication(take other),
+        Error(Uncompiled(take report)) => describe_publication(Error(Uncompiled(take report))),
+        Error(Conflict) => describe_publication(Error(Conflict)),
+        Error(Gone) => describe_publication(Error(Gone)),
+        Error(Red(take rows)) => describe_publication(Error(Red(take rows))),
+        Error(Denied(take reason)) => describe_publication(Error(Denied(take reason))),
+        Error(Invalid(take reason)) => describe_publication(Error(Invalid(take reason))),
+        Error(Full(take limit)) => describe_publication(Error(Full(take limit))),
+        Error(Busy) => describe_publication(Error(Busy)),
+        Ok(take published) => describe_publication(Ok(take published)),
     }
 }
 
@@ -218,7 +233,16 @@ fn host_receipt(
 ) -> Result[Publication, Refusal] {
     match take answer {
         Error(Gone) => Error(PublicationFailed(InDoubt)),
-        take other => describe_publication(take other),
+        Error(InDoubt) => describe_publication(Error(InDoubt)),
+        Error(Uncompiled(take report)) => describe_publication(Error(Uncompiled(take report))),
+        Error(Conflict) => describe_publication(Error(Conflict)),
+        Error(Red(take rows)) => describe_publication(Error(Red(take rows))),
+        Error(Denied(take reason)) => describe_publication(Error(Denied(take reason))),
+        Error(Invalid(take reason)) => describe_publication(Error(Invalid(take reason))),
+        Error(Full(take limit)) => describe_publication(Error(Full(take limit))),
+        Error(Busy) => describe_publication(Error(Busy)),
+        Error(Unavailable) => describe_publication(Error(Unavailable)),
+        Ok(take published) => describe_publication(Ok(take published)),
     }
 }
 

@@ -769,7 +769,15 @@ fn recovery_phase(
         edit.decision = Repair(clone(other))
         match save_reference(mut tx, h, owner, clone(edit)) {
             Error(Stale) | Error(Conflict) => (),
-            _ => fail("repair changed more than the route"),
+            Error(Denied)
+                | Error(Invalid)
+                | Error(InDoubt)
+                | Error(Registry(_))
+                | Error(Move(_))
+                | Error(PublicationFailed(_))
+                | Error(Storage)
+                | Error(Busy)
+                | Ok(_) => fail("repair changed more than the route"),
         }
         if field == 5u64 {
             edit.decision = Confirm(clone(other))

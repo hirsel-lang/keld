@@ -59,7 +59,7 @@ fn snapshot(s: System, vars: Env) -> Result[Bytes, String] waits {
     let rev = match env.get(vars, "KELD_REVISION") {
         Ok(Some(id)) if hex(id, 40) => clone(id),
         Ok(None) | Ok(Some("")) => "HEAD",
-        _ => return Error("expected a full KELD_REVISION"),
+        Ok(_) | Error(_) => return Error("expected a full KELD_REVISION"),
     }
     let (
         code,

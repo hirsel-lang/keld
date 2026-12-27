@@ -225,15 +225,17 @@ fn app_parse_offer(item: std.json.Json, member: String, bad: String) -> Result[A
         return Error(clone(bad))
     }
     let recovery = match std.json.field(item, "recovery") {
-        Some(Null) => None,
-        Some(val) => {
-            let Some(text) = std.json.as_text(val) else {
-                return Error(clone(bad))
-            }
-            if option.is_none(app_lower_recovery(text)) {
-                return Error(clone(bad))
-            }
-            Some(clone(text))
+        Some(val) => match val {
+            Null => None,
+            False | True | Num(_) | Str(_) | Arr(_) | Obj(_) => {
+                let Some(text) = std.json.as_text(val) else {
+                    return Error(clone(bad))
+                }
+                if option.is_none(app_lower_recovery(text)) {
+                    return Error(clone(bad))
+                }
+                Some(clone(text))
+            },
         },
         None => return Error(clone(bad)),
     }
@@ -763,15 +765,17 @@ fn app_check_readback(
                 return Error(clone(bad))
             }
             let recovery = match std.json.field(item, "recovery") {
-                Some(Null) => None,
-                Some(val) => {
-                    let Some(text) = std.json.as_text(val) else {
-                        return Error(clone(bad))
-                    }
-                    if !app_valid_lower_recovery(text) {
-                        return Error(clone(bad))
-                    }
-                    Some(clone(text))
+                Some(val) => match val {
+                    Null => None,
+                    False | True | Num(_) | Str(_) | Arr(_) | Obj(_) => {
+                        let Some(text) = std.json.as_text(val) else {
+                            return Error(clone(bad))
+                        }
+                        if !app_valid_lower_recovery(text) {
+                            return Error(clone(bad))
+                        }
+                        Some(clone(text))
+                    },
                 },
                 None => return Error(clone(bad)),
             }
