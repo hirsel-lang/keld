@@ -59,3 +59,19 @@ fn empty_installation_keys_refuse_every_credential(clock: Clock, random: Random)
         fail("empty installation keys accepted a credential")
     }
 }
+
+@test
+fn real_and_malformed_artist_keys_are_distinguished(clock: Clock, random: Random) {
+    let (keys, signer) = test_keys(random)
+    let Ok(Some(verifier)) = artist_verifier(keys, clock) else {
+        fail("real artist keys were treated as empty")
+    }
+    let g = keys_of(verifier, None, string.from("embedded"))
+    let now = host.wall_ms(clock) / 1000u64
+    let Ok(Named(_)) = bind(g, signed(signer, "keld", "mosaic", "artist", now + 60u64)) else {
+        fail("real artist keys did not bind")
+    }
+    let Error(_) = artist_verifier(string.from("malformed"), clock) else {
+        fail("malformed artist keys did not fail")
+    }
+}

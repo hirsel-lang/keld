@@ -1,5 +1,7 @@
 // Empty installation defaults deny all credentials and browser origins.
-pub const ISSUER_JWKS: String = "{\"keys\":[]}"
+pub const EMPTY_ISSUER_JWKS: String = "{\"keys\":[]}"
+
+pub const ISSUER_JWKS: String = EMPTY_ISSUER_JWKS
 
 pub const SESSION_JWKS: String = "{\"keys\":[]}"
 

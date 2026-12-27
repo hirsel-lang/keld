@@ -69,6 +69,16 @@ pub fn keys_of(
     mosaic.Keys(artist: Some(jwtbind.public_grant(artist)), agent: agent, birth: take birth)
 }
 
+pub fn artist_verifier(
+    keys: String,
+    clock: Clock,
+) -> Result[Option[jwtbind.PublicVerifier], jwtbind.ConfigError] {
+    if keys == trust.EMPTY_ISSUER_JWKS {
+        return Ok(None)
+    }
+    Ok(Some(verifier(keys, clock)?))
+}
+
 fn mint(seed: mosaic.Keys, _tables: mosaic.Tables, _input: ()) -> Result[mosaic.Keys, Capacity] {
     Ok(mosaic.share_keys(seed))
 }
@@ -145,10 +155,10 @@ fn provide(
 ) -> Result[runner.StartupLive[mosaic.Keys, mosaic.Tables, mosaic.Keys, ()], Exit] {
     let (clock, artist_keys, session_keys, installation) = take inputs
     let refused = Exit(status: 2u8)
-    let artist = if artist_keys == trust.ISSUER_JWKS {
-        None
-    } else {
-        Some(jwtbind.public_grant(verifier(artist_keys, clock) ?=> |_| refused))
+    let artist = artist_verifier(artist_keys, clock) ?=> |_| refused
+    let artist = match artist {
+        Some(v) => Some(jwtbind.public_grant(v)),
+        None => None,
     }
     let agent = agent_verifier(session_keys, clock) ?=> |_| refused
     let keys = mosaic.Keys(
