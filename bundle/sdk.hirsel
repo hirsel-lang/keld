@@ -26,7 +26,6 @@ fn browser_modules() -> List[String] {
         "local-feed.js",
         "local.js",
         "memory.js",
-        "ordered-store.js",
         "ordered.js",
         "outcome.js",
         "persistence.js",
