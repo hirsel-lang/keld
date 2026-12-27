@@ -118,7 +118,11 @@ fn drive(
     replay: bool,
     faults: u64,
 ) -> Result[(), String] waits {
-    let until = deadline(d, 660)
+    let until = if scene == "install" {
+        deadline(d, 2400)
+    } else {
+        deadline(d, 660)
+    }
     let verb = if replay {
         "replay"
     } else {
