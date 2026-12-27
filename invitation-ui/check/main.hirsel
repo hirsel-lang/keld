@@ -74,7 +74,7 @@ fn pixels(mut page: invitation.web.Page, out: Stdout, n: u64) -> Result[(), Exit
     invitation.web.receive(mut page, snapshot(link, "Unclaimed", "Unclaimed"))
     let t = page.root.now * 1000.0 + 1.0
     let frame = invitation.web.step(mut page, [], t)
-    assert(frame.rendered && frame.a11y_dirty && list.len(frame.images_le) != 0)
+    assert(frame.rendered && frame.a11y_dirty)
     let Some(box) = bounds(page, RoleImage, "Invitation QR") else {
         fail("missing QR")
     }

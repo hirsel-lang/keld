@@ -22,8 +22,6 @@ pub type Page {
     regular: u32,
     semi: u32,
     snapshot: Snapshot,
-    image: u32,
-    modules: u64,
     busy: bool,
     offline: bool,
     bound: bool,
@@ -44,8 +42,6 @@ pub fn open(width: f32, height: f32, scale: f32) -> Page {
         regular: 0,
         semi: 0,
         snapshot: Snapshot(recipient: "", url: "", entries: list.new()),
-        image: 0,
-        modules: 0,
         busy: true,
         offline: false,
         bound: true,
@@ -82,49 +78,6 @@ pub fn unavailable(mut page: Page, bound: bool) {
     page.dirty = true
 }
 
-fn qr_image(mut images: ui_core.image.ImageStore, url: String) -> (u32, u64) {
-    let raw = string.as_bytes(url)
-    if list.len(raw) == 0 || list.len(raw) > 2953 {
-        return (0, 0)
-    }
-    let Ok(mut symbol) = encodings.qr.encode(raw, L, Smallest) else {
-        return (0, 0)
-    }
-    if symbol.version == 23 {
-        let Ok(next) = encodings.qr.encode(raw, L, Exact(24)) else {
-            return (0, 0)
-        }
-        symbol = take next
-    }
-    let width = symbol.width
-    let repeat = 4u64
-    let mut pixels: Bytes = list.with_capacity(width * repeat * width * repeat * 4)
-    for row in 0 .. width * repeat {
-        let y = row / repeat
-        for col in 0 .. width * repeat {
-            let x = col / repeat
-            let value = if symbol.modules[y * width + x] == 1u8 {
-                0u8
-            } else {
-                255u8
-            }
-            list.push(mut pixels, value)
-            list.push(mut pixels, value)
-            list.push(mut pixels, value)
-            list.push(mut pixels, 255u8)
-        }
-    }
-    match ui_core.image.register_rgba8(
-        mut images,
-        int.narrow(width * repeat),
-        int.narrow(width * repeat),
-        pixels,
-    ) {
-        Ok(image) => (image, width),
-        Error(_) => (0, 0),
-    }
-}
-
 pub fn receive(mut page: Page, take snapshot: Snapshot) {
     if snapshot.recipient == "" || list.len(snapshot.entries) == 0 {
         unavailable(mut page, true)
@@ -136,19 +89,42 @@ pub fn receive(mut page: Page, take snapshot: Snapshot) {
             return
         }
     }
-    if snapshot.url != page.snapshot.url {
-        let mut images = ui_core.image.store_new()
-        let (image, modules) = qr_image(mut images, snapshot.url)
-        ui_core.image.store_replace(mut page.root.images, take images)
-        page.image = image
-        page.modules = modules
-    }
     page.bound = true
     page.revision += 1
     page.snapshot = take snapshot
     page.busy = false
     page.offline = false
     page.dirty = true
+}
+
+fn qr_code(url: String) -> Option[qr.Code] {
+    if string.is_empty(url) {
+        return None
+    }
+    match qr.encode_text(url, qr.DEFAULTS) {
+        Ok(code) => Some(take code),
+        Error(TooLong) => {
+            let low = qr.Options(
+                level: L,
+                min_version: 1,
+                max_version: 40,
+                mask: None,
+                raise_level: false,
+            )
+            let Ok(code) = qr.encode_text(url, low) else {
+                return None
+            }
+            Some(take code)
+        },
+        Error(_) => None,
+    }
+}
+
+fn qr_modules(page: Page) -> u32 {
+    let Some(code) = qr_code(clone(page.snapshot.url)) else {
+        return 0
+    }
+    qr.side(code)
 }
 
 fn offered(page: Page) -> bool {
@@ -425,20 +401,7 @@ fn introduction(page: Page, w: f32) -> ui_core.vnode.Element[Msg] {
         words(take summary, w, page.regular, 16.0f32, MUTED),
     ]
     if issuing && !page.offline {
-        if page.image != 0 {
-            let modules: f32 = float.from_int(page.modules)
-            let target = std.float.max_f32(340.0f32, modules * 3.0f32 / page.host.scale)
-            let side = float.floor(std.float.min_f32(w, target) * page.host.scale / modules)
-                * modules
-                / page.host.scale
-            list.push(
-                mut items,
-                ui_core.vnode.named(
-                    ui_core.vnode.image(6, page.image, [W(side), H(side)]),
-                    "Invitation QR",
-                ),
-            )
-        } else {
+        let Some(code) = qr_code(clone(page.snapshot.url)) else {
             list.push(
                 mut items,
                 words(
@@ -449,6 +412,15 @@ fn introduction(page: Page, w: f32) -> ui_core.vnode.Element[Msg] {
                     WARM,
                 ),
             )
+            return ui_core.vnode.col([W(w), Gap(12.0), AlignItems(AlignCenter)], take items)
+        }
+        {
+            let modules: f32 = float.from_int(qr.side(code))
+            let target = std.float.max_f32(340.0f32, modules * 3.0f32 / page.host.scale)
+            let side = float.floor(std.float.min_f32(w, target) * page.host.scale / modules)
+                * modules
+                / page.host.scale
+            list.push(mut items, ui_qr.qr_code(6, code, side, page.host.scale, "Invitation QR"))
         }
     }
     ui_core.vnode.col([W(w), Gap(12.0), AlignItems(AlignCenter)], take items)
@@ -458,7 +430,7 @@ fn screen(page: Page) -> ui_core.vnode.Element[Msg] {
     let wide = float.gt(page.host.width, 740.0f32)
     let w = std.float.min_f32(
         page.host.width - 40.0f32,
-        if wide && page.modules > 113 {
+        if wide && qr_modules(page) > 113 {
             1142.0f32
         } else if wide {
             880.0f32

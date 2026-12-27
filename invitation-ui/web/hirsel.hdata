@@ -22,16 +22,16 @@ pkg_v1.Package(
     )),
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
-        (
-            "encodings",
+          (
+            "qr",
             Published(
-                package: "hirsel.ai/encodings",
-                major: 1,
-                root: "sha256:a8eb8ed6dfeac509656ee44b6e1dd6fbe4576f12cf0d090b3a2667955238aff0",
+                package: "hirsel.ai/qr",
+                major: 0,
+                root: "sha256:24fef00513c17e7ba0fbde5f19152170c1151cd2ea72314d1a706041b20576ce",
                 locator: Git(
-                    url: "https://github.com/hirsel-lang/encodings",
-                    rev: "250ee5f360153975afc356efb0a8b04595d1d506",
-                    dir: None,
+                    url: "https://github.com/hirsel-lang/codecs",
+                    rev: "f3901895278157d66799a43db357af1b0995063e",
+                    dir: Some("qr"),
                 ),
                 authority: [],
             ),
@@ -41,11 +41,25 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/ui_host_web",
                 major: 0,
-                root: "sha256:0c0ba7630915dea0b0b2a597f963d46cb7d78845b4c26e64f872c3e9a638b747",
+                root: "sha256:6c6e83b619529bde89b800f43163ca1da8b65353f54e140581aba3bda4f26db4",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/ui",
-                    rev: "a0ec4ec59c3c035f54db5908cbb96452342632b0",
+                    rev: "6e7124860f03903ecc2dd338f91773b0e6a2e0f0",
                     dir: Some("ui_host_web"),
+                ),
+                authority: [],
+            ),
+        ),
+        (
+            "ui_qr",
+            Published(
+                package: "hirsel.ai/ui_qr",
+                major: 0,
+                root: "sha256:fb8e37b2887aed39590bf11cc2bb5613a030e3bf38b25e0b7b4de84a814345f1",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/ui",
+                    rev: "6e7124860f03903ecc2dd338f91773b0e6a2e0f0",
+                    dir: Some("ui_qr"),
                 ),
                 authority: [],
             ),
@@ -55,7 +69,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/ui_core",
                 major: 0,
-                root: "sha256:5df432a3e1f7a00a60668116893c42c7420a6d4888e89cf9c37e6882aae093f5",
+                root: "sha256:65c420f0fe302782d52baf9a9df340c2f795030c9fdc1d6007b84a0c4c6df9ce",
                 locator: Store,
                 authority: [],
             ),
@@ -65,7 +79,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/ui_text",
                 major: 0,
-                root: "sha256:0eb153a7142fea7657419ef1d9ee1acc6de1e364903e48ca139dcb21ef051952",
+                root: "sha256:aa9a487dcb557723841e893ab86ac7b9d00b81be1cf6586e80a1f25bd380ea50",
                 locator: Store,
                 authority: [],
             ),
