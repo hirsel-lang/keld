@@ -44,8 +44,8 @@ pkg_v1.Package(
         grants: [Clock, Random, Tasks, Dir(".")],
         runs: [
             (
-                "local/mosaic@1/main/agent_calls_reach_only_this_birth_and_paint_once_for_good",
-                TestRun(place_seed: Some(PlaceSeed(key: b"\x06tenant\x06mosaic", body: b""))),
+                "local/mosaic@1/main/agent_calls_reach_only_this_installation_and_paint_once_for_good",
+                TestRun(),
             ),
         ],
     )),

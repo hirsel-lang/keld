@@ -2,7 +2,7 @@
 // artist, exp required, at most eight hours of life and no clock leeway. An agent call
 // binds a session JWT: issuer keld-agents, audience keld-app-mosaic, at most 60
 // seconds of life, whose subject the agent entry checks against the exact call. The bind
-// ties that subject to this installation's own birth, which only the launcher's seed gives.
+// ties that subject to the reviewed installation name supplied at launch.
 const CREDENTIAL_MAX_LIFE_S: u64 = 28800u64
 
 const AGENT_MAX_LIFE_S: u64 = 60u64
@@ -69,12 +69,6 @@ pub fn keys_of(
     mosaic.Keys(artist: jwtbind.public_grant(artist), agent: agent, birth: take birth)
 }
 
-// The launcher seeds every Hub child with its own birth at each start.
-pub fn own_birth(seed: places.Seed) -> String {
-    let place = places.seed_place(seed)
-    string.from(places.key_text(place))
-}
-
 fn mint(seed: mosaic.Keys, _tables: mosaic.Tables, _input: ()) -> Result[mosaic.Keys, Capacity] {
     Ok(mosaic.share_keys(seed))
 }
@@ -124,12 +118,6 @@ fn startup() -> FrozenBytes {
             purpose: "bind_verifier",
             operations: ["wall_ms"],
         ),
-        runner.ProviderNeed(
-            slot: 5u32,
-            kind: "Seed",
-            purpose: "bind_birth",
-            operations: ["seed_place"],
-        ),
     ]
     plan
         .wire = Some(runner.WirePlan(
@@ -141,7 +129,7 @@ fn startup() -> FrozenBytes {
                 identity: clone(code.identity(code.describe(mint))),
                 mint_bytes: 65536u64,
                 mint_steps: runner.DEFAULT_STEPS,
-                slots: [1u32, 5u32],
+                slots: [1u32],
             ),
         ),
         group: runner.GroupFact(entries: list.new(), slots: list.new()),
@@ -151,13 +139,13 @@ fn startup() -> FrozenBytes {
 
 fn provide(
     _plan: runner.Closed,
-    take inputs: (Clock, places.Seed, String, String),
+    take inputs: (Clock, String, String, String),
 ) -> Result[runner.StartupLive[mosaic.Keys, mosaic.Tables, mosaic.Keys, ()], Exit] {
-    let (clock, seed, artist_keys, session_keys) = take inputs
+    let (clock, artist_keys, session_keys, installation) = take inputs
     let refused = Exit(status: 2u8)
     let artist = verifier(artist_keys, clock) ?=> |_| refused
     let agent = agent_verifier(session_keys, clock) ?=> |_| refused
-    let keys = keys_of(artist, agent, own_birth(seed))
+    let keys = keys_of(artist, agent, take installation)
     Ok(runner.StartupLive(
         wire: Some(LiveBound(
             runner.wire(code.describe(bind), BIND_BYTES, BIND_STEPS),
@@ -203,7 +191,6 @@ pub fn main(
     random: Random,
     tasks: Tasks,
     args: Args,
-    seed: places.Seed,
 ) -> Result[(), Exit] waits {
     let Some(
         _,
@@ -228,7 +215,6 @@ fn serve(
     random: Random,
     tasks: Tasks,
     argv: Args,
-    seed: places.Seed,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
     let mut words: List[String] = list.new()
@@ -238,6 +224,7 @@ fn serve(
     let trust.Installation(
         artist: take artist,
         session: take session,
+        installation: take installation,
         origins: take origins,
     ) = trust.installation(words)?
     let origin = std.http_origin.origin_policy(take origins, false) ?=> |_| Exit(status: 2u8)
@@ -246,7 +233,7 @@ fn serve(
         argv,
         hosted(dir, clock, random, tasks, argv, take origin)?,
         code.describe(provide),
-        (clock, seed, take artist, take session),
+        (clock, take artist, take session, take installation),
         None,
     )
 }

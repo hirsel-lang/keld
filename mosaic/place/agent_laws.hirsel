@@ -346,16 +346,15 @@ fn open(
     (take db, h)
 }
 
-// The serving entry's own birth comes from the launcher's seed. A call signed for any other
-// installation changes nothing here, and a painted request keeps its receipt past history
-// and a reopen: the identical call answers the first paint and a changed one is refused.
+// The serving entry's reviewed installation name scopes the call. A call signed for any
+// other installation changes nothing here, and a painted request keeps its receipt past
+// history and a reopen: the identical call answers the first paint and a changed one is refused.
 @test
-fn agent_calls_reach_only_this_birth_and_paint_once_for_good(
+fn agent_calls_reach_only_this_installation_and_paint_once_for_good(
     parent: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
-    seed: places.Seed,
 ) waits {
     let (artist_jwks, _) = key_set(random)
     let (session_jwks, session_signer) = key_set(random)
@@ -363,8 +362,7 @@ fn agent_calls_reach_only_this_birth_and_paint_once_for_good(
     let Ok(Some(agents)) = agent_verifier(session_jwks, clock) else {
         fail("a session key set did not produce an agent verifier")
     }
-    let birth = own_birth(seed)
-    assert(!string.is_empty(birth) && birth != BIRTH)
+    let birth = string.from(BIRTH)
     let rig = Rig(
         signer: session_signer,
         stranger: stranger,
@@ -378,7 +376,7 @@ fn agent_calls_reach_only_this_birth_and_paint_once_for_good(
     let mut db = take opened
 
     // A credential the session really signed, for a call naming another installation.
-    for other in [string.from(BIRTH), "\(birth)x", string.new()] {
+    for other in ["\(birth)x", string.new()] {
         let wrong = call_at(other, "paint_full", "paint", 1u64, cells(2u64, 0u64, 4u64))
         let Error(why) = act(mut db, h, agent(rig, wrong), wrong) else {
             fail("a call for another birth acted")

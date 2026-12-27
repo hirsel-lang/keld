@@ -10,6 +10,7 @@ pub fn trusted_origins() -> List[String] {
 pub type Installation: send {
     artist: String,
     session: String,
+    installation: String,
     origins: List[String],
 }
 
@@ -17,10 +18,14 @@ pub fn installation(words: List[String]) -> Result[Installation, Exit] {
     let refused = Exit(status: 2u8)
     let mut artist: Option[String] = None
     let mut session: Option[String] = None
+    let mut installation: Option[String] = None
     let mut origins: List[String] = list.new()
     for i in 0u64 .. list.len(words) {
         let flag = view words[i]
-        if flag != "--artist-jwks" && flag != "--session-jwks" && flag != "--mosaic-origin" {
+        if flag != "--artist-jwks"
+            && flag != "--session-jwks"
+            && flag != "--mosaic-installation"
+            && flag != "--mosaic-origin" {
             continue
         }
         if i + 1 == list.len(words) || string.is_empty(words[i + 1]) {
@@ -31,6 +36,8 @@ pub fn installation(words: List[String]) -> Result[Installation, Exit] {
             artist = Some(clone(value))
         } else if flag == "--session-jwks" && option.is_none(session) {
             session = Some(clone(value))
+        } else if flag == "--mosaic-installation" && option.is_none(installation) {
+            installation = Some(clone(value))
         } else if flag == "--mosaic-origin" {
             list.push(mut origins, clone(value))
         } else {
@@ -38,12 +45,13 @@ pub fn installation(words: List[String]) -> Result[Installation, Exit] {
         }
     }
     let Some(take issuer) = take artist else {
-        if option.is_some(session) || !list.is_empty(origins) {
+        if option.is_some(session) || option.is_some(installation) || !list.is_empty(origins) {
             return Error(refused)
         }
         return Ok(Installation(
             artist: ISSUER_JWKS,
             session: SESSION_JWKS,
+            installation: string.new(),
             origins: trusted_origins(),
         ))
     }
@@ -51,5 +59,17 @@ pub fn installation(words: List[String]) -> Result[Installation, Exit] {
         Some(take keys) => take keys,
         None => string.from("{\"keys\":[]}"),
     }
-    Ok(Installation(artist: take issuer, session: take agent, origins: take origins))
+    let birth = match take installation {
+        Some(take value) => value,
+        None => string.new(),
+    }
+    if agent != SESSION_JWKS && string.is_empty(birth) {
+        return Error(refused)
+    }
+    Ok(Installation(
+        artist: take issuer,
+        session: take agent,
+        installation: take birth,
+        origins: take origins,
+    ))
 }

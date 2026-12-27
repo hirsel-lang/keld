@@ -1,10 +1,12 @@
 # Mosaic receiver
 
 Supply installation-local public keys with `--artist-jwks`, optional
-`--session-jwks` and one `--mosaic-origin` per allowed browser origin. The
+`--session-jwks`, and `--mosaic-installation` when agent credentials are
+enabled. Supply one `--mosaic-origin` per allowed browser origin. The
 checked-in defaults admit no credentials. Keep private keys outside Mosaic.
-The existing artist Wire operations and signed agent entry retain their
-original arguments.
+The installation name is a reviewed startup argument. It scopes signed agent
+subjects and must stay stable for one installation. The existing artist Wire
+operations and signed agent entry retain their original arguments.
 
 Select the exact checked offer on member `mosaic`, interface `drawing`.
 Only the owner can hold `invite_owner`. The host supplies the authenticated
