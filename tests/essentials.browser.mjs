@@ -1,6 +1,7 @@
 // Load the emitted app and SDK modules. Keep connections and replies in memory.
 import {activate, graphicsArgs, role} from "../essentials-ui/playwright.mjs";
 import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
 import {readdir, readFile, stat} from "node:fs/promises";
 import {homedir} from "node:os";
 import {resolve} from "node:path";
@@ -30,6 +31,17 @@ for (const row of rows) {
   }
   sites.set(new URL(row.view).origin, {path, routes});
 }
+// PlaceAssets use Hirsel's length-delimited hirsel.text.v1 digest.
+function assetDigest(bytes) {
+  const hash = createHash("sha256");
+  for (const field of [Buffer.from("hirsel.text.v1"), bytes]) {
+    const length = Buffer.alloc(8);
+    length.writeBigUInt64LE(BigInt(field.length));
+    hash.update(length).update(field);
+  }
+  return hash.digest("hex");
+}
+
 // Check stock inspection against every generated file before exercising the pages.
 if (process.argv[3]) {
   const inspected = JSON.parse(await readFile(process.argv[3], "utf8"));
@@ -42,11 +54,14 @@ if (process.argv[3]) {
     assert.ok(inspected.result.requested_grants[owner].includes('ReadOnlyDir("web")'));
     for (const name of await readdir(dir, {recursive:true})) {
       const file = await stat(resolve(dir, name));
-      if (file.isFile()) expected.push([owner, "out/essentials/"+owner+"/web/"+name, "assets/web/"+name, file.size]);
+      if (file.isFile()) {
+        const digest = assetDigest(await readFile(resolve(dir, name)));
+        expected.push([owner, "out/essentials/"+owner+"/web/"+name, "assets/web/"+name, file.size, digest]);
+      }
     }
   }
   const assets = inspected.result.ship.files.filter(file => file.reason === "PlaceAssets");
-  assert.deepEqual(assets.map(f => [f.owner, f.source, f.destination, f.len]).sort(), expected.sort());
+  assert.deepEqual(assets.map(f => [f.owner, f.source, f.destination, f.len, f.digest]).sort(), expected.sort());
 }
 
 const browser = await chromium.launch({

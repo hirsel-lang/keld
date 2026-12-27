@@ -37,7 +37,7 @@ no inventory has been read. The sites use separate HTTPS hosts under
 `hirsel inspect app.hirsel --frozen --json` checks the composition. Hosting and
 activation still require operator approval. To exercise the assembled views
 without a service, pass the inspection output to the [browser test](../tests/essentials.browser.mjs).
-It checks the selected members and the owner, path and length of each asset.
+It checks the selected members and the owner, path, length and digest of each asset.
 It then follows the links on desktop and phone using synthetic services.
 
 ```sh
