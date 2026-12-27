@@ -248,7 +248,7 @@ fn attempt(d: Driver, plan: Plan, replay: bool) -> Log waits {
                 "cleanup", ",\"browser_peak_rss_bytes\":\(ui_rss),\"hosts_peak_rss_bytes\":\(pair_rss)",
             )
         },
-        _ => {
+        (Ok(_) | Error(_), Ok(_) | Error(_)) => {
             log.status = "failed"
             log.signature = "driver/cleanup/failed"
             record(d, mut log, "driver", "cleanup", ",\"status\":\"failed\"")
