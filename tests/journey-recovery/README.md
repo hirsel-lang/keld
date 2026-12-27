@@ -28,13 +28,9 @@ cp tests/journey-recovery/recovery.hdata "$work/hirsel.hdata"
 cp tests/journey-recovery/recovery.lock "$work/hirsel.lock"
 cd "$work"
 "$HIRSEL" build . --locked --grant Exec=host -o recovery \
-  --approve sha256:1911b59cd388c069a4de0de122c725d07810139c0dd9964a4d75f953b2afdf98
+  --approve sha256:439ab142c8f5bca68d7648dbd674843822043fd9b637b25d10acf3f306852930
 ./recovery guards
 ```
-
-For the earlier rolling kit at `ffcb0f045d6`, extract Hirsel's `core` archive
-at that revision into scratch and overlay `core/programs` at `1736e36f1f6`.
-Append `--libraries core --package-store core/vendor` to the build command.
 
 `guards` binds the Hub and Mosaic schemas in one temporary Directory Store.
 Mosaic owns the invitation table. The drill checks the sketch offer against
@@ -59,7 +55,8 @@ both Stores. This demonstrates the storage and policy behavior only.
 A host must independently issue a fresh birth and generation.
 
 To exercise the sealed CLI path on the same disposable workload, continue
-in the scratch directory. This example discards the operator recovery key.
+in the scratch directory with `HIRSEL` pointing to an installation containing
+`store_tool` and `secret-tool`. This example discards the operator recovery key.
 Use it only for throwaway custody. Keep the same private configuration
 directory for the whole run.
 
@@ -80,10 +77,9 @@ directory including custody when done.
 
 ## Lifecycle commands for the host adapter
 
-Use a kit that includes Hirsel `fb723fa56b21`. Kit `ffcb0f045d6` can run
-the sealed drill with the libraries above. It rejects `host adopt --recipe`
-and omits the absolute destination from its restore receipt. The sealed
-drill uses the actual plan, token and published child to check the admission
+Host adoption requires an installed CLI with `host adopt --recipe` and a
+restore receipt containing the absolute destination. The sealed drill uses
+the actual plan, token and published child to check the admission
 parsers against in-memory examples of the newer replies. Those checks
 exercise changed grants, destinations, boundaries, releases and serving
 identities. They never submit an adoption or write a host receipt.
