@@ -163,7 +163,9 @@ fn visit(mut db: store.Db, f: Fixture, actor: Bytes, id: u64, take op: Attempt) 
             result.unwrap(store.durable(mut db, saved.ticket))
             clone(saved.value)
         },
-        _ => fail("receiver transaction did not complete"),
+        store.Failed(..)
+            | store.Refused(..)
+            | store.Stopped(..) => fail("receiver transaction did not complete"),
     }
 }
 

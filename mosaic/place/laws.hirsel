@@ -266,7 +266,11 @@ fn artist_receipts_under_power_cuts(tasks: Tasks) -> Result[(), String] waits {
         match take tried {
             Committed(saved) => store.durable(mut db, saved.ticket) ?=> |_| "durable",
             Failed(Raised(take causes)) => fail_causes(take causes),
-            _ => return Error("unexpected receipt result at step \(phase)"),
+            store.Committed(..)
+                | store.Aborted(..)
+                | store.Failed(store.Raised(..) | store.Conflict(..) | store.Drift(..))
+                | store.Refused(..)
+                | store.Stopped(..) => return Error("unexpected receipt result at step \(phase)"),
         }
         drop(take db)
         drop(take dir)

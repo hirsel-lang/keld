@@ -35,7 +35,25 @@ pub fn agent_verifier(
     match jwtbind.static_verifier(take issuer, keys, clock) {
         Ok(take v) => Ok(Some(take v)),
         Error(NoUsableKey) => Ok(None),
-        Error(take e) => Error(take e),
+        Error(
+            jwtbind.EmptyIss
+                | jwtbind.EmptyAud
+                | jwtbind.IssuerNumber
+                | jwtbind.Hmac
+                | jwtbind.Asymmetric
+                | jwtbind.MacKeys
+                | jwtbind.KeyUse
+                | jwtbind.ShortKey
+                | jwtbind.Leeway
+                | jwtbind.MaxToken
+                | jwtbind.MaxLife
+                | jwtbind.Document(..)
+                | jwtbind.NotHttps
+                | jwtbind.Every
+                | jwtbind.Stale
+                | jwtbind.FetchMs
+                | jwtbind.Full(..),
+        ) => fail("mosaic: invalid agent verifier configuration"),
     }
 }
 

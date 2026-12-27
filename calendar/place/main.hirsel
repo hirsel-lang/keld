@@ -53,7 +53,7 @@ fn append(mut tx: store.Tx, rows: Agenda, who: runner.Caller, event: Event) -> R
     let last = match head(tx, rows)? {
         None => 0u64,
         Some(h) if h.owner == who.subject => h.last,
-        _ => return Error("denied"),
+        Some(..) => return Error("denied"),
     }
     let next = int.checked_add(last, 1) ?=> |_| "full"
     store.put(mut tx, rows, encode(next)?, encode(event)?) ?=> |_| "store"

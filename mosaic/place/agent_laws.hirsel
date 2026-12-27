@@ -98,7 +98,7 @@ fn key_set(random: Random) -> (String, std.jwt.Signer) {
 fn bound(rig: Rig, credential: Bytes) -> Option[store.Caller] {
     match bind(rig.keys, credential) {
         Ok(Named(b)) => Some(clone(b.caller)),
-        _ => None,
+        Ok(Anonymous) | Error(..) => None,
     }
 }
 
@@ -145,7 +145,10 @@ fn act_kept(
             }
             clone(d.value)
         },
-        _ => fail("the agent transaction did not commit"),
+        store.Aborted(..)
+            | store.Failed(..)
+            | store.Refused(..)
+            | store.Stopped(..) => fail("the agent transaction did not commit"),
     }
 }
 
