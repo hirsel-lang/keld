@@ -66,7 +66,7 @@ pub fn keys_of(
         Some(v) => Some(jwtbind.public_grant(v)),
         None => None,
     }
-    mosaic.Keys(artist: jwtbind.public_grant(artist), agent: agent, birth: take birth)
+    mosaic.Keys(artist: Some(jwtbind.public_grant(artist)), agent: agent, birth: take birth)
 }
 
 fn mint(seed: mosaic.Keys, _tables: mosaic.Tables, _input: ()) -> Result[mosaic.Keys, Capacity] {
@@ -89,9 +89,11 @@ pub fn bind(
     keys: mosaic.Keys,
     credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    if let Ok(take v) = jwtbind.verify_public(keys.artist, credential) {
-        if mosaic.is_artist(v.caller) {
-            return Ok(named(take v))
+    if let Some(artist) = keys.artist {
+        if let Ok(take v) = jwtbind.verify_public(artist, credential) {
+            if mosaic.is_artist(v.caller) {
+                return Ok(named(take v))
+            }
         }
     }
     if let Some(agent) = keys.agent {
@@ -143,9 +145,20 @@ fn provide(
 ) -> Result[runner.StartupLive[mosaic.Keys, mosaic.Tables, mosaic.Keys, ()], Exit] {
     let (clock, artist_keys, session_keys, installation) = take inputs
     let refused = Exit(status: 2u8)
-    let artist = verifier(artist_keys, clock) ?=> |_| refused
+    let artist = if artist_keys == trust.ISSUER_JWKS {
+        None
+    } else {
+        Some(jwtbind.public_grant(verifier(artist_keys, clock) ?=> |_| refused))
+    }
     let agent = agent_verifier(session_keys, clock) ?=> |_| refused
-    let keys = keys_of(artist, agent, take installation)
+    let keys = mosaic.Keys(
+        artist: artist,
+        agent: match agent {
+            Some(v) => Some(jwtbind.public_grant(v)),
+            None => None,
+        },
+        birth: take installation,
+    )
     Ok(runner.StartupLive(
         wire: Some(LiveBound(
             runner.wire(code.describe(bind), BIND_BYTES, BIND_STEPS),

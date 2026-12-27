@@ -33,7 +33,7 @@ pub type Call = (String, String, String, String, String, String, String)
 
 // `birth` is this installation's own birth, from the launcher's seed, never from a caller.
 pub type Keys: send {
-    artist: jwtbind.PublicGrant,
+    artist: Option[jwtbind.PublicGrant],
     agent: Option[jwtbind.PublicGrant],
     birth: String,
 }
@@ -67,7 +67,11 @@ pub fn share_keys(k: Keys) -> Keys {
         Some(g) => Some(jwtbind.share_public(g)),
         None => None,
     }
-    Keys(artist: jwtbind.share_public(k.artist), agent: agent, birth: clone(k.birth))
+    let artist = match k.artist {
+        Some(v) => Some(jwtbind.share_public(v)),
+        None => None,
+    }
+    Keys(artist: artist, agent: agent, birth: clone(k.birth))
 }
 
 fn lower_hex(b: Bytes, n: u64) -> bool {

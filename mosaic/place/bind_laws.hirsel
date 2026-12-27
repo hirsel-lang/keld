@@ -49,3 +49,13 @@ fn only_the_artist_binds(clock: Clock, random: Random) {
     }
     assert(bound.caller.issuer == 2u8 && bound.caller.subject == b"artist")
 }
+
+@test
+fn empty_installation_keys_refuse_every_credential(clock: Clock, random: Random) {
+    let (_, signer) = test_keys(random)
+    let keys = mosaic.Keys(artist: None, agent: None, birth: string.new())
+    let now = host.wall_ms(clock) / 1000u64
+    let Error(Rejected) = bind(keys, signed(signer, "keld", "mosaic", "artist", now + 60u64)) else {
+        fail("empty installation keys accepted a credential")
+    }
+}
