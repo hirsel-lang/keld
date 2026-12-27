@@ -7,6 +7,12 @@ mobile browser behavior without a physical phone.
 
 ## Current coverage
 
+To exercise the UI without running two hosts, follow the
+[invitation browser check](../tests/journey-browser/README.md#check-the-invitation-ui-separately).
+It reads a QR from the issuer's screen, rotates the guest viewport, handles
+a partial response and checks a touch stroke in the actual Mosaic view.
+The issuers and board use test data, so this check earns no journey events.
+
 The [host adapter](../tests/journey-hosts/README.md) runs Install on two
 disposable Fleet founders. Each must install its own optional App, pair an
 owner and preserve its selections across Host restart. A pass requires a

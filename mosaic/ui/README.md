@@ -1,7 +1,7 @@
 # Mosaic UI
 
-This workspace pins Hirsel UI at `7ad464796a839051d949472b37637b2080811f8e`.
-It has its own lock and test lock. The compute machine uses `ui_core`,
+The [web package](web/hirsel.hdata) pins the Hirsel UI revision.
+This workspace has its own lock and test lock. The compute machine uses `ui_core`,
 `ui_widgets`, `ui_text` and `ui_host_web`. The two bundled Geist faces and
 their license come from the Hirsel UI showcase.
 
