@@ -456,21 +456,22 @@ fn app_parse_plan(
     }
 }
 
+fn list_permissions(member: String) -> List[String] {
+    [
+        "call",
+        "--instance",
+        clone(member),
+        "--tenant",
+        "default",
+        "--member",
+        clone(member),
+        "--list",
+        "--json",
+    ]
+}
+
 fn app_check_unknown(run: Run, alias: String) -> Result[(), String] waits {
-    let reply = run(
-        CLI,
-        [
-            "call",
-            "--instance",
-            clone(alias),
-            "--tenant",
-            "default",
-            "--member",
-            clone(alias),
-            "--list",
-            "--json",
-        ],
-    )?
+    let reply = run(CLI, list_permissions(alias))?
     let bad = "expected unknown \(alias) installation"
     if reply.code != 1 {
         return Error(clone(bad))
@@ -871,20 +872,7 @@ fn install_app_with(
     let again = run(CLI, ["op", "decide", "@\(plan_file)", "--json"])?
     app_check_decide_ok(again, plan.catalog, plan.group, plan.revision, true)?
     app_check_ready(run, plan.catalog, plan.group)?
-    let read = run(
-        CLI,
-        [
-            "call",
-            "--instance",
-            clone(member),
-            "--tenant",
-            "default",
-            "--member",
-            clone(member),
-            "--list",
-            "--json",
-        ],
-    )?
+    let read = run(CLI, list_permissions(member))?
     if read.code != 0 {
         return Error("\(member) install readback failed")
     }
@@ -919,21 +907,14 @@ fn install_app(
 fn recheck_app(run: Run, member: String, prior: String) -> Result[(), String] waits {
     let other = app_opposite(member)?
     let saved = app_check_readback(member, None, prior)?
-    app_check_ready(run, saved.catalog, saved.group)?
-    let read = run(
-        CLI,
-        [
-            "call",
-            "--instance",
-            clone(member),
-            "--tenant",
-            "default",
-            "--member",
-            clone(member),
-            "--list",
-            "--json",
-        ],
-    )?
+    let owner = scoped fn(path: String, words: List[String]) -> Result[Reply, String] waits {
+        if path != CLI {
+            return Error("unexpected owner command")
+        }
+        workstation(run, words)
+    }
+    app_check_ready(owner, saved.catalog, saved.group)?
+    let read = owner(CLI, list_permissions(member))?
     if read.code != 0 {
         return Error("\(member) post-restart readback failed")
     }
@@ -944,7 +925,7 @@ fn recheck_app(run: Run, member: String, prior: String) -> Result[(), String] wa
         return Error("\(member) installation identity changed after restart")
     }
     app_check_same_readback(prior, read.body)?
-    app_check_unknown(run, other)?
+    app_check_unknown(owner, other)?
     let again = run(CLI, ["op", "decide", "@\(app_plan_file(member))", "--json"])?
     app_check_decide_ok(again, saved.catalog, saved.group, saved.revision, true)?
     Ok(())

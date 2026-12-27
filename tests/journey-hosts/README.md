@@ -96,8 +96,10 @@ inputs and permissions with the inspected archive before submitting. It
 checks that the other App is absent, replays the reviewed plan, checks the
 serving group and verifies each active selection with `call --list`. After
 draining the Host, the paired profile must receive an explicit unavailable
-response. On restart the worker checks the same Hub Store, Catalog, operator
-and complete installation readback. Only then can the controller emit the
+response. On restart the worker checks the same Hub Store, Catalog and
+operator. The paired owner must read the same active permissions and see
+the other App as absent. The local profile then resubmits the plan and
+must receive an unchanged result. Only then can the controller emit the
 five Install events. A command failure or a missing helper fails the scene.
 
 The focused tests exercise the CLI arguments, profile separation and

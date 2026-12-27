@@ -59,12 +59,18 @@ fn plan(s: System) -> Result[(), String] waits {
         let Some(slot) = std.json.array_get(slots, 0) else {
             return Error(clone(bad))
         }
+        let owned = std.json.object_field(slot, "Owned") ?=> |_| clone(bad)
+        let member = std.json.object_field(owned, "member") ?=> |_| clone(bad)
+        let detail = std.json.object_field(owned, "detail") ?=> |_| clone(bad)
+        let hosted = std.json.object_field(detail, "Host") ?=> |_| clone(bad)
+        let hosting = std.json.object_field(hosted, "hosting") ?=> |_| clone(bad)
         if std.json.text_field(outcome, "effect") != Ok("none")
             || std.json.text_field(app, "key") != Ok("keld")
             || std.json.array_len(slots) != Some(1u64)
-            || std.json.text_field(slot, "key") != Ok("hub")
-            || std.json.text_field(slot, "package") != Ok("os/hub")
-            || std.json.text_field(slot, "value") != Ok("main.headless") {
+            || std.json.text_field(member, "key") != Ok("hub")
+            || std.json.text_field(member, "package") != Ok("os/hub")
+            || std.json.text_field(hosting, "HostedPlace") != Ok("Process")
+            || std.json.text_field(hosted, "function") != Ok("main.headless") {
             return Error(clone(bad))
         }
     }
@@ -161,14 +167,18 @@ fn verify_app(
         let app = std.json.object_field(archive, "plan") ?=> |_| clone(bad)
         let connect = std.json.object_field(app, "connect") ?=> |_| clone(bad)
         let exports = std.json.array_field(connect, "exports") ?=> |_| clone(bad)
-        let Some(endpoint) = std.json.array_get(exports, 0) else {
+        let Some(fact) = std.json.array_get(exports, 0) else {
             return Error(clone(bad))
         }
+        let owned = std.json.object_field(fact, "Owned") ?=> |_| clone(bad)
+        let target = std.json.object_field(owned, "member") ?=> |_| clone(bad)
+        let detail = std.json.object_field(owned, "detail") ?=> |_| clone(bad)
+        let endpoint = std.json.object_field(detail, "Export") ?=> |_| clone(bad)
         if !hex(digest, 64)
             || std.json.text_field(archive, "root") != Ok(clone(root))
             || std.json.text_field(app, "key") != Ok(clone(member))
             || std.json.array_len(exports) != Some(1u64)
-            || std.json.text_field(endpoint, "key") != Ok(clone(member))
+            || std.json.text_field(target, "key") != Ok(clone(member))
             || std.json.text_field(endpoint, "slot") != Ok(clone(interface))
             || std.json.text_field(endpoint, "protocol") != Ok("Runner") {
             return Error(clone(bad))

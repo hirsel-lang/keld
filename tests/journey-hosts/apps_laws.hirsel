@@ -399,6 +399,18 @@ fn app_law_assert_no_context(words: List[String]) {
     }
 }
 
+fn app_recheck_words(step: u64, path: String, words: List[String]) -> List[String] {
+    if step == 3 {
+        assert(path == CLI)
+        return clone(words)
+    }
+    assert(path == "/usr/bin/env")
+    assert(
+        list.slice(words, 0, 3) == ["HOME=/job/owner", "XDG_CONFIG_HOME=/job/owner/.config", CLI],
+    )
+    clone(list.slice(words, 3, list.len(words)))
+}
+
 @test
 fn app_install_and_recheck_verify_plan_holds_readback_and_isolation() waits {
     let offers = app_law_offers("mosaic")
@@ -554,8 +566,8 @@ fn app_install_and_recheck_verify_plan_holds_readback_and_isolation() waits {
 
     let mut rstep = 0u64
     let rechecked = recheck_app(
-        scoped fn(path: String, words: List[String]) -> Result[Reply, String] waits {
-            assert(path == CLI)
+        scoped fn(path: String, raw: List[String]) -> Result[Reply, String] waits {
+            let words = app_recheck_words(rstep, path, raw)
             app_law_assert_no_context(words)
             let out = match rstep {
                 0 => {
@@ -1057,8 +1069,8 @@ fn app_recheck_rejects_post_restart_drift_and_forged_prior() waits {
         let after_body = app_law_readback_body("calendar", offers, spec)
         let mut step = 0u64
         let actual = recheck_app(
-            scoped fn(path: String, words: List[String]) -> Result[Reply, String] waits {
-                assert(path == CLI)
+            scoped fn(path: String, raw: List[String]) -> Result[Reply, String] waits {
+                let words = app_recheck_words(step, path, raw)
                 app_law_assert_no_context(words)
                 let out = match step {
                     0 => if fault == RecheckStatusNotServing {
