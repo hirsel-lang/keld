@@ -7,7 +7,7 @@
 //   node tests/mosaic.live.mjs stage DIR
 //   hirsel fetch DIR/ws/place
 //   hirsel sdk ts DIR/ws/place --frozen --browser-only --output DIR/web/sdk/mosaic
-//   hirsel dev DIR/ws/place --port PORT --no-reload -- --artist-jwks "$(cat DIR/artist.json)" --mosaic-origin http://mosaic.localhost
+//   hirsel dev DIR/ws/app.hirsel --port PORT --no-reload -- --artist-jwks "$(cat DIR/artist.json)" --mosaic-origin http://mosaic.localhost
 //   node tests/mosaic.live.mjs drive DIR ws://127.0.0.1:PORT/hirsel OUTPUT_DIR
 //   After restarting the same Place on the same store:
 //     node tests/mosaic.live.mjs verify DIR ws://127.0.0.1:PORT/hirsel
@@ -32,7 +32,7 @@ if (mode === "stage" && dir) {
   await mkdir(dir, {mode: 0o700});
   const ws = join(dir, "ws");
   await mkdir(ws);
-  for (const name of ["hirsel.hdata", "hirsel.lock", "place"]) {
+  for (const name of ["app.hirsel", "hirsel.hdata", "hirsel.lock", "place"]) {
     await cp(join(repo, "mosaic", name), join(ws, name), {recursive: true, filter: src => !src.endsWith("/.hirsel-dev")});
   }
   const {publicKey, privateKey} = generateKeyPairSync("ed25519");

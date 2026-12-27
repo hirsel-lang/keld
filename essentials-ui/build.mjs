@@ -1,13 +1,13 @@
 import {execFileSync} from "node:child_process";
 import {cpSync, mkdirSync, mkdtempSync, renameSync, rmSync} from "node:fs";
-import {join} from "node:path";
+import {join, relative} from "node:path";
 
 const cwd = import.meta.dirname;
 const run = (...args) => execFileSync(process.env.HIRSEL || "hirsel", args, {cwd, stdio: "inherit"});
 const temp = mkdtempSync(join(cwd, ".stage-"));
 try {
-  run("sdk", "ts", "app", "--locked", "--target", "wasm32-unknown-unknown", "-o", join(temp, "generated"));
-  run("assets", "export", "app", "--from", "ui_host_web", "--output", join(temp, "ui"));
+  run("sdk", "ts", "app", "--locked", "--target", "wasm32-unknown-unknown", "-o", relative(cwd, join(temp, "generated")));
+  run("assets", "export", "app", "--from", "ui_host_web", "--output", relative(cwd, join(temp, "ui")));
   const dist = join(temp, "dist");
   mkdirSync(join(dist, "sdk"), {recursive: true});
   for (const file of ["compute.wasm", "codec.js", "index.js"]) {

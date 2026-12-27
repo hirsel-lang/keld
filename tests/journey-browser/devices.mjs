@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {homedir} from "node:os";
 import {resolve} from "node:path";
+import {frame, graphicsArgs} from "../../essentials-ui/playwright.mjs";
 import {chromium} from "playwright-core";
 
 export const desktop = {viewport: {width: 1280, height: 860}};
@@ -9,7 +10,7 @@ export const mobile = {viewport: portrait, isMobile: true, hasTouch: true, devic
 
 export function launch() {
   return chromium.launch({
-    chromiumSandbox: true, headless: true,
+    chromiumSandbox: true, headless: true, args: graphicsArgs,
     executablePath: process.env.CHROME || resolve(homedir(), ".local/share/hirsel-browser/current/chrome"),
   });
 }
@@ -21,6 +22,7 @@ export async function viewport(jo, size) {
     innerWidth === width && innerHeight === height && devicePixelRatio === 2 &&
     navigator.maxTouchPoints > 0 && matchMedia("(orientation: portrait)").matches === (height > width) &&
     document.documentElement.scrollWidth <= width, size);
+  await frame(page);
   jo.record("viewport", {...size, dpr: 2});
 }
 
@@ -33,7 +35,8 @@ export async function centre(locator) {
 
 export async function press(client, locator) {
   const {page, name} = client;
-  await locator.scrollIntoViewIfNeeded();
+  await locator.evaluate(el => el.scrollIntoView({block: "nearest", inline: "nearest"}));
+  await frame(page);
   const [x, y] = await centre(locator);
   const {width, height} = page.viewportSize();
   assert.ok(x >= 0 && x < width && y >= 0 && y < height);

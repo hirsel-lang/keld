@@ -17,6 +17,16 @@ After acceptance the board URL must be reloadable in that same context.
 The host supplies the published Hirsel UI application and its live binding.
 The test neither starts a service nor provisions access.
 
+## Check the invitation UI separately
+
+Build both pages with `node invitation-ui/build.mjs` and `node mosaic/ui/build.mjs`, then run
+`node tests/journey-browser/invitation.mjs`. Chromium renders the built
+Hirsel UI, scans the QR pixels and opens the decoded link in Jo's touch
+context. A test client supplies the invitation and independent decisions.
+The check covers review, rotation, one acceptance, recovery and a touch stroke
+in the guest view against an in-memory board.
+It cannot prove delivery or redemption on an installed host.
+
 ## Join from a displayed invitation
 
 The journey driver can keep the same process open through Join and Draw.

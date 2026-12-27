@@ -26,10 +26,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/ui_host_web",
                 major: 0,
-                root: "sha256:38e11f36b5ccf296a8333ca3958c94fcefde16e82c751f72d67c5daa2b3a15e2",
+                root: "sha256:0c0ba7630915dea0b0b2a597f963d46cb7d78845b4c26e64f872c3e9a638b747",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/ui",
-                    rev: "7ad464796a839051d949472b37637b2080811f8e",
+                    rev: "a0ec4ec59c3c035f54db5908cbb96452342632b0",
                     dir: Some("ui_host_web"),
                 ),
                 authority: [],
@@ -40,7 +40,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/ui_core",
                 major: 0,
-                root: "sha256:1787ad44b5fb21921b3ee88ad9baadaf14d43225881d7232fbe02788f4c29e64",
+                root: "sha256:5df432a3e1f7a00a60668116893c42c7420a6d4888e89cf9c37e6882aae093f5",
                 locator: Store,
                 authority: [],
             ),
@@ -50,7 +50,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/ui_text",
                 major: 0,
-                root: "sha256:e17a8d9ae661988f9e781d7153ce3309648eccb98d0ac9c118b7ae084aca9d08",
+                root: "sha256:0eb153a7142fea7657419ef1d9ee1acc6de1e364903e48ca139dcb21ef051952",
                 locator: Store,
                 authority: [],
             ),
@@ -63,10 +63,10 @@ pkg_v1.Package(
                 Published(
                     package: "hirsel.ai/ui_test",
                     major: 0,
-                    root: "sha256:09d14a23e8b583066065343dfb33a798dae407d09ac5cae6ecd8d4d2070d0640",
+                    root: "sha256:ac56ac8e76904ec3e7a7380cbd85fbdb25186faf5de1df51f0e9e9bd5267b8d3",
                     locator: Git(
                         url: "https://github.com/hirsel-lang/ui",
-                        rev: "7ad464796a839051d949472b37637b2080811f8e",
+                        rev: "a0ec4ec59c3c035f54db5908cbb96452342632b0",
                         dir: Some("ui_test"),
                     ),
                     authority: [],

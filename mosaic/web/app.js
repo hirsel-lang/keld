@@ -245,7 +245,7 @@ async function showBoard(root, session, profile) {
   function apply(action) {
     const {value} = action;
     switch (action.tag) {
-      case "Trace": trace(...action.values); break;
+      case "Trace": trace(value.at, value.colour, value.fill); break;
       case "Cancel": end(false); break;
       case "Commit": end(true); break;
       case "Remember":

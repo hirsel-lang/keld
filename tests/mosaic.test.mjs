@@ -98,7 +98,8 @@ test("each Mosaic installation has fresh trust and identical Place sources", asy
     });
     const run = stage();
     assert.equal(run.status, 0, run.stderr);
-    assert.deepEqual((await readdir(join(dir, "ws"))).sort(), ["hirsel.hdata", "hirsel.lock", "place"]);
+    assert.deepEqual((await readdir(join(dir, "ws"))).sort(), ["app.hirsel", "hirsel.hdata", "hirsel.lock", "place"]);
+    assert.deepEqual(await readFile(join(dir, "ws/app.hirsel")), await readFile(new URL("../mosaic/app.hirsel", import.meta.url)));
     for (const entry of await readdir(join(dir, "ws/place"))) {
       assert.deepEqual(await readFile(join(dir, "ws/place", entry)),
         await readFile(new URL("../mosaic/place/" + entry, import.meta.url)));
