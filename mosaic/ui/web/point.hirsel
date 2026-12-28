@@ -83,7 +83,15 @@ fn gesture(mut page: Page, cancel: bool, final_cell: u32) {
     match actions[2] {
         Cancel => assert(cancel),
         Commit => assert(!cancel),
-        _ => fail("missing final action"),
+        web.Trace(..)
+            | web.Remember(..)
+            | web.UndoLast
+            | web.RedoLast
+            | web.UndoStroke(..)
+            | web.Playback
+            | web.Seek(..)
+            | web.Rename(..)
+            | web.GoHome => fail("missing final action"),
     }
 }
 

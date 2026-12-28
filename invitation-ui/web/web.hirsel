@@ -116,7 +116,7 @@ fn qr_code(url: String) -> Option[qr.Code] {
             }
             Some(take code)
         },
-        Error(_) => None,
+        Error(qr.BadVersions | qr.BadMask) => None,
     }
 }
 
@@ -498,9 +498,10 @@ pub fn step(
         let _ = ui_host_web.protocol.dispatch_event(mut page.host, mut page.root, take event)
     }
     for take signal in ui_core.root.drain_signals(mut page.root) {
-        match take signal {
-            SigAction(msg) => act(mut page, msg),
-            take other => ui_host_web.protocol.handle_host_signal(mut page.host, take other),
+        if let SigAction(msg) = signal {
+            act(mut page, msg)
+        } else {
+            ui_host_web.protocol.handle_host_signal(mut page.host, take signal)
         }
     }
     if page.dirty || page.root.view_due {

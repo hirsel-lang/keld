@@ -166,7 +166,8 @@ fn receipt(text: String, n: u64, before: Board) -> Result[String, String] {
         ) if n == 16
             && r.stroke == before.version
             && r.version == before.version + 1 => Ok("applied"),
-        _ => Error("wrong Mosaic receipt or limit refusal"),
+        Ok(main.Applied(..))
+            | Error(main.Invalid(..)) => Error("wrong Mosaic receipt or limit refusal"),
     }
 }
 

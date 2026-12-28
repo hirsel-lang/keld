@@ -351,32 +351,28 @@ fn drag(mut page: Page, d: ui_core.root.PointerDrag) {
 fn signals(mut page: Page, pointer: bool) {
     let batch = ui_core.root.drain_signals(mut page.root)
     for take sig in take batch {
-        match take sig {
-            SigAction(Cell(at)) => {
-                if !pointer {
-                    act(mut page, Cell(at))
-                }
-            },
-            SigAction(msg) => act(mut page, msg),
-            SigPointerDrag(d) => drag(mut page, d),
-            SigPointerDragEnd(key: key, cancelled: cancelled) => {
-                if key == BOARD {
-                    finish(mut page, cancelled)
-                }
-            },
-            SigKey(key_code: k, mods: m, ..) => {
-                if let Some(msg) = shortcuts(mut page, k, m) {
-                    act(mut page, msg)
-                }
-            },
-            SigTextChanged(key: k, value: take value, ..) => {
-                if k == DEVICE {
-                    list.push(mut page.actions, Rename(take value))
-                }
-            },
-            other => {
-                ui_host_web.protocol.handle_host_signal(mut page.host, take other)
-            },
+        if let SigAction(Cell(at)) = sig {
+            if !pointer {
+                act(mut page, Cell(at))
+            }
+        } else if let SigAction(msg) = sig {
+            act(mut page, msg)
+        } else if let SigPointerDrag(d) = sig {
+            drag(mut page, d)
+        } else if let SigPointerDragEnd(key: key, cancelled: cancelled) = sig {
+            if key == BOARD {
+                finish(mut page, cancelled)
+            }
+        } else if let SigKey(key_code: k, mods: m, ..) = sig {
+            if let Some(msg) = shortcuts(mut page, k, m) {
+                act(mut page, msg)
+            }
+        } else if let SigTextChanged(key: k, value: value, ..) = sig {
+            if k == DEVICE {
+                list.push(mut page.actions, Rename(clone(value)))
+            }
+        } else {
+            ui_host_web.protocol.handle_host_signal(mut page.host, take sig)
         }
     }
 }
@@ -391,7 +387,21 @@ pub fn step(
     for take ev in take events {
         let pointer = match ev {
             EvPointerDown(..) => true,
-            _ => false,
+            ui_host_web.protocol.EvResize(..)
+                | ui_host_web.protocol.EvPointerMove(..)
+                | ui_host_web.protocol.EvPointerUp(..)
+                | ui_host_web.protocol.EvPointerLeave
+                | ui_host_web.protocol.EvWheel(..)
+                | ui_host_web.protocol.EvKeyDown(..)
+                | ui_host_web.protocol.EvKeyUp(..)
+                | ui_host_web.protocol.EvAccessible(..)
+                | ui_host_web.protocol.EvPaste(..)
+                | ui_host_web.protocol.EvImePreedit(..)
+                | ui_host_web.protocol.EvImeCommit(..)
+                | ui_host_web.protocol.EvNotifyClick(..)
+                | ui_host_web.protocol.EvNotifyPermission(..)
+                | ui_host_web.protocol.EvReduceMotion(..)
+                | ui_host_web.protocol.EvWireLimit(..) => false,
         }
         let _ = ui_host_web.protocol.dispatch_event(mut page.host, mut page.root, take ev)
         signals(mut page, pointer)

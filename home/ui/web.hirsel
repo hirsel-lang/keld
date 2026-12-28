@@ -395,7 +395,18 @@ fn dispatch(mut home: Home, take event: ui_host_web.protocol.WebEvent) {
         EvPointerLeave => {
             home.pressed = false
         },
-        _ => {},
+        ui_host_web.protocol.EvPointerDown(..)
+            | ui_host_web.protocol.EvWheel(..)
+            | ui_host_web.protocol.EvKeyDown(..)
+            | ui_host_web.protocol.EvKeyUp(..)
+            | ui_host_web.protocol.EvAccessible(..)
+            | ui_host_web.protocol.EvPaste(..)
+            | ui_host_web.protocol.EvImePreedit(..)
+            | ui_host_web.protocol.EvImeCommit(..)
+            | ui_host_web.protocol.EvNotifyClick(..)
+            | ui_host_web.protocol.EvNotifyPermission(..)
+            | ui_host_web.protocol.EvReduceMotion(..)
+            | ui_host_web.protocol.EvWireLimit(..) => {},
     }
     let _ = ui_host_web.protocol.dispatch_event(mut home.host, mut home.root, take event)
 }
@@ -420,28 +431,23 @@ pub fn step(
         dispatch(mut home, take event)
         let signals = ui_core.root.drain_signals(mut home.root)
         for take signal in take signals {
-            match take signal {
-                SigAction(msg) => {
-                    activate(mut home, msg)
-                },
-                SigTextChanged(value: take query, ..) => {
-                    home.query = take query
+            if let SigAction(msg) = signal {
+                activate(mut home, msg)
+            } else if let SigTextChanged(value: query, ..) = signal {
+                home.query = clone(query)
+                filter_rows(mut home, true)
+            } else if let SigEscape = signal {
+                if home.session {
+                    home.session = false
+                    focus(mut home, IDENTITY)
+                    home.dirty = true
+                } else if home.query != "" {
+                    home.query = ""
                     filter_rows(mut home, true)
-                },
-                SigEscape => {
-                    if home.session {
-                        home.session = false
-                        focus(mut home, IDENTITY)
-                        home.dirty = true
-                    } else if home.query != "" {
-                        home.query = ""
-                        filter_rows(mut home, true)
-                        focus(mut home, SEARCH)
-                    }
-                },
-                take other => {
-                    ui_host_web.protocol.handle_host_signal(mut home.host, take other)
-                },
+                    focus(mut home, SEARCH)
+                }
+            } else {
+                ui_host_web.protocol.handle_host_signal(mut home.host, take signal)
             }
         }
         update(mut home)

@@ -34,12 +34,11 @@ fn show(
         ui_host_linux.host.pump_into_root(mut win, mut session.root, clock, wait)
         let signals = ui_core.root.drain_signals(mut session.root)
         for take signal in take signals {
-            match take signal {
-                SigAction(action) => {
-                    observer.update(mut state, action)
-                    dirty = true
-                },
-                other => ui_host_linux.host.handle_host_signal(mut win, mut session.root, other),
+            if let SigAction(action) = signal {
+                observer.update(mut state, action)
+                dirty = true
+            } else {
+                ui_host_linux.host.handle_host_signal(mut win, mut session.root, signal)
             }
         }
         let size = session.root.viewport
