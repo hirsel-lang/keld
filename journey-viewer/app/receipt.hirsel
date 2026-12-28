@@ -197,6 +197,7 @@ fn reason(doc: std.json.Json, status: String) -> String {
             "oversized-stroke",
             "wrong-version",
             "unexpected-undo",
+            "foreign-undo",
             "wrong-undo",
             "wrong-inverse",
             "wrong-prior-colour",

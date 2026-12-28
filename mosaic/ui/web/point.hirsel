@@ -213,17 +213,20 @@ fn point_through(fonts: Dir, width: f32, height: f32, scale: f32) waits {
     guest.changes = []
     guest.history = false
     guest.earliest = guest.version
-    guest.undo = false
+    guest.undo = true
     let prefs = clone(page.prefs)
     let t = page.root.now * 1000.0
     sync(mut page, clone(guest), prefs)
     let _ = step(mut page, [], t + 16.0)
     for node in page.root.a11y.nodes {
         assert(node.role != RoleAlert && node.role != RoleSlider)
-        assert(node.label != "Undo" && node.label != "Recent changes")
+        assert(node.label != "Recent changes")
     }
     gesture(mut page, false, 112)
     let reason = "Stroke refused: small stroke limit is 16 cells"
+    let UndoLast = press(mut page, "Undo")[0] else {
+        fail("guest could not undo their own stroke")
+    }
     guest.notice = clone(reason)
     guest.warning = true
     sync(mut page, take guest, prefs)

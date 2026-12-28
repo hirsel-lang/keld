@@ -84,7 +84,7 @@ test("a truncated report, another package or unrelated diagnostics cannot explai
   const member = (directory, identity) => ({directory, identity, coverage: "Complete", dropped: "0", diagnostics: []});
   const issuer = "d".repeat(64);
   const good = {include_tests: true, compiler_id: "kit", target: "test", revision: "b".repeat(64),
-    members: [member("ws", ""), member("ws/place", "local/mosaic@1"), member("@" + issuer, "keld.hirsel.ai/invitations@1")]};
+    members: [member("ws", ""), member("ws/place", "keld.hirsel.ai/mosaic@1"), member("@" + issuer, "keld.hirsel.ai/invitations@1")]};
   const check = (row, broken) => checkAnalysis(JSON.stringify({Ok: [row]}), broken, issuer);
   assert.equal(check(good, false).snapshot, good.revision);
   assert.throws(() => check(good, 12));

@@ -9,8 +9,10 @@ type Fixture: codec {
     agents: String,
     owner: String,
     mcp: String,
-    mosaic: String,
-    artist: String,
+    tenant: String,
+    instance: String,
+    board_read: String,
+    history_read: String,
     birth: String,
     account: Account,
 }
@@ -29,15 +31,13 @@ fn fixture(input: Stdin) -> Result[Fixture, String] waits {
     if !f.synthetic || f.birth == "" || f.owner == f.mcp {
         return Error("expected synthetic fixture and distinct grants")
     }
-    for url in [clone(f.agents), clone(f.account.url), clone(f.mosaic)] {
+    for url in [clone(f.agents), clone(f.account.url)] {
         let endpoint = std.websocket.endpoint(url) ?=> |_| "invalid Wire URL"
-        if !string.ends_with(endpoint.host, ".localhost")
-            || endpoint.target != "/hirsel"
-            || (url == f.mosaic && endpoint.host != "\(f.birth).localhost") {
+        if !string.ends_with(endpoint.host, ".localhost") || endpoint.target != "/hirsel" {
             return Error("expected local fixture birth")
         }
     }
-    for token in [clone(f.owner), clone(f.mcp), clone(f.artist), clone(f.account.viewer)] {
+    for token in [clone(f.owner), clone(f.mcp), clone(f.account.viewer)] {
         if token == "" || !result.is_ok(std.hex.decode_string(token)) {
             return Error("invalid fixture credential")
         }
@@ -48,7 +48,7 @@ fn fixture(input: Stdin) -> Result[Fixture, String] waits {
 fn exercise(
     mut owner: Bridge,
     mut external: Bridge,
-    mut artist: Bridge,
+    mut reader: Bridge,
     mut accounts: Bridge,
     birth: String,
     next_id: u64,
@@ -60,7 +60,7 @@ fn exercise(
         return Error("different offers")
     }
     inventory(mut external, tool)?
-    let mut board = snapshot(mut artist)?
+    let mut board = snapshot(mut reader)?
     let mut changes: List[Change] = []
     let mut spent = 0u64
     for lash in [true, false] {
@@ -73,7 +73,7 @@ fn exercise(
             } else {
                 via_mcp(mut external, tool, wanted, id)?
             }
-            let after = snapshot(mut artist)?
+            let after = snapshot(mut reader)?
             let change = observed(id, lash, wanted, first, board, after)?
             // Repeat only a known, terminal request, including its original guards.
             let replay = if lash {
@@ -81,7 +81,7 @@ fn exercise(
             } else {
                 via_mcp(mut external, tool, wanted, id)?
             }
-            unchanged(after, snapshot(mut artist)?)?
+            unchanged(after, snapshot(mut reader)?)?
             if replay != first || allowance(mut accounts, spent)? != generation {
                 return Error("duplicate changed receipt or spent allowance")
             }
@@ -102,9 +102,28 @@ fn execute(run: HostExec, clock: Clock, f: Fixture) -> Result[String, String] wa
         ["permissions", "consent", "submit", "status", "transcript"],
     )?
     let mut external = start(run, clock, f.agents, f.mcp, ["app_tools", "app_call"])?
-    let mut artist = start(run, clock, f.mosaic, f.artist, [])?
-    let result = exercise(mut owner, mut external, mut artist, mut accounts, f.birth, f.next_id)
-    let a = finish(take artist)
+    let mut reader = connect(
+        run,
+        clock,
+        [
+            b"mcp",
+            b"--context",
+            b"local",
+            b"--tenant",
+            clone(string.as_bytes(f.tenant)),
+            b"--instance",
+            clone(string.as_bytes(f.instance)),
+            b"--member",
+            b"mosaic",
+            b"--allow",
+            clone(string.as_bytes(f.board_read)),
+            b"--allow",
+            clone(string.as_bytes(f.history_read)),
+        ],
+        [],
+    )?
+    let result = exercise(mut owner, mut external, mut reader, mut accounts, f.birth, f.next_id)
+    let a = finish(take reader)
     let b = finish(take external)
     let c = finish(take owner)
     let d = finish(take accounts)

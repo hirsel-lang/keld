@@ -55,10 +55,19 @@ fn start(
         list.push(mut argv, b"--allow")
         list.push(mut argv, string.into_bytes("main/\(name)"))
     }
+    connect(run, clock, take argv, [("STROKES_JWT_HEX", clone(string.as_bytes(credential)))])
+}
+
+fn connect(
+    run: HostExec,
+    clock: Clock,
+    take argv: List[Bytes],
+    take settings: List[(String, Bytes)],
+) -> Result[Bridge, String] waits {
     let command = HostCommand(
         args: take argv,
         inherit_env: true,
-        set: [("STROKES_JWT_HEX", clone(string.as_bytes(credential)))],
+        set: take settings,
         remove: [],
         cwd: "",
         stdin: Pipe,

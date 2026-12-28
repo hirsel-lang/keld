@@ -73,8 +73,10 @@ live scene. A missing adapter leaves Install unavailable. No link is invented.
   `continue` to skip that fault. Keep the same operations and readbacks.
 * At the start of `scene join` send one line
   `browser {"ada":"URL","ben":"URL","jo":"URL"}`. Use Ada's paired Mosaic
-  board, Ben's own invitation and the **QR display page** for Jo. These
-  stay in pipes. The driver starts [one browser runner](../tests/journey-browser/README.md)
+  host page, Ben's own invitation and the **QR display page** for Jo.
+  The host embeds each board in a separate-origin iframe titled `Mosaic`.
+  Only the [board port](../mosaic/web/README.md) reaches the frame.
+  Keep the handoff URLs in pipes and omit credentials from the authority. The driver starts [one browser runner](../tests/journey-browser/README.md)
   in `join` mode. Ada opens the display page. Jo follows the pixel-decoded
   link in a separate 390 × 844 touch Chromium context at DPR 2. Wait for
   independent issuer recovery and the browser's `joined` confirmation.
@@ -110,7 +112,9 @@ Readback  {changes: [Change], authorized: Cut, durable: Cut}
 Use run-local actor names `ada ben jo lash mcp`, operation numbers starting
 at 1, and logical colours 0–12 at indices 0–431. Record new operations in
 order including refusals. Each outcome is `applied`, `refused` or `recovered`.
-`undo` is 0 or the operation being undone. The durable receipt for the
+`undo` is 0 or the operation being undone. Ada can undo another actor's
+stroke. A guest can undo only their own. Use owner `history_read` pages
+and an independent `board_read` to check the inverse. The durable receipt for the
 pending request must identify the same stroke after restart. Each cut hashes
 the 432 row-major colour bytes with SHA-256. Compute it independently from an
 authorized read and a durable read. The driver derives the expected cut from

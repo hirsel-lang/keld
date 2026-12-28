@@ -1,245 +1,61 @@
-// For independently issued invitations, run tests/journey-browser/run.mjs.
-// This separate dev test uses two devices on one Mosaic Place under `hirsel dev`.
-// Covers live arrival, a stale stroke kept off another device's tiles, undo across
-// devices, rewinding history, touch painting, and refusal of the wrong subject.
-//
-//   node mosaic/ui/build.mjs
-//   node tests/mosaic.live.mjs stage DIR
-//   hirsel fetch DIR/ws/place
-//   hirsel sdk ts DIR/ws/place --frozen --browser-only --output DIR/web/sdk/mosaic
-//   hirsel dev DIR/ws/app.hirsel --port PORT --no-reload -- --artist-jwks "$(cat DIR/artist.json)" --mosaic-origin http://mosaic.localhost
-//   node tests/mosaic.live.mjs drive DIR ws://127.0.0.1:PORT/hirsel OUTPUT_DIR
-//   After restarting the same Place on the same store:
-//     node tests/mosaic.live.mjs verify DIR ws://127.0.0.1:PORT/hirsel
-//
-// Drive and verify record the acknowledged board in DIR/kept.json, and verify requires it.
-// The drive step expects a fresh store and starts one sandboxed Chrome with two contexts.
 import assert from "node:assert/strict";
-import {createPrivateKey, generateKeyPairSync, sign} from "node:crypto";
-import {existsSync} from "node:fs";
-import {cp, mkdir, readFile, rename, writeFile} from "node:fs/promises";
-import {join, resolve} from "node:path";
-import {pathToFileURL} from "node:url";
-import {desktop, launch, mobile, press} from "./journey-browser/devices.mjs";
-import {button, live, paint, read} from "./journey-browser/mosaic.mjs";
+import {createInterface} from "node:readline";
+import {press} from "./journey-browser/devices.mjs";
+import {session} from "./journey-browser/session.mjs";
+import {address} from "./journey-browser/qr.mjs";
+import {button, open, paint, read, view} from "./journey-browser/mosaic.mjs";
 
-const [mode, dir, url, output] = process.argv.slice(2);
-const repo = resolve(import.meta.dirname, "..");
-const origin = "http://mosaic.localhost";
-const W = 24;
+const mode = process.argv[2];
+assert.ok(["drive", "verify"].includes(mode), "Use drive or verify and supply the launch links on stdin.");
+const input = createInterface({input: process.stdin, crlfDelay: Infinity});
+const blank = Array(432).fill(0);
+const first = blank.with(226, 8);
+const kept = blank.with(227, 7);
 
-if (mode === "stage" && dir) {
-  await mkdir(dir, {mode: 0o700});
-  const ws = join(dir, "ws");
-  await mkdir(ws);
-  for (const name of ["app.hirsel", "hirsel.hdata", "hirsel.lock", "place"]) {
-    await cp(join(repo, "mosaic", name), join(ws, name), {recursive: true, filter: src => !src.endsWith("/.hirsel-dev")});
-  }
-  const {publicKey, privateKey} = generateKeyPairSync("ed25519");
-  const pub = publicKey.export({format: "jwk"});
-  await writeFile(join(dir, "key.json"), JSON.stringify(privateKey.export({format: "jwk"})), {mode: 0o600});
-  const jwks = JSON.stringify({keys: [{kty: "OKP", crv: "Ed25519", alg: "EdDSA", x: pub.x}]});
-  await writeFile(join(dir, "artist.json"), jwks, {mode: 0o600});
-  // wire.js reaches the generated client at ../sdk/client, so the page root mirrors that.
-  await mkdir(join(dir, "web/bindings"), {recursive: true});
-  await cp(join(repo, "dev/bindings/wire.js"), join(dir, "web/bindings/wire.js"));
-  process.exit(0);
+async function expectBoard(client, version, cells) {
+  await view(client).getByRole("status", {name: "Board version " + version, exact: true}).waitFor({state: "attached"});
+  assert.deepEqual(await read(client), cells);
+  client.record("readback", {version});
 }
-assert.ok(dir && url && (mode === "drive" ? output : mode === "verify" && !output),
-  "Usage: node tests/mosaic.live.mjs stage DIR | drive DIR URL OUTPUT_DIR | verify DIR URL");
-const priv = createPrivateKey({key: JSON.parse(await readFile(join(dir, "key.json"), "utf8")), format: "jwk"});
-const b64 = s => Buffer.from(s).toString("base64url");
-function token(sub = "artist") {
-  const head = b64(JSON.stringify({alg: "EdDSA", typ: "JWT"}));
-  const body = b64(JSON.stringify({iss: "keld", aud: "mosaic", sub, exp: Math.floor(Date.now() / 1000) + 3600}));
-  return head + "." + body + "." + sign(null, Buffer.from(head + "." + body), priv).toString("base64url");
-}
-const web = join(dir, "web");
-const sdkDir = join(web, "sdk");
-let browser = null;
-const faults = [];
-const pages = [];
-
-function until(what, check, ms = 15000) {
-  return new Promise((ok, fail) => {
-    const started = Date.now();
-    const tick = () => {
-      let value;
-      try { value = check(); } catch (error) { return fail(error); }
-      if (value) return ok(value);
-      if (Date.now() - started > ms) return fail(new Error("Timed out waiting for " + what));
-      setTimeout(tick, 25);
-    };
-    tick();
-  });
-}
-
-const sdk = await import(pathToFileURL(join(sdkDir, "mosaic/entries.js")));
-const {connect} = await import(pathToFileURL(join(web, "bindings/wire.js")));
-const {Session} = await import(pathToFileURL(join(repo, "mosaic/web/model.js")));
-const open = async device => new Session(await connect(sdk, "mosaic", url, token()), {device}).open();
-async function keep(record) {
-  await writeFile(join(dir, "kept.json.part"), JSON.stringify(record));
-  await rename(join(dir, "kept.json.part"), join(dir, "kept.json"));
-}
-
-if (mode === "verify") {
-  const kept = JSON.parse(await readFile(join(dir, "kept.json"), "utf8"));
-  const session = await open("Returning");
-  assert.equal(session.version, kept.version);
-  assert.deepEqual([...session.display().entries()].filter(([, colour]) => colour !== 0), kept.painted);
-  assert.deepEqual(session.strokes.map(s => [s.version, s.device, s.undoneBy !== null]), kept.strokes);
-  await assert.rejects(connect(sdk, "mosaic", url, token("owner")), {code: "unavailable"});
-
-  // The board still accepts strokes, and the next start must show this one too.
-  const at = 200 + kept.version;
-  assert.equal(session.display()[at], 0);
-  session.paint([{at, from: 0, to: 7}]);
-  await until("the stroke after restart", () => !session.pending() && session.version === kept.version + 1);
-  assert.equal(session.display()[at], 7);
-  await keep({
-    version: kept.version + 1,
-    painted: [...kept.painted, [at, 7]].sort(([a], [b]) => a - b),
-    strokes: [...kept.strokes, [kept.version + 1, "Returning", false]],
-  });
-  await session.close();
-  console.log("Mosaic restart: the board, its history and the refused subject survived");
-  process.exit(0);
-}
-await mkdir(output, {recursive: true});
 
 try {
-
-  // A device whose view lags paints over a cell another device just changed. The Place
-  // refuses that cell, keeps the other device's colour, and the rest of the stroke lands.
-  const lag = await open("Lagging");
-  const quick = await open("Quick");
-  let held = null;
-  lag.onBoard = rows => { held = rows; };
-  quick.paint([{at: 1, from: 0, to: 5}]);
-  await until("the quick stroke", () => quick.version === 1 && !quick.pending());
-  const clashes = [];
-  lag.subscribe(e => { if (e.type === "clash") clashes.push(e.cells); });
-  lag.paint([0, 1, 2].map(at => ({at, from: 0, to: 9})));
-  await until("the lagging stroke to settle", () => !lag.pending());
-  delete lag.onBoard;
-  lag.onBoard(held);
-  await until("both devices at v2", () => lag.version === 2 && quick.version === 2);
-  assert.deepEqual(clashes, [[1]]);
-  for (const s of [lag, quick]) assert.deepEqual([...s.display().slice(0, 3)], [9, 5, 9]);
-  assert.deepEqual(quick.strokes.at(-1).pixels.map(p => p.at), [0, 2]);
-  assert.equal(quick.strokes.at(-1).device, "Lagging");
-  await lag.close();
-  await quick.close();
-
-  // Two browsers, a desktop and a phone, both under the page's own CSP.
-  const files = new Map([
-    ["index.html", join(repo, "mosaic/web/index.html")],
-    ...["entry.js", "app.js", "app.css", "model.js"].map(f => [f, join(repo, "mosaic/web", f)]),
-    ["bindings/wire.js", join(web, "bindings/wire.js")],
-  ]);
-  const startStub = `export async function start(mount) {
-    const p = new URLSearchParams(location.hash.slice(1));
-    const sdk = {mosaic: await import("../sdk/mosaic/entries.js")};
-    await mount(document.getElementById("app"), {mosaic: {url: p.get("url"), token: p.get("token"), sub: "artist"}}, sdk);
-  }`;
-  browser = await launch();
-  async function device(name, options, sub = "artist") {
-    // The test page is routed, so Chrome treats it as public and asks before it reaches loopback.
-    const context = await browser.newContext({...options, permissions: ["local-network-access"]});
-    await context.route(origin + "/**", route => {
-      const path = new URL(route.request().url()).pathname.slice(1) || "index.html";
-      if (path === "bindings/start.js") return route.fulfill({contentType: "text/javascript", body: startStub});
-      const file = path.startsWith("sdk/") ? join(sdkDir, path.slice(4)) :
-        path.startsWith("ui/") ? join(repo, "mosaic/web", path) : files.get(path);
-      assert.ok(file && existsSync(file), "Unexpected asset " + path);
-      return route.fulfill({path: file, contentType: file.endsWith(".wasm") ? "application/wasm" : undefined});
-    });
-    const page = await context.newPage();
-    pages.push([name, page]);
-    page.on("pageerror", e => faults.push(name + ": " + e.message));
-    page.on("console", m => { if (m.type() === "error") faults.push(name + ": " + m.text()); });
-    await page.goto(`${origin}/#url=${encodeURIComponent(url)}&token=${encodeURIComponent(token(sub))}`);
-    return page;
-  }
-  const desk = {name: "ada", page: await device("desk", {...desktop, colorScheme: "dark"})};
-  const phone = {name: "jo", page: await device("phone", mobile)};
-  const expected = Array(432).fill(0);
-  expected.splice(0, 3, 9, 5, 9);
-  for (const [client, name] of [[desk, "Desk"], [phone, "Phone"]]) {
-    const {page} = client;
-    await live(client);
-    await press(client, page.getByRole("textbox", {name: "This device's name", exact: true}));
-    await page.keyboard.press("Control+a");
-    await page.keyboard.type(name);
-    await page.keyboard.press("Enter");
-    assert.deepEqual(await read(client), expected);
-  }
-
-  const row = [2, 3, 4, 5, 6, 7].map(x => 3 * W + x);
-  await paint(desk, row[0], 3, row.length);
-  const painted = expected.slice().fill(3, row[0], row.at(-1) + 1);
-  await phone.page.getByLabel(/^Painted 6 tiles · v3 · Desk/).waitFor();
-  await button(phone, "Undo v3").waitFor();
-  assert.deepEqual(await read(phone), painted);
-  await desk.page.screenshot({path: join(output, "desk.png")});
-  await phone.page.screenshot({path: join(output, "phone.png")});
-
-  await press(phone, button(phone, "Undo v3"));
-  await button(desk, "Cell " + row[0] + " colour 0").waitFor();
-  await desk.page.getByLabel(/^Undid v3 · 6 tiles · v4 · Phone/).waitFor();
-  await button(desk, "Undo", {disabled: true}).waitFor();
-  assert.deepEqual(await read(desk), expected);
-  const observer = await open("Observer");
-  try {
-    await until("stroke and remote undo", () => observer.strokes.at(-1)?.version === 4);
-    const [stroke, undo] = observer.strokes.slice(-2);
-    assert.deepEqual([stroke.version, stroke.device, stroke.undoneBy], [3, "Desk", undo.id]);
-    assert.deepEqual([undo.version, undo.device, undo.undoes], [4, "Phone", stroke.id]);
-    for (const s of [stroke, undo]) assert.deepEqual(s.pixels.map(p => p.at), row);
-  } finally {
-    await observer.close();
-  }
-
-  const slider = phone.page.getByRole("slider", {name: "Board version", exact: true});
-  const atVersion = version => slider.and(phone.page.locator('[aria-valuemax="4"][aria-valuenow="' + version + '"]')).waitFor();
-  await atVersion(4);
-  for (const version of [3, 2, 1]) {
-    await press(phone, button(phone, "Decrease Board version"));
-    await atVersion(version);
-    const past = version === 3 ? painted : version === 2 ? expected : expected.with(0, 0).with(2, 0);
-    assert.deepEqual(await read(phone, true), past);
-  }
-  await phone.page.screenshot({path: join(output, "phone-past.png")});
-  await press(phone, button(phone, "Back to now"));
-  await atVersion(4);
-  assert.deepEqual(await read(phone), expected);
-
-  const touched = 9 * W + 10;
-  await paint(phone, touched, 8);
-  await button(desk, "Cell " + touched + " colour 8").waitFor();
-  assert.deepEqual(await read(desk), expected.with(touched, 8));
-
-  // A signed credential for another subject never opens the board.
-  await desk.page.context().close();
-  const owner = await device("owner", {viewport: {width: 800, height: 600}}, "owner");
-  await owner.getByText("Mosaic is not reachable").waitFor();
-  assert.equal(await owner.getByRole("application", {name: "Mosaic board"}).count(), 0);
-  const refusals = faults.filter(f => f.startsWith("owner: "));
-  assert.deepEqual(faults.filter(f => !refusals.includes(f)), []);
-  await keep({
-    version: 5,
-    painted: [[0, 9], [1, 5], [2, 9], [9 * W + 10, 8]],
-    strokes: [[1, "Quick", false], [2, "Lagging", false], [3, "Desk", true], [4, "Phone", false], [5, "Phone", false]],
+  await session("mosaic-" + mode, async ({ada, jo}, step) => {
+    step("host-open");
+    const links = JSON.parse((await input[Symbol.asyncIterator]().next()).value);
+    await open(ada, address(links.ada));
+    if (mode === "verify") {
+      step("restart-readback");
+      await expectBoard(ada, 3, kept);
+      await button(ada, "Undo v3").waitFor();
+      await button(ada, "Bring back v1").waitFor();
+      await paint(ada, 228, 2);
+      await expectBoard(ada, 4, kept.with(228, 2));
+      return;
+    }
+    await open(jo, address(links.jo));
+    await expectBoard(ada, 0, blank);
+    await expectBoard(jo, 0, blank);
+    step("touch-stroke");
+    await paint(jo, 226, 8);
+    await expectBoard(jo, 1, first);
+    await expectBoard(ada, 1, first);
+    await view(jo).getByRole("slider", {name: "Board version"}).waitFor({state: "detached"});
+    step("owner-undo");
+    await press(ada, button(ada, "Undo v1"));
+    await expectBoard(ada, 2, blank);
+    await expectBoard(jo, 2, blank);
+    step("owner-rewind");
+    await press(ada, button(ada, "Decrease Board version"));
+    await view(ada).locator('[role=slider][aria-valuenow="1"]').waitFor({state: "attached"});
+    assert.deepEqual(await read(ada, true), first);
+    await press(ada, button(ada, "Back to now"));
+    await expectBoard(ada, 2, blank);
+    step("owner-stroke");
+    await paint(ada, 227, 7);
+    await expectBoard(ada, 3, kept);
+    await expectBoard(jo, 3, kept);
   });
-  console.log("Mosaic live: guarded clash, live arrival, cross-device undo, rewind, touch paint and refusal passed");
-} catch (error) {
-  for (const [name, page] of pages) {
-    const text = await page.locator("#app").innerText({timeout: 1000}).catch(() => "(closed)");
-    console.error("--- " + name + "\n" + text.slice(0, 400));
-  }
-  console.error("faults:", faults);
-  throw error;
 } finally {
-  await browser?.close();
+  input.close();
+  process.stdin.pause();
 }

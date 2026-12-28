@@ -114,6 +114,9 @@ fn settle(mut board: Drawing, change: Change) -> Result[(), String] {
         let Some(target) = view board.recovered else {
             return Error("unexpected-undo")
         }
+        if stroke.actor != "ada" && stroke.actor != target.actor {
+            return Error("foreign-undo")
+        }
         if target.id != change.undo || list.len(stroke.pixels) != list.len(target.pixels) {
             return Error("wrong-undo")
         }

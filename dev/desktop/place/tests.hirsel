@@ -163,7 +163,7 @@ fn installed_mosaic_routes(web: Dir) waits {
             }
         }
     }
-    for path in [b"/", b"/app.js", b"/bindings/view.js", b"/sdk/mosaic/entries.js"] {
+    for path in [b"/", b"/app.js", b"/entry.js", b"/model.js"] {
         let reply = result.unwrap(serve_asset(b"GET", path, web, ".", None))
         assert(std.http.response_status(reply) == 200)
     }
@@ -176,7 +176,9 @@ fn installed_mosaic_routes(web: Dir) waits {
         b"/ui/ui_host_web/web/shaders/private.wgsl",
         b"/ui/sdk/../fonts/Geist-Regular.ttf",
         b"/ui/%2e%2e/profile.json",
-        b"/sdk/mosaic/compute.wasm",
+        b"/bindings/view.js",
+        b"/bindings/wire.js",
+        b"/sdk/client/entries.js",
         b"/essentials-ui/dist/sdk/compute.wasm",
     ] {
         let reply = result.unwrap(serve_asset(b"GET", path, web, ".", None))

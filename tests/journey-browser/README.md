@@ -14,8 +14,17 @@ The input is one JSON line with three strings, `{"ada":"…","ben":"…","jo":"�
 Use the paired Mosaic board for Ada and separate invitations or paired
 board links for Ben and Jo. Each must open in a fresh browser context.
 After acceptance the board URL must be reloadable in that same context.
-The host supplies the published Hirsel UI application and its live binding.
+Each board link opens the parent host page. It embeds the created App on its
+own origin in an iframe titled `Mosaic` and supplies the authorized
+[board port](../../mosaic/web/README.md). The invitation controls stay on
+the parent page.
 The test neither starts a service nor provisions access.
+
+For a focused restart exercise on a fresh board, supply `ada` and `jo`
+links on one JSON line to `node tests/mosaic.live.mjs drive`. It checks a
+guest touch stroke, owner undo, replay and a new write. After the host
+restarts, supply a fresh `ada` link to `node tests/mosaic.live.mjs verify`.
+It checks the retained cells and history before the next owner write.
 
 ## Check the invitation UI separately
 
@@ -24,7 +33,7 @@ Build both pages with `node invitation-ui/build.mjs` and `node mosaic/ui/build.m
 Hirsel UI, scans the QR pixels and opens the decoded link in Jo's touch
 context. A test client supplies the invitation and independent decisions.
 The check covers review, rotation, one acceptance, recovery and a touch stroke
-in the guest view against an in-memory board.
+through the cross-origin guest frame and a real MessagePort against an in-memory board.
 It cannot prove delivery or redemption on an installed host.
 
 ## Join from a displayed invitation

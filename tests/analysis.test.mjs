@@ -41,7 +41,7 @@ test("cancelled and oversized locks cannot start a call or deliver late answers"
   const remote = {async call() {
     calls++;
     controller.abort();
-    return {members: [["hub", "local/mosaic@1"]], pins: []};
+    return {members: [["hub", "keld.hirsel.ai/mosaic@1"]], pins: []};
   }};
   await assert.rejects(inspectRemote(null, bytes("x")), {code: "forbidden"});
   await assert.rejects(inspectRemote(remote, new Uint8Array(245761)), {code: "too_large"});
@@ -160,7 +160,7 @@ test("saved workspace check preserves inputs and maps diagnostics and safe fixes
     const d = {at, rule: "name", message: "Invalid name", declared: option(null), required: option("identifier"),
                related: [{at, role: "use"}],
                fixes: [{applicability: {tag: "Safe"}, edits}, {applicability: {tag: "Maybe"}, edits}]};
-    return answer([member("ws"), {...member("ws/place", "local/mosaic@1"), diagnostics: [d], dropped: 1n}, invitationMember()]);
+    return answer([member("ws"), {...member("ws/place", "keld.hirsel.ai/mosaic@1"), diagnostics: [d], dropped: 1n}, invitationMember()]);
   }};
   const result = await checkRevision(client, compiler, "saved");
   assert.equal(result.rev, "saved");
@@ -183,7 +183,7 @@ test("a stopped check never reads the next workspace or returns a partial verdic
   const compiler = {async call() {
     calls++;
     controller.abort();
-    return answer([member("ws"), member("ws/place", "local/mosaic@1"), invitationMember()]);
+    return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), invitationMember()]);
   }};
   await assert.rejects(checkRevision(client, compiler, "saved", options), {code: "cancelled"});
   assert.deepEqual(progress, [{index: 1, total: 2, workspace: "mosaic"}]);
@@ -206,7 +206,7 @@ test("a missing member, a failed workspace or a malformed file cannot produce a 
   assert.equal(report.members.at(-1).coverage, "unavailable");
   data.set("broken/hirsel.lock", bytes("truncated"));
   const broken = await checkRevision(client, {async call() { throw new Error("Missing root"); }}, "saved");
-  assert.deepEqual(broken.members.map(m => m.package), ["mosaic/ (workspace)", "local/mosaic@1", invitations, "broken/"]);
+  assert.deepEqual(broken.members.map(m => m.package), ["mosaic/ (workspace)", "keld.hirsel.ai/mosaic@1", invitations, "broken/"]);
   assert.ok(broken.members.every(m => m.coverage === "unavailable"));
   assert.ok(broken.members.some(m => m.reason === "Missing root"));
 });
@@ -218,7 +218,7 @@ test("a worker refusal retains every declared agent entry and the successful sib
   data.set("agents/hirsel.lock", lock);
   const compiler = {async call(name, request) {
     if (request.roots.length !== 1) throw new Error("Compiler limit reached (wall).");
-    return answer([member("ws"), member("ws/place", "local/mosaic@1"), invitationMember()]);
+    return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), invitationMember()]);
   }};
   const report = await checkRevision(client, compiler, "saved");
   const unavailable = report.members.filter(row => row.coverage === "unavailable");
@@ -255,7 +255,7 @@ test("unexpected and duplicate coverage rows cannot yield a clean verdict", asyn
   const {client} = await fixture();
   for (const extra of ["ws/outside", "ws/place"]) {
     const report = await checkRevision(client, {call: async () => answer([
-      member("ws"), member("ws/place", "local/mosaic@1"), invitationMember(), member(extra),
+      member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), invitationMember(), member(extra),
     ])}, "saved");
     assert.equal(report.members.length, 3);
     assert.ok(report.members.every(row => row.coverage === "unavailable"));
@@ -275,7 +275,7 @@ test("symbol queries use the nearest saved lock and preserve native site byte of
     assert.deepEqual(request.roots, [issuer]);
     assert.deepEqual(request.members.map(m => m.directory), ["ws", "ws/place"]);
     calls.push(...request.queries);
-    return [{...answer([member("ws"), member("ws/place", "local/mosaic@1"), invitationMember()])[0],
+    return [{...answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), invitationMember()])[0],
       resolution: {tag: "Resolved"}, definition: option(name),
       sites: [{path: "ws/place/main.hirsel", start: 3n, end: 5n, definition: name},
               {path: "@inert/lib.hirsel", start: 0n, end: 1n, definition: name}],
@@ -346,7 +346,7 @@ test("a failed Keld workspace leaves both sibling inventories complete", async (
   const compiler = {async call(method, request) {
     if (request.roots.length === roots.length) throw new Error("Compiler limit reached (wall).");
     assert.deepEqual(request.roots, [issuer]);
-    return answer([member("ws"), member("ws/place", "local/mosaic@1"), invitationMember()]);
+    return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), invitationMember()]);
   }};
   const {members} = await checkRevision(client, compiler, "saved");
   assert.equal(members.length, names.size + 6);
@@ -368,7 +368,7 @@ test("a draft check applies unsaved puts and deletions over the saved snapshot a
     const at = {file: "ws/place/main.hirsel", line: 2n, column: 4n, end_line: 2n, end_column: 5n};
     const d = {at, rule: "name", message: "Invalid name", declared: option(null), required: option(null),
                related: [], fixes: [{applicability: {tag: "Safe"}, edits: [{at, text: "y"}]}]};
-    return answer([member("ws"), {...member("ws/place", "local/mosaic@1"), diagnostics: [d]}, invitationMember()]);
+    return answer([member("ws"), {...member("ws/place", "keld.hirsel.ai/mosaic@1"), diagnostics: [d]}, invitationMember()]);
   }};
   const result = await checkDraft(client, compiler, "saved", [
     {path: "mosaic/place/main.hirsel", kind: "file", bytes: edited},
@@ -401,7 +401,7 @@ test("draft bytes are pinned before reads and a broken sibling stays visible wit
   const calls = [];
   const checking = checkDraft(client, {async call(name, request) {
     calls.push(request.changes);
-    return answer([member("ws"), member("ws/place", "local/mosaic@1"), invitationMember()]);
+    return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), invitationMember()]);
   }}, "saved", [
     {path: "mosaic/place/main.hirsel", kind: "file", bytes: edits},
     {path: "broken/main.hirsel", kind: "file", bytes: bytes("fn broken()")},
@@ -416,7 +416,7 @@ test("a draft the saved inventory cannot answer is refused before the compiler s
   const {client, data} = await fixture();
   data.set("mosaic/stray.hirsel", bytes("fn stray()"));
   let calls = 0;
-  const compiler = {async call() { calls++; return answer([member("ws"), member("ws/place", "local/mosaic@1"), invitationMember()]); }};
+  const compiler = {async call() { calls++; return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), invitationMember()]); }};
   const put = (path, extra) => ({path, kind: "file", bytes: bytes("fn x()"), ...extra});
   const refusals = [
     [[put("mosaic/hirsel.lock")], /lock/],
@@ -449,9 +449,9 @@ test("Dev advertises draft checks only with a compiler and never writes to the C
   const wire = {state: () => "open", async call(name) { throw new Error("unexpected Codebase call " + name); },
                 async close() {}};
   const compiler = {async call(name, request) {
-    if (name === "inspect_lock") return {members: [["place", "local/mosaic@1"]], pins: [[issuer, invitations]]};
+    if (name === "inspect_lock") return {members: [["place", "keld.hirsel.ai/mosaic@1"]], pins: [[issuer, invitations]]};
     assert.equal(request.changes.length, 1);
-    return answer([member("ws"), member("ws/place", "local/mosaic@1"), invitationMember()]);
+    return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), invitationMember()]);
   }};
   const dev = Object.assign(new Dev(wire, "owner", "Dev", compiler), {revision: client.revision, file: client.file});
   assert.ok((await dev.session()).operations.includes("compiler.draft"));
@@ -461,7 +461,7 @@ test("Dev advertises draft checks only with a compiler and never writes to the C
     {workspace: "mosaic", lock: "mosaic/hirsel.lock", snapshot: "snapshot", compiler: "id", target: "test-host"},
   ], members: [
     {workspace: "mosaic", package: "mosaic/ (workspace)", coverage: "complete", reason: undefined},
-    {workspace: "mosaic", package: "local/mosaic@1", coverage: "complete", reason: undefined},
+    {workspace: "mosaic", package: "keld.hirsel.ai/mosaic@1", coverage: "complete", reason: undefined},
     {workspace: "mosaic", package: invitations, coverage: "complete", reason: undefined},
   ]});
 });

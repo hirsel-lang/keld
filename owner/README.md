@@ -52,7 +52,6 @@ a custom lifetime, additional audience, or arbitrary claims.
 | `codebase` | `reader:dev`, `owner` | hex or compact |
 | `compiler` | `dev` | hex or compact |
 | `compiler` | `installer` | hex |
-| `mosaic` | `artist` | hex or compact |
 | `agent-mcp` | the agent's name | hex |
 
 For stock `hirsel call` or `hirsel mcp`, capture the hex line without its newline
@@ -86,7 +85,6 @@ hirsel run owner --frozen -- profile inbox ORIGIN CODEBASE_URL [--project NAME] 
 hirsel run owner --frozen -- profile surface ORIGIN CODEBASE_URL [--project NAME] [--conversation CONVERSATION_ORIGIN]
 hirsel run owner --frozen -- profile surface-owner ORIGIN CODEBASE_URL [--project NAME] [--conversation CONVERSATION_ORIGIN]
 hirsel run owner --frozen -- profile accounts ORIGIN ACCOUNTS_URL [--conversation CONVERSATION_ORIGIN]
-hirsel run owner --frozen -- profile mosaic ORIGIN MOSAIC_URL
 hirsel run owner --frozen -- profile dev ORIGIN CODEBASE_URL [--project NAME] [--conversation CONVERSATION_ORIGIN]
 hirsel run owner --frozen -- profile dev-owner ORIGIN CODEBASE_URL [COMPILER_URL] [--project NAME] [--conversation CONVERSATION_ORIGIN]
 ```
@@ -103,7 +101,10 @@ Conversation only for a project already configured on the manager. This
 exposes the per-message scope choices. The manager enforces the project and
 scope. A link carries no credential, unsaved text or approval.
 
-Accounts opens as a viewer. Mosaic uses the artist role. For the optional
+Mosaic opens through [host permission offers](../mosaic/place/SHARING.md).
+It needs no connection profile or signing key.
+
+Accounts opens as a viewer. For the optional
 Dev tools, choose `dev` for read-only access or `dev-owner` to edit and land
 proposals, optionally with compiler queries. The program refuses shared
 addresses and validates every URL before signing. Never publish or bundle a

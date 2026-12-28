@@ -1,33 +1,43 @@
 # Mosaic receiver
 
-Supply installation-local public keys with `--artist-jwks`, optional
-`--session-jwks`, and `--mosaic-installation` when agent credentials are
-enabled. Supply one `--mosaic-origin` per allowed browser origin. The
-checked-in defaults admit no credentials. Keep private keys outside Mosaic.
-The installation name is a reviewed startup argument. It scopes signed agent
-subjects and must stay stable for one installation. The existing artist Wire
-operations and signed agent entry retain their original arguments.
+The Hub creates [Mosaic](hirsel.hdata) under its `apps` configuration.
+Start it without application arguments or keys. The public site serves
+the read-only `web` tree. It has no Place Wire. The host supplies the
+authenticated caller, projection, selected offer, installation, birth,
+activation, serving generation and time on every call. The receiver
+checks the bound grant and treats a non-guest caller as the owner.
 
 Select the exact checked offer on member `mosaic`, interface `drawing`.
-Only the owner can hold `invite_owner`. The host supplies the authenticated
-caller, projection, selected offer, installation, birth, activation, serving
-generation and time. A normal artist Wire call supplies no such grant.
+Each query returns one complete answer with no table slots. Each write
+is a recovered transaction. All results below are wrapped in
+`Result[T, MosaicError]`. Fingerprints include the result wrapper and,
+for queries, the Runner query schema.
 
-| Callable | Argument | Result |
-| --- | --- | --- |
-| `invite_owner` | `Manage` | Encoded invitation, receipt or empty bytes |
-| `invite_guest` | `Join` | Encoded invitation receipt |
-| `board_read` | `()` | One Query answer containing `Result[Board, MosaicError]`, with no history or table slots |
-| `sketch_small` | `Paint` | `Outcome`, at most 16 cells |
-| `paint_full` | `Paint` | `Outcome`, at most 432 cells |
-| `undo_own` | `Undo` | `Outcome`, restricted to the caller's own strokes |
-| `export_drawing` | `()` | `Drawing` containing only 432 logical colour bytes |
-| `import_drawing` | `Drawing` | `()` once on an uninitialized board, starting at version zero |
+| Callable | Kind | Argument | Result T | Receiver policy |
+| --- | --- | --- | --- | --- |
+| `invite_owner` | Write | `Manage` | `Bytes` | Owner only. Issue, confirm or withdraw. |
+| `invite_guest` | Write | `Join` | `Bytes` | Guest only. Redeem or recover. |
+| `board_read` | Query | `()` | `Board` | Current version and 432 logical colour bytes. |
+| `history_read` | Query | `u64` | `List[Stroke]` | Owner only. Read older strokes for history and replay. |
+| `sketch_small` | Write | `Paint` | `Outcome` | Up to 16 cells. |
+| `paint_full` | Write | `Paint` | `Outcome` | Up to 432 cells. |
+| `undo_own` | Write | `Undo` | `Outcome` | Owner can undo any retained stroke. A guest can undo their own within the approved paint limit. |
+| `export_drawing` | Write | `()` | `Drawing` | Only the 432 logical colour bytes. |
+| `import_drawing` | Write | `Drawing` | `()` | Owner only. Initialize once at version zero. |
 
-All operations except `board_read` are recovered transactions returning
-`Result[T, MosaicError]`. Keep invitation bytes out of logs. They are the
-standard Hirsel codec encodings of the [issuer package](../../os/invitations/README.md)
-types `invitations.Invitation` and `invitations.Receipt`.
+Use the [board port](../web/README.md) for both browser roles. Agents use
+[checked tools](../../docs/app-tools.md) with their own host selections.
+
+For history, pass the board version as an exclusive upper bound on
+zero-based stroke IDs. Rows arrive newest first. The next bound is the
+last row's version minus one. Stop at zero or an empty page. Each page
+contains at most 12 strokes and 864 changed cells in total to fit the
+8 KiB reply. The Store keeps the latest 96 strokes. Start again from a
+new board read if it advances during replay.
+
+Keep invitation bytes out of logs. They are the standard Hirsel codec
+encodings of [issuer](../../os/invitations/README.md) types
+`invitations.Invitation` and `invitations.Receipt`.
 
 1. The owner calls `Issue(offer, recipient, expires_at_ms)`. For a known
    recipient pass the original authenticated authority and subject as a pair.
@@ -52,31 +62,23 @@ A paint request has 16 bytes of request identity, a device name up to 32 bytes
 and a list of pixels with `at`, `from` and `to`. A 17-cell small stroke returns
 `Error(Invalid("small stroke limit is 16 cells"))`.
 
-## Check the App archive
+## Check the created App
 
-The [App](../app.hirsel) hosts the Mosaic Place and exposes `drawing` through
-Runner. In a disposable Keld archive, run these commands from the repository
-root. The locked fetch adds the local `place/invitations.hpkg` pinned by the
-Mosaic workspace to the imported package store.
-
-```sh
-hirsel vendor import . --archive vendor/keld.hpkg-set --package-store .hirsel/keld-store
-hirsel fetch mosaic/place --locked --package-store .hirsel/keld-store
-hirsel pack mosaic/app.hirsel -o mosaic.hpkg --frozen --json --package-store .hirsel/keld-store
-hirsel inspect mosaic.hpkg --json
-```
-
-Compare the two `result.root` values. In the inspected archive,
-`result.plan.connect.exports` should have one Runner endpoint for
-`mosaic/drawing`. The [host adapter](../../tests/journey-hosts/README.md)
-checks the eight entries in `result.permissions.mosaic` against the table
-above. Packaging alone neither deploys the Place nor approves a caller.
-
-## Exercise the receiver
-
-From the Mosaic workspace run the focused consumer with
+From the repository root follow [Frozen inputs](../../README.md#frozen-inputs)
+to populate `STORE`. Use the same compiler and store for the package and
+the host's immutable recipe.
 
 ```sh
-hirsel fetch place
-hirsel test --all place --exact local/mosaic@1/mosaic/invitations_through_first_use --grant Tasks --test-timeout 300
+hirsel check mosaic/place --frozen --package-store "$STORE"
+hirsel test --all mosaic/place --frozen --package-store "$STORE" --grant Clock --grant Random --grant Tasks
+hirsel pack mosaic/place --frozen --package-store "$STORE" -o .hirsel/mosaic.hpkg --json
+hirsel build mosaic/place --emit recipe --frozen --package-store "$STORE" --code-store .hirsel/code
 ```
+
+The offline package archive identifies the source closure in `result.head.root`.
+The recipe identifies executable code. Stage the [web bundle](../../bundle/README.md#mosaic)
+as `web` and publish the Mosaic workspace with package `place` through the
+[Hub](../../os/API.md#publication-recovery). Use the manifest grants in order,
+`Dir(".")`, `ReadOnlyDir("web")`, `Clock`, `Random` and `Tasks`.
+Obtain the live selections from the installed member. Packing alone gives no
+caller access.

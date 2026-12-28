@@ -275,12 +275,8 @@ fn creation(raw: String, saved: PublishedChild, catalog: String) -> Result[Creat
 
 fn adoption_words(saved: PublishedChild, request: Option[String]) -> Result[List[String], String] {
     let source = view saved.source
-    let app = if source.group == "hub" {
-        "headless.hirsel"
-    } else if source.group == "mosaic" {
-        "mosaic/app.hirsel"
-    } else {
-        return Error("unsupported-keld-member")
+    if source.group != "hub" {
+        return Error("created-app-requires-hub-recovery")
     }
     let mut words: List[
         String,
@@ -289,7 +285,7 @@ fn adoption_words(saved: PublishedChild, request: Option[String]) -> Result[List
         "adopt",
         "@recovery-cut/restore.json",
         "--as",
-        take app,
+        "headless.hirsel",
         "--assembly",
         clone(source.assembly),
         "--recipe", "\(source.group)=\(saved.recipe)",

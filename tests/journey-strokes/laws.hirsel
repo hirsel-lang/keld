@@ -61,7 +61,7 @@ fn evidence_contract(before: Board, refused: String) -> Result[(), String] {
         let small = stroke(board, lash, 16)
         let version = board.version + 1
         let reply = "{\"ok\":{\"Applied\":{\"stroke\":\"\(board.version)\",\"version\":\"\(version)\"}}}"
-        let history = "[{\"value\":{\"value\":{\"artist\":\"\(subject)\",\"request\":\"\(small.request)\",\"device\":\"\(small.device)\",\"version\":\(version),\"pixels\":\(small.pixels),\"undoes\":{\"tag\":\"None\"},\"undone_by\":{\"tag\":\"None\"}}}}]"
+        let history = "[{\"artist\":\"\(subject)\",\"request\":\"\(small.request)\",\"device\":\"\(small.device)\",\"version\":\(version),\"pixels\":\(small.pixels),\"undoes\":{\"tag\":\"None\"},\"undone_by\":{\"tag\":\"None\"}}]"
         let after = Board(version, cells: clone(small.cells), history: take history)
         assert(!result.is_ok(observed(id, lash, large, refused, board, after)))
         let accepted = observed(id + 1, lash, small, reply, board, after)?

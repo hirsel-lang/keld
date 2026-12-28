@@ -77,7 +77,16 @@ fn handoff(line: String) -> Result[String, String] {
             return Error("shared-handoff")
         }
         for url in [clone(ada), clone(ben), clone(jo)] {
-            if !string.starts_with(url, "https://") && !string.starts_with(url, "http://") {
+            let Some((scheme, address)) = string.split_once(url, "://") else {
+                return Error("invalid-handoff")
+            }
+            let authority = match string.split_once(address, "/") {
+                Some((host, _)) => host,
+                None => address,
+            }
+            if (scheme != "https" && scheme != "http")
+                || string.is_empty(authority)
+                || string.contains(authority, "@") {
                 return Error("invalid-handoff")
             }
         }

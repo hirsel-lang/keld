@@ -91,7 +91,6 @@ fn browser_credentials_are_compact_and_single_audience() {
         ("codebase", "owner"),
         ("codebase", "reader:dev"),
         ("compiler", "dev"),
-        ("mosaic", "artist"),
     ] {
         let keys = result
             .unwrap(std.jwt.jwks_public(result.unwrap(exercise(["jwks", clone(aud)], fixture()))))
@@ -131,7 +130,7 @@ fn no_defaults_or_arbitrary_claims() {
         ["hex", "other", "admin"],
         ["hex", "agent", "owner"],
         ["hex", "accounts", "personal"],
-        ["hex", "mosaic", "owner"],
+        ["jwks", "mosaic"],
         ["hex", "codebase", "reader:other"],
         ["hex", "hub", "admin", "3600"],
         ["hex", "agent-mcp"],

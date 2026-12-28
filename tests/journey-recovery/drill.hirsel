@@ -191,6 +191,11 @@ fn apply_action(
     )
         ?=> |_| "run"
     commit_cut(mut db, take outcome)?
+    if let Withdraw = action {
+        let Painted = visit(mut db, receiver, [], OwnerStroke)? else {
+            return Error("owner-paint-refused")
+        }
+    }
     excluded(mut db, receiver)?
     if child {
         if let Select(_) = action {

@@ -305,7 +305,9 @@ exercise in [selfhost.mjs](../tests/selfhost.mjs) requires an installed
 fixture and an independent review receipt.
 
 The installed MCP acceptance case requires a clean Hub, an explicitly
-pinned Mosaic birth and a separate artist reader. Withdraw full paint,
+pinned Mosaic birth and independent owner approvals for `board_read` and
+`history_read`. Use the [installed reader](../tests/journey-strokes/README.md)
+to check board and history pages separately from the agent. Withdraw full paint,
 retain small strokes, then reopen the same stores. Verify surviving consent and
 request replay, reapproval, and that a deleted agent's name is refused.
 Check all cells and stroke history independently. No provider is needed.

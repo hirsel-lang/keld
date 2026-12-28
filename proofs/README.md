@@ -12,7 +12,7 @@ store populated. Keep installed tests separate from tests using local doubles.
 | Hub | Publication reply disappears or an upgrade leaves a stale observation | [Receipt readback, saved upgrade and reopen](../os/hub/laws.hirsel) | [Lean](lean/Hub.lean) |
 | Accounts | A delayed edit clears usage, a duplicate claim spends twice, or renewal bypasses a disconnect | [Ledger](../accounts/place/tests.hirsel), [generation](../accounts/place/generation_tests.hirsel), [synthetic renewal](../accounts/place/renewal_tests.hirsel), [reconnect](../tests/accounts-ui.test.mjs) | [TLA+ allowance model](tla/Allowance.tla) |
 | Agents | An agent credential reaches another agent, or a link silently selects a different proposal | [Manager](../agents/manager/tests.hirsel), [author](../agents/session/author.hirsel), [Conversation and optional Dev](../tests/conversation-ui-browser.mjs) | Compare exact issuer, agent name, revision, generation and proposal in the relevant test |
-| Mosaic | A changed paint or undo receives another receipt, or a retry repaints after history eviction | [Store and power cuts](../mosaic/place/laws.hirsel), [browser session](../tests/mosaic.test.mjs) | Two stale artists compared with an independent array model |
+| Mosaic | A retry commits twice, a guest reads owner history, or a lost reply looks successful | [Store and power cuts](../mosaic/place/laws.hirsel), [browser session](../tests/mosaic.test.mjs) | Two stale artists compared with an independent array model |
 
 ## Essentials source check
 
@@ -39,9 +39,9 @@ hirsel test --all agents/manager --frozen --grant Clock --grant Random --grant N
   --filter each_sign_in_reaches --filter only_current_exact_permissions \
   --filter only_pinned_apps
 cd mosaic
-hirsel test --all place --frozen --grant Clock --grant Random --grant Tasks --grant Fs --sim --seeds 8 -j 2 \
-  --filter strokes_are_guarded --filter two_stale_artists --filter only_the_artist \
-  --filter agent_keys_are_separate --filter artist_receipts
+hirsel test --all place --frozen --grant Clock --grant Random --grant Tasks --sim --seeds 8 -j 2 \
+  --filter strokes_are_guarded --filter two_stale_artists \
+  --filter invitations_through_first_use --filter stroke_receipts
 ```
 
 The Codebase and Accounts races enumerate orderings inside each test.
@@ -217,7 +217,7 @@ hirsel test --all dev/codebase/served --frozen --grant Clock --grant Random --gr
 hirsel test --all agents/session --frozen --exact local/agent_session@1/agent/test_codebase_tool_round
 hirsel test --all agents/session --frozen --exact local/agent_session@1/agent/app_permissions_round
 cd mosaic
-hirsel test --all place --frozen --grant Clock --grant Random --grant Tasks --grant Fs
+hirsel test --all place --frozen --grant Clock --grant Random --grant Tasks
 ```
 
 On a disposable project with the editable `improve-discovery` change, the

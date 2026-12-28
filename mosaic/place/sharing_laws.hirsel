@@ -28,6 +28,7 @@ type Attempt =
     Owner(Manage)
     | Guest(Join)
     | Pull
+    | History(u64)
     | Small(Paint)
     | Full(Paint)
     | Back(Undo)
@@ -37,6 +38,7 @@ type Attempt =
 type Observed =
     Packet(Bytes)
     | Image(Board)
+    | Page(List[Stroke])
     | Changed(Outcome)
     | Detached(Drawing)
     | Imported
@@ -47,6 +49,7 @@ fn key_for(op: Attempt) -> String {
         Owner(_) => "invite_owner",
         Guest(_) => "invite_guest",
         Pull => KEY_READ,
+        History(_) => "history_read",
         Small(_) => KEY_SKETCH,
         Full(_) => KEY_PAINT,
         Back(_) => "undo_own",
@@ -126,6 +129,7 @@ fn evaluate(
         Owner(take request) => Ok(Packet(invite_owner(mut tx, t, actor, take request)?)),
         Guest(take request) => Ok(Packet(invite_guest(mut tx, t, actor, take request)?)),
         Pull => Ok(Image(result.unwrap(board_read(tx, t, actor, ())).value?)),
+        History(before) => Ok(Page(result.unwrap(history_read(tx, t, actor, before)).value?)),
         Small(take p) => Ok(Changed(sketch_small(mut tx, t, actor, take p)?)),
         Full(take p) => Ok(Changed(paint_full(mut tx, t, actor, take p)?)),
         Back(take u) => Ok(Changed(undo_own(mut tx, t, actor, take u)?)),
@@ -200,11 +204,6 @@ fn issue(key: String) -> Attempt {
 
 @test
 fn invitations_through_first_use(tasks: Tasks) -> Result[(), String] waits {
-    let install = result
-        .unwrap(trust
-        .installation(["--artist-jwks", "issuer", "--mosaic-origin", "https://draw.test"]))
-    assert(install.artist == "issuer" && install.origins == ["https://draw.test"])
-    assert(result.is_err(trust.installation(["--artist-jwks", "first", "--artist-jwks", "second"])))
     let (clock, _) = provide.clock(1000, 0)
     let random = provide.random(83)
     let checked = checked_mosaic()
@@ -289,25 +288,12 @@ fn invitations_through_first_use(tasks: Tasks) -> Result[(), String] waits {
                 assert(inverse == Receipt(stroke: 1, version: 2))
             }
             let _ = visit(mut db, f, jo, 20, Back(back(3, 1)))
-            let written = result
-                .unwrap(store.run(
-                mut db,
-                None,
-                store.copy_env(h),
-                fn(mut tx: store.Tx, t: Tables) -> Result[(), store.Error] {
-                    let secret_row = AgentReceipt(
-                        call: b"private",
-                        stroke: 0,
-                        version: 1,
-                        cells: 16,
-                    )
-                    store.put(mut tx, t.receipts, "private", secret_row)
-                },
-            ))
-            let Committed(saved) = take written else {
-                return Error("private receipt")
+            denied(visit(mut db, f, jo, 43, History(3)))
+            let Page(page) = visit(mut db, f, owner, 44, History(2)) else {
+                return Error("owner history")
             }
-            result.unwrap(store.durable(mut db, saved.ticket))
+            assert(page[0].version == 2 && page[0].undoes == Some(0))
+            assert(page[1].version == 1 && page[1].pixels == strip(1, 16).pixels)
             let transfer = packet(visit(mut db, f, owner, 21, issue("export_drawing")))
             let _ = visit(mut db, f, ben, 22, Guest(Redeem(clone(transfer))))
             let Detached(take drawing) = visit(mut db, f, ben, 23, Export) else {
@@ -330,6 +316,14 @@ fn invitations_through_first_use(tasks: Tasks) -> Result[(), String] waits {
             assert(newer.version == 4 && newer.cells[431] == 11u8)
             denied(visit(mut db, f, ben, 31, Pull))
             denied(visit(mut db, f, ben, 32, Small(strip(5, 1))))
+            let Changed(Applied(removed)) = visit(mut db, f, owner, 45, Back(back(6, 3))) else {
+                return Error("owner undo")
+            }
+            assert(removed == Receipt(stroke: 4, version: 5))
+            let Image(restored) = visit(mut db, f, jo, 46, Pull) else {
+                return Error("read after owner undo")
+            }
+            assert(restored.version == 5 && restored.cells[431] == 0u8)
             f.generation += 1
             denied(visit(mut db, f, jo, 33, Pull))
             denied(visit(mut db, f, jo, 34, Small(strip(1, 16))))
@@ -365,7 +359,6 @@ fn invitations_through_first_use(tasks: Tasks) -> Result[(), String] waits {
         None,
         store.copy_env(h),
         fn(mut tx: store.Tx, t: Tables) -> Result[(), store.Error] {
-            assert(!store.contains(tx, t.receipts, "private")?)
             assert(!store.contains(tx, t.requests, rid(1))?)
             assert(option.is_none(stored(tx, t, 0)))
             Ok(())

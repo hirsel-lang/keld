@@ -1,120 +1,153 @@
 import {test} from "node:test";
-import {spawnSync} from "node:child_process";
-import {createPrivateKey, createPublicKey} from "node:crypto";
-import {mkdtemp, readFile, readdir, rm, stat} from "node:fs/promises";
-import {tmpdir} from "node:os";
-import {join} from "node:path";
 import assert from "node:assert/strict";
+import {once} from "node:events";
 import {setImmediate as settle} from "node:timers/promises";
-import {CELLS, KEEP, Session} from "../mosaic/web/model.js";
+import {openBoard, receivePort} from "../mosaic/web/entry.js";
+import {CELLS, Session, rewind} from "../mosaic/web/model.js";
 
 const pixel = {at: 0, from: 0, to: 4};
 const some = value => ({tag: "Some", value});
 const none = {tag: "None"};
-function row(id, request, pixels, undoes = none) {
-  return {key: BigInt(id), value: some({
-    version: BigInt(id + 1), device: "tablet", request, pixels, undoes, undone_by: none,
-  })};
+const applied = version => ({tag: "Ok", value: {tag: "Applied", value: {stroke: version - 1n, version}}});
+const board = (version, colour = 0) => ({version, cells: new Uint8Array(CELLS).fill(colour, 0, 1)});
+function row(version, request, pixels, undoes = none) {
+  return {version, device: "tablet", request, pixels, undoes, undone_by: none};
 }
 
-function tablet(beforeLoss) {
-  const calls = [], notices = [];
-  let serial = 0;
-  const session = new Session({
-    state: () => "open",
-    async call(name, args) {
-      calls.push(name);
-      if (calls.length === 1) beforeLoss(session, args);
-      throw Object.assign(new Error("lost reply"), {code: "unknown_outcome"});
-    },
-  }, {device: "tablet", random: n => new Uint8Array(n).fill(++serial)});
-  session.subscribe(event => { if (event.type === "notice") notices.push(event.text); });
-  return {session, calls, notices};
-}
-
-test("a lost paint reply after history eviction cannot repaint a cell restored by another artist", async () => {
-  const {session, calls, notices} = tablet((s, args) => {
-    s.onStrokes([row(0, args.request, args.pixels)]);
-    // The paint is now outside the server's deduplication window. The
-    // original guard would pass again because another artist erased it.
-    s.onStrokes(Array.from({length: KEEP}, (_, i) => row(i + 1, new Uint8Array(16).fill(i + 2),
-      i === 0 ? [{at: 0, from: 4, to: 0}] : [{at: i, from: 0, to: 2}])));
-    const cells = new Uint8Array(CELLS);
-    cells.fill(2, 1, KEEP);
-    s.onBoard([{key: "main", value: some({version: BigInt(KEEP + 1), cells})}]);
-  });
-  session.paint([pixel]);
-  await settle();
-  assert.deepEqual(calls, ["paint"]);
-  assert.equal(session.display()[0], 0);
-  assert.equal(session.pending(), 0);
-  assert.match(notices.at(-1), /unconfirmed/i);
+test("only the parent connects the board and a second port cannot replace the first", async t => {
+  const win = new EventTarget();
+  const ready = [];
+  win.parent = {postMessage: message => ready.push(message)};
+  const first = new MessageChannel(), second = new MessageChannel();
+  t.after(() => [first, second].forEach(c => { c.port1.close(); c.port2.close(); }));
+  const port = receivePort(win);
+  const connect = (source, ...ports) => win.dispatchEvent(Object.assign(new Event("message"), {
+    source, ports, data: {type: "mosaic-connect"},
+  }));
+  connect({}, second.port1);
+  connect(win.parent, second.port1, first.port1);
+  connect(win.parent, first.port1);
+  connect(win.parent, second.port1);
+  (await port).postMessage("drawing");
+  assert.deepEqual(await once(first.port2, "message"), ["drawing"]);
+  assert.deepEqual(ready, [{type: "mosaic-ready"}]);
 });
 
-test("a matching subscribed stroke settles a lost reply once, even before the board advances", async () => {
-  const {session, calls, notices} = tablet((s, args) => s.onStrokes([row(0, args.request, args.pixels)]));
+async function connected(t, role, handle, timeout = 1000) {
+  const {port1, port2} = new MessageChannel();
+  t.after(() => { port1.close(); port2.close(); });
+  port2.onmessage = ({data}) => {
+    if (data.op === "open") return port2.postMessage({id: data.id, value: {role, board: board(0n)}});
+    if (data.op !== "close") handle(data, port2);
+  };
+  const session = new Session(await openBoard(port1, timeout), {device: "tablet"});
+  t.after(() => session.close());
+  await session.open();
+  return session;
+}
+
+function event(session, when) {
+  return new Promise(resolve => {
+    const stop = session.subscribe(e => {
+      if (when(e)) { stop(); resolve(e); }
+    });
+  });
+}
+
+test("a board push cannot confirm a lost stroke and a retry recovers the identical request", async t => {
+  let first, retry;
+  const session = await connected(t, "guest", (data, port) => {
+    if (!first) {
+      first = data;
+      port.postMessage({op: "board", value: board(1n, 4)});
+    } else {
+      retry = data;
+      port.postMessage({id: data.id, value: applied(1n)});
+    }
+  }, 100);
+  const warning = event(session, e => e.type === "notice");
   session.paint([pixel]);
-  await settle();
-  assert.deepEqual(calls, ["paint"]);
+  assert.match((await warning).text, /unconfirmed/i);
+  assert.equal(session.version, 1);
+  assert.equal(session.pending(), 1);
+  assert.equal(session.undoLast(), false);
+  assert.equal(first.id, Buffer.from(first.args.request).toString("hex"));
+  session.device = "renamed";
+  const recovered = event(session, () => !session.pending());
+  session.retry();
+  await recovered;
+  assert.deepEqual(retry, first);
   assert.deepEqual(session.mine, [0]);
-  assert.equal(session.pending(), 0);
   assert.equal(session.display()[0], 4);
-  assert.deepEqual(notices, []);
 });
 
-test("a remote undo arriving before the reply keeps the original stroke off the undo stack", async () => {
-  const {session, calls} = tablet((s, args) => {
-    const painted = row(0, args.request, args.pixels);
-    painted.value.value.undone_by = some(1n);
-    s.onStrokes([painted, row(1, new Uint8Array(16), [{at: 0, from: 4, to: 0}], some(0n))]);
-    s.onBoard([{key: "main", value: some({version: 2n, cells: new Uint8Array(CELLS)})}]);
+for (const lost of ["port closed", "board access withdrawn"]) {
+  test(`${lost} with an outstanding undo leaves the write unconfirmed`, async t => {
+    const session = await connected(t, "owner", ({id, op, args}, port) => {
+      if (op === "stroke") {
+        port.postMessage({id, value: applied(1n)});
+        port.postMessage({op: "board", value: board(1n, 4)});
+      } else if (op === "history") {
+        port.postMessage({id, value: [row(args, new Uint8Array(16), [pixel])]});
+      } else if (op === "undo") {
+        if (lost === "port closed") port.close();
+        else port.postMessage({op: "board", error: {code: "forbidden", message: "Withdrawn."}});
+      }
+    });
+    const loaded = event(session, e => e.type === "history");
+    session.paint([pixel]);
+    await loaded;
+    const warning = event(session, e => e.type === "notice");
+    assert.ok(session.undoLast());
+    assert.match((await warning).text, /unconfirmed/i);
+    assert.equal(session.pending(), 1);
+    assert.deepEqual(session.redos, []);
+    assert.equal(session.display()[0], 4);
   });
+}
+
+test("owner replay crosses page boundaries and an undo before the reply retires the original", async () => {
+  let push, finish, submitted;
+  const source = {
+    role: "owner",
+    watchBoard(next) { push = next; next(board(0n)); return () => {}; },
+    stroke(args) { submitted = args; return new Promise(resolve => { finish = resolve; }); },
+    undo() { assert.fail("stroke was already undone"); },
+    history(before) {
+      if (before === 2n) return [row(2n, new Uint8Array(16), [{at: 0, from: 4, to: 0}], some(0n))];
+      assert.equal(before, 1n);
+      return [{...row(1n, submitted.request, [pixel]), undone_by: some(1n)}];
+    },
+    close() {},
+  };
+  const session = await new Session(source).open();
   session.paint([pixel]);
+  await push(board(2n));
+  finish(applied(1n));
   await settle();
-  assert.deepEqual(calls, ["paint"]);
   assert.equal(session.undoLast(), false);
   assert.equal(session.display()[0], 0);
+  assert.equal(rewind(session.cells, 2, session.strokes, 1)[0], 4);
+  assert.equal(rewind(session.cells, 2, session.strokes, 0)[0], 0);
+  await session.close();
 });
 
-test("an unrelated stroke with the same id cannot confirm an undo", async () => {
-  const {session, calls, notices} = tablet((s, args) =>
-    s.onStrokes([row(1, args.request, [{at: 0, from: 4, to: 0}])]));
-  session.onStrokes([row(0, new Uint8Array(16), [pixel])]);
-  session.undo(0);
+test("a stale stroke keeps a competing colour and gives the remaining cells a fresh request", async () => {
+  const calls = [];
+  const session = await new Session({
+    role: "guest",
+    watchBoard(next) { next(board(0n)); return () => {}; },
+    async stroke(args) {
+      calls.push(args);
+      if (calls.length === 1) return {tag: "Ok", value: {tag: "Clashed", value: {version: 1n, cells: [1]}}};
+      return applied(2n);
+    },
+    undo() {}, close() {},
+  }).open();
+  session.paint([pixel, {...pixel, at: 1}]);
   await settle();
-  assert.deepEqual(calls, ["undo"]);
-  assert.deepEqual(session.redos, []);
-  assert.match(notices.at(-1), /unconfirmed/i);
-});
-
-test("each Mosaic installation has fresh trust and identical Place sources", async t => {
-  const root = await mkdtemp(join(tmpdir(), "mosaic-install-"));
-  t.after(() => rm(root, {recursive: true, force: true}));
-  const keys = new Set();
-  for (const name of ["ada", "ben"]) {
-    const dir = join(root, name);
-    const stage = () => spawnSync(process.execPath, ["tests/mosaic.live.mjs", "stage", dir], {
-      cwd: new URL("../", import.meta.url), encoding: "utf8", timeout: 5000,
-    });
-    const run = stage();
-    assert.equal(run.status, 0, run.stderr);
-    assert.deepEqual((await readdir(join(dir, "ws"))).sort(), ["app.hirsel", "hirsel.hdata", "hirsel.lock", "place"]);
-    assert.deepEqual(await readFile(join(dir, "ws/app.hirsel")), await readFile(new URL("../mosaic/app.hirsel", import.meta.url)));
-    for (const entry of await readdir(join(dir, "ws/place"))) {
-      assert.deepEqual(await readFile(join(dir, "ws/place", entry)),
-        await readFile(new URL("../mosaic/place/" + entry, import.meta.url)));
-    }
-    const file = join(dir, "key.json");
-    assert.equal((await stat(dir)).mode & 0o777, 0o700);
-    assert.equal((await stat(file)).mode & 0o777, 0o600);
-    const saved = await readFile(file, "utf8");
-    const privateKey = createPrivateKey({key: JSON.parse(saved), format: "jwk"});
-    const {x} = createPublicKey(privateKey).export({format: "jwk"});
-    keys.add(x);
-    assert.deepEqual(JSON.parse(await readFile(join(dir, "artist.json"), "utf8")),
-      {keys: [{kty: "OKP", crv: "Ed25519", alg: "EdDSA", x}]});
-    assert.notEqual(stage().status, 0);
-    assert.equal(await readFile(file, "utf8"), saved);
-  }
-  assert.equal(keys.size, 2);
+  assert.deepEqual(calls[1].pixels, [pixel]);
+  assert.notDeepEqual(calls[1].request, calls[0].request);
+  assert.deepEqual(session.mine, [1]);
+  await session.close();
 });

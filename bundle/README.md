@@ -88,16 +88,14 @@ together without replacing an existing `out/web`.
 
 ### Mosaic
 
-Build the Hirsel UI view before staging `mosaic/web`. Generate the service SDK
-inside Mosaic's workspace. The UI compute SDK lives separately under `web/ui/sdk`.
+Build the Hirsel UI view before staging `mosaic/web`. The bundle includes
+the UI compute SDK and [board port](../mosaic/web/README.md). Stage the
+result as the created App’s read-only `web` tree.
 
 ```sh
 node mosaic/ui/build.mjs
-mkdir -p "$STAGE/input/mosaic" "$STAGE/input/dev" "$STAGE/input/clients/mosaic" "$STAGE/out"
+mkdir -p "$STAGE/input/mosaic" "$STAGE/out"
 cp -R mosaic/web "$STAGE/input/mosaic/"
-cp -R dev/bindings "$STAGE/input/dev/"
-(cd mosaic && hirsel sdk ts place --browser-only --output sdk/mosaic)
-cp -R mosaic/sdk "$STAGE/input/clients/mosaic/"
 (cd "$STAGE" && ./bundle mosaic)
 ```
 
@@ -113,13 +111,13 @@ desktop handler with `hirsel test --all dev/desktop/place --grant Fs --exact loc
 | conversation | conversation/web, essentials-ui, web/lib and dev/bindings | agent, accounts |
 | inbox | inbox/web, essentials-ui, web/lib and dev/bindings | codebase |
 | surface | surface/web, essentials-ui, web/lib and dev/bindings | codebase |
-| mosaic | mosaic/web and dev/bindings | mosaic |
+| mosaic | mosaic/web | none |
 | dev | dev/web, web/lib and dev/bindings | codebase |
 | dev-compiler | dev/web, web/lib and dev/bindings | codebase, compiler |
 
 [views.hirsel](views.hirsel) lists every selected file. Preserve these relative
 paths. Only Dev takes its index from `dev/bindings/index.html`. Accounts,
-Conversation, Inbox, Surface and Mosaic use the shared start and wire modules with a fixed
+Conversation, Inbox and Surface use the shared start and wire modules with a fixed
 per-view registration. New apps and files require an explicit inventory change.
 There is no discovery or recursive copy.
 
@@ -139,8 +137,8 @@ copy of the shared client so the assembler can check exact byte agreement.
 
 [sdk.hirsel](sdk.hirsel) checks the reviewed browser module inventory, the
 version 2 manifest and its component-specific entry identity. The copy of the
-manifest in the generated `codec.js`, which `entries.js` reads, must match. Mosaic requires its board query and
-uses the artist subject. Review the inventory and `codec.js` format when upgrading
+manifest in the generated `codec.js`, which `entries.js` reads, must match.
+Review the inventory and `codec.js` format when upgrading
 Hirsel. Limits are 16 KiB per module list, 2 MiB per SDK manifest, 8 MiB per
 other file and 32 MiB for the assembled tree. Inputs must be nonempty regular
 files. Only the two Geist fonts and the compute Wasm module in each reviewed

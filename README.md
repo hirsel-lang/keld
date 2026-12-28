@@ -16,9 +16,12 @@ Accounts, Mosaic and Loops also have separate bundles. The Hub, Agents,
 Accounts and Analysis services retain their own grants. Home, Mosaic, invitations,
 Essentials and the [journey viewer](journey-viewer/README.md) use Hirsel UI. Browser adapters
 and automation use JavaScript. The [root workspace](hirsel.hdata) owns Desktop
-and those services. [Mosaic](mosaic/app.hirsel) and [Calendar](calendar/app.hirsel) are optional
+and those services. [Mosaic](mosaic/place/SHARING.md) and [Calendar](calendar/app.hirsel) are optional
 examples with independent workspaces. The [installation test](tests/journey-hosts/README.md)
 adds them separately to disposable homes. Neither ships with Essentials.
+The Hub creates Mosaic from its Place package and [web bundle](bundle/README.md#mosaic).
+Owners and guests draw through a [board port](mosaic/web/README.md) backed by
+host permission offers. Agents use those same offers through their own grants.
 
 | Task | Native entry point |
 | --- | --- |
@@ -62,9 +65,8 @@ For the [two-host journey](docs/showcase.md), use the same kit revision on
 both hosts. Record that revision alongside the Keld commit.
 
 Mosaic needs Runner’s live grant binding (`2d0f5f3ea2c`) and guest recovery
-(`1736e36f1f6`). If `sharing.hirsel` reports unknown fields on `GrantOrigin`,
-check the kit’s Store and Runner versions. Packing the App needs cross-module
-Place offer resolution (`cde6c3726d3`). Serving the headless Hub through
+(`1736e36f1f6`). See [Check the created App](mosaic/place/SHARING.md#check-the-created-app)
+for the offline package and recipe commands. Serving the headless Hub through
 `hirsel dev` needs entry selection (`5d44079b39d`).
 
 The [vendor archive](vendor/README.md) contains the pinned Lash revision,
@@ -148,6 +150,7 @@ Each test run must approve every grant kind its package's tests declare with
 
 ```sh
 hirsel test --all owner --frozen
+hirsel test --all mosaic/place --frozen --grant Clock --grant Random --grant Tasks
 hirsel test --all bundle --frozen --grant Fs
 hirsel test --all os/hub --frozen --grant Clock --grant Random --grant Tasks --grant Fs
 hirsel test --all agents/manager --frozen --grant Clock --grant Random --grant Net
@@ -157,7 +160,7 @@ hirsel test --all dev/codebase/cli --frozen --grant Fs
 hirsel test --all dev/desktop/place --frozen
 ```
 
-The served Codebase, session and Mosaic integration laws need the installed
+The served Codebase and session integration laws need the installed
 Places harness. The [workspace law](dev/analysis/cli/inputs_test.hirsel)
 needs the registered Compiler worker, checked images and read-only input grants.
 [Agents](agents/API.md#tests) describes the isolated authoring fixture.

@@ -39,8 +39,8 @@ fn plan(view_name: String) -> Result[Plan, String] {
         "mosaic" => Ok(Plan(
             app: "mosaic",
             assets: ["app.css", "app.js", "entry.js", "model.js"],
-            clients: ["mosaic"],
-            registration: b"export const view = Object.freeze({\n  app: \"mosaic\",\n  subject: \"artist\",\n  load: async () => ({\n    \"mosaic\": await import(\"../sdk/mosaic/entries.js\"),\n  }),\n});\n",
+            clients: [],
+            registration: b"",
         )),
         "dev"
             | "dev-compiler" => Ok(Plan(

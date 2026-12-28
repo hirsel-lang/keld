@@ -8,11 +8,11 @@ cleanup. Run everything on the machine that owns the disposable Store.
 ## Build and exercise the Store
 
 The drill needs the Hub's internal transaction handlers, the invitation row
-and Mosaic's paint and read operations. Its manifest compiles the original
+and Mosaic's checked paint and read offers. Its manifest compiles the original
 source files together with the consumer. The scratch package keeps
 Mosaic's name because Runner checks the package-qualified operation
-fingerprints. Stage it in a separate directory so the application manifest
-and trust stay intact. Use a rolling kit with Store tools, platform guest
+fingerprints. Stage it in a separate directory so the application manifests
+stay intact. Use a rolling kit with Store tools, platform guest
 support and `store.bound_grant`, from a Keld archive with the Mosaic receiver.
 
 ```sh
@@ -35,7 +35,8 @@ cd "$work"
 Mosaic owns the invitation table. The drill checks the sketch offer against
 the operations registered with Runner, saves a confirmed reference and a
 Home repair intent, and lets Ben redeem and paint through Mosaic. It captures
-the open Store, withdraws Ben and commits a different stroke. After reopening
+the open Store, withdraws Ben and commits a different stroke through a
+separate owner `paint_full` grant. After reopening
 the source it restores the exact earlier boundary to a fresh StoreId and
 verifies the restore origin.
 
@@ -88,10 +89,12 @@ Keep the same physical working directory, exported `PWD`, backup custody
 and sealing configuration throughout. Use one fresh run directory per
 group. The CLI must have the original composition, reviewed code under
 `.hirsel/code` and packages under `.hirsel/keld-store`. The helper selects
-`headless.hirsel` for `hub` and `mosaic/app.hirsel` for `mosaic`, with the
-original `deploy.trusted=true` setting. Use this flow only for sources
-deployed with those settings. A Hub backup covers its references. The
-drawing and guest sessions belong to Mosaic and need their own capture.
+`headless.hirsel` for `hub` with the original `deploy.trusted=true` setting.
+A Hub backup covers its references. The drawing and guest sessions belong
+to Mosaic and need their own capture. A created App requires recovery under
+its owning Hub. The standalone adoption command refuses that case. The
+Store drill above exercises the receiver after restore without claiming
+that the host has adopted a created App.
 
 ### Capture before withdrawal
 

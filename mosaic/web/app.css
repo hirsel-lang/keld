@@ -9,3 +9,4 @@ body { background: #f5f4f0; color: #192a32; font: 16px/1.5 system-ui, sans-serif
 @media (prefers-color-scheme: dark) {
   body { background: #0d0f16; color: #e6ecf8; }
 }
+.mosaic-stage > button { position: absolute; bottom: 1rem; left: 50%; transform: translateX(-50%); min-height: 44px; padding: 0 1rem; font: inherit; }

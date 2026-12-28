@@ -106,13 +106,6 @@ test("a distinct opted-in app connects with exact validated metadata and no impl
   }, hyphenView, hyphenOrigin);
   assert.equal(hyphen["field-notes"].sub, "editor_1");
 
-  const mosaicOrigin = "https://mosaic.test";
-  const mosaic = connections({
-    version: 1, app: "mosaic", browser: mosaicOrigin,
-    mosaic: {url: "wss://m1.test/hirsel", token: issue("mosaic", "artist")},
-  }, {app: "mosaic", subject: "artist"}, mosaicOrigin);
-  assert.equal(mosaic.mosaic.sub, "artist");
-
   // Opt-in apps are never hardcoded as bare strings, and invalid/reserved descriptors are refused.
   for (const badView of [
     "mosaic", "notes", "dev", "loops", "", null, [],

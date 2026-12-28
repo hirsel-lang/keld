@@ -10,20 +10,12 @@ pub const CELLS: u64 = 432u64
 
 pub const COLOURS: u8 = 12u8
 
-// History keeps the last KEEP strokes. Undo and artist request replay reach only those.
+// History keeps the last KEEP strokes. Undo and request replay reach only those.
 pub const KEEP: u64 = 96u64
 
 pub const DEVICE_MAX: u64 = 32u64
 
 pub const REQUEST_BYTES: u64 = 16u64
-
-pub const ISSUER: u8 = 2u8
-
-pub const ISSUER_URL: String = "keld"
-
-pub const AUDIENCE: String = "mosaic"
-
-pub const SUBJECT: String = "artist"
 
 pub const PLACE_BYTES: u64 = 16777216u64
 
@@ -80,13 +72,10 @@ pub type Outcome: codec + send = Applied(Receipt) | Clashed(Clash)
 
 pub type MosaicError: codec + send = Forbidden | Invalid(String) | Missing(String) | Stale | Store
 
-pub type Access: codec + send = Allowed | Refused
-
 pub opaque type Tables: shareable + send {
     boards: store.Table[String, Board],
     strokes: store.SeqTable[Stroke],
     requests: store.Table[Bytes, u64],
-    receipts: store.Table[String, AgentReceipt],
     invitations: invitations.Tables,
     sessions: store.Table[(Bytes, u64), invitations.Receipt],
 }
@@ -101,11 +90,6 @@ pub fn schema(mut d: store.Declare) -> Result[Tables, store.Error] {
     let strokes = store.finish_seq(mut d, take strokes)?
     let requests: store.TableDecl[Bytes, u64] = store.declare_table(mut d, "requests")?
     let requests = store.finish(mut d, take requests)?
-    let receipts: store.TableDecl[
-        String,
-        AgentReceipt,
-    ] = store.declare_table(mut d, "agent_receipts")?
-    let receipts = store.finish(mut d, take receipts)?
     let sessions: store.TableDecl[
         (Bytes, u64),
         invitations.Receipt,
@@ -114,14 +98,9 @@ pub fn schema(mut d: store.Declare) -> Result[Tables, store.Error] {
         boards: take boards,
         strokes: take strokes,
         requests: take requests,
-        receipts: take receipts,
         invitations: invitations.schema(mut d)?,
         sessions: store.finish(mut d, take sessions)?,
     ))
-}
-
-pub fn is_artist(caller: runner.Caller) -> bool {
-    caller.issuer == ISSUER && caller.subject == string.as_bytes(SUBJECT)
 }
 
 fn blank() -> Board {
@@ -191,7 +170,7 @@ fn check_pixels(pixels: List[Pixel]) -> Result[(), MosaicError] {
     Ok(())
 }
 
-// Artist requests are retained only while their stroke is in history.
+// Requests are retained only while their stroke is in history.
 // Match an undo by its original target and a paint by its exact pixels.
 fn replayed(
     tx: store.Tx,
@@ -259,18 +238,6 @@ fn commit(
     Ok(Receipt(stroke: id, version: version))
 }
 
-fn paint(
-    mut tx: store.Tx,
-    t: Tables,
-    caller: runner.Caller,
-    take p: Paint,
-) -> Result[Outcome, MosaicError] {
-    if !is_artist(caller) {
-        return Error(Forbidden)
-    }
-    apply_paint(mut tx, t, caller, take p, CELLS)
-}
-
 fn apply_paint(
     mut tx: store.Tx,
     t: Tables,
@@ -305,24 +272,12 @@ fn apply_paint(
 
 // Undo writes the inverse stroke, and only while every cell still shows what the
 // stroke painted. Undoing an undo restores the original and marks it live again.
-fn undo(
-    mut tx: store.Tx,
-    t: Tables,
-    caller: runner.Caller,
-    take u: Undo,
-) -> Result[Outcome, MosaicError] {
-    if !is_artist(caller) {
-        return Error(Forbidden)
-    }
-    apply_undo(mut tx, t, caller, take u, CELLS)
-}
-
 fn apply_undo(
     mut tx: store.Tx,
     t: Tables,
     caller: runner.Caller,
     take u: Undo,
-    limit: u64,
+    access: Access,
 ) -> Result[Outcome, MosaicError] {
     check_request(u.request, u.device)?
     if let Some(done) = replayed(tx, t, caller, u.request, u.device, Some(u.stroke), [])? {
@@ -331,8 +286,10 @@ fn apply_undo(
     let Some(target) = store.seq_fetch(tx, t.strokes, u.stroke) ?=> |_| Store else {
         return Error(Missing("stroke"))
     }
-    if !is_artist(caller) && (target.artist != caller.subject || list.len(target.pixels) > limit) {
-        return Error(Forbidden)
+    if let Invited(limit) = access {
+        if target.artist != caller.subject || list.len(target.pixels) > limit {
+            return Error(Forbidden)
+        }
     }
     if let Some(_) = target.undone_by {
         return Error(Stale)
@@ -380,120 +337,7 @@ fn apply_undo(
     Ok(Applied(take receipt))
 }
 
-fn covered(
-    added: Result[(), store.Error],
-    take selected: runner.CoverSet,
-) -> Result[runner.Answer[Access], Capacity] {
-    match added {
-        Ok(()) => Ok(runner.Answer(value: Allowed, covers: take selected)),
-        Error(Full(Allocation(c))) => Error(c),
-        Error(
-            store.Held
-                | store.NotFound
-                | store.Corrupt(..)
-                | store.Unsupported(..)
-                | store.Io(..)
-                | store.Poisoned(..)
-                | store.JournalStopped(..)
-                | store.Full(
-                    store.Journal(..)
-                        | store.Resident(..)
-                        | store.Allocation(..)
-                        | store.Cache(..)
-                        | store.Slots(..)
-                        | store.Pins(..)
-                        | store.Register(..)
-                        | store.OpeningShare(..)
-                        | store.Workspace(..)
-                        | store.Lanes(..),
-                )
-                | store.Limit(..)
-                | store.Schema(..)
-                | store.Stale(..)
-                | store.Decode(..)
-                | store.Exists(..)
-                | store.Missing(..)
-                | store.Changed(..)
-                | store.Conflict(..)
-                | store.Undeclared(..)
-                | store.NoLevel(..)
-                | store.Behind(..)
-                | store.Gone(..)
-                | store.Unseen(..)
-                | store.Diverged(..)
-                | store.Foreign
-                | store.MigrationFault
-                | store.BelowFloor
-                | store.ExportDirectory
-                | store.Fenced(..)
-                | store.Lost
-                | store.Superseded(..)
-                | store.Undecided
-                | store.Declared(..)
-                | store.NotCurrent(..)
-                | store.Endpoint(..)
-                | store.HistoryMissing(..)
-                | store.Reclaimed(..)
-                | store.Retired
-                | store.PlaceRemoved
-                | store.Remote(..)
-                | store.Missed
-                | store.Tiered(..)
-                | store.NotReady(..)
-                | store.Drift(..)
-                | store.LimitsDiffer(..)
-                | store.Attached(..)
-                | store.Stream(..)
-                | store.Latched(..)
-                | store.UnsupportedDescribeVersion(..)
-                | store.PlanMismatch(..)
-                | store.ValidationFailed(..)
-                | store.NewStore(..)
-                | store.WindowsBacked(..)
-                | store.WindowOpen(..)
-                | store.IndexRevision(..),
-        ) => fail("mosaic: a cover's bounds do not encode"),
-    }
-}
-
-fn board(
-    _tx: store.Tx,
-    t: Tables,
-    caller: runner.Caller,
-    take _input: (),
-) -> Result[runner.Answer[Access], Capacity] {
-    let mut selected = runner.covers()
-    if !is_artist(caller) {
-        return Ok(runner.Answer(value: Refused, covers: take selected))
-    }
-    covered(runner.cover(mut selected, "board", t.boards, Unbounded, Unbounded), take selected)
-}
-
-fn strokes(
-    _tx: store.Tx,
-    t: Tables,
-    caller: runner.Caller,
-    take _input: (),
-) -> Result[runner.Answer[Access], Capacity] {
-    let mut selected = runner.covers()
-    if !is_artist(caller) {
-        return Ok(runner.Answer(value: Refused, covers: take selected))
-    }
-    covered(
-        runner.cover_seq(mut selected, "strokes", t.strokes, Unbounded, Unbounded),
-        take selected,
-    )
-}
-
-fn board_table(t: Tables) -> store.Table[String, Board] {
-    clone(t.boards)
-}
-
-fn strokes_table(t: Tables) -> store.SeqTable[Stroke] {
-    clone(t.strokes)
-}
-
-pub fn register(mut r: runner.Registry[Keys, Tables]) -> Result[(), runner.RegisterError] {
+pub fn register(mut r: runner.Registry[(), Tables]) -> Result[(), runner.RegisterError] {
     runner.on_permission(mut r, code.describe(permit))?
     runner.transact_recovered(
         mut r,
@@ -515,6 +359,13 @@ pub fn register(mut r: runner.Registry[Keys, Tables]) -> Result[(), runner.Regis
         READ_BYTES,
         runner.DEFAULT_STEPS,
     )?
+    runner.query_as(
+        mut r,
+        code.describe(history_read),
+        runner.slots(),
+        READ_BYTES,
+        runner.DEFAULT_STEPS,
+    )?
     runner.transact_recovered(mut r, code.describe(paint_full), WRITE_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_recovered(
         mut r,
@@ -532,28 +383,6 @@ pub fn register(mut r: runner.Registry[Keys, Tables]) -> Result[(), runner.Regis
         mut r,
         code.describe(import_drawing),
         WRITE_BYTES,
-        runner.DEFAULT_STEPS,
-    )?
-    runner.transact_recovered(mut r, code.describe(paint), WRITE_BYTES, runner.DEFAULT_STEPS)?
-    runner.transact_recovered(mut r, code.describe(undo), WRITE_BYTES, runner.DEFAULT_STEPS)?
-    runner.transact_recovered(
-        mut r,
-        code.describe(agent_action),
-        WRITE_BYTES,
-        runner.DEFAULT_STEPS,
-    )?
-    runner.query_as(
-        mut r,
-        code.describe(board),
-        runner.table_slot("board", code.describe(board_table))?,
-        READ_BYTES,
-        runner.DEFAULT_STEPS,
-    )?
-    runner.query_as(
-        mut r,
-        code.describe(strokes),
-        runner.seq_slot("strokes", code.describe(strokes_table))?,
-        READ_BYTES,
         runner.DEFAULT_STEPS,
     )
 }

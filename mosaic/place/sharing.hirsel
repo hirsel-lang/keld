@@ -104,8 +104,7 @@ pub fn invite_owner(
     take command: Manage,
 ) -> Result[Bytes, MosaicError] {
     let origin = bound(tx, caller, "invite_owner")?
-    let owner: std.codec.Codec[platform.OperatorIdentity] = std.codec.of()
-    if result.is_err(std.codec.decode(owner, origin.caller)) {
+    if guest(origin) {
         return Error(Forbidden)
     }
     match take command {
@@ -205,10 +204,17 @@ pub fn invite_guest(
     }
 }
 
-fn access(tx: store.Tx, t: Tables, caller: runner.Caller, key: String) -> Result[u64, MosaicError] {
+type Access = OwnerAccess | Invited(u64)
+
+fn access(
+    tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    key: String,
+) -> Result[Access, MosaicError] {
     let origin = bound(tx, caller, key)?
     if !guest(origin) {
-        return Ok(CELLS)
+        return Ok(OwnerAccess)
     }
     let who = invitations.authenticated(caller) ?=> |_| Forbidden
     let offers = main.app_permissions()
@@ -234,13 +240,13 @@ fn access(tx: store.Tx, t: Tables, caller: runner.Caller, key: String) -> Result
         )
             ?=> |_| Store
         if live {
-            return Ok(
+            return Ok(Invited(
                 if selected == KEY_SKETCH {
                     SKETCH_CELLS
                 } else {
                     CELLS
                 },
-            )
+            ))
         }
     }
     Error(Forbidden)
@@ -252,6 +258,6 @@ pub fn undo_own(
     caller: runner.Caller,
     take command: Undo,
 ) -> Result[Outcome, MosaicError] {
-    let limit = access(tx, t, caller, "undo_own")?
-    apply_undo(mut tx, t, caller, take command, limit)
+    let rights = access(tx, t, caller, "undo_own")?
+    apply_undo(mut tx, t, caller, take command, rights)
 }

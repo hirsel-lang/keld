@@ -1,8 +1,3 @@
-// Client state for one Mosaic board. Everything shown comes from the Place's
-// board, artist-only strokes and this device's own strokes still on
-// their way. Each stroke carries the value it saw under every cell. The Place
-// refuses the whole stroke if any of those values changed, so this device never
-// silently paints over another one.
 export const WIDTH = 24;
 export const HEIGHT = 18;
 export const CELLS = WIDTH * HEIGHT;
@@ -86,16 +81,14 @@ const exact = n => {
 function stroke(id, row) {
   const undoes = some(row.undoes), undoneBy = some(row.undone_by);
   return {
-    id: exact(id), version: exact(row.version), device: row.device, request: hex(row.request),
+    id, version: exact(row.version), device: row.device, request: hex(row.request),
     pixels: row.pixels.map(p => ({at: p.at, from: p.from, to: p.to})),
     undoes: undoes === null ? null : exact(undoes), undoneBy: undoneBy === null ? null : exact(undoneBy),
   };
 }
 
-const refusedSmallStroke = Symbol("refusedSmallStroke");
-
 export class Session {
-  get hasHistory() { return true; }
+  get hasHistory() { return this.source.role === "owner"; }
 
   constructor(source, {device = "", random = n => crypto.getRandomValues(new Uint8Array(n)), now = () => Date.now()} = {}) {
     this.source = source;
@@ -105,6 +98,7 @@ export class Session {
     this.cells = new Uint8Array(CELLS);
     this.version = 0;
     this.strokes = [];
+    this.local = new Map();
     this.seen = new Map();
     this.sent = new Set();
     this.queue = [];
@@ -112,42 +106,80 @@ export class Session {
     this.busy = false;
     this.mine = [];
     this.redos = [];
-    this.connection = source.state();
+    this.connection = "opening";
     this.listeners = new Set();
-    this.stops = [];
-    this.loaded = {board: false, strokes: false};
   }
 
   open() {
     return new Promise((resolve, reject) => {
-      let settled = false;
       const fail = error => {
-        this.failure = error;
+        if (this.connection === "closed") return;
         this.connection = "closed";
-        this.emit({type: "connection", state: "closed", detail: error.message});
-        if (!settled) { settled = true; reject(error); }
+        this.emit({type: "connection", state: "closed"});
+        reject(error);
       };
-      const ready = () => {
-        if (!settled && this.loaded.board && (!this.hasHistory || this.loaded.strokes)) { settled = true; resolve(this); }
-      };
-      this.stops.push(this.source.listen(state => {
-        this.connection = this.failure ? "closed" : state;
-        this.emit({type: "connection", state: this.connection});
-        if (state === "closed") fail(Object.assign(new Error("Mosaic disconnected."), {code: "unavailable"}));
-        else this.pump();
-      }));
-      this.watch(ready, fail);
+      if (!["owner", "guest"].includes(this.source.role) || typeof this.source.stroke !== "function" ||
+          typeof this.source.undo !== "function" || (this.hasHistory && typeof this.source.history !== "function")) {
+        return fail(Object.assign(new Error("Missing drawing permission."), {code: "unavailable"}));
+      }
+      this.stop = this.source.watchBoard(async board => {
+        if (this.connection === "closed") return;
+        try {
+          const version = exact(board.version);
+          if (version < this.version || (version === this.version && this.connection === "open")) return;
+          if (!(board.cells instanceof Uint8Array) || board.cells.length !== CELLS || board.cells.some(c => c > COLOURS)) {
+            throw new Error("Mosaic sent a malformed board.");
+          }
+          this.cells = Uint8Array.from(board.cells);
+          this.version = version;
+          this.landed = this.landed.filter(job => job.receipt.version > version);
+          if (!this.hasHistory) {
+            for (const id of this.local.keys()) if (id < version - KEEP) this.local.delete(id);
+            this.mine = this.mine.filter(id => this.local.has(id));
+            this.redos = this.redos.filter(id => this.local.has(id));
+          }
+          this.emit({type: "board"});
+          if (this.hasHistory) await this.readHistory(version);
+          if (version !== this.version || this.connection === "closed") return;
+          this.connection = "open";
+          resolve(this);
+        } catch (error) { fail(error); }
+      }, fail);
     });
   }
 
-  watch(ready, fail) {
-    this.stops.push(this.source.watch("board", rows => { this.onBoard(rows); ready(); }, fail));
-    this.stops.push(this.source.watch("strokes", rows => { this.onStrokes(rows); ready(); }, fail));
+  async readHistory(version) {
+    const low = Math.max(0, version - KEEP);
+    const rows = [];
+    let cursor = version;
+    while (cursor > low) {
+      const page = await this.source.history(BigInt(cursor));
+      if (this.connection === "closed" || this.version !== version) return;
+      if (!page.length) break;
+      for (const row of page) {
+        if (cursor <= low || exact(row.version) !== cursor) throw new Error("Mosaic history is out of order.");
+        rows.push(stroke(--cursor, row));
+      }
+    }
+    const arrived = [];
+    this.strokes = rows.reverse();
+    for (const s of this.strokes) {
+      s.own = this.sent.has(s.request);
+      if (!this.seen.has(s.id)) {
+        this.seen.set(s.id, this.connection === "opening" ? null : this.now());
+        if (this.connection === "open" && !s.own) arrived.push(s);
+      }
+      s.seenAt = this.seen.get(s.id);
+    }
+    const live = id => id >= low && !rows.some(s => s.id === id && s.undoneBy !== null);
+    this.mine = this.mine.filter(live);
+    this.redos = this.redos.filter(live);
+    this.emit({type: "history", arrived});
   }
 
   async close() {
     this.connection = "closed";
-    for (const stop of this.stops.splice(0)) stop();
+    this.stop?.();
     this.listeners.clear();
     return this.source.close();
   }
@@ -159,56 +191,9 @@ export class Session {
 
   emit(event) { for (const listener of this.listeners) listener(event); }
 
-  onBoard(rows) {
-    const row = rows.find(r => r.key === "main");
-    this.acceptBoard(row && some(row.value));
-  }
-
-  acceptBoard(board) {
-    if (board) {
-      if (board.cells.length !== CELLS || board.cells.some(c => c > COLOURS)) {
-        throw new Error("Mosaic sent a malformed board.");
-      }
-      this.cells = Uint8Array.from(board.cells);
-      this.version = exact(board.version);
-    }
-    this.loaded.board = true;
-    this.landed = this.landed.filter(job => job.receipt.version > this.version);
-    this.emit({type: "board"});
-  }
-
-  onStrokes(rows) {
-    const first = !this.loaded.strokes;
-    const list = [];
-    const arrived = [];
-    for (const row of rows) {
-      const value = some(row.value);
-      if (!value) continue;
-      const s = stroke(row.key, value);
-      if (!this.seen.has(s.id)) {
-        this.seen.set(s.id, first ? null : this.now());
-        if (!first && !this.sent.has(s.request)) arrived.push(s);
-      }
-      s.seenAt = this.seen.get(s.id);
-      s.own = this.sent.has(s.request);
-      list.push(s);
-    }
-    list.sort((p, q) => p.version - q.version);
-    this.strokes = list;
-    // A stroke undone from any device, or pruned from history, can no longer be
-    // this device's next undo or redo.
-    const oldest = list.length ? list[0].id : 0;
-    const live = id => id >= oldest && !list.some(s => s.id === id && s.undoneBy !== null);
-    this.mine = this.mine.filter(live);
-    this.redos = this.redos.filter(live);
-    this.loaded.strokes = true;
-    this.emit({type: "history", arrived});
-  }
-
-  // The board this device shows: the Place's board with its own unconfirmed strokes on top.
   display() {
     const out = Uint8Array.from(this.cells);
-    const jobs = [...this.landed, ...this.queue];
+    const jobs = this.unconfirmed ? this.landed : [...this.landed, ...this.queue];
     for (const job of jobs) for (const p of job.pixels) out[p.at] = p.to;
     return out;
   }
@@ -222,23 +207,23 @@ export class Session {
   }
 
   paint(pixels) {
-    if (!pixels.length) return;
+    if (!pixels.length || this.unconfirmed) return;
     this.redos = [];
-    this.queue.push({kind: "paint", request: this.request(), pixels});
+    this.queue.push({kind: "paint", request: this.request(), device: this.device, pixels});
     this.emit({type: "pending", submitted: true});
     this.pump();
   }
 
   undo(id, redo = false) {
-    if (!this.hasHistory) return;
-    const target = this.strokes.find(s => s.id === id);
+    if (this.unconfirmed) return;
+    const target = this.hasHistory ? this.strokes.find(s => s.id === id) : this.local.get(id);
     if (!target) {
       this.emit({type: "notice", tone: "warn", text: "That stroke has left the history."});
       return;
     }
     const pixels = target.pixels.map(p => ({at: p.at, from: p.to, to: p.from}));
-    this.queue.push({kind: redo ? "redo" : "undo", stroke: id, request: this.request(), pixels});
-    this.emit({type: "pending"});
+    this.queue.push({kind: redo ? "redo" : "undo", stroke: id, device: this.device, request: this.request(), pixels});
+    this.emit({type: "pending", submitted: true});
     this.pump();
   }
 
@@ -256,35 +241,61 @@ export class Session {
     return true;
   }
 
-  submitPaint(paint) {
-    return this.source.call("paint", paint);
+  retry() {
+    if (!this.unconfirmed || this.connection !== "open") return;
+    this.unconfirmed = false;
+    this.emit({type: "pending", submitted: true});
+    this.pump();
   }
 
   async pump() {
-    if (this.busy || !this.queue.length || this.connection !== "open") return;
+    if (this.busy || this.unconfirmed || !this.queue.length || this.connection !== "open") return;
     this.busy = true;
     const job = this.queue[0];
-    const device = this.device;
+    const {device, request, pixels} = job;
     try {
-      const outcome = job.kind === "paint"
-        ? await this.submitPaint({request: job.request, device, pixels: job.pixels})
-        : await this.source.call("undo", {request: job.request, device, stroke: BigInt(job.stroke)});
-      this.settle(job, outcome);
+      const reply = job.kind === "paint"
+        ? await this.source.stroke({request, device, pixels})
+        : await this.source.undo({request, device, stroke: BigInt(job.stroke)});
+      if (reply?.tag === "Ok" && ["Applied", "Clashed"].includes(reply.value?.tag)) {
+        this.settle(job, reply.value);
+      } else if (reply?.tag === "Error" && reply.value?.tag) {
+        const reason = reply.value;
+        const limit = !this.hasHistory && pixels.length === 17 && reason.tag === "Invalid"
+          && reason.value === "small stroke limit is 16 cells";
+        this.refused(reason.tag, limit);
+      } else this.uncertain();
     } catch (error) {
-      this.failed(job, device, error);
+      if (error?.code === "forbidden") this.refused("Forbidden");
+      else this.uncertain();
     } finally {
       this.busy = false;
       this.emit({type: "pending"});
     }
-    if (this.connection === "open") this.pump();
+    this.pump();
+  }
+
+  uncertain() {
+    this.unconfirmed = true;
+    this.emit({type: "notice", tone: "warn", text: "Stroke unconfirmed."});
+  }
+
+  refused(code, limit = false) {
+    this.queue.shift();
+    const text = limit ? "Stroke refused: small stroke limit is 16 cells" : ({
+      Stale: "That stroke was already undone.",
+      Missing: "That stroke has left the history.",
+      Forbidden: "This action is not allowed on the board.",
+    }[code] ?? "Stroke refused.");
+    this.emit({type: "notice", tone: "warn", text});
   }
 
   applied(job, receipt) {
     this.queue.shift();
     if (receipt.version > this.version) this.landed.push({...job, receipt});
-    if (!this.hasHistory) return;
+    if (!this.hasHistory) this.local.set(receipt.stroke, job);
     // History may have moved ahead of the reply, including a remote undo.
-    const live = receipt.stroke >= (this.strokes[0]?.id ?? 0)
+    const live = receipt.stroke >= this.version - KEEP
       && !this.strokes.some(s => s.id === receipt.stroke && s.undoneBy !== null);
     if (job.kind === "undo") {
       this.mine = this.mine.filter(id => id !== job.stroke);
@@ -297,9 +308,12 @@ export class Session {
 
   settle(job, outcome) {
     if (outcome.tag === "Applied") {
-      this.applied(job, {stroke: exact(outcome.value.stroke), version: exact(outcome.value.version)});
+      const {stroke, version} = outcome.value;
+      if (exact(stroke) + 1 !== exact(version)) throw new Error("Invalid receipt.");
+      this.applied(job, {stroke: Number(stroke), version: Number(version)});
       return;
     }
+    if (!outcome.value?.cells?.length) throw new Error("Invalid conflict.");
     const clashed = new Set(outcome.value.cells);
     this.emit({type: "clash", cells: [...clashed], kind: job.kind});
     if (job.kind !== "paint") {
@@ -311,6 +325,7 @@ export class Session {
       return;
     }
     const rest = job.pixels.filter(p => !clashed.has(p.at));
+    if (rest.length === job.pixels.length) throw new Error("Invalid conflict.");
     this.emit({type: "notice", tone: "info",
       text: "Another device changed " + plural(clashed.size, "cell", "cells") + " first. Theirs were kept"
         + (rest.length ? ". Sending the remaining cells." : ".")});
@@ -319,76 +334,6 @@ export class Session {
     job.request = this.request();
   }
 
-  failed(job, device, error) {
-    if (error === refusedSmallStroke) {
-      this.queue.shift();
-      this.emit({type: "notice", tone: "warn", text: "Stroke refused: small stroke limit is 16 cells"});
-      return;
-    }
-    if (error?.code === "unknown_outcome") {
-      // Artist request ids expire with history. Even an immediate resend
-      // can race eviction and a return to the original cell colours.
-      const request = hex(job.request);
-      const match = this.strokes.find(s => s.request === request && s.device === device
-        && s.undoes === (job.stroke ?? null) && s.pixels.length === job.pixels.length
-        && s.pixels.every(({at, from, to}, i) =>
-          at === job.pixels[i].at && from === job.pixels[i].from && to === job.pixels[i].to));
-      if (match) {
-        this.applied(job, {stroke: match.id, version: match.version});
-        return;
-      }
-      this.queue.shift();
-      this.emit({type: "notice", tone: "warn",
-        text: this.hasHistory ? "Stroke unconfirmed. Check the board and history before painting again."
-          : "Stroke unconfirmed. Check the board before painting again."});
-      return;
-    }
-    this.queue.shift();
-    const text = {
-      stale: "That stroke was already undone.",
-      missing: "That stroke has left the history.",
-      forbidden: "This sign-in is not allowed to paint.",
-    }[error?.code] ?? "Mosaic could not confirm that stroke, so it was dropped. Check the board and try again.";
-    this.emit({type: "notice", tone: "warn", text});
-  }
-}
-
-// The issuer supplies a checked board feed and one recovered transaction.
-// Guests never open artist Wire, request history, or choose an offer or Caller.
-export class GuestSession extends Session {
-  get hasHistory() { return false; }
-
-  watch(ready, fail) {
-    if (typeof this.source.watchBoard !== "function" || typeof this.source.sketch_small !== "function") {
-      fail(Object.assign(new Error("Reopen the invitation for board access and small strokes."), {code: "unavailable"}));
-      return;
-    }
-    this.stops.push(this.source.watchBoard(board => {
-      if (this.failure) return;
-      try {
-        if (!(board?.cells instanceof Uint8Array)) throw new Error("Missing guest board.");
-        this.acceptBoard(board);
-        ready();
-      } catch (error) { fail(error); }
-    }, fail));
-  }
-
-  async submitPaint(paint) {
-    const count = paint.pixels.length;
-    const reply = await this.source.sketch_small(paint);
-    if (reply?.tag === "Returned") {
-      const result = reply.value;
-      if (result?.tag === "Ok" && ["Applied", "Clashed"].includes(result.value?.tag)) return result.value;
-      if (result?.tag === "Error") {
-        const reason = result.value;
-        if (count === 17 && reason?.tag === "Invalid" && reason.value === "small stroke limit is 16 cells") {
-          throw refusedSmallStroke;
-        }
-        throw Object.assign(new Error("Stroke refused."), {code: reason?.tag === "Forbidden" ? "forbidden" : "invalid"});
-      }
-    }
-    throw Object.assign(new Error("Unconfirmed stroke."), {code: "unknown_outcome"});
-  }
 }
 
 export function plural(n, one, many) {

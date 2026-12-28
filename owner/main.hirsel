@@ -23,7 +23,7 @@ fn allowed(aud: String, sub: String, output: Output) -> bool {
     if aud == "compiler" {
         return sub == "dev" || (sub == "installer" && output == Hex)
     }
-    aud == "mosaic" && sub == "artist"
+    false
 }
 
 // An agent is its name, which its owner never uses for another.
@@ -52,7 +52,6 @@ fn parse(words: List[String]) -> Option[Request] {
             || aud == "accounts"
             || aud == "compiler"
             || aud == "codebase"
-            || aud == "mosaic"
             || aud == "session" {
             return Some(Request(output: Jwks, audience: clone(aud), subject: ""))
         }

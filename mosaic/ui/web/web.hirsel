@@ -247,7 +247,7 @@ fn act(mut page: Page, msg: Msg) {
     let Some(data) = page.data else {
         return
     }
-    let active = data.history && data.shown == data.version && data.connected
+    let active = data.shown == data.version && data.connected
     page.fresh = true
     match msg {
         Cell(at) => {
@@ -284,7 +284,7 @@ fn act(mut page: Page, msg: Msg) {
             return
         },
         UndoAt(id) => {
-            if active {
+            if active && data.history {
                 list.push(mut page.actions, UndoStroke(id))
             }
             return
@@ -721,12 +721,8 @@ fn tools(
     th: ui_widgets.theme.Theme,
     w: f32,
 ) -> ui_core.vnode.Element[Msg] {
-    let b = if data.history {
-        (w - 16.0) / 5.0
-    } else {
-        (w - 8.0) / 3.0
-    }
-    let active = data.history && data.shown == data.version && data.connected
+    let b = (w - 16.0) / 5.0
+    let active = data.shown == data.version && data.connected
     let undo = if active && data.undo {
         Some(Undo)
     } else {
@@ -744,10 +740,8 @@ fn tools(
         button(th, 42, "Eraser", "Eraser", b, Some(page.tool == Eraser), Some(Use(Eraser))),
         button(th, 43, "Fill", "Fill", b, Some(page.tool == Fill), Some(Use(Fill))),
     ]
-    if data.history {
-        list.push(mut buttons, button(th, 44, "Undo", "Undo", b, None, undo))
-        list.push(mut buttons, button(th, 45, "Redo", "Redo", b, None, redo))
-    }
+    list.push(mut buttons, button(th, 44, "Undo", "Undo", b, None, undo))
+    list.push(mut buttons, button(th, 45, "Redo", "Redo", b, None, redo))
     ui_core.vnode.row([Gap(4.0), W(w)], take buttons)
 }
 

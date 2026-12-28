@@ -197,11 +197,14 @@ fn original(
         let Ok(2) = save_reference(mut tx, d.hub, admin(), take close) else {
             return Error("close")
         }
-        mosaic.draw(mut tx, d.board, 5, 9)?
     }
     inspect_book(tx, d, cut.parent, selected, 2, false)?
     guard(mut tx, d, cut, serving, Refused(Revoked))?
-    mosaic.check_drawing(tx, d.board, 2, 9)
+    if withdraw {
+        mosaic.check_drawing(tx, d.board, 1, 5)
+    } else {
+        mosaic.check_drawing(tx, d.board, 2, 9)
+    }
 }
 
 fn replacement(

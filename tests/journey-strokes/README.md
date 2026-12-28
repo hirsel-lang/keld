@@ -20,12 +20,17 @@ save a copy, or put credentials on the command line.
 | `agents` | Agents Wire URL |
 | `owner` | Agents personal owner credential in hex |
 | `mcp` | Agents agent-mcp credential in hex for `journey-mcp` |
-| `mosaic`, `birth` | Mosaic Wire URL and installed birth |
-| `artist` | Separate Mosaic artist credential in hex |
+| `tenant`, `instance`, `birth` | Mosaic tenant, installed alias and pinned birth |
+| `board_read`, `history_read` | Exact owner selections for the two queries on this birth |
 | `account` | Object with Accounts Wire URL in `url` and viewer credential in hex in `viewer` |
 
-Use installation-local `ws://<birth>.localhost:<port>/hirsel` routes with
-the stock manifest endpoint. Start fresh agents `journey-lash` and
+Obtain the two query selections with `hirsel call --context local --tenant TENANT
+--instance INSTANCE --member mosaic --list --json`. Review the serving birth,
+generation and offer identities. The driver opens an installed MCP session
+with those selections on the owner's local operator context.
+
+Use installation-local `ws://<birth>.localhost:<port>/hirsel` routes for Agents
+and Accounts with the stock manifest endpoint. Start fresh agents `journey-lash` and
 `journey-mcp` with no app grants. Install the checked Mosaic drawing
 offer `sketch_small`, including its typed Paint argument and recovered
 transaction. The manager must be able to dispatch the approved offer.
@@ -40,7 +45,7 @@ its own consent after the driver verifies that granting Lash left MCP empty.
 Each principal uses its own stock `hirsel mcp` process. Only `main/app_tools`
 and `main/app_call` are allowed on the external client's connection.
 
-The driver reads the artist's board and history, attempts 17 then 16 cells
+The driver reads the owner's board and paged history, attempts 17 then 16 cells
 on row 16 for Lash and row 17 for MCP, and resubmits each settled
 request unchanged. It requires the typed 17-cell application refusal, one
 receipt and matching history row per accepted request, and the expected

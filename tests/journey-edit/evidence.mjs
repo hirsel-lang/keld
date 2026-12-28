@@ -94,7 +94,7 @@ export function checkAnalysis(raw, brokenLine, issuer) {
   assert.equal(answer.members.find(m => m.directory === pin).identity, "keld.hirsel.ai/invitations@1");
   assert.equal(answer.members.find(m => m.directory === "ws").identity, "");
   const place = answer.members.find(m => m.directory === "ws/place");
-  assert.equal(place.identity, "local/mosaic@1");
+  assert.equal(place.identity, "keld.hirsel.ai/mosaic@1");
   for (const m of answer.members) {
     assert.equal(m.dropped, "0");
     assert.equal(m.coverage, "Complete");

@@ -82,7 +82,6 @@ fn profile(words: List[String]) -> Option[Profile] {
     let mut spec: List[(String, String)] = match words[1] {
         "conversation" => [("agent", "personal"), ("accounts", "viewer")],
         "accounts" => [("accounts", "viewer")],
-        "mosaic" => [("mosaic", "artist")],
         "inbox" | "surface" | "dev" => [("codebase", "reader:dev")],
         "surface-owner" | "dev-owner" => [("codebase", "owner")],
         _ => return None,

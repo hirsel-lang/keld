@@ -1,5 +1,4 @@
-import {connect} from "./bindings/wire.js";
-import {COLOURS, GuestSession, Session, earliest, line, region, rewind} from "./model.js";
+import {COLOURS, Session, earliest, line, region, rewind} from "./model.js";
 
 const DEVICE_BYTES = 32;
 const OPEN_TIMEOUT = 12000;
@@ -31,28 +30,12 @@ export function deviceLabel(text) {
   return out;
 }
 
-function homeLink(home) {
-  const raw = typeof home === "string" ? home : home?.url ?? home?.view;
-  if (typeof raw !== "string") return null;
-  try {
-    const url = new URL(raw);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
-  } catch { return null; }
-}
-
 function ago(ms, now) {
   const s = Math.max(0, Math.round((now - ms) / 1000));
   if (s < 45) return "just now";
   const m = Math.round(s / 60);
   if (m < 60) return m + " min ago";
   return Math.round(m / 60) + " h ago";
-}
-
-async function artist(profile, sdk, device) {
-  const target = profile?.mosaic;
-  if (!target?.url || !target?.token) throw Object.assign(new Error("This launch has no Mosaic address."), {code: "invalid"});
-  const wire = await connect(sdk.mosaic, "mosaic", target.url, target.token);
-  return new Session(wire, {device});
 }
 
 async function opened(session) {
@@ -75,22 +58,7 @@ async function opened(session) {
 
 const asset = path => new URL("./ui/" + path, import.meta.url).href;
 
-export function mount(root, profile, sdk) {
-  return mountBoard(root, profile, device => artist(profile, sdk, device));
-}
-
-// The issuer opens the accepted board. No launch URL, invitation or credential
-// is interpreted as permission to draw.
-export function mountGuest(root, {url, home, open}) {
-  const board = new URL(url);
-  if (board.search || board.hash || board.username || board.password) {
-    throw new Error("Supply a public board address without invitation data.");
-  }
-  return mountBoard(root, {mosaic: {url: board.href}, home}, async device =>
-    new GuestSession(await open(), {device}));
-}
-
-async function mountBoard(root, profile, create) {
+export async function mount(root, {home, open}) {
   const doc = root.ownerDocument;
   const device = deviceLabel(remembered("device", "") || guessDevice(doc.defaultView.navigator)) || "Device";
   let alive = true;
@@ -110,9 +78,9 @@ async function mountBoard(root, profile, create) {
     root.replaceChildren(status);
     let session;
     try {
-      session = await opened(await create(device));
+      session = await opened(new Session(await open(), {device}));
       if (!alive) return await session.close();
-      board = await showBoard(root, session, profile);
+      board = await showBoard(root, session, home);
       if (!alive) { board.unmount(); root.replaceChildren(); }
     } catch (error) {
       await session?.close().catch(() => {});
@@ -121,10 +89,10 @@ async function mountBoard(root, profile, create) {
       title.textContent = session ? "Mosaic could not start" : "Mosaic is not reachable";
       const text = doc.createElement("p");
       text.textContent = session ? "Check that the web view and its assets are installed and graphics are available."
-        : (error?.code && error.message) || "Check the address and sign-in, then try again.";
+        : (error?.code && error.message) || "Reopen Mosaic from its host.";
       const retry = doc.createElement("button");
       retry.textContent = "Try again";
-      retry.addEventListener("click", start, {once: true});
+      retry.addEventListener("click", home ? start : () => doc.defaultView.location.reload(), {once: true});
       status.replaceChildren(title, text, retry);
       root.replaceChildren(status);
       if (session) console.error(error);
@@ -139,7 +107,7 @@ async function mountBoard(root, profile, create) {
   }};
 }
 
-async function showBoard(root, session, profile) {
+async function showBoard(root, session, home) {
   const [compute, {mountHirselApp}, {unwrapOutcome}] = await Promise.all([
     import("./ui/sdk/index.js"), import("./ui/ui_host_web/web/host.js"), import("./ui/ui_host_web/web/outcome.js"),
   ]);
@@ -157,14 +125,17 @@ async function showBoard(root, session, profile) {
   imeInput.setAttribute("aria-hidden", "true");
   const stage = doc.createElement("div");
   stage.className = "mosaic-stage";
-  stage.append(canvas, a11yRoot, imeInput);
+  const retry = doc.createElement("button");
+  retry.textContent = "Retry stroke";
+  retry.hidden = true;
+  retry.addEventListener("click", () => session.retry());
+  stage.append(canvas, a11yRoot, imeInput, retry);
   root.replaceChildren(stage);
 
-  const home = homeLink(profile.home);
   const dark = win.matchMedia("(prefers-color-scheme: dark)");
   const calm = win.matchMedia("(prefers-reduced-motion: reduce)");
   const choice = Number(remembered("colour", "3"));
-  const viewKey = "view." + new URL(profile.mosaic.url).href;
+  const viewKey = "view";
   let prefs = {
     grid: remembered(viewKey + ".grid", "false") === "true",
     accessible: remembered(viewKey + ".accessible", "false") === "true",
@@ -209,7 +180,7 @@ async function showBoard(root, session, profile) {
   }
 
   function trace(at, to, fill) {
-    if (past !== null || session.connection === "closed" || at === last) return;
+    if (past !== null || session.unconfirmed || session.connection === "closed" || at === last) return;
     const base = session.display();
     const points = fill ? region(base, at) : line(last ?? at, at);
     last = at;
@@ -263,7 +234,7 @@ async function showBoard(root, session, profile) {
       case "UndoStroke": if (past === null && session.connection === "open") session.undo(Number(value)); break;
       case "Seek": seek(Number(value)); break;
       case "Playback": playback(); break;
-      case "GoHome": if (home) win.location.assign(home); break;
+      case "GoHome": home?.(); break;
       default: throw new Error("Unknown Mosaic action " + action.tag);
     }
   }
@@ -301,6 +272,7 @@ async function showBoard(root, session, profile) {
   }
 
   const stop = session.subscribe(event => {
+    retry.hidden = !session.unconfirmed || session.connection !== "open";
     if (event.type === "history") pulse(event.arrived.flatMap(s => s.pixels.map(p => p.at)));
     if (event.type === "clash") pulse(event.cells);
     if (event.submitted) {
@@ -310,10 +282,11 @@ async function showBoard(root, session, profile) {
     }
     if (event.type === "notice" || event.state === "closed") {
       warning = event.tone === "warn" || event.state === "closed";
-      notice = event.type === "notice" ? event.text : "Mosaic disconnected. Reopen the board to reconnect.";
+      notice = event.type === "notice" ? event.text : session.pending()
+        ? "Stroke unconfirmed. Mosaic disconnected." : "Mosaic disconnected. Reopen the board to reconnect.";
       clearTimeout(noticeTimer);
       if (event.state === "closed") end(false);
-      else noticeTimer = setTimeout(() => { notice = ""; warning = false; refresh(); }, 6000);
+      else if (!session.unconfirmed) noticeTimer = setTimeout(() => { notice = ""; warning = false; refresh(); }, 6000);
     }
     refresh();
   });

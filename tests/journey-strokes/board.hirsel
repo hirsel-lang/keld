@@ -53,9 +53,9 @@ fn stroke(before: Board, lash: bool, n: u64) -> Stroke {
     )
 }
 
-fn rows(mut artist: Bridge, slot: String) -> Result[String, String] waits {
-    let uri = "hirsel://place/mosaic/\(slot)"
-    let reply = rpc(mut artist, "resources/read", "{\"uri\":\"\(uri)\"}")?
+fn query(mut reader: Bridge, entry: String) -> Result[String, String] waits {
+    let uri = "hirsel://place/mosaic/\(entry)"
+    let reply = rpc(mut reader, "resources/read", "{\"uri\":\"\(uri)\"}")?
     region r {
         let doc = std.json.parse(r, reply) ?=> |_| "invalid resource"
         if label(doc, "/contents/0/uri")? != uri {
@@ -64,43 +64,49 @@ fn rows(mut artist: Bridge, slot: String) -> Result[String, String] waits {
         let cut = std.json.parse(r, label(doc, "/contents/0/text")?) ?=> |_| "invalid image"
         if label(cut, "/tag")? != "Cut"
             || std.json.bool_field(cut, "complete") != Ok(true)
-            || label(cut, "/value/tag")? != "Allowed"
-            || label(cut, "/coverage/0/slot")? != slot {
-            return Error("artist query incomplete")
+            || label(cut, "/value/tag")? != "Ok" {
+            return Error("owner query incomplete")
         }
-        Ok(json(at(cut, "/rows")?))
+        Ok(json(at(cut, "/value/value")?))
     }
 }
 
-fn snapshot(mut artist: Bridge) -> Result[Board, String] waits {
-    let board = rows(mut artist, "board")?
-    let history = rows(mut artist, "strokes")?
+fn snapshot(mut reader: Bridge) -> Result[Board, String] waits {
+    let board = query(mut reader, "board_read")?
     region r {
         let data = std.json.parse(r, board) ?=> |_| "invalid board"
-        let log = std.json.parse(r, history) ?=> |_| "invalid history"
-        let mut version = 0u64
-        let mut cells: Bytes = []
-        if size(data)? == 0 {
-            for _i in 0u64 .. 432u64 {
-                list.push(mut cells, 0u8)
-            }
-        } else {
-            if size(data)? != 1
-                || label(data, "/0/slot")? != "board"
-                || label(data, "/0/value/tag")? != "Some" {
-                return Error("board rows")
-            }
-            version = number(data, "/0/value/value/version")?
-            cells = std.hex.decode_string(label(data, "/0/value/value/cells")?) ?=> |_| "cell bytes"
-        }
-        if list.len(cells) != 432 || size(log)? != order.min(version, 96u64) {
-            return Error("board/history dimensions")
+        let version = number(data, "/version")?
+        let cells = std.hex.decode_string(label(data, "/cells")?) ?=> |_| "cell bytes"
+        if list.len(cells) != 432 {
+            return Error("board dimensions")
         }
         for colour in cells {
             if colour > 12u8 {
                 return Error("invalid colour")
             }
         }
+        let mut history = "["
+        let mut cursor = version
+        let floor = version - order.min(version, 96u64)
+        while cursor > floor {
+            let raw = query(mut reader, "history_read?args=\(cursor)")?
+            let page = std.json.parse(r, raw) ?=> |_| "invalid history"
+            if size(page)? == 0 {
+                return Error("missing history")
+            }
+            for i in 0u64 .. size(page)? {
+                let item = at(page, "/\(i)")?
+                if cursor == floor || number(item, "/version")? != cursor {
+                    return Error("wrong history version")
+                }
+                if cursor != version {
+                    string.push(mut history, ",")
+                }
+                std.json.push_json(mut history, item)
+                cursor -= 1
+            }
+        }
+        string.push(mut history, "]")
         Ok(Board(version, cells: take cells, history: take history))
     }
 }
@@ -122,7 +128,7 @@ fn committed(before: Board, after: Board, wanted: Stroke) -> Result[(), String] 
         let log = std.json.parse(r, after.history) ?=> |_| "history JSON"
         let mut found = 0u64
         for i in 0u64 .. size(log)? {
-            let item = at(log, "/\(i)/value/value")?
+            let item = at(log, "/\(i)")?
             if label(item, "/request")? == wanted.request {
                 found += 1
                 // Runner's permission caller has a 32-byte subject. Keep it private.

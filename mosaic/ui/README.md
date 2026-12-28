@@ -18,8 +18,8 @@ node mosaic/ui/build.mjs
 The build uses the locked package roots and places the matching compute SDK,
 host, shaders and fonts in the generated `mosaic/web/ui/` directory. Stage
 the complete `mosaic/web` directory as `input/mosaic/web`. Follow the
-[Mosaic bundle instructions](../../bundle/README.md) to add the reviewed
-`bindings/` modules and the generated Place client at `sdk/mosaic/`.
+[Mosaic bundle instructions](../../bundle/README.md) to stage only the
+reviewed files under the created App’s read-only `web` directory.
 Serve JS modules, Wasm as `application/wasm`, TTF fonts and WGSL on the same
 origin. Permit same-origin fetch and WebAssembly compilation in the site
 policy. The web host uses WebGPU or WebGL2.
@@ -47,48 +47,20 @@ and durable delivery require a run against a serving Mosaic.
 
 ## Connect a board
 
-`entry.js` starts the usual Keld launcher. Hosts may instead import
-`mount(root, profile, sdk)` from `app.js` and call the returned `unmount()`
-when leaving. Supply the authorized `profile.mosaic.url`, its renewable
-or fixed `token`, the generated `sdk.mosaic` entries and optionally
-`profile.home`. Only the web bridge receives the credential. The board
-opens once the actual `board` and `strokes` subscriptions are ready.
+The [board port](../web/README.md) connects both owners and guests.
+The host supplies an initial board and subsequent authorized reads.
+The owner also receives pages of recent strokes for replay. Guests
+can undo their own strokes from this tab without reading history.
 
-`Session` owns request IDs, ordered optimistic edits, guarded paint, undo
-and lost-reply reconciliation. Each drag becomes one sorted stroke with the
-first observed logical colour under each changed cell. Eraser writes zero.
-Fill selects the four-connected region. The browser uses the existing
-artist `paint` and `undo` calls. Any grant-specific cell limit must be
-enforced by the service. Grid lines and the numbered alternate palette are
-local preferences stored per browser profile and Mosaic URL. They never
-change a request, a subscription or the shared colour IDs.
+Each drag becomes one sorted stroke with the first observed logical colour
+under each changed cell. Eraser writes zero. Fill selects the four-connected
+region. Grid lines and the numbered alternate palette are preferences
+local to the view’s origin. They never change shared colour IDs.
 
-## Connect an invited viewer
-
-`mountGuest(root, {url, home, open})` is a separate host integration point.
-Pass a stable public board URL with no invitation data for the preference
-key. The optional Home link has the same meaning as in the artist view.
-Each call to `await open()` must return a fresh adapter for this recipient
-after the issuer checks the invitation. The issuer retains the approval.
-A cookie for the site alone cannot authorize a stroke.
-
-- `state()` returns the connection state. `listen(next)` reports changes
-  such as `open`, `reconnecting` or `closed` and returns an unsubscribe
-  function. `close()` ends delivery.
-- `watchBoard(next, fail)` supplies the first and subsequent approved
-  Board reads, each with a bigint version and 432 bytes of cells. Return a
-  stop function. On withdrawal, stop forwarding and call `fail(error)`.
-- `sketch_small(paint)` forwards the complete Paint through the host's
-  checked transaction and recovery path. Preserve the request bytes,
-  device, ordered pixels and typed result through recovery. Resolve to the
-  SDK-shaped `Returned(Ok(Outcome))` or `Returned(Error(MosaicError))`.
-  Reject an unresolved reply with `code: "unknown_outcome"`.
-
-The guest view omits history, undo and playback. It never uses an artist
-session or sends a caller or grant. A host that lacks the checked transaction
-must leave the drawing launch unavailable. The standalone `entry.js` starts
-the artist launcher only. Supplying the invited guest adapter and wiring it
-into the authorized host launch remain host work.
+A lost reply leaves the stroke unconfirmed. **Retry stroke** repeats the
+same operation with the original device name, guards and request bytes.
+If the port closes, reopen the board through its host and reconcile the
+outstanding operation before making another change.
 
 ## Browser controls
 
@@ -113,7 +85,7 @@ the canvas. The mirror itself passes pointer events through.
   status always shows the latest subscribed version, including during rewind.
 - The guest alert **Stroke refused: small stroke limit is 16 cells** appears
   only for a 17-cell submission whose checked receiver returns
-  `Returned(Error(Invalid("small stroke limit is 16 cells")))`. The client
+  `Error(Invalid("small stroke limit is 16 cells"))`. The client
   sends the entire stroke. Other errors and lost replies have separate notices.
 - Use arrows and Space or Enter to paint, B/E/F to switch tools,
   1–9/0/minus/equals to pick a colour, and Ctrl or Command with Z or Shift+Z

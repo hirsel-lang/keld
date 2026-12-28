@@ -1,3 +1,13 @@
+pub const APP: String = "mosaic"
+
+pub const KEY_READ: String = "board_read"
+
+pub const KEY_SKETCH: String = "sketch_small"
+
+pub const KEY_PAINT: String = "paint_full"
+
+pub const SKETCH_CELLS: u64 = 16u64
+
 pub fn board_read(
     tx: store.Tx,
     t: Tables,
@@ -9,6 +19,42 @@ pub fn board_read(
         Error(take error) => Error(take error),
     }
     Ok(runner.Answer(value: take value, covers: runner.covers()))
+}
+
+fn recent(
+    tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    before: u64,
+) -> Result[List[Stroke], MosaicError] {
+    let origin = bound(tx, caller, "history_read")?
+    if guest(origin) {
+        return Error(Forbidden)
+    }
+    let mut cursor = order.min(before, load(tx, t)?.version)
+    let mut rows: List[Stroke] = []
+    let mut cells = 0u64
+    while cursor > 0 && list.len(rows) < 12 {
+        cursor -= 1
+        let Some(take stroke) = store.seq_fetch(tx, t.strokes, cursor) ?=> |_| Store else {
+            break
+        }
+        cells += list.len(stroke.pixels)
+        if cells > 2 * CELLS {
+            break
+        }
+        list.push(mut rows, take stroke)
+    }
+    Ok(take rows)
+}
+
+pub fn history_read(
+    tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take before: u64,
+) -> Result[runner.Answer[Result[List[Stroke], MosaicError]], Capacity] {
+    Ok(runner.Answer(value: recent(tx, t, caller, before), covers: runner.covers()))
 }
 
 pub fn sketch_small(

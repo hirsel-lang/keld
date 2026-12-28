@@ -1,208 +1,32 @@
-// An artist session binds an EdDSA JWT: issuer keld, audience mosaic, subject
-// artist, exp required, at most eight hours of life and no clock leeway. An agent call
-// binds a session JWT: issuer keld-agents, audience keld-app-mosaic, at most 60
-// seconds of life, whose subject the agent entry checks against the exact call. The bind
-// ties that subject to the reviewed installation name supplied at launch.
-const CREDENTIAL_MAX_LIFE_S: u64 = 28800u64
-
-const AGENT_MAX_LIFE_S: u64 = 60u64
-
-pub fn verifier(keys: String, clock: Clock) -> Result[jwtbind.PublicVerifier, jwtbind.ConfigError] {
-    let mut issuer = jwtbind.issuer_defaults(
-        mosaic.ISSUER_URL,
-        mosaic.AUDIENCE,
-        mosaic.ISSUER,
-        std.jwt.allow(EdDsa),
-    )
-    issuer.max_life_s = CREDENTIAL_MAX_LIFE_S
-    issuer.leeway_s = 0u64
-    jwtbind.static_verifier(take issuer, keys, clock)
-}
-
-// A session key set with no usable key turns agents off; any other fault refuses to serve.
-pub fn agent_verifier(
-    keys: String,
-    clock: Clock,
-) -> Result[Option[jwtbind.PublicVerifier], jwtbind.ConfigError] {
-    let mut issuer = jwtbind.issuer_defaults(
-        mosaic.AGENT_ISSUER_URL,
-        mosaic.AGENT_AUDIENCE,
-        mosaic.AGENT_ISSUER,
-        std.jwt.allow(EdDsa),
-    )
-    issuer.max_life_s = AGENT_MAX_LIFE_S
-    issuer.leeway_s = 0u64
-    match jwtbind.static_verifier(take issuer, keys, clock) {
-        Ok(take v) => Ok(Some(take v)),
-        Error(NoUsableKey) => Ok(None),
-        Error(
-            jwtbind.EmptyIss
-                | jwtbind.EmptyAud
-                | jwtbind.IssuerNumber
-                | jwtbind.Hmac
-                | jwtbind.Asymmetric
-                | jwtbind.MacKeys
-                | jwtbind.KeyUse
-                | jwtbind.ShortKey
-                | jwtbind.Leeway
-                | jwtbind.MaxToken
-                | jwtbind.MaxLife
-                | jwtbind.Document(..)
-                | jwtbind.NotHttps
-                | jwtbind.Every
-                | jwtbind.Stale
-                | jwtbind.FetchMs
-                | jwtbind.Full(..),
-        ) => fail("mosaic: invalid agent verifier configuration"),
-    }
-}
-
-pub fn keys_of(
-    artist: jwtbind.PublicVerifier,
-    agent: Option[jwtbind.PublicVerifier],
-    take birth: String,
-) -> mosaic.Keys {
-    let agent = match agent {
-        Some(v) => Some(jwtbind.public_grant(v)),
-        None => None,
-    }
-    mosaic.Keys(artist: Some(jwtbind.public_grant(artist)), agent: agent, birth: take birth)
-}
-
-pub fn artist_verifier(
-    keys: String,
-    clock: Clock,
-) -> Result[Option[jwtbind.PublicVerifier], jwtbind.ConfigError] {
-    if keys == trust.EMPTY_ISSUER_JWKS {
-        return Ok(None)
-    }
-    Ok(Some(verifier(keys, clock)?))
-}
-
-fn mint(seed: mosaic.Keys, _tables: mosaic.Tables, _input: ()) -> Result[mosaic.Keys, Capacity] {
-    Ok(mosaic.share_keys(seed))
-}
-
-fn named(take v: jwtbind.Verified) -> runner.BindAnswer[runner.BoundCaller] {
-    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, claims: _) = take v
-    Named(runner.BoundCaller(origin: None, caller: take caller, expires_at_ms: Some(expires)))
-}
-
-fn named_agent(birth: String, take v: jwtbind.Verified) -> runner.BindAnswer[runner.BoundCaller] {
-    let jwtbind.Verified(caller: take signed, expires_at_ms: expires, claims: _) = take v
-    let subject = mosaic.agent_subject(birth, signed.subject)
-    let caller = take signed with { subject: take subject }
-    Named(runner.BoundCaller(origin: None, caller: take caller, expires_at_ms: Some(expires)))
-}
-
-pub fn bind(
-    keys: mosaic.Keys,
-    credential: Bytes,
-) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    if let Some(artist) = keys.artist {
-        if let Ok(take v) = jwtbind.verify_public(artist, credential) {
-            if mosaic.is_artist(v.caller) {
-                return Ok(named(take v))
-            }
-        }
-    }
-    if let Some(agent) = keys.agent {
-        if let Ok(take v) = jwtbind.verify_public(agent, credential) {
-            if mosaic.is_agent(v.caller) {
-                return Ok(named_agent(keys.birth, take v))
-            }
-        }
-    }
-    Error(Rejected)
-}
-
-const BIND_BYTES: u64 = 2u64 * jwtbind.BIND_BYTES
-
-const BIND_STEPS: u64 = 2u64 * jwtbind.BIND_STEPS
-
 fn startup() -> FrozenBytes {
-    let mut plan = runner.empty_startup(mosaic.PLACE_BYTES, 8u64, Some(4194304u64))
-    plan
-        .needs = [
-        runner.ProviderNeed(
-            slot: 1u32,
-            kind: "Clock",
-            purpose: "bind_verifier",
-            operations: ["wall_ms"],
-        ),
-    ]
-    plan
-        .wire = Some(runner.WirePlan(
-        mode: DeadlineWire(
-            clone(code.identity(code.describe(bind))),
-            BIND_BYTES,
-            BIND_STEPS,
-            runner.MintFact(
-                identity: clone(code.identity(code.describe(mint))),
-                mint_bytes: 65536u64,
-                mint_steps: runner.DEFAULT_STEPS,
-                slots: [1u32],
-            ),
-        ),
-        group: runner.GroupFact(entries: list.new(), slots: list.new()),
-    ))
-    runner.freeze_startup(Fixed(take plan))
+    runner.freeze_startup(Fixed(runner.empty_startup(mosaic.PLACE_BYTES, 8u64, Some(4194304u64))))
 }
 
 fn provide(
-    _plan: runner.Closed,
-    take inputs: (Clock, String, String, String),
-) -> Result[runner.StartupLive[mosaic.Keys, mosaic.Tables, mosaic.Keys, ()], Exit] {
-    let (clock, artist_keys, session_keys, installation) = take inputs
-    let refused = Exit(status: 2u8)
-    let artist = artist_verifier(artist_keys, clock) ?=> |_| refused
-    let artist = match artist {
-        Some(v) => Some(jwtbind.public_grant(v)),
-        None => None,
-    }
-    let agent = agent_verifier(session_keys, clock) ?=> |_| refused
-    let keys = mosaic.Keys(
-        artist: artist,
-        agent: match agent {
-            Some(v) => Some(jwtbind.public_grant(v)),
-            None => None,
-        },
-        birth: take installation,
-    )
-    Ok(runner.StartupLive(
-        wire: Some(LiveBound(
-            runner.wire(code.describe(bind), BIND_BYTES, BIND_STEPS),
-            runner.LiveMint(seed: take keys, mint: code.describe(mint)),
-        )),
-        http: None,
-        triggers: None,
-        members: None,
-        claim: None,
-        call: None,
-    ))
+    plan: runner.Closed,
+    take unit: (),
+) -> Result[runner.StartupLive[(), mosaic.Tables, (), ()], Exit] {
+    runner.empty_live(plan, take unit)
 }
 
-fn hosted(
+fn setup(
     dir: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
     args: Args,
-    take origin: std.http_origin.OriginPolicy,
-) -> Result[runner.HostedBase[mosaic.Keys, mosaic.Tables], Exit] {
-    let session = runner.wire_for_root(805306368u64, 8u64, 1048576u64, take origin)
-        ?=> |_| Exit(status: 3u8)
+) -> Result[runner.HostedBase[(), mosaic.Tables], Exit] {
     Ok(runner.HostedBase(
         directory: dir,
         sizes: store.default_settings(),
         selection: runner.launch_selection(args)?,
         place: code.describe(mosaic.register),
         schema: code.describe(mosaic.schema),
-        session: take session,
+        session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
         proxies: list.new(),
-        tasks,
-        clock,
-        random,
+        tasks: tasks,
+        clock: clock,
+        random: random,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
         idle: None,
     ))
@@ -210,10 +34,10 @@ fn hosted(
 
 pub fn main(
     dir: Dir,
+    _web: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
-    _stderr: Stderr,
     args: Args,
 ) -> Result[(), Exit] waits {
     let Some(
@@ -227,38 +51,24 @@ pub fn main(
     )? else {
         return Ok(())
     }
-    runner.store_hosted(
-        hosted(dir, clock, random, tasks, args, std.http_origin.native_origin())?,
-        args,
-    )
+    runner.store_hosted(setup(dir, clock, random, tasks, args)?, args)
 }
 
 fn serve(
     dir: Dir,
+    _web: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
-    _stderr: Stderr,
-    argv: Args,
+    args: Args,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
-    let mut words: List[String] = list.new()
-    for i in 0u64 .. args.len(argv) {
-        list.push(mut words, string.from(option.unwrap(args.get(argv, i))))
-    }
-    let trust.Installation(
-        artist: take artist,
-        session: take session,
-        installation: take installation,
-        origins: take origins,
-    ) = trust.installation(words)?
-    let origin = std.http_origin.origin_policy(take origins, false) ?=> |_| Exit(status: 2u8)
     runner.serve_checked(
         entry,
-        argv,
-        hosted(dir, clock, random, tasks, argv, take origin)?,
+        args,
+        setup(dir, clock, random, tasks, args)?,
         code.describe(provide),
-        (clock, take artist, take session, take installation),
+        (),
         None,
     )
 }

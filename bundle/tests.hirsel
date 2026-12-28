@@ -274,10 +274,8 @@ fn dev_selects_compiler_explicitly(dir: Dir) waits {
 }
 
 @test
-fn mosaic_requires_the_reviewed_identity_in_both_files(dir: Dir) waits {
+fn mosaic_serves_only_the_reviewed_port_view_and_ui(dir: Dir) waits {
     stage_view(dir, "mosaic")
-    let board = "\x03local%2Fmosaic@1/mosaic/board()->()"
-    stage_sdk(dir, "mosaic", board)
     let source = result.unwrap(std.dir.narrow(dir, "mosaic/web"))
     let binaries = [
         "ui/sdk/compute.wasm",
@@ -290,10 +288,7 @@ fn mosaic_requires_the_reviewed_identity_in_both_files(dir: Dir) waits {
     assert(string.contains(line, "mosaic"))
     assert(string.contains(line, sha))
     let routes = result.unwrap(string.from_utf8(result.unwrap(read(dir, "web/routes", 4096u64))))
-    assert(string.starts_with(
-        routes,
-        "|app.css|app.js|bindings/start.js|bindings/view.js|bindings/wire.js|entry.js|model.js|ui/",
-    ))
+    assert(string.starts_with(routes, "|app.css|app.js|entry.js|model.js|ui/"))
     assert(!string.contains(routes, "extra.wasm"))
     assert(result.is_err(std.dir.stat(dir, "web/ui/sdk/extra.wasm")))
     for path in binaries {
@@ -313,28 +308,9 @@ fn mosaic_requires_the_reviewed_identity_in_both_files(dir: Dir) waits {
         result.unwrap(std.file.replace(parent, std.path.name(path), string.as_bytes(path)))
     }
     assert(receipt(result.unwrap(public_files(dir, "mosaic"))) == sha)
-    let js = result
-        .unwrap(string.from_utf8(result.unwrap(read(dir, "web/bindings/view.js", 1024u64))))
-    assert(string.contains(js, "subject: \"artist\""))
-    let wrong = "\x03local%2Fmosaic@1/mosaic/agent_action()->()"
-    assert(!belongs("mosaic", wrong))
-    assert(!belongs("agent", board))
-    assert(!belongs("mosaic", "\x03local%2Fmosaic@1/mosaic/board_history()->()"))
-    assert(!belongs("mosaic", "\x03local%2Fother@1/mosaic/board()->()"))
-    let sdk = result.unwrap(std.dir.narrow(dir, "clients/mosaic/sdk/mosaic"))
-    let codec = result.unwrap(read(dir, "web/sdk/mosaic/codec.js", 16384u64))
-    result
-        .unwrap(std.file.replace(
-        sdk,
-        "codec.js",
-        b"codec\nexport const manifest = JSON.parse(\"{}\");\n",
-    ))
-    assert(result.is_err(public_files(dir, "mosaic")))
-    result.unwrap(std.file.replace(sdk, "codec.js", codec))
-    let wrong_manifest = "{\"version\":2,\"entries\":[{\"identity\":\(identity_array(wrong))}]}"
-    result.unwrap(std.file.replace(sdk, "manifest.json", string.as_bytes(wrong_manifest)))
-    assert(result.is_err(public_files(dir, "mosaic")))
-    assert(!valid_manifest("{\"version\":2,\"entries\":[{\"identity\":[3,256]}]}", "mosaic"))
+    for path in ["web/bindings", "web/sdk", "web/README.md"] {
+        assert(result.is_err(std.dir.stat(dir, path)))
+    }
 }
 
 @test

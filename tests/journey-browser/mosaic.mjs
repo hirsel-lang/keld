@@ -2,19 +2,22 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {centre, drag, portrait, press, reconnect, viewport, visit} from "./devices.mjs";
 
-export const button = (client, name, state = {}) => client.page.getByRole("button", {name, exact: true, ...state});
+export const view = client => client.page.frameLocator('iframe[title="Mosaic"]');
+export const button = (client, name, state = {}) => view(client).getByRole("button", {name, exact: true, ...state});
 const tile = (client, index) => button(client, new RegExp("^Cell " + index + " colour [0-9]+$"));
-export const live = client => client.page.getByRole("status", {name: "Live", exact: true}).waitFor({state: "attached"});
-const board = client => client.page.getByRole("application", {name: "Mosaic board", exact: true});
+export const live = client => view(client).getByRole("status", {name: "Live", exact: true}).waitFor({state: "attached"});
+const board = client => view(client).getByRole("application", {name: "Mosaic board", exact: true});
 
 export async function open(client, url, redemption = false) {
   await visit(client, url);
   if (client.name !== "ada") {
-    const accept = button(client, "Accept invitation");
-    const recover = button(client, "Recover invitation");
-    const launch = button(client, "Open Mosaic");
+    const action = name => client.page.getByRole("button", {name, exact: true});
+    const accept = action("Accept invitation");
+    const recover = action("Recover invitation");
+    const launch = action("Open Mosaic");
     const offered = launch.or(recover);
-    const ready = redemption ? offered : offered.or(board(client));
+    const frame = client.page.locator('iframe[title="Mosaic"]');
+    const ready = redemption ? offered : offered.or(frame);
     await accept.or(ready).first().waitFor();
     if (await accept.isVisible()) {
       await press(client, accept);
@@ -25,7 +28,7 @@ export async function open(client, url, redemption = false) {
       await press(client, recover);
       client.record("recover-invitation");
     }
-    if (redemption || !await board(client).isVisible()) {
+    if (redemption || !await frame.isVisible()) {
       await client.page.getByRole("status", {name: "Mosaic accepted", exact: true}).waitFor({state: "attached"});
       client.record("mosaic-accepted");
       await press(client, launch);
@@ -39,7 +42,7 @@ export async function open(client, url, redemption = false) {
 export async function read(client, history = false) {
   if (!history) await live(client);
   await tile(client, 431).waitFor({state: "attached"});
-  const names = await client.page.getByRole("button", {name: /^Cell /}).evaluateAll(
+  const names = await view(client).getByRole("button", {name: /^Cell /}).evaluateAll(
     nodes => nodes.map(n => n.getAttribute("aria-label")));
   assert.equal(names.length, 432);
   const cells = Array(432).fill(null);
@@ -89,12 +92,12 @@ export async function paint(client, start, colour, length = 1) {
   }
 }
 
-const refusal = client => client.page.getByRole("alert", {
+const refusal = client => view(client).getByRole("alert", {
   name: "Stroke refused: small stroke limit is 16 cells", exact: true,
 });
 
 async function currentVersion(client) {
-  const status = client.page.getByRole("status", {name: /^Board version [0-9]+$/});
+  const status = view(client).getByRole("status", {name: /^Board version [0-9]+$/});
   const label = await status.getAttribute("aria-label");
   const version = Number(/^Board version ([0-9]+)$/.exec(label)?.[1]);
   assert.ok(Number.isSafeInteger(version));
@@ -137,7 +140,7 @@ export async function draw({ada, ben, jo}, step) {
       client.record("view-checked", {operation, version});
     }
     if (length === 16) {
-      await ada.page.getByLabel(new RegExp("^Painted 16 tiles · v" + version + " · ")).waitFor();
+      await view(ada).getByLabel(new RegExp("^Painted 16 tiles · v" + version + " · ")).waitFor();
     }
     actor.record("browser-readback", {stroke: submission, version, outcome: oversized ? "refused" : "applied", undo: 0});
     expected = next;

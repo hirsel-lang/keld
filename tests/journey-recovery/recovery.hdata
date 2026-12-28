@@ -1,7 +1,7 @@
 pkg_v1.Workspace(
     members: [],
     root_package: Some(Package(
-        name: "local/mosaic",
+        name: "keld.hirsel.ai/mosaic",
         version: "1.0.0",
         min_hirsel: "0.6.0",
         charge: ChargeV1,
@@ -14,7 +14,6 @@ pkg_v1.Workspace(
             ("os/hub/catalog.hirsel", "main"),
             ("os/hub/publication.hirsel", "main"),
             ("os/invitations/invitations.hirsel", "invitations"),
-            ("mosaic/place/agent.hirsel", "mosaic"),
             ("mosaic/place/offers.hirsel", "main"),
             ("mosaic/place/permissions.hirsel", "mosaic"),
             ("mosaic/place/sharing.hirsel", "mosaic"),

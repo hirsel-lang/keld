@@ -98,7 +98,7 @@ fn checked_members(
 fn author_requires_covered_package() {
     let row = analysis.MemberResult(
         directory: "ws/place",
-        identity: "local/mosaic@1",
+        identity: "keld.hirsel.ai/mosaic@1",
         coverage: Complete,
         diagnostics: [],
         dropped: 0,
@@ -114,28 +114,28 @@ fn author_requires_covered_package() {
         sites: [],
         authority: None,
     )
-    let Ok(()) = checked_members(report, 1, "ws/place", "local/mosaic@1") else {
+    let Ok(()) = checked_members(report, 1, "ws/place", "keld.hirsel.ai/mosaic@1") else {
         fail("complete")
     }
     let Error(_) = checked_members(report, 1, "ws/place", "local/desktop@1") else {
         fail("wrong package")
     }
     report.include_tests = false
-    let Error(_) = checked_members(report, 1, "ws/place", "local/mosaic@1") else {
+    let Error(_) = checked_members(report, 1, "ws/place", "keld.hirsel.ai/mosaic@1") else {
         fail("tests excluded")
     }
     report.include_tests = true
     report.members[0].dropped = 1
-    let Error(_) = checked_members(report, 1, "ws/place", "local/mosaic@1") else {
+    let Error(_) = checked_members(report, 1, "ws/place", "keld.hirsel.ai/mosaic@1") else {
         fail("truncated")
     }
     report.members[0].dropped = 0
     report.members[0].coverage = Partial("missing dependency")
-    let Error(_) = checked_members(report, 1, "ws/place", "local/mosaic@1") else {
+    let Error(_) = checked_members(report, 1, "ws/place", "keld.hirsel.ai/mosaic@1") else {
         fail("partial")
     }
     report.members = [clone(row), clone(row)]
-    let Error(_) = checked_members(report, 2, "ws/place", "local/mosaic@1") else {
+    let Error(_) = checked_members(report, 2, "ws/place", "keld.hirsel.ai/mosaic@1") else {
         fail("duplicate")
     }
 }
@@ -216,7 +216,7 @@ fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         identity,
     ) in [
         ("check-keld", ".", 34u64, "ws/os/hub", "local/hub@1"),
-        ("check-mosaic", "mosaic", 3u64, "ws/place", "local/mosaic@1"),
+        ("check-mosaic", "mosaic", 3u64, "ws/place", "keld.hirsel.ai/mosaic@1"),
     ] {
         let Some(report) = returned(r, id) else {
             let args = "{\"rev\":\"\(rev)\",\"workspace\":\"\(root)\",\"operation\":\"diagnostics\"}"
