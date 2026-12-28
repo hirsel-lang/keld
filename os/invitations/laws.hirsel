@@ -8,14 +8,13 @@ fn invitation(identity: Bytes, recipient: Option[Recipient]) -> Invitation {
             projection: clone(bytebuf.view_inline(digest, 0, 32)),
             offer: 0,
         ),
-        generation: 7,
         recipient: clone(recipient),
         expires_at_ms: 100,
     )
 }
 
 fn live(entry: Invitation) -> Serving {
-    Live(clone(entry.id.issuer), clone(entry.selection), 7)
+    Live(clone(entry.id.issuer), clone(entry.selection))
 }
 
 fn accepted(entry: Invitation, who: Recipient) -> Receipt {
@@ -35,11 +34,6 @@ fn restored(tx: store.Tx, h: Tables, receipt: Receipt) -> Result[(), Refusal] {
     assert(!authorized(tx, h, Closed, receipt, who, 101)?)
     assert(!authorized(tx, h, Unavailable, receipt, who, 101)?)
     assert(recover(tx, h, Unavailable, entry, who, 101)?.outcome == Pending(Disconnected))
-    for generation in [0u64, 8u64] {
-        let host = Live(clone(entry.id.issuer), clone(entry.selection), generation)
-        assert(!authorized(tx, h, host, receipt, who, 101)?)
-        assert(recover(tx, h, host, entry, who, 101)?.outcome == Refused(Reselect))
-    }
     for change in 0u64 .. 6u64 {
         let mut other = clone(entry)
         match change {
@@ -63,6 +57,7 @@ fn restored(tx: store.Tx, h: Tables, receipt: Receipt) -> Result[(), Refusal] {
             },
         }
         assert(!authorized(tx, h, live(other), receipt, who, 101)?)
+        assert(recover(tx, h, live(other), entry, who, 101)?.outcome == Refused(Reselect))
         assert(!authorized(tx, h, live(other), accepted(other, who), who, 101)?)
     }
     Ok(())

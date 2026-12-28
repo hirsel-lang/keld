@@ -13,6 +13,7 @@ pkg_v1.Workspace(
             ("os/hub/recovery.hirsel", "main"),
             ("os/hub/catalog.hirsel", "main"),
             ("os/hub/publication.hirsel", "main"),
+            ("os/hub/site.hirsel", "main"),
             ("os/invitations/invitations.hirsel", "invitations"),
             ("mosaic/place/offers.hirsel", "main"),
             ("mosaic/place/permissions.hirsel", "mosaic"),

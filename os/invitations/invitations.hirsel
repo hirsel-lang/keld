@@ -33,13 +33,12 @@ pub type Id: codec + key + send {
 pub type Invitation: codec + key + send {
     id: Id,
     selection: Selection,
-    generation: u64,
     recipient: Option[Recipient],
     expires_at_ms: u64,
 }
 
 /// Supplied afresh by the serving host, outside the application backup.
-pub type Serving: send = Closed | Unavailable | Live(Issuer, Selection, u64)
+pub type Serving: send = Closed | Unavailable | Live(Issuer, Selection)
 
 /// Use the freshly observed owner page and an exact selection from that page.
 pub fn serving(
@@ -56,8 +55,7 @@ pub fn serving(
         || list.len(issuer.identity) != 16
         || list.len(issuer.installation) != 16
         || scope.install_id != issuer.installation
-        || scope.birth == 0
-        || scope.generation == 0 {
+        || scope.birth == 0 {
         return Error(Reselect)
     }
     for i in 0 .. list.len(page.projection.offers) {
@@ -78,7 +76,7 @@ pub fn serving(
                 projection: clone(scope.digest),
                 offer: i,
             )
-            return Ok(Live(clone(issuer), take selected, scope.generation))
+            return Ok(Live(clone(issuer), take selected))
         }
     }
     Error(Reselect)
@@ -142,13 +140,10 @@ fn valid(who: Recipient) -> bool {
 }
 
 fn current(host: Serving, entry: Invitation) -> bool {
-    let Live(issuer, selection, generation) = view host else {
+    let Live(issuer, selection) = view host else {
         return false
     }
-    generation != 0
-        && generation == entry.generation
-        && issuer == entry.id.issuer
-        && selection == entry.selection
+    issuer == entry.id.issuer && selection == entry.selection
 }
 
 /// Owner only. One nonce per installation, including after withdrawal.

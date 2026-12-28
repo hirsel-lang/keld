@@ -66,10 +66,10 @@ fn observed(
         return Error(Changed)
     }
     let serving = invitations.serving(issuer, page, grant.choice) ?=> |_| Changed
-    let Live(_, selection, generation) = view serving else {
+    let Live(_, selection) = view serving else {
         return Error(Changed)
     }
-    if selection != grant.receipt.entry.selection || generation != grant.receipt.entry.generation {
+    if selection != grant.receipt.entry.selection {
         return Error(Changed)
     }
     let Some(offer) = invitations.selected(selection, page.projection) else {

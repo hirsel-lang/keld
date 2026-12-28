@@ -4,7 +4,8 @@ The Hub creates [Mosaic](hirsel.hdata) under its `apps` configuration.
 Start it without application arguments or keys. The public site serves
 the read-only `web` tree. It has no Place Wire. The host supplies the
 authenticated caller, projection, selected offer, installation, birth,
-activation, serving generation and time on every call. The receiver
+activation and time on every call. A restart keeps an invitation and an
+upgrade asks for a new one. The receiver
 checks the bound grant and treats a non-guest caller as the owner.
 
 Select the exact checked offer on member `mosaic`, interface `drawing`.

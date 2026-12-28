@@ -58,19 +58,14 @@ fn key_for(op: Attempt) -> String {
     }
 }
 
-fn context(
-    checked: runner.PermissionProjection,
-    actor: Bytes,
-    key: String,
-    operation: u64,
-    generation: u64,
-) -> runner.PermissionContext {
+fn context(actor: Bytes, key: String, operation: u64, f: Fixture) -> runner.PermissionContext {
     let caller = if list.is_empty(actor) {
         result.unwrap(packed((platform.Key(rid(42)) : platform.OperatorIdentity)))
     } else {
         let user = platform.operator.AppRecipient(authority: b"paired", subject: clone(actor))
         option.unwrap(platform.operator.guest_identity(rid(2), user))
     }
+    let checked = view f.checked
     for i in 0 .. list.len(checked.offers) {
         if checked.offers[i].key == key {
             let context = runner.PermissionContext(
@@ -84,8 +79,8 @@ fn context(
                 install_id: rid(2),
                 revision: clone(checked.member.revision),
                 birth: 1,
-                activation: 3,
-                generation,
+                activation: f.activation,
+                generation: f.generation,
                 request: rid(1000 + operation),
                 intent: digest_of(actor),
             )
@@ -144,11 +139,12 @@ fn evaluate(
 type Fixture {
     t: Tables,
     checked: runner.PermissionProjection,
+    activation: u64,
     generation: u64,
 }
 
 fn visit(mut db: store.Db, f: Fixture, actor: Bytes, id: u64, take op: Attempt) -> Observed waits {
-    let context = context(f.checked, actor, key_for(op), id, f.generation)
+    let context = context(actor, key_for(op), id, f)
     let tried = result
         .unwrap(store.run(
         mut db,
@@ -226,7 +222,13 @@ fn invitations_through_first_use(tasks: Tasks) -> Result[(), String] waits {
         }
         let h = store.bind_declaration(mut db, mode, schema) ?=> |_| "schema"
         source = Some(store.identity(db))
-        let mut f = Fixture(t: store.copy_env(h), checked: clone(checked), generation: 7)
+        // Each reopening is a restart, which gets a new serving generation.
+        let mut f = Fixture(
+            t: store.copy_env(h),
+            checked: clone(checked),
+            activation: 3,
+            generation: 7 + phase,
+        )
         if phase == 0 {
             denied(visit(mut db, f, jo, 1, issue(KEY_SKETCH)))
             first = packet(visit(
@@ -324,7 +326,7 @@ fn invitations_through_first_use(tasks: Tasks) -> Result[(), String] waits {
                 return Error("read after owner undo")
             }
             assert(restored.version == 5 && restored.cells[431] == 0u8)
-            f.generation += 1
+            f.activation += 1
             denied(visit(mut db, f, jo, 33, Pull))
             denied(visit(mut db, f, jo, 34, Small(strip(1, 16))))
         }
@@ -336,7 +338,7 @@ fn invitations_through_first_use(tasks: Tasks) -> Result[(), String] waits {
     let mut db = result.unwrap(store.memory(clock, random, options))
     assert(Some(store.identity(db)) != source)
     let h = store.bind_declaration(mut db, Migrate, schema) ?=> |_| "new schema"
-    let f = Fixture(t: store.copy_env(h), checked: clone(checked), generation: 7)
+    let f = Fixture(t: store.copy_env(h), checked: clone(checked), activation: 3, generation: 7)
     let Image(empty) = visit(mut db, f, owner, 35, Pull) else {
         return Error("blank")
     }

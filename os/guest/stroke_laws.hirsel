@@ -14,7 +14,6 @@ fn sketch_receipt() -> invitations.Receipt {
     let Live(
         _,
         take selection,
-        generation,
     ) = result.unwrap(invitations.serving(issuer, page, selected(page))) else {
         fail("missing checked offer")
     }
@@ -23,7 +22,6 @@ fn sketch_receipt() -> invitations.Receipt {
         entry: invitations.Invitation(
             id: invitations.Id(issuer: take issuer, nonce: [8u8; 16]),
             selection: take selection,
-            generation,
             recipient: Some(clone(who)),
             expires_at_ms: 10,
         ),

@@ -47,12 +47,12 @@ old Hub identity and a nonowner confirmation. The drill supplies fixture
 callers, release metadata and permission scopes. Each receiver transaction
 binds its grant with `store.inherit_grant` and calls Mosaic's owner, guest,
 board or sketch operation. The invitation's numeric group incarnation is
-independent of the bookmark's Place key. The drill checks each change
-of incarnation or serving generation in isolation. Mosaic must refuse both
+independent of the bookmark's Place key. The replacement
+has a new incarnation. Mosaic must refuse both
 reads and strokes from Ben before and after the replacement is confirmed.
 Jo must read the captured board through a fresh grant. The drill reopens
 both Stores. This demonstrates the storage and policy behavior only.
-A host must independently issue a fresh birth and generation.
+A host must independently issue a fresh birth.
 
 To exercise the sealed CLI path on the same disposable workload, continue
 in the scratch directory with `HIRSEL` pointing to an installation containing

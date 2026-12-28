@@ -74,9 +74,7 @@ fn enroll(
     let Session(take session) = visit(mut db, receiver, name, Enter(take raw))? else {
         return Error("no-session")
     }
-    if session.outcome != Accepted
-        || session.entry.selection.birth != receiver.scope.birth
-        || session.entry.generation != receiver.scope.generation {
+    if session.outcome != Accepted || session.entry.selection.birth != receiver.scope.birth {
         return Error("no-fresh-acceptance")
     }
     Ok(take session)

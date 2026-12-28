@@ -16,7 +16,7 @@ Bind the exact key, interface and operation identity. Never select by ordinal.
    and a Runner-bound transaction grant.
 2. Select only `calendar.read` in Jo's invitation. The issuer owns redemption
    and session withdrawal. After verifying the accepted receipt against the
-   current issuer, birth, activation, projection, generation and claimant with
+   current issuer, birth, activation, projection and claimant with
    `os/invitations`, use the authenticated guest's
    `runner.permission_caller(context).subject` for Ben's subscription change.
    Never take a claimed subject from a phone. An invitation receipt by itself
@@ -30,7 +30,7 @@ Bind the exact key, interface and operation identity. Never select by ordinal.
    acknowledged. After removal, every cursor returns a denial, including one
    saved before removal. Create a new event and check its title through Ben's
    own read. Reopening a Store preserves the removal. A restored older Store
-   still needs the host's independent serving generation fence.
+   still needs the new birth its host assigns.
 
 | Checked key | Input | Reply |
 | --- | --- | --- |

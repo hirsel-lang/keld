@@ -80,7 +80,7 @@ fn envelope(
     section(doc, "result")
 }
 
-fn authority(doc: std.json.Json) -> Result[String, String] {
+fn catalog_authority(doc: std.json.Json) -> Result[String, String] {
     let host = section(doc, "target")?
     if value_of(host, "kind")? != "host" {
         return Error("wrong-target")
@@ -107,7 +107,7 @@ fn status_identity(raw: String) -> Result[HostIdentity, String] {
     region r {
         let doc = std.json.parse(r, raw) ?=> |_| "status-json"
         let row = envelope(doc, "status", "wait", 0, "Observed", "none")?
-        serving_identity(row, authority(doc)?)
+        serving_identity(row, catalog_authority(doc)?)
     }
 }
 
@@ -256,7 +256,7 @@ fn creation(raw: String, saved: PublishedChild, catalog: String) -> Result[Creat
         let doc = std.json.parse(r, raw) ?=> |_| "adoption-json"
         let row = envelope(doc, "host adopt", "plan", 0, "Planned", "none")?
         let facts = section(row, "facts")?
-        if authority(doc)? != catalog
+        if catalog_authority(doc)? != catalog
             || catalog == saved.source.catalog
             || value_of(row, "phase")? != "awaiting a decision"
             || value_of(row, "registration")? != "proposed"
@@ -331,7 +331,7 @@ fn installed_child(
         let restore = std.json.parse(r, saved.receipt) ?=> |_| "restore-receipt"
         let point = section(restore, "result")?
         let found = serving_identity(row, plan.catalog)?
-        if (!readback && authority(doc)? != plan.catalog)
+        if (!readback && catalog_authority(doc)? != plan.catalog)
             || operation(doc, row, plan.catalog)? != plan.request
             || value_of(row, "phase")? != "installed"
             || value_of(section(doc, "outcome")?, "phase")? != "installed"
@@ -354,7 +354,7 @@ fn held_admission(raw: String, saved: PublishedChild, plan: Creation) -> Result[
     region r {
         let doc = std.json.parse(r, raw) ?=> |_| "held-json"
         let row = envelope(doc, "host adopt", "wait", 75, "AwaitDecision", "possible")?
-        if authority(doc)? != plan.catalog
+        if catalog_authority(doc)? != plan.catalog
             || operation(doc, row, plan.catalog)? != plan.request
             || value_of(row, "phase")? != "awaiting a decision"
             || digest_of(row, "plan_digest", 64)? == plan.digest {

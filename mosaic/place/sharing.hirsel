@@ -13,7 +13,6 @@ fn permit(context: runner.PermissionContext, offer: runner.PermissionOffer, raw:
         && !list.is_empty(context.grant)
         && !list.is_empty(context.session)
         && context.birth != 0
-        && context.generation != 0
         && context.checked.offers == offered
         && context.offer < list.len(offered)
         && offered[context.offer] == offer
@@ -33,8 +32,7 @@ fn bound(
         || offers[origin.offer].key != key
         || caller != runner.permission_caller_for(origin.issuer, origin.caller)
         || list.is_empty(origin.grant)
-        || list.len(origin.projection) != 32
-        || origin.generation == 0 {
+        || list.len(origin.projection) != 32 {
         return Error(Forbidden)
     }
     Ok(take origin)
@@ -51,7 +49,7 @@ fn serving(origin: store.GrantOrigin, index: u64) -> invitations.Serving {
         projection: clone(origin.projection),
         offer: index,
     )
-    invitations.Live(issuer(origin), take selection, origin.generation)
+    invitations.Live(issuer(origin), take selection)
 }
 
 fn guest(origin: store.GrantOrigin) -> bool {
@@ -129,7 +127,7 @@ pub fn invite_owner(
                     None => None,
                 }
                 let host = serving(origin, index)
-                let invitations.Live(_, selection, _) = view host else {
+                let invitations.Live(_, selection) = view host else {
                     return Error(Forbidden)
                 }
                 let nonce: Inline[
@@ -139,7 +137,6 @@ pub fn invite_owner(
                 let entry = invitations.Invitation(
                     id: invitations.Id(issuer: take identity, nonce),
                     selection: clone(selection),
-                    generation: origin.generation,
                     recipient: take target,
                     expires_at_ms: expiry,
                 )

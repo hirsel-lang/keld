@@ -100,14 +100,13 @@ fn redeem(
     let page = permission_page(site)
     let issuer = issuer_for(site)
     let live = invitations.serving(issuer, page, selected(page))?
-    let Live(_, selection, generation) = view live else {
+    let Live(_, selection) = view live else {
         return Error(Reselect)
     }
     let who = invitations.guest(issuer, jo())?
     let invitation = invitations.Invitation(
         id: invitations.Id(issuer: clone(issuer), nonce: [1u8; 16]),
         selection: clone(selection),
-        generation,
         recipient: Some(clone(who)),
         expires_at_ms: 10,
     )
@@ -247,7 +246,7 @@ fn exercise(
         Reader
     }
     let mut stale = clone(choice)
-    stale.scope.generation += 1
+    stale.scope.activation += 1
     let mut replaced = result.unwrap(retain(receipt, stale))
     assert(result
         .is_err(approve(mut replaced, db, tables, clock, owner, jo(), target, 400000, exchange)))

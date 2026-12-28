@@ -61,11 +61,15 @@ fn scope(projection: runner.PermissionProjection, replacement: bool) -> mosaic.S
     )
 }
 
-fn observation(entry: invitations.Invitation, place: store.StoreId) -> Observation {
+fn observation(
+    entry: invitations.Invitation,
+    source: mosaic.Scope,
+    place: store.StoreId,
+) -> Observation {
     Observation(
         issuer: clone(entry.id.issuer.identity),
         installation: clone(entry.id.issuer.installation),
-        generation: entry.generation,
+        generation: source.generation,
         birth: fixture_key(place, "mosaic"),
         activation: entry.selection.activation,
         route: "https://mosaic.invalid",
@@ -81,9 +85,7 @@ fn seed_cut(
     let parent = book(tx, d)?.hub
     let entry = view session.entry
     let source = scope(projection, false)
-    if entry.selection.birth != source.birth
-        || entry.generation != source.generation
-        || entry.selection.projection != projection.digest {
+    if entry.selection.birth != source.birth || entry.selection.projection != projection.digest {
         return Error("wrong-source-scope")
     }
     mosaic.check_drawing(tx, d.board, 1, 5)?
@@ -91,7 +93,7 @@ fn seed_cut(
         hub: parent,
         key: b"board",
         revision: 0,
-        decision: Confirm(observation(entry, parent)),
+        decision: Confirm(observation(entry, source, parent)),
     )
     let Ok(1) = save_reference(mut tx, d.hub, admin(), take edit) else {
         return Error("save-reference")
@@ -176,12 +178,8 @@ fn original(
     nonce: Inline[u8, 16],
 ) -> Result[(), String] {
     let entry = view cut.session.entry
-    let serving: invitations.Serving = Live(
-        clone(entry.id.issuer),
-        clone(entry.selection),
-        entry.generation,
-    )
-    let selected = observation(entry, cut.parent)
+    let serving: invitations.Serving = Live(clone(entry.id.issuer), clone(entry.selection))
+    let selected = observation(entry, scope(cut.projection, false), cut.parent)
     if withdraw {
         mosaic.check_drawing(tx, d.board, 1, 5)?
         inspect_book(tx, d, cut.parent, selected, 1, true)?
@@ -218,14 +216,9 @@ fn replacement(
     let mut next = clone(old)
     let current = scope(cut.projection, true)
     next.selection.birth = current.birth
-    next.generation = current.generation
-    let fresh: invitations.Serving = Live(
-        clone(old.id.issuer),
-        clone(next.selection),
-        next.generation,
-    )
-    let previous = observation(old, cut.parent)
-    let replacement = observation(next, child)
+    let fresh: invitations.Serving = Live(clone(old.id.issuer), clone(next.selection))
+    let previous = observation(old, scope(cut.projection, false), cut.parent)
+    let replacement = observation(next, current, child)
     mosaic.check_drawing(tx, d.board, 1, 5)?
     if !invitations.retained_grant(tx, d.grants, cut.session)
         || !mosaic.restored_session(tx, d.board, cut.session) {
@@ -238,20 +231,6 @@ fn replacement(
             return Error("home-intent-replayed")
         }
         guard(mut tx, d, cut, Closed, Refused(Reselect))?
-        guard(
-            mut tx,
-            d,
-            cut,
-            Live(clone(old.id.issuer), clone(old.selection), next.generation),
-            Refused(Reselect),
-        )?
-        guard(
-            mut tx,
-            d,
-            cut,
-            Live(clone(old.id.issuer), clone(next.selection), old.generation),
-            Refused(Reselect),
-        )?
         guard(mut tx, d, cut, fresh, Refused(Reselect))?
         let mut edit = Edit(
             hub: child,

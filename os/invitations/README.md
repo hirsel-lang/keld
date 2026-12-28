@@ -24,7 +24,8 @@ use this library from the same workspace.
 4. Retain the host guest handle at the issuer. On withdrawal stop forwarding,
    commit `revoke` durably and end the host approval with
    `platform.browser.end_guest`. Keep withdrawal pending if either result
-   is unknown. A replacement serving generation requires fresh selection.
+   is unknown. An upgrade, a replacement and a restored copy each require fresh
+   selection. A host restart does not.
 
 The exact package law is
 `keld.hirsel.ai/invitations@1/invitations/independent_redemptions_under_power_cuts`.
