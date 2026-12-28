@@ -1,7 +1,5 @@
 const CATALOG: String = "000000000000000b0000000000000025"
 
-const HUB: String = "app-0000000b00000025-hub"
-
 const FOREIGN: String = "000000000000000b0000000000000026"
 
 type Case: key =
@@ -11,10 +9,8 @@ type Case: key =
     | WrongLogin
     | LeftFile
     | WrongActive
-    | WrongExplicit
     | WrongKey
     | NotEnrolled
-    | NoHub
 
 fn observation(name: String, catalog: String, result: String) -> Reply {
     let target = if catalog == "" {
@@ -30,7 +26,6 @@ fn observation(name: String, catalog: String, result: String) -> Reply {
 
 fn transcript(which: Case, step: u64, path: String, words: List[String]) -> Reply {
     let key = std.sha256.hex(b"workstation")
-    let hub = "{\"group\":\"\(HUB)\",\"health\":\"Serving\"}"
     let endpoint = "127.0.0.1:17444"
     let owner: List[
         String,
@@ -43,20 +38,12 @@ fn transcript(which: Case, step: u64, path: String, words: List[String]) -> Repl
                 body: "Signed in to host \(CATALOG) and saved it as the active context `local`.\n",
             )
         },
-        1 => {
-            assert(
-                path == "/kit/hirsel"
-                    && words
-                        == ["status", "--group", HUB, "--ready", "--context", "local", "--json"],
-            )
-            observation("status", CATALOG, hub)
-        },
-        2 | 8 => {
+        1 | 6 => {
             assert(
                 path == "/kit/hirsel"
                     && words == ["host", "operators", "--context", "local", "--json"],
             )
-            let keys = if (step == 2 && which != Occupied) || which == NotEnrolled {
+            let keys = if (step == 1 && which != Occupied) || which == NotEnrolled {
                 "{\"keys\":[]}"
             } else if which == WrongKey {
                 let other = std.sha256.hex(b"other")
@@ -66,14 +53,14 @@ fn transcript(which: Case, step: u64, path: String, words: List[String]) -> Repl
             }
             observation("host operators", "", keys)
         },
-        3 => {
+        2 => {
             assert(
                 path == "/kit/hirsel"
                     && words == ["host", "pair", "owner.invitation", "--context", "local"],
             )
             Reply(code: 0, body: "")
         },
-        4 => {
+        3 => {
             let mut args: List[String] = clone(owner)
             for arg in ["login", clone(endpoint), "--invitation", "owner.invitation"] {
                 list.push(mut args, clone(arg))
@@ -92,7 +79,7 @@ fn transcript(which: Case, step: u64, path: String, words: List[String]) -> Repl
                 body: "Signed in to host \(catalog) as \(key) and saved it as the active context `\(endpoint)`.\n",
             )
         },
-        5 => {
+        4 => {
             assert(path == "/usr/bin/test" && words == ["!", "-e", "owner.invitation"])
             Reply(
                 code: if which == LeftFile {
@@ -103,7 +90,7 @@ fn transcript(which: Case, step: u64, path: String, words: List[String]) -> Repl
                 body: "",
             )
         },
-        6 => {
+        5 => {
             let mut args: List[String] = clone(owner)
             for arg in ["host", "show", "--json"] {
                 list.push(mut args, clone(arg))
@@ -116,32 +103,13 @@ fn transcript(which: Case, step: u64, path: String, words: List[String]) -> Repl
             }
             observation("host show", catalog, "{\"incarnation\":\"1\"}")
         },
-        7 => {
-            let mut args: List[String] = clone(owner)
-            for arg in ["ps", "--context", clone(endpoint), "--group", HUB, "--json"] {
-                list.push(mut args, clone(arg))
-            }
-            assert(path == "/usr/bin/env" && words == args)
-            let catalog = if which == WrongExplicit {
-                FOREIGN
-            } else {
-                CATALOG
-            }
-            let groups = if which == NoHub {
-                "{\"groups\":[]}"
-            } else {
-                "{\"groups\":[\(hub)]}"
-            }
-            observation("ps", catalog, groups)
-        },
         _ => fail("unexpected command or fallback"),
     }
 }
 
 fn check_pair(run: Run) -> Result[String, String] waits {
     let catalog = login_host(run)?
-    hub_ready(run, catalog, HUB)?
-    pair(run, catalog, HUB)
+    pair(run, catalog)
 }
 
 @test
@@ -153,10 +121,8 @@ fn paired_owner_requires_independent_readback() waits {
         WrongLogin,
         LeftFile,
         WrongActive,
-        WrongExplicit,
         WrongKey,
         NotEnrolled,
-        NoHub,
     ] {
         let mut step = 0u64
         let actual = check_pair(
@@ -167,14 +133,14 @@ fn paired_owner_requires_independent_readback() waits {
             },
         )
         if which == Valid {
-            assert(step == 9 && actual == Ok(std.sha256.hex(b"workstation")))
+            assert(step == 7 && actual == Ok(std.sha256.hex(b"workstation")))
         } else {
             let Error(reason) = view actual else {
                 fail("accepted missing or inconsistent pairing evidence")
             }
             assert(!string.contains(reason, "do not forward"))
             if which == LoginFailed {
-                assert(step == 5 && reason == "owner login failed")
+                assert(step == 4 && reason == "owner login failed")
             }
         }
     }

@@ -1,7 +1,5 @@
 const CLI: String = "/kit/hirsel"
 
-const DOMAIN: String = "keld.test"
-
 const HUB_ADDRESS: String = "127.0.0.1:18481"
 
 const HUB_URL: String = "ws://127.0.0.1:18481/hirsel"
@@ -266,10 +264,10 @@ fn exercise(
     }
     import_packages(s)?
     let root = pack_app(s, "app.hirsel", "keld")?
-    let member = if ben {
-        "calendar"
+    let (member, domain) = if ben {
+        ("calendar", "ben.keld.test")
     } else {
-        "mosaic"
+        ("mosaic", "ada.keld.test")
     }
     let calendar = if ben {
         pack_app(s, "calendar/app.hirsel", "calendar")?
@@ -294,9 +292,16 @@ fn exercise(
     }
     let catalog = login_host(run)?
     let _ = stderr.write_line(s.err, "\(member) Fleet founder serving")
-    let hub = deploy_keld(run, catalog, root, jwks)?
-    let owner = pair(run, catalog, hub.group)?
-    let _ = stderr.write_line(s.err, "\(member) Hub serving and owner paired")
+    let owner = pair(run, catalog)?
+    // The key that deploys an App owns it, and only that key can admit guests.
+    let paired = scoped fn(path: String, args: List[String]) -> Result[Reply, String] waits {
+        if path == CLI {
+            return workstation(run, args)
+        }
+        run(path, args)
+    }
+    let hub = deploy_keld(paired, run, catalog, root, domain, jwks)?
+    let _ = stderr.write_line(s.err, "\(member) owner paired and Hub serving")
     let signer = std.jwt.signer_with_kid(std.jwt.signer(EdDsa, random, take key), "local")
     let credential = std.hex.encode(string.as_bytes(token(s, signer)?))
     let _ = inventory(s, HUB_URL, credential, "main/catalog")?
@@ -312,14 +317,14 @@ fn exercise(
             "review.json",
             "--revision",
             clone(hub.revision),
-            "--origin", "https://home.\(DOMAIN)",
+            "--origin", "https://home.\(domain)",
         ]
         feed(s, "/job/src/keld-install", words, token(s, signer)?)
     }
     let (app, made): (Installed, Option[Created]) = if ben {
-        (install_calendar(run, catalog, calendar, hub)?, None)
+        (install_calendar(paired, catalog, calendar, hub)?, None)
     } else {
-        let (app, made) = install_mosaic(run, install, catalog, root, hub)?
+        let (app, made) = install_mosaic(paired, install, catalog, root, domain, hub)?
         (take app, Some(take made))
     }
     let _ = stderr.write_line(s.err, "\(member) installed and serving")
@@ -328,13 +333,13 @@ fn exercise(
         return Error("missing offline owner refusal")
     }
     let (second, next_pid) = serve(s)?
-    recovered(s, run, hub.group)?
+    recovered(s, paired, hub.group)?
     let mine = if let Some(at) = view made {
         clone(at.place)
     } else {
         clone(app.group)
     }
-    recovered(s, run, mine)?
+    recovered(s, paired, mine)?
     if !observed(workstation(run, ["host", "show", "--json"])?, "host show", catalog, None) {
         return Error("paired Catalog not recovered")
     }
@@ -342,13 +347,13 @@ fn exercise(
     if inventory(s, HUB_URL, credential, "main/references")? != identity {
         return Error("Hub changed after restart")
     }
-    recheck(run, catalog, app, [clone(hub.group), take mine])?
+    recheck(paired, catalog, app, [clone(hub.group), take mine])?
     if let Some(before) = view made {
-        if created(install)? != before {
+        if created(install, domain)? != before {
             return Error("repeating the Mosaic installation moved it")
         }
     } else {
-        let again = deploy_calendar(run, catalog, calendar)?
+        let again = deploy_calendar(paired, catalog, calendar)?
         if again.changed || again.revision != app.revision {
             return Error("repeating the Calendar deployment changed it")
         }

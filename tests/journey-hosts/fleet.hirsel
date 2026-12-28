@@ -128,10 +128,13 @@ fn approve_places(run: Run, group: String) -> Result[(), String] waits {
     Ok(())
 }
 
+// Only the founder's local context manages a Places namespace.
 fn deploy_keld(
     run: Run,
+    founder: Run,
     catalog: String,
     root: String,
+    domain: String,
     jwks: String,
 ) -> Result[Placed, String] waits {
     let hub = deploy(
@@ -147,22 +150,19 @@ fn deploy_keld(
             "--package-store",
             ".hirsel/keld-store",
             "--set", "deploy.listen=\(HUB_ADDRESS)",
-            "--set", "deploy.origin.hub=hub.\(DOMAIN)",
-            "--set", "deploy.origin.home=home.\(DOMAIN)",
-            "--set", "deploy.suffix.apps=*.apps.\(DOMAIN)",
+            "--set", "deploy.origin.hub=hub.\(domain)",
+            "--set", "deploy.origin.home=home.\(domain)",
+            "--set", "deploy.suffix.apps=*.apps.\(domain)",
             "--set", "deploy.arguments=[\"--admin-jwks\",\(std.json.quote(jwks))]",
         ],
     )?
-    approve_places(run, hub.group)?
+    approve_places(founder, hub.group)?
     hub_ready(run, catalog, hub.group)?
     Ok(take hub)
 }
 
 fn hub_ready(run: Run, catalog: String, group: String) -> Result[(), String] waits {
-    let ready = run(
-        CLI,
-        ["status", "--group", clone(group), "--ready", "--context", "local", "--json"],
-    )?
+    let ready = run(CLI, ["status", "--group", clone(group), "--ready", "--json"])?
     if !observed(ready, "status", catalog, Some(clone(group))) {
         return Error("host cannot confirm the Hub: \(refusal(ready))")
     }
