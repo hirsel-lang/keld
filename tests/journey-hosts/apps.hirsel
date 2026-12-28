@@ -10,7 +10,6 @@ type Installed {
 // Where the host put the Mosaic that the owner created from Keld's publication.
 type Created: key {
     place: String,
-    origin: String,
 }
 
 fn offered(member: String) -> List[String] {
@@ -195,7 +194,7 @@ fn install_calendar(
 
 type Install = scoped fn() -> Result[Reply, String] waits
 
-fn created(install: Install, domain: String) -> Result[Created, String] waits {
+fn created(install: Install) -> Result[Created, String] waits {
     let reply = install()?
     if reply.code != 0 {
         return Error("Mosaic installer exited \(reply.code)")
@@ -203,11 +202,10 @@ fn created(install: Install, domain: String) -> Result[Created, String] waits {
     region r {
         let doc = std.json.parse(r, reply.body) ?=> |_| "invalid installer reply"
         let place = std.json.text_field(doc, "place") ?=> |_| "missing created Mosaic"
-        let origin = std.json.text_field(doc, "origin") ?=> |_| "missing Mosaic address"
-        if string.is_empty(place) || origin != "https://\(place).apps.\(domain)" {
-            return Error("Mosaic has the wrong address")
+        if string.is_empty(place) {
+            return Error("missing created Mosaic")
         }
-        Ok(Created(place: take place, origin: take origin))
+        Ok(Created(place: take place))
     }
 }
 
@@ -216,11 +214,10 @@ fn install_mosaic(
     install: Install,
     catalog: String,
     root: String,
-    domain: String,
     hub: Placed,
 ) -> Result[(Installed, Created), String] waits {
     holds(run, [clone(hub.group)])?
-    let made = created(install, domain)?
+    let made = created(install)?
     serving(run, made.place)?
     let Some(stem) = string.strip_suffix(hub.group, "-hub") else {
         return Error("unexpected Hub group")

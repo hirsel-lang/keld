@@ -1,0 +1,654 @@
+// Sign-in and app admission run without the Store. One worker reads the key list
+// for them and is the only task that knows which connection came with which key.
+type Ask: send =
+    ByHash(Bytes, Sender[Option[Key]])
+    | ByName(Bytes, Sender[Option[Key]])
+    | Released(places.Template, Sender[Option[Bytes]])
+    | Enter(runner.FrontConsult, Sender[runner.WireDecision])
+
+type Mail: send = Question(Ask) | Attended(Sender[Ask])
+
+type Door: send {
+    mail: Sender[Mail],
+    secret: Bytes,
+    clock: Clock,
+    listed: Option[store.Table[Bytes, Key]]
+}
+
+type Seat: send {
+    hash: Bytes,
+    app: Bytes,
+    reach: Reach,
+    publication: u64,
+    until_ms: u64,
+    instance: u64,
+    permitted: List[runner.FrontExport]
+}
+
+// Each key has its own admission to a publication, so ending it closes the
+// connections of that key and no other.
+type Admitted: send {
+    row: Key,
+    birth: places.PlaceKey,
+    changes: bool,
+    instance: u64
+}
+
+type Desk: send {
+    mail: Sender[Mail],
+    inbox: Option[Receiver[Ask]],
+    first: Bytes,
+    clock: Clock,
+    apps: places.Places,
+    seats: Map[u64, Seat],
+    admitted: Map[(u64, Bytes), Admitted],
+    swept_ms: u64
+}
+
+const SURFACE: String = "keys"
+
+const SURFACE_PATH: String = "/hirsel"
+
+// The host admits only listed origins, and a client that is not a page has none
+// of its own. Every Keld client states this one.
+pub const CLIENT_ORIGIN: String = "https://keld.hirsel.ai"
+
+const DESK_MS: u64 = 5000u64
+
+const DESK_CALL_MS: u32 = 4000u32
+
+const SWEEP_MS: u64 = 1000u64
+
+const DESK_ASKS: u64 = 64u64
+
+const DESK_BYTES: u64 = 16777216u64
+
+fn share_door(d: Door) -> Door {
+    Door(
+        mail: channel.sender(d.mail),
+        secret: clone(d.secret),
+        clock: d.clock,
+        listed: clone(d.listed),
+    )
+}
+
+fn open_desk(seed: Desk) -> Desk {
+    Desk(
+        mail: channel.sender(seed.mail),
+        inbox: None,
+        first: clone(seed.first),
+        clock: seed.clock,
+        apps: seed.apps,
+        seats: map.new(),
+        admitted: map.new(),
+        swept_ms: 0u64,
+    )
+}
+
+// The Runner may start the worker again, so each worker says where to reach it.
+// A question asked while there is none loses its answer, and its caller retries.
+fn deliver(take inbox: Receiver[Mail]) waits {
+    let mut to: Option[Sender[Ask]] = None
+    while let Ok(take mail) = channel.receive(inbox) {
+        match take mail {
+            Attended(take worker) => {
+                to = Some(take worker)
+            },
+            Question(take ask) => if let Some(worker) = view to {
+                // try_send-drop-ok: a full worker drops the question and its caller retries
+                let _ = channel.try_send(worker, take ask)
+            },
+        }
+    }
+}
+
+fn answer[T: send](door: Door, take ask: Ask, reply: Receiver[T]) -> Option[T] waits {
+    if let Error(_) = channel.send(door.mail, Question(take ask)) {
+        return None
+    }
+    let end = std.clock.deadline_after_ms(host.mono_ns(door.clock), DESK_MS)
+    match channel.receive_until(reply, At(door.clock, end)) {
+        Ok(take found) => Some(take found),
+        Error(_) => None,
+    }
+}
+
+fn who(door: Door, hash: Bytes) -> Option[Option[Key]] waits {
+    let (take to, reply): (Sender[Option[Key]], Receiver[Option[Key]]) = channel.new(1u64)
+    answer(door, ByHash(clone(hash), take to), reply)
+}
+
+fn person(door: Door, caller: runner.Caller) -> Option[Key] waits {
+    let (take to, reply): (Sender[Option[Key]], Receiver[Option[Key]]) = channel.new(1u64)
+    let row = answer(door, ByName(clone(caller.subject), take to), reply)?
+    let known = (take row)?
+    if holder(known) != caller {
+        return None
+    }
+    Some(take known)
+}
+
+fn bind(
+    grant: Grant,
+    credential: Bytes,
+) -> Result[runner.BindAnswer[runner.WatchedCaller], runner.BindRefusal] waits {
+    let Door(door) = view grant else {
+        return Error(Rejected)
+    }
+    let key = presented(credential)
+    if key == door.secret {
+        return Ok(Named(watched(desk_caller(), b"desk")))
+    }
+    let Some(found) = who(door, digest(key)) else {
+        return Error(Unavailable)
+    }
+    let Some(row) = view found else {
+        return Error(Rejected)
+    }
+    let codec: std.codec.Codec[Key] = std.codec.of()
+    let mut seen: Bytes = list.new()
+    std.codec.encode(codec, mut seen, row) ?=> |_| Unavailable
+    Ok(Named(watched(holder(row), take seen)))
+}
+
+fn watched(take caller: runner.Caller, take key: Bytes) -> runner.WatchedCaller {
+    runner.WatchedCaller(
+        binding: runner.BoundCaller(origin: None, caller: take caller, expires_at_ms: None),
+        key: take key,
+    )
+}
+
+fn desk_token(secret: Bytes) -> Option[runner.credential.Issued] {
+    Some(runner.credential.Issued(token: Clear(clone(secret)), serial: 0u64))
+}
+
+fn desk_callees() -> List[runner.ServiceCallee] {
+    [
+        runner.local.callee(runner.client.unrecovered_entry(code.describe(first_key))),
+        runner.local.callee(runner.client.unrecovered_entry(code.describe(key_by_hash))),
+        runner.local.callee(runner.client.unrecovered_entry(code.describe(key_by_name))),
+        runner.local.callee(runner.client.unrecovered_entry(code.describe(release))),
+        runner.local.callee(runner.client.unrecovered_entry(code.describe(listed))),
+    ]
+}
+
+fn attend(mut desk: Desk, stop: runner.WorkerStop, tx: runner.LocalTx) -> runner.WorkerPass waits {
+    if runner.worker_stopping(stop) {
+        return Finished
+    }
+    let Some(take inbox) = replace(mut desk.inbox, None) else {
+        let first = runner.client.unrecovered_entry(code.describe(first_key))
+        let Ok(
+            Returned(Ok(())),
+        ) = runner.local.call(tx, first, clone(desk.first), DESK_CALL_MS) else {
+            return Again(100u64)
+        }
+        let (take to, take own): (Sender[Ask], Receiver[Ask]) = channel.new(DESK_ASKS)
+        if let Error(_) = channel.send(desk.mail, Attended(take to)) {
+            return Finished
+        }
+        desk.inbox = Some(take own)
+        return Again(0u64)
+    }
+    sweep(mut desk, tx)
+    let end = std.clock.deadline_after_ms(host.mono_ns(desk.clock), SWEEP_MS)
+    let next = channel.receive_until(inbox, At(desk.clock, end))
+    desk.inbox = Some(take inbox)
+    match take next {
+        Ok(ByHash(hash, to)) => if let Some(row) = hashed(tx, hash) {
+            let _ = channel.send(to, take row)
+        },
+        Ok(ByName(name, to)) => {
+            let entry = runner.client.unrecovered_entry(code.describe(key_by_name))
+            if let Ok(
+                Returned(Ok(take row)),
+            ) = runner.local.call(tx, entry, clone(name), DESK_CALL_MS) {
+                let _ = channel.send(to, take row)
+            }
+        },
+        Ok(Released(template, to)) => {
+            let _ = channel.send(to, described(tx, template))
+        },
+        Ok(Enter(take ask, to)) => {
+            let _ = channel.send(to, decide(mut desk, tx, take ask))
+        },
+        Error(Empty) => {},
+        Error(Closed) => return Finished,
+    }
+    Again(0u64)
+}
+
+// The host asks about an open connection again only after minutes. A key that
+// was taken back or changed must lose its connections now.
+fn sweep(mut desk: Desk, tx: runner.LocalTx) waits {
+    let now = host.mono_ns(desk.clock) / 1000000u64
+    if map.is_empty(desk.admitted) || now - desk.swept_ms < SWEEP_MS {
+        return
+    }
+    desk.swept_ms = now
+    let entry = runner.client.unrecovered_entry(code.describe(listed))
+    let Ok(Returned(Ok(rows))) = runner.local.call(tx, entry, (), DESK_CALL_MS) else {
+        return
+    }
+    for (publication, held) in withdrawn(desk.admitted, rows) {
+        if ended(desk.apps, publication, held) {
+            let _ = map.remove(mut desk.admitted, (publication, clone(held.row.hash)))
+            leave_seats(mut desk, held.instance)
+        }
+    }
+}
+
+fn withdrawn(admitted: Map[(u64, Bytes), Admitted], rows: List[Key]) -> List[(u64, Admitted)] {
+    let mut out: List[(u64, Admitted)] = list.new()
+    for ((publication, _), held) in admitted {
+        if !list.contains(rows, held.row) {
+            list.push(mut out, (publication, clone(held)))
+        }
+    }
+    take out
+}
+
+// A publication that was replaced has already lost its connections.
+fn ended(apps: places.Places, publication: u64, held: Admitted) -> bool waits {
+    let found = places.control(apps, places.generation(apps), held.birth, publication)
+    if let Error(Gone) = view found {
+        return true
+    }
+    let Ok(route) = view found else {
+        return false
+    }
+    result.is_ok(places.end(route, [held.instance], held.instance))
+}
+
+fn hashed(tx: runner.LocalTx, hash: Bytes) -> Option[Option[Key]] waits {
+    let entry = runner.client.unrecovered_entry(code.describe(key_by_hash))
+    if let Ok(Returned(Ok(take row))) = runner.local.call(tx, entry, clone(hash), DESK_CALL_MS) {
+        return Some(take row)
+    }
+    None
+}
+
+fn described(tx: runner.LocalTx, template: places.Template) -> Option[Bytes] waits {
+    let entry = runner.client.unrecovered_entry(code.describe(release))
+    if let Ok(
+        Returned(Ok(take found)),
+    ) = runner.local.call(tx, entry, clone(template), DESK_CALL_MS) {
+        return take found
+    }
+    None
+}
+
+fn decide(
+    mut desk: Desk,
+    tx: runner.LocalTx,
+    take ask: runner.FrontConsult,
+) -> runner.WireDecision waits {
+    let runner.FrontConsult(challenge: take challenge, credential: take credential) = take ask
+    let hash = match credential {
+        Some(raw) => Some(digest(presented(raw))),
+        None => match map.get(desk.seats, challenge.peer.connection) {
+            Some(seat) => Some(clone(seat.hash)),
+            None => None,
+        },
+    }
+    let row = match hash {
+        Some(given) => option.unwrap_or(hashed(tx, given), None),
+        None => None,
+    }
+    let seat = match row {
+        Some(known) => seated(mut desk, tx, challenge, known),
+        None => None,
+    }
+    match (row, seat) {
+        (
+            Some(known),
+            Some(held),
+        ) => runner.WireDecision(
+            instance: held.instance,
+            caller: holder(known),
+            rights: permission(changes(held.permitted)),
+            expires_ms: challenge.deadline_ms,
+            permitted: clone(held.permitted),
+            challenge: take challenge,
+        ),
+        (None, None | Some(..)) | (Some(..), None) => refused(take challenge),
+    }
+}
+
+fn refused(take challenge: runner.WireChallenge) -> runner.WireDecision {
+    runner.WireDecision(
+        instance: 0u64,
+        caller: desk_caller(),
+        rights: Subscribe,
+        expires_ms: 0u64,
+        permitted: list.new(),
+        challenge: take challenge,
+    )
+}
+
+fn changes(entries: List[runner.FrontExport]) -> bool {
+    for entry in entries {
+        if entry.kind == Transact {
+            return true
+        }
+    }
+    false
+}
+
+fn permission(changes: bool) -> places.Permission {
+    if changes {
+        Calls(true)
+    } else {
+        Subscribe
+    }
+}
+
+fn seated(
+    mut desk: Desk,
+    tx: runner.LocalTx,
+    challenge: runner.WireChallenge,
+    row: Key,
+) -> Option[Seat] waits {
+    let connection = challenge.peer.connection
+    if let Some(take earlier) = map.remove(mut desk.seats, connection) {
+        let mut held = take earlier
+        if held.hash == row.hash
+            && held.publication == challenge.publication
+            && reach(row, held.app) == Some(clone(held.reach)) {
+            held.until_ms = challenge.deadline_ms
+            map.insert(mut desk.seats, connection, clone(held))
+            return Some(take held)
+        }
+    }
+    let child = birth_named(desk.apps, challenge.peer.birth)?
+    let opens = reach(row, child.key)?
+    let raw = described(tx, child.template?)?
+    let Ok(about) = runner.decode_description(raw) else {
+        return None
+    }
+    let mut permitted: List[runner.FrontExport] = list.new()
+    for entry in runner.front_exports(about.exported) {
+        if (entry.kind == Query || entry.kind == Transact) && permits(opens, entry.identity) {
+            list.push(mut permitted, clone(entry))
+        }
+    }
+    if list.is_empty(permitted) {
+        return None
+    }
+    let instance = admitted(
+        mut desk,
+        child.reach.place,
+        challenge.publication,
+        row,
+        changes(permitted),
+    )?
+    leave_seats(mut desk, 0u64)
+    let seat = Seat(
+        hash: clone(row.hash),
+        app: clone(child.key),
+        reach: take opens,
+        publication: challenge.publication,
+        until_ms: challenge.deadline_ms,
+        instance,
+        permitted: take permitted,
+    )
+    map.insert(mut desk.seats, connection, clone(seat))
+    Some(take seat)
+}
+
+fn birth_named(apps: places.Places, birth: String) -> Option[places.Child] waits {
+    let generation = places.generation(apps)
+    let mut after: Option[Bytes] = None
+    loop {
+        let Ok(rows) = places.list(apps, generation, after, 64u32) else {
+            return None
+        }
+        if list.is_empty(rows) {
+            return None
+        }
+        for child in rows {
+            if places.key_text(child.reach.place) == birth {
+                return Some(clone(child))
+            }
+        }
+        after = Some(clone(rows[list.len(rows) - 1u64].key))
+    }
+}
+
+fn admitted(
+    mut desk: Desk,
+    birth: places.PlaceKey,
+    publication: u64,
+    row: Key,
+    changes: bool,
+) -> Option[u64] waits {
+    let at = (publication, clone(row.hash))
+    if let Some(known) = map.get(desk.admitted, at) {
+        if known.row == row && known.changes == changes {
+            return Some(known.instance)
+        }
+        let earlier = clone(known)
+        if !ended(desk.apps, publication, earlier) {
+            return None
+        }
+        leave_seats(mut desk, earlier.instance)
+        let _ = map.remove(mut desk.admitted, at)
+    }
+    let Ok(
+        route,
+    ) = places.control(desk.apps, places.generation(desk.apps), birth, publication) else {
+        return None
+    }
+    let Ok(instance) = places.grant(route, permission(changes)) else {
+        return None
+    }
+    let held = Admitted(row: clone(row), birth: clone(birth), changes, instance)
+    map.insert(mut desk.admitted, take at, take held)
+    Some(instance)
+}
+
+fn leave_seats(mut desk: Desk, instance: u64) {
+    let now = host.wall_ms(desk.clock)
+    let mut gone: List[u64] = list.new()
+    for (connection, seat) in desk.seats {
+        if seat.until_ms < now || seat.instance == instance {
+            list.push(mut gone, connection)
+        }
+    }
+    for connection in gone {
+        let _ = map.remove(mut desk.seats, connection)
+    }
+}
+
+fn admit_key(
+    g: Grant,
+    _host: places.PlaceKey,
+    take ask: runner.FrontConsult,
+) -> Result[runner.WireDecision, Capacity] waits {
+    let challenge = clone(ask.challenge)
+    let Operate(hub) = view g else {
+        return Ok(refused(take challenge))
+    }
+    let (
+        take to,
+        reply,
+    ): (Sender[runner.WireDecision], Receiver[runner.WireDecision]) = channel.new(1u64)
+    Ok(option.unwrap_or(answer(hub.door, Enter(take ask, take to), reply), refused(take challenge)))
+}
+
+pub type Opened: codec + send {
+    host: String,
+    path: String,
+    origin: String,
+    describe: Bytes
+}
+
+// The holder of a key asks where an app it may use is, then connects there itself.
+fn open_app(
+    g: Grant,
+    caller: runner.Caller,
+    take app: Bytes,
+) -> Result[Result[Opened, Refusal], Capacity] waits {
+    Ok(opened(g, caller, app))
+}
+
+fn opened(g: Grant, caller: runner.Caller, app: Bytes) -> Result[Opened, Refusal] waits {
+    let Operate(hub) = view g else {
+        return Error(Denied)
+    }
+    let row = person(hub.door, caller) ?=> |_| Denied
+    let _ = reach(row, app) ?=> |_| Denied
+    let current = clone(observe(hub.apps, app)?.current) ?=> |_| Registry(Gone)
+    let template = clone(current.template) ?=> |_| Stale
+    let (take to, reply): (Sender[Option[Bytes]], Receiver[Option[Bytes]]) = channel.new(1u64)
+    let found = answer(hub.door, Released(take template, take to), reply) ?=> |_| Busy
+    let describe = (take found) ?=> |_| Stale
+    let base = issued(hub.apps, app, current.place)?
+    let at = authority(base) ?=> |_| Invalid
+    let _ = places.expose(
+        hub.apps,
+        places.generation(hub.apps),
+        current.place,
+        WireOnly(
+            clone(at),
+            string.from(SURFACE),
+            string.from(SURFACE_PATH),
+            [string.from(CLIENT_ORIGIN)],
+        ),
+        ByHub(string.from(SURFACE)),
+    )
+        ?=> Registry
+    Ok(Opened(
+        host: take at,
+        path: string.from(SURFACE_PATH),
+        origin: string.from(CLIENT_ORIGIN),
+        describe: take describe,
+    ))
+}
+
+fn http_config() -> std.http.Config {
+    let mut c = std.http.defaults()
+    c.sockets_max = 16u64
+    c.http_max = 4u64
+    c.conns_max = 16u64
+    c.ip_sockets_max = 16u64
+    c.body_max = 4096u64
+    c.heartbeat_ms = 0u64
+    c
+}
+
+fn http_relay() -> runner.RelayConfig {
+    runner.RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64, arg_max: 65536u64)
+}
+
+const HTTP_BYTES: u64 = 67108864
+
+const HTTP_STATE_BYTES: u64 = 262144
+
+const HTTP_REQUEST_BYTES: u64 = 262144
+
+const HTTP_FRAME_BYTES: u64 = 65536
+
+const HTTP_QUEUE: u64 = 4
+
+fn http_limits() -> runner.HttpStartupLimits {
+    let c = http_config()
+    let r = http_relay()
+    runner.HttpStartupLimits(
+        sockets_max: c.sockets_max,
+        http_max: c.http_max,
+        upgrades_max: c.upgrades_max,
+        conns_max: c.conns_max,
+        ip_sockets_max: c.ip_sockets_max,
+        refuse_max: c.refuse_max,
+        refuse_ms: c.refuse_ms,
+        retry_after_s: c.retry_after_s,
+        inbox_cap: c.inbox_cap,
+        head_max: c.head_max,
+        fields_max: c.fields_max,
+        pipeline_max: c.pipeline_max,
+        body_inline: c.body_inline,
+        body_max: c.body_max,
+        out_cap: c.out_cap,
+        handler_bytes: c.handler_bytes,
+        first_head_ms: c.first_head_ms,
+        idle_ms: c.idle_ms,
+        head_ms: c.head_ms,
+        body_ms: c.body_ms,
+        handler_ms: c.handler_ms,
+        write_ms: c.write_ms,
+        drain_ms: c.drain_ms,
+        linger_ms: c.linger_ms,
+        drain_max: c.drain_max,
+        streams_max: c.streams_max,
+        state_max: c.state_max,
+        reads_max: c.reads_max,
+        heartbeat_ms: c.heartbeat_ms,
+        relay_http_max: r.http_max,
+        relay_sends_max: r.sends_max,
+        relay_positions_max: r.positions_max,
+        relay_arg_max: r.arg_max,
+        server_bytes: Some(HTTP_BYTES),
+        state_bytes: Some(HTTP_STATE_BYTES),
+        request_bytes: Some(HTTP_REQUEST_BYTES),
+        subscription_read_bytes: None,
+        frame_bytes: Some(HTTP_FRAME_BYTES),
+        stream_queue: Some(HTTP_QUEUE),
+    )
+}
+
+// The Hub serves no HTTP route. Its worker belongs to the HTTP application.
+fn desk_http(errors: Stderr, take desk: Desk) -> runner.PlaceHttp[Grant, Handles, Desk] {
+    runner.PlaceHttp(
+        settings: runner.DriverHttp(
+            raw: std.router.builder(),
+            app: runner.HttpApp(seed: take desk, connect: open_desk, drive: None),
+            managed: list.new(),
+            fallback: None,
+            http: http_config(),
+            relay: http_relay(),
+            server_bytes: Some(HTTP_BYTES),
+            state_bytes: Some(HTTP_STATE_BYTES),
+            request_bytes: Some(HTTP_REQUEST_BYTES),
+            subscription_read_bytes: None,
+            frame_bytes: Some(HTTP_FRAME_BYTES),
+            stream_queue: Some(HTTP_QUEUE),
+            services: runner.no_services(),
+        ),
+        err: errors,
+    )
+}
+
+fn issued(
+    p: places.Places,
+    key: Bytes,
+    expected: places.PlaceKey,
+) -> Result[String, Refusal] waits {
+    let generation = places.generation(p)
+    let mut after: Option[Bytes] = None
+    loop {
+        let rows = places.list(p, generation, after, 64u32) ?=> Registry
+        if list.len(rows) == 0u64 {
+            return Error(Registry(Gone))
+        }
+        for child in rows {
+            if child.key == key {
+                if child.reach.place != expected {
+                    return Error(Stale)
+                }
+                return Ok(clone(child.reach.base))
+            }
+        }
+        after = Some(clone(rows[list.len(rows) - 1u64].key))
+    }
+}
+
+// The issued base is `https://AUTHORITY/hirsel`, with a port on a development host.
+fn authority(base: String) -> Option[String] {
+    let start = string.find(base, 0u64, "://")? + 3u64
+    let rest = string.slice(base, start, string.byte_len(base))
+    let end = option.unwrap_or(string.find(rest, 0u64, "/"), string.byte_len(rest))
+    let host = string.slice(rest, 0u64, end)
+    let port = option.unwrap_or(string.find(host, 0u64, ":"), string.byte_len(host))
+    Some(string.from(string.slice(host, 0u64, port)))
+}

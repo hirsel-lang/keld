@@ -1,7 +1,8 @@
 pkg_v1.Package(
-    name: "local/site",
+    name: "local/guestbook",
     version: "1.0.0",
     min_hirsel: "0.6.0",
+    description: Some("A guestbook that the two-host check installs, shares, updates and moves."),
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [
@@ -10,6 +11,6 @@ pkg_v1.Package(
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),
     ],
     program: Some(Program(grants: Some([Dir("."), Clock, Random, Tasks]))),
-    build: Some(Build(root_limit: Some(134217728))),
-    place: Some(Place(n_place: Some(1048576))),
+    build: Some(Build(root_limit: Some(805306368))),
+    place: Some(Place(n_place: Some(16777216))),
 )

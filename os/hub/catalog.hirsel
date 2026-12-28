@@ -17,18 +17,18 @@ type Catalog: codec + send {
 
 // Each listed birth is inspected as itself. One that was replaced or removed
 // during the walk makes the whole read stale, so no answer mixes births.
-fn read_catalog(hub: Hub) -> Result[Catalog, Refusal] waits {
-    let generation = places.generation(hub.apps)
+fn rows_of(from: places.Places) -> Result[List[AppRow], Refusal] waits {
+    let generation = places.generation(from)
     let mut apps: List[AppRow] = list.new()
     let mut after: Option[Bytes] = None
     loop {
-        let rows = places.list(hub.apps, generation, after, 64u32) ?=> Registry
+        let rows = places.list(from, generation, after, 64u32) ?=> Registry
         if list.len(rows) == 0u64 {
             break
         }
         for child in rows {
             let birth = Some(clone(child.reach.place))
-            let found = places.inspect(hub.apps, generation, child.key, birth)
+            let found = places.inspect(from, generation, child.key, birth)
             if let Error(Gone) | Error(Conflict) = found {
                 return Error(Stale)
             }
@@ -44,6 +44,10 @@ fn read_catalog(hub: Hub) -> Result[Catalog, Refusal] waits {
             after = Some(clone(child.key))
         }
     }
+    Ok(take apps)
+}
+
+fn read_catalog(hub: Hub) -> Result[Catalog, Refusal] waits {
     let mut services: List[ServiceRow] = list.new()
     for s in hub.services {
         let state = service_state(s.pool)?
@@ -53,7 +57,7 @@ fn read_catalog(hub: Hub) -> Result[Catalog, Refusal] waits {
         }
         list.push(mut services, ServiceRow(name: clone(s.name), reach: take reach))
     }
-    Ok(Catalog(apps: take apps, services: take services))
+    Ok(Catalog(apps: rows_of(hub.apps)?, services: take services))
 }
 
 fn catalog(

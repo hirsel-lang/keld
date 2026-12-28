@@ -19,32 +19,6 @@ pub fn upgrade_entry() -> runner.client.Callee[Upgrade, Result[UpgradeReceipt, R
     runner.client.granted_entry(code.describe(upgrade))
 }
 
-pub fn open_site_entry() -> runner.client.Callee[OpenSite, Result[places.Endpoint, Refusal]] {
-    runner.client.granted_entry(code.describe(open_site))
-}
-
-pub fn begin_assets_entry() -> runner.client.Callee[
-    Assets,
-    Result[places.Upload, places.PublishRefused],
-] {
-    runner.client.granted_entry(code.describe(begin_assets))
-}
-
-pub fn need_entry() -> runner.client.Callee[Need, Result[Needed, places.PublishRefused]] {
-    runner.client.granted_entry(code.describe(need))
-}
-
-pub fn put_entry() -> runner.client.Callee[Put, Result[(), places.PublishRefused]] {
-    runner.client.granted_entry(code.describe(put))
-}
-
-pub fn finish_assets_entry() -> runner.client.Callee[
-    Finish,
-    Result[places.AssetSet, places.PublishRefused],
-] {
-    runner.client.granted_entry(code.describe(finish_assets))
-}
-
 pub fn publish_entry() -> runner.client.Callee[Build, Result[(), Refusal]] {
     runner.client.transact_entry(code.describe(publish))
 }
@@ -56,7 +30,7 @@ pub fn publication_reader(
     take destination: runner.wire_client.Destination,
     take source: runner.credential.Credential,
 ) -> Result[
-    runner.client.CoveredReader[Receipt, Result[Option[Publication], Refusal]],
+    runner.client.CoveredReader[places.Intent, Result[Option[Publication], Refusal]],
     runner.client.CallError,
 ] {
     runner.client.covered_reader(
@@ -66,4 +40,16 @@ pub fn publication_reader(
         take source,
         code.describe(publication),
     )
+}
+
+pub fn give_entry() -> runner.client.Callee[Key, Result[(), Refusal]] {
+    runner.client.transact_entry(code.describe(give))
+}
+
+pub fn take_back_entry() -> runner.client.Callee[String, Result[bool, Refusal]] {
+    runner.client.transact_entry(code.describe(take_back))
+}
+
+pub fn open_app_entry() -> runner.client.Callee[Bytes, Result[Opened, Refusal]] {
+    runner.client.granted_entry(code.describe(open_app))
 }

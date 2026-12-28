@@ -5,7 +5,7 @@
 using the [frozen setup](../README.md#frozen-inputs). It includes the
 Desktop assets library and the Lash harness. Its embedded lock must match
 the workspace lock byte for byte. Keep all package frames out of web assets.
-The archive SHA-256 is `da7e1708f56068c07e44cf895ddac160b93d9b24ff59e36863908069a0f7ffd8`.
+The archive SHA-256 is `e2e1bbfa2e3a4e2a6f26a7dba3c46e2b79ed72f2a37a2f82033dc4b3579f7f60`.
 
 ## Codebase
 

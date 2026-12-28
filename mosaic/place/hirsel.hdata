@@ -15,7 +15,7 @@ pkg_v1.Package(
         ("store", Toolchain(package: "store", major: 1, authority: [])),
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),
     ],
-    program: Some(Program(grants: Some([Dir("."), ReadOnlyDir("web"), Clock, Random, Tasks]))),
+    program: Some(Program(grants: Some([Dir("."), Clock, Random, Tasks]))),
     build: Some(Build(root_limit: Some(805306368))),
     place: Some(Place(n_place: Some(16777216))),
     tests: Some(Tests(

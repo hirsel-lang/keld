@@ -20,7 +20,8 @@ pkg_v1.Workspace(
         "dev/desktop/place",
         "owner",
         "bundle",
-        "tests/site",
+        "guestbook",
+        "tests/visitor",
     ],
     dependencies: Some([
         ("offers", Path(package: "local/offers", major: 1, path: "agents/offers", authority: [])),

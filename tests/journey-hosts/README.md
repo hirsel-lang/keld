@@ -55,9 +55,9 @@ cache. It removes its directory on exit. The controller closes both workers
 on `stop` or EOF and waits for SSH to finish. A disconnected worker also sees
 EOF. Each remote session has a 25-minute maximum lifetime.
 
-Each worker imports the frozen vendor archive and generates an administrator
-key in memory. Only the public JWKS reaches the Hub, as `--admin-jwks`. The
-seed identifies the scenario and never determines trust.
+Each worker imports the frozen vendor archive and generates an owner key in
+memory. Only its hash reaches the Hub, as `--owner-key`. The seed identifies
+the scenario and never determines trust.
 
 Ada packs [Keld](../../app.hirsel), whose archive carries the Hub and Mosaic.
 Ben packs Keld and [Calendar](../../calendar/app.hirsel). Each worker inspects

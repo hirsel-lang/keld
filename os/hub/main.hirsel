@@ -1,31 +1,19 @@
-type Grant: send = Verify(jwtbind.PublicGrant) | Operate(Hub) | Publisher(places.Places)
+type Grant: send = Door(Door) | Operate(Hub) | Publisher(places.Places)
 
-fn administrator(caller: runner.Caller) -> bool {
-    caller.issuer == 2u8 && caller.subject == b"admin"
+const BIND_BYTES: u64 = 131072
+
+fn share_hub(hub: Hub) -> Hub {
+    Hub(apps: hub.apps, services: clone(hub.services), door: share_door(hub.door))
 }
 
-fn bind(
-    grant: Grant,
-    credential: Bytes,
-) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    let Verify(verifier) = view grant else {
-        return Error(Rejected)
-    }
-    let jwtbind.Verified(
-        caller: take caller,
-        expires_at_ms: expires,
-        claims: _,
-    ) = jwtbind.verify_public(verifier, credential)?
-    if !administrator(caller) {
-        return Error(Rejected)
-    }
-    Ok(Named(runner.BoundCaller(origin: None, caller: take caller, expires_at_ms: Some(expires))))
-}
-
-fn mint(seed: Grant, _h: Handles, _input: ()) -> Result[Grant, Capacity] {
+fn mint(seed: Grant, h: Handles, _input: ()) -> Result[Grant, Capacity] {
     match view seed {
-        Verify(verifier) => Ok(Verify(jwtbind.share_public(verifier))),
-        Operate(hub) => Ok(Operate(clone(hub))),
+        Door(door) => {
+            let mut own = share_door(door)
+            own.listed = Some(clone(h.keys))
+            Ok(Door(take own))
+        },
+        Operate(hub) => Ok(Operate(share_hub(hub))),
         Publisher(_) => fail("publisher cannot mint a Wire grant"),
     }
 }
@@ -50,44 +38,55 @@ fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Regis
     runner.granted(mut reg, code.describe(list_apps), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(describe), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(plan_upgrade), 524288u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(install), 524288u64, runner.DEFAULT_STEPS)?
+    // The Runner sizes operation room for the largest entry and 4 KiB of its argument. A queued
+    // `admit` also holds its whole request, up to one frame, so this entry carries that margin.
+    runner.granted(mut reg, code.describe(install), 8388608u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(upgrade), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(remove), 524288u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(site), 524288u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(open_site), 524288u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(close_site), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(provision), PROVISION_BYTES, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(service), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(retire_service), 524288u64, runner.DEFAULT_STEPS)?
+    runner.granted(mut reg, code.describe(open_app), 4194304u64, runner.DEFAULT_STEPS)?
+    runner.place_entry(
+        mut reg,
+        SURFACE,
+        code.describe(admit_key),
+        1048576u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_recovered(mut reg, code.describe(give), 1048576u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut reg, code.describe(take_back), 1048576u64, runner.DEFAULT_STEPS)?
+    runner.covered_read(mut reg, code.describe(keys), 1048576u64, runner.DEFAULT_STEPS)?
+    runner.covered_read(mut reg, code.describe(mine), 1048576u64, runner.DEFAULT_STEPS)?
+    runner.transact_unrecovered(
+        mut reg,
+        code.describe(first_key),
+        1048576u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_unrecovered(
+        mut reg,
+        code.describe(key_by_hash),
+        1048576u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_unrecovered(
+        mut reg,
+        code.describe(key_by_name),
+        1048576u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_unrecovered(mut reg, code.describe(release), 4194304u64, runner.DEFAULT_STEPS)?
+    runner.transact_unrecovered(mut reg, code.describe(listed), 4194304u64, runner.DEFAULT_STEPS)?
     runner.use_trigger_tables(
         mut reg,
         fn(h: Handles) -> runner.triggers.Tables {
             clone(h.attempts)
         },
     )
-    runner.transact_recovered(
-        mut reg,
-        code.describe(save_reference),
-        1048576u64,
-        runner.DEFAULT_STEPS,
-    )?
-    runner.covered_read(mut reg, code.describe(references), 1048576u64, runner.DEFAULT_STEPS)?
-    runner.transact_recovered(
-        mut reg,
-        code.describe(save_upgrade),
-        1048576u64,
-        runner.DEFAULT_STEPS,
-    )?
-    runner.covered_read(mut reg, code.describe(saved_upgrade), 1048576u64, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut reg, code.describe(publish), 16777216u64, runner.DEFAULT_STEPS)?
     runner.granted_attempt(mut reg, code.describe(admit), 6291456u64, runner.DEFAULT_STEPS)?
     runner.covered_read(mut reg, code.describe(publication), 4194304u64, runner.DEFAULT_STEPS)?
-    // The Runner sizes operation room for the largest entry and 4 KiB of its argument. A queued
-    // `admit` also holds its whole request, up to one frame, so this entry carries that margin.
-    runner.granted(mut reg, code.describe(begin_assets), 8388608u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(need), 524288u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(put), 4194304u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(finish_assets), 524288u64, runner.DEFAULT_STEPS)?
     Ok(())
 }
 
@@ -99,14 +98,16 @@ fn allow[A: codec, R: codec](
 }
 
 fn startup() -> FrozenBytes {
-    plan(list.new())
+    plan(6u32, list.new())
 }
 
 fn essentials_startup() -> FrozenBytes {
-    plan(service_slots())
+    plan(10u32, service_slots())
 }
 
-fn plan(services: List[u32]) -> FrozenBytes {
+const APPS: u32 = 5
+
+fn plan(errors: u32, services: List[u32]) -> FrozenBytes {
     let mut entries = runner.triggers.empty_entries()
     allow(mut entries, code.describe(catalog))
     allow(mut entries, code.describe(list_apps))
@@ -115,22 +116,17 @@ fn plan(services: List[u32]) -> FrozenBytes {
     allow(mut entries, code.describe(install))
     allow(mut entries, code.describe(upgrade))
     allow(mut entries, code.describe(remove))
-    allow(mut entries, code.describe(site))
-    allow(mut entries, code.describe(open_site))
-    allow(mut entries, code.describe(close_site))
     allow(mut entries, code.describe(provision))
     allow(mut entries, code.describe(service))
     allow(mut entries, code.describe(retire_service))
-    allow(mut entries, code.describe(begin_assets))
-    allow(mut entries, code.describe(need))
-    allow(mut entries, code.describe(put))
-    allow(mut entries, code.describe(finish_assets))
-    let mut plan = runner.empty_startup(16777216u64, 4u64, Some(8388608u64))
+    allow(mut entries, code.describe(open_app))
+    let mut plan = runner.empty_startup(16777216u64, 16u64, Some(8388608u64))
     plan
         .needs = [
         runner.ProviderNeed(slot: 1u32, kind: "Clock", purpose: "bind", operations: ["wall_ms"]),
+        runner.ProviderNeed(slot: errors, kind: "Stderr", purpose: "http", operations: ["write"]),
         runner.ProviderNeed(
-            slot: 5u32,
+            slot: APPS,
             kind: "Places",
             purpose: "call",
             operations: [
@@ -139,19 +135,15 @@ fn plan(services: List[u32]) -> FrozenBytes {
                 "ensure",
                 "upgrade",
                 "remove",
-                "endpoint",
                 "expose",
                 "control",
                 "end",
-                "begin_assets",
-                "need",
-                "put",
-                "finish_assets",
+                "grant",
                 "publish",
             ],
         ),
     ]
-    let mut slots: List[u32] = [5u32]
+    let mut slots: List[u32] = [APPS]
     for slot in services {
         list.push(mut slots, slot)
         list.push(
@@ -166,10 +158,11 @@ fn plan(services: List[u32]) -> FrozenBytes {
     }
     plan
         .wire = Some(runner.WirePlan(
-        mode: DeadlineWire(
+        mode: WatchedWire(
             clone(code.identity(code.describe(bind))),
-            jwtbind.BIND_BYTES,
-            jwtbind.BIND_STEPS,
+            clone(code.identity(code.describe(still_listed))),
+            BIND_BYTES,
+            runner.DEFAULT_STEPS,
             runner.MintFact(
                 identity: clone(code.identity(code.describe(mint))),
                 mint_bytes: 65536u64,
@@ -182,6 +175,19 @@ fn plan(services: List[u32]) -> FrozenBytes {
             slots: clone(slots),
         ),
     ))
+    let mut fronts = runner.triggers.empty_entries()
+    result
+        .unwrap(runner.triggers.allow(
+        mut fronts,
+        result.unwrap(runner.triggers.place_entry(code.describe(admit_key))),
+    ))
+    plan
+        .http = Some(runner.HttpFact(
+        identities: [clone(code.identity(code.describe(open_desk)))],
+        routes: list.new(),
+        slots: [errors, APPS],
+        limits: http_limits(),
+    ))
     plan
         .calls = Some(runner.CallMintPlan(
         mint: runner.MintFact(
@@ -190,40 +196,49 @@ fn plan(services: List[u32]) -> FrozenBytes {
             mint_steps: runner.DEFAULT_STEPS,
             slots: take slots,
         ),
-        hub: None,
+        hub: Some(runner.GroupFact(
+            entries: runner.triggers.entry_facts(take fronts),
+            slots: list.new(),
+        )),
     ))
     plan
         .triggers = Some(runner.TriggerPlan(
         group: runner.GroupFact(
             entries: runner.triggers.entry_facts(publication_entries()),
-            slots: [5u32],
+            slots: [APPS],
         ),
         attempt: Some(runner.MintFact(
             identity: clone(code.identity(code.describe(mint_publisher))),
             mint_bytes: 65536u64,
             mint_steps: runner.DEFAULT_STEPS,
-            slots: [5u32],
+            slots: [APPS],
         )),
     ))
     runner.freeze_startup(Fixed(take plan))
 }
 
 type Inputs: send {
-    verifier: jwtbind.PublicGrant,
-    hub: Hub
+    door: Door,
+    hub: Hub,
+    http: runner.PlaceHttp[Grant, Handles, Desk]
 }
 
 fn provide(
     _plan: runner.Closed,
     take inputs: Inputs,
-) -> Result[runner.StartupLive[Grant, Handles, Grant, ()], Exit] {
-    let Inputs(verifier: take verifier, hub: take hub) = take inputs
+) -> Result[runner.StartupLive[Grant, Handles, Grant, Desk], Exit] {
+    let Inputs(door: take door, hub: take hub, http: take http) = take inputs
     Ok(runner.StartupLive(
         wire: Some(LiveBound(
-            runner.wire(code.describe(bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS),
-            runner.LiveMint(seed: Verify(take verifier), mint: code.describe(mint)),
+            runner.watched_wire(
+                code.describe(bind),
+                code.describe(still_listed),
+                BIND_BYTES,
+                runner.DEFAULT_STEPS,
+            ),
+            runner.LiveMint(seed: Door(take door), mint: code.describe(mint)),
         )),
-        http: None,
+        http: Some(take http),
         triggers: Some(runner.LiveTriggers(
             author: store.Caller(issuer: 1u8, subject: b"hub"),
             attempt: Some(runner.LiveMint(
@@ -263,35 +278,73 @@ fn setup(
     ))
 }
 
-fn admin_verifier(words: List[String], clock: Clock) -> Result[jwtbind.PublicGrant, Exit] {
+fn owner_key(words: List[String]) -> Result[Bytes, Exit] {
     let refused = Exit(status: 2u8)
-    let mut at: Option[u64] = None
+    let mut found: Option[Bytes] = None
     for i in 0u64 .. list.len(words) {
-        if words[i] == "--admin-jwks" {
-            if option.is_some(at) || i + 1u64 == list.len(words) {
+        if words[i] == "--owner-key" {
+            if option.is_some(found) || i + 1u64 == list.len(words) {
                 return Error(refused)
             }
-            at = Some(i + 1u64)
+            let hash = std.hex.decode_string(words[i + 1u64]) ?=> |_| refused
+            if list.len(hash) != 32u64 {
+                return Error(refused)
+            }
+            found = Some(take hash)
         }
     }
-    let Some(index) = at else {
-        return Error(refused)
-    }
-    let mut issuer = jwtbind.issuer_defaults("keld", "hub", 2u8, std.jwt.allow(EdDsa))
-    issuer.leeway_s = 0u64
-    let verifier = jwtbind.static_verifier(take issuer, words[index], clock) ?=> |_| refused
-    Ok(jwtbind.public_grant(verifier))
+    let hash = (take found) ?=> |_| refused
+    Ok(hash)
 }
 
-fn inputs(
+// The tasks live as long as this value, which `serve` holds until the Hub stops.
+type Running {
+    inputs: Option[Inputs],
+    delivery: Task[()],
+    secret: Task[()]
+}
+
+fn start(
     argv: Args,
     clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    errors: Stderr,
     apps: places.Places,
     take services: List[Service],
-) -> Result[Inputs, Exit] {
+) -> Result[Running, Exit] {
     let mut words: List[String] = list.new()
     for i in 0u64 .. args.len(argv) {
         list.push(mut words, string.from(option.unwrap(args.get(argv, i))))
     }
-    Ok(Inputs(verifier: admin_verifier(words, clock)?, hub: Hub(apps, services: take services)))
+    let first = owner_key(words)?
+    let mut secret: Bytes = list.with_capacity(32u64)
+    host.random(random, mut secret)
+    let (take mail, take inbox): (Sender[Mail], Receiver[Mail]) = channel.new(DESK_ASKS)
+    let delivery = task.spawn(tasks, bytes 262144u64, take inbox, deliver)
+    let door = Door(mail: channel.sender(mail), secret: clone(secret), clock, listed: None)
+    let budget = runner.client.worker_cost(CredentialSource)
+    let (
+        take provider,
+        take source,
+    ) = runner.credential.source(tasks, budget, take secret, desk_token) ?=> |_| Exit(status: 1u8)
+    let policy = runner.service_policy(random, provider, desk_caller(), desk_callees())
+    let desk = Desk(
+        mail: take mail,
+        inbox: None,
+        first: take first,
+        clock,
+        apps,
+        seats: map.new(),
+        admitted: map.new(),
+        swept_ms: 0u64,
+    )
+    let mut http = desk_http(errors, take desk)
+    runner.installed_worker(mut http, take policy, attend, DESK_BYTES)
+    let hub = Hub(apps, services: take services, door: share_door(door))
+    Ok(Running(
+        inputs: Some(Inputs(door: take door, hub: take hub, http: take http)),
+        delivery: take delivery,
+        secret: take source,
+    ))
 }

@@ -145,7 +145,7 @@ fn inventory(
             || std.json.text_field(inner, "tag") != Ok("Ok") {
             return Error("Hub refused \(entry): \(variants(outer))")
         }
-        if entry == "main/references" {
+        if entry == "main/keys" {
             let rows = std.json.array_field(data, "rows") ?=> |_| clone(bad)
             let id = std.json.object_field(data, "hub") ?=> |_| clone(bad)
             let hi = std.json.u64_field(id, "hi") ?=> |_| clone(bad)
@@ -226,19 +226,9 @@ fn drain(s: System, mut child: Child, pid: String) -> Result[(), String] waits {
     Ok(())
 }
 
-fn token(s: System, signer: std.jwt.Signer) -> Result[String, String] {
-    let now = host.wall_ms(s.clock) / 1000u64
-    let claims = "{\"iss\":\"keld\",\"aud\":\"hub\",\"sub\":\"admin\",\"iat\":\(now),\"exp\":\(now + 900u64)}"
-    let mut token = ""
-    std.jwt.sign_jwt(signer, mut token, claims) ?=> |_| "owner sign failed"
-    Ok(take token)
-}
-
 fn exercise(
     s: System,
-    random: Random,
-    take key: Secret[Bytes],
-    jwks: String,
+    key: String,
     ben: bool,
 ) -> Result[(Child, String, Child, Child), String] waits {
     let mut missing: List[String] = []
@@ -300,31 +290,20 @@ fn exercise(
         }
         run(path, args)
     }
-    let hub = deploy_keld(paired, run, catalog, root, domain, jwks)?
+    let hub = deploy_keld(paired, run, catalog, root, domain, std.sha256.hex(string.as_bytes(key)))?
     let _ = stderr.write_line(s.err, "\(member) owner paired and Hub serving")
-    let signer = std.jwt.signer_with_kid(std.jwt.signer(EdDsa, random, take key), "local")
-    let credential = std.hex.encode(string.as_bytes(token(s, signer)?))
+    let credential = std.hex.encode(string.as_bytes(key))
     let _ = inventory(s, HUB_URL, credential, "main/catalog")?
     let _ = inventory(s, HUB_URL, credential, "main/list_apps")?
-    let identity = inventory(s, HUB_URL, credential, "main/references")?
+    let identity = inventory(s, HUB_URL, credential, "main/keys")?
     let install = scoped fn() -> Result[Reply, String] waits {
-        let words: List[
-            String,
-        ] = [
-            HUB_URL,
-            "mosaic",
-            "--review",
-            "review.json",
-            "--revision",
-            clone(hub.revision),
-            "--origin", "https://home.\(domain)",
-        ]
-        feed(s, "/job/src/keld-install", words, token(s, signer)?)
+        let words: List[String] = [HUB_URL, "mosaic", "--review", "review.json"]
+        feed(s, "/job/src/keld-install", words, clone(key))
     }
     let (app, made): (Installed, Option[Created]) = if ben {
         (install_calendar(paired, catalog, calendar, hub)?, None)
     } else {
-        let (app, made) = install_mosaic(paired, install, catalog, root, domain, hub)?
+        let (app, made) = install_mosaic(paired, install, catalog, root, hub)?
         (take app, Some(take made))
     }
     let _ = stderr.write_line(s.err, "\(member) installed and serving")
@@ -344,12 +323,12 @@ fn exercise(
         return Error("paired Catalog not recovered")
     }
     enrolled(run, Some(clone(owner)))?
-    if inventory(s, HUB_URL, credential, "main/references")? != identity {
+    if inventory(s, HUB_URL, credential, "main/keys")? != identity {
         return Error("Hub changed after restart")
     }
     recheck(paired, catalog, app, [clone(hub.group), take mine])?
     if let Some(before) = view made {
-        if created(install, domain)? != before {
+        if created(install)? != before {
             return Error("repeating the Mosaic installation moved it")
         }
     } else {
@@ -381,16 +360,13 @@ fn worker(s: System, random: Random, input: Stdin, ben: bool) -> Result[(), Stri
     if string.is_empty(name) || !hex(rev, 40) || info(s, "/usr/bin/pwd", [])? != "/job/src" {
         return Error("wrong scratch root or host")
     }
-    let mut public: Bytes = list.with_capacity(32)
-    let key = secret.sign_key(Ed25519, random, "sign(ed25519)", mut public)
-        ?=> |_| "owner key generation"
-    let mut x = ""
-    std.base64.encode_url(mut x, public, false)
-    let jwks = "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"local\",\"alg\":\"EdDSA\",\"x\":\"\(x)\"}]}"
+    let mut raw: Bytes = list.with_capacity(24)
+    host.random(random, mut raw)
+    let key = std.hex.encode(raw)
     emit(s, name)?
     emit(s, rev)?
-    emit(s, std.sha256.hex(public))?
-    match exercise(s, random, take key, jwks, ben) {
+    emit(s, std.sha256.hex(string.as_bytes(key)))?
+    match exercise(s, key, ben) {
         Error(why) => {
             let _ = stderr.write_line(s.err, "\(name) \(why)")
             emit(s, "failed")?

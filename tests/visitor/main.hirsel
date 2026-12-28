@@ -1,0 +1,107 @@
+const USAGE: String =
+    "usage: guestbook-visit HUB_ADDR HUB_NAME APP_ADDR add ID_HEX TEXT | read AFTER | follow AFTER | limit KEY NEWEST|none < key"
+
+fn credential(input: Stdin) -> Result[Bytes, String] waits {
+    let mut token: Bytes = list.with_capacity(4097u64)
+    while list.len(token) <= 4096u64 {
+        if stdin.read(input, mut token, Never) ?=> |_| "cannot read the key" == 0u64 {
+            let text = string.from_utf8(take token) ?=> |_| "the key is not text"
+            return Ok(clone(string.as_bytes(string.trim_ascii(text))))
+        }
+    }
+    Error("the key is too long")
+}
+
+fn json[T: codec](value: T) -> Result[String, String] {
+    let format: std.json.Format[T] = std.json.typed() ?=> |_| "unsupported output"
+    let mut line = string.new()
+    std.json.push_typed(mut line, format, value) ?=> |_| "invalid output"
+    Ok(take line)
+}
+
+fn run(
+    argv: Args,
+    input: Stdin,
+    out: Stdout,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    net: Net,
+) -> Result[String, String] waits {
+    let mut words: List[String] = []
+    for i in 0u64 .. args.len(argv) {
+        let word = args.get(argv, i) ?=> |_| clone(USAGE)
+        list.push(mut words, string.from(word))
+    }
+    if list.len(words) < 5u64 {
+        return Error(USAGE)
+    }
+    let r = Reach(
+        tasks,
+        net,
+        clock,
+        random,
+        hub: std.net.parse_addr(words[0]) ?=> |_| "invalid Hub address",
+        hub_name: clone(words[1]),
+        edge: std.net.parse_addr(words[2]) ?=> |_| "invalid app address",
+        token: credential(input)?,
+    )
+    let app = find_app(r, b"guestbook")?
+    match (words[3], list.len(words)) {
+        ("add", 6u64) => {
+            let id = std.hex.decode_string(words[4]) ?=> |_| "invalid id"
+            let mut v = visit(r, app, "main/add")?
+            let at: u64 = ask(mut v, guestbook.main.Entry(id: take id, text: clone(words[5])))?
+            json(at)
+        },
+        ("read", 5u64) => {
+            let after = int.parse_uint(words[4], 10) ?=> |_| "AFTER is a number"
+            let mut v = visit(r, app, "main/read")?
+            let page: guestbook.main.Page = ask(mut v, after)?
+            json(page)
+        },
+        ("follow", 5u64) => {
+            let mut after = int.parse_uint(words[4], 10) ?=> |_| "AFTER is a number"
+            let mut v = visit(r, app, "main/read")?
+            loop {
+                let page: guestbook.main.Page = ask(mut v, after)?
+                after = page.from + list.len(page.lines)
+                if !list.is_empty(page.lines) {
+                    stdout.write_line(out, json(page)?) ?=> |_| "cannot write"
+                }
+                std.clock.sleep_ns(clock, 250000000u64)
+            }
+        },
+        ("limit", 6u64) => {
+            let newest = if words[5] == "none" {
+                None
+            } else {
+                Some(int.parse_uint(words[5], 10) ?=> |_| "NEWEST is a number")
+            }
+            let mut v = visit(r, app, "main/limit")?
+            let rule = guestbook.main.Limit(key: clone(string.as_bytes(words[4])), newest)
+            let _: () = ask(mut v, rule)?
+            Ok("limited")
+        },
+        _ => Error(USAGE),
+    }
+}
+
+pub fn main(
+    argv: Args,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    net: Net,
+) -> Result[(), Exit] waits {
+    match run(argv, input, out, tasks, clock, random, net) {
+        Ok(line) => Ok(stdout.write_line(out, line) ?=> |_| Exit(status: 74u8)),
+        Error(problem) => {
+            let _ = stderr.write_line(err, problem)
+            Error(Exit(status: 1u8))
+        },
+    }
+}

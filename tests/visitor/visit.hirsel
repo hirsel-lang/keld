@@ -1,0 +1,114 @@
+// A key and an address are all a visitor has. The Hub at the address says where
+// the app runs and what it offers; the same key then opens the app itself.
+type Reach {
+    tasks: Tasks,
+    net: Net,
+    clock: Clock,
+    random: Random,
+    hub: Addr,
+    hub_name: String,
+    edge: Addr,
+    token: Bytes
+}
+
+const WITHIN_MS: u32 = 30000
+
+fn find_app(r: Reach, app: Bytes) -> Result[hub.main.Opened, String] waits {
+    let source = runner.credential.fixed(clone(r.token))
+    let socket = runner.wire_defaults(1048576u64, std.http_origin.native_origin()).socket
+    let mut client = runner.client.client_at(
+        r.tasks,
+        runner.client.client_cost(source),
+        r.net,
+        r.clock,
+        r.random,
+        hub.main.entry_keys() ?=> |_| "invalid Hub entries",
+        socket,
+        r.hub,
+        string.as_bytes(r.hub_name),
+        take source,
+        None,
+        30000u64,
+    )
+        ?=> |_| "the Hub refused this key or did not answer"
+    let reply = runner.client.call(mut client, hub.main.open_app_entry(), clone(app), WITHIN_MS)
+    runner.client.close(take client)
+    let Ok(Replied(answer: Returned(Ok(take opened)), ..)) = take reply else {
+        return Error("this key does not open that app")
+    }
+    Ok(take opened)
+}
+
+type Visit {
+    line: runner.wire_client.Managed,
+    names: List[Bytes]
+}
+
+fn entry_name(identity: Bytes) -> Option[String] {
+    let text = string.view_utf8(list.slice(identity, 1u64, list.len(identity)))?
+    let from = string.find(text, 0u64, "/")? + 1u64
+    Some(clone(string.slice(text, from, string.find(text, from, "(")?)))
+}
+
+fn visit(r: Reach, app: hub.main.Opened, entry: String) -> Result[Visit, String] waits {
+    let about = runner.decode_description(app.describe) ?=> |_| "unreadable app description"
+    let mut entries: List[runner.FrontExport] = []
+    let mut names: List[Bytes] = []
+    for row in runner.front_exports(about.exported) {
+        if entry_name(row.identity) == Some(clone(entry)) {
+            list.push(mut names, clone(row.identity))
+            list.push(mut entries, clone(row))
+        }
+    }
+    if list.is_empty(entries) {
+        return Error("the app has no \(entry)")
+    }
+    let end = std.clock.deadline_after_ms(host.mono_ns(r.clock), 10000u64)
+    let socket = host.connect(r.net, r.edge, At(r.clock, end)) ?=> |_| "no app answered"
+    let (take input, take output) = net.split(take socket)
+    let line = runner.wire_client.open_managed(
+        take input,
+        take output,
+        app.host,
+        app.path,
+        app.origin,
+        false,
+        Some(Clear(clone(r.token))),
+        r.clock,
+        r.random,
+        about,
+        take entries,
+    )
+        ?=> |_| "the app refused this key"
+    Ok(Visit(line: take line, names: take names))
+}
+
+fn ask[A: codec, R: codec](mut v: Visit, arg: A) -> Result[R, String] waits {
+    let codec: std.codec.Codec[A] = std.codec.of()
+    let mut raw: Bytes = []
+    std.codec.encode(codec, mut raw, arg) ?=> |_| "unsendable argument"
+    let reply = runner.wire_client.managed_request(mut v.line, 0u32, take raw, WITHIN_MS)
+        ?=> |why| match why {
+            Configuration => "this key may not make that call",
+            Allocation(..)
+                | Network(..)
+                | Http(..)
+                | Protocol(..)
+                | Eof
+                | Busy => "the connection ended before the answer",
+        }
+    let Batch(_, _, _, take groups, _, take local, _, _, _) = take reply else {
+        return Error("the app refused this call")
+    }
+    let answers: std.codec.Codec[Result[R, String]] = std.codec.of()
+    if let Some(done) = list.first(local) {
+        let Returned(value) = view done.outcome else {
+            return Error("the app refused this call")
+        }
+        return std.codec.decode(answers, value) ?=> |_| "unreadable answer"
+    }
+    let Some(Complete(_, value, _, _)) = list.first(groups) else {
+        return Error("the app sent no answer")
+    }
+    std.codec.decode(answers, value) ?=> |_| "unreadable answer"
+}

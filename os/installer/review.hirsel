@@ -1,27 +1,11 @@
 const REVIEW_MAX: u64 = 67108864u64
 
-type Loaded {
-    path: String,
-    content: Bytes,
-}
-
-type Blob {
-    digest: Bytes,
-    content: Bytes,
-}
-
-type Root {
-    name: String,
-    files: List[Loaded],
-}
-
 // The exact input `hirsel inspect ARCHIVE --member KEY --json` reports. The host
-// refuses a tree or asset set that differs from the installed review.
+// refuses a tree that differs from the installed review.
 type Review {
     package: String,
     grants: List[String],
     files: List[places.TreeFile],
-    roots: List[Root],
 }
 
 type Cursor {
@@ -84,26 +68,9 @@ fn review(dir: Dir, path: String) -> Result[Review, String] waits {
         let std.json.Obj(rows) = assets else {
             return Error("invalid assets in the review")
         }
-        let mut roots: List[Root] = list.new()
-        for row in rows {
-            let std.json.Obj(entries) = row.value else {
-                return Error("invalid assets in the review")
-            }
-            let mut held: List[Loaded] = list.new()
-            for entry in entries {
-                let content = std.json.as_text(entry.value) ?=> |_| "invalid asset in the review"
-                list.push(
-                    mut held,
-                    Loaded(path: string.from(text.as_string(entry.key)), content: unhex(content)?),
-                )
-            }
-            list.push(mut roots, Root(name: string.from(text.as_string(row.key)), files: take held))
+        for _ in rows {
+            return Error("an app serves no files; deploy its page as a site of its own")
         }
-        Ok(Review(package: take package, grants: take grants, files: take files, roots: take roots))
+        Ok(Review(package: take package, grants: take grants, files: take files))
     }
-}
-
-fn sha(content: Bytes) -> Bytes {
-    let digest = std.sha256.hash(content)
-    clone(bytebuf.view_inline(digest, 0, 32))
 }

@@ -13,77 +13,40 @@ fn unambiguous_fates() {
     assert(explicit(fates))
 }
 
-fn signed(signer: std.jwt.Signer, sub: String, aud: String, end: u64) -> Bytes {
-    let claims = "{\"iss\":\"keld\",\"aud\":\"\(aud)\",\"sub\":\"\(sub)\",\"exp\":\(end)}"
-    let mut jwt = string.new()
-    result.unwrap(std.jwt.sign_jwt(signer, mut jwt, claims))
-    string.into_bytes(take jwt)
-}
-
-fn owner_key(random: Random) -> (String, std.jwt.Signer) {
-    let mut public: Bytes = list.with_capacity(32u64)
-    let Ok(key) = secret.sign_key(Ed25519, random, "sign(ed25519)", mut public) else {
-        fail("key generation failed")
-    }
-    let mut jwks = string.from(
-        "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"local\",\"alg\":\"EdDSA\",\"x\":\"",
-    )
-    std.base64.encode_url(mut jwks, public, false)
-    string.push(mut jwks, "\"}]}")
-    (take jwks, std.jwt.signer_with_kid(std.jwt.signer(EdDsa, random, take key), "local"))
+fn door(clock: Clock) -> Grant {
+    let (take mail, _): (Sender[Mail], Receiver[Mail]) = channel.new(1u64)
+    Door(Door(mail, secret: [7u8; 32], clock, listed: None))
 }
 
 @test
-fn scoped_admin(clock: Clock, random: Random) waits {
-    let (take first, take signer) = owner_key(random)
-    let (take second, take other) = owner_key(random)
+fn launch_names_one_owner_key(clock: Clock) waits {
+    let hash = "1111111111111111111111111111111111111111111111111111111111111111"
     let bad_inputs: List[
         List[String],
     ] = [
         [],
-        ["--admin-jwks"],
-        ["--admin-jwks", ""],
-        ["--admin-jwks", "invalid"],
-        ["--admin-jwks", "{\"keys\":[]}"],
-        ["--admin-jwks", clone(first), "--admin-jwks", clone(second)],
-        ["--admin-jwks", clone(first), "--admin-jwks"],
+        ["--owner-key"],
+        ["--owner-key", ""],
+        ["--owner-key", "invalid"],
+        ["--owner-key", "1111"],
+        ["--owner-key", string.from(hash), "--owner-key", string.from(hash)],
+        ["--owner-key", string.from(hash), "--owner-key"],
     ]
     for invalid in bad_inputs {
-        let Error(Exit(status: 2u8)) = admin_verifier(invalid, clock) else {
-            fail("accepted missing, invalid or ambiguous installation trust")
+        let Error(Exit(status: 2u8)) = owner_key(invalid) else {
+            fail("accepted a missing, invalid or ambiguous owner key")
         }
     }
-    let g: Grant = Verify(result
-        .unwrap(admin_verifier(["--admin-jwks", take first, "--origin", "http://one.test"], clock)))
-    let sibling: Grant = Verify(result.unwrap(admin_verifier(["--admin-jwks", take second], clock)))
-    let now = host.wall_ms(clock) / 1000u64
-    let end = now + 600u64
-    let a = signed(signer, "admin", "hub", end)
-    let b = signed(other, "admin", "hub", end)
-    let Ok(Named(_)) = bind(sibling, b) else {
-        fail("refused the second owner on their own Hub")
+    let Ok(
+        read,
+    ) = owner_key(["--origin", "http://one.test", "--owner-key", string.from(hash)]) else {
+        fail("refused the owner key")
     }
-    let Error(Rejected) = bind(sibling, a) else {
-        fail("first owner bound on the second Hub")
-    }
-    for bad in [
-        take b,
-        signed(signer, "reader", "hub", end),
-        signed(signer, "admin", "child", end),
-        signed(signer, "admin", "hub", now - 1u64),
-        b"",
-    ] {
-        let Error(Rejected) = bind(g, bad) else {
-            fail("accepted a credential outside the admin scope")
-        }
-    }
-    let Ok(Named(valid)) = bind(g, a) else {
-        fail("refused the signed admin")
-    }
-    assert(valid.caller.subject == b"admin" && valid.caller.issuer == 2u8)
-    assert(valid.expires_at_ms == Some(end * 1000u64))
-    let Ok(Error(Denied)) = catalog(g, valid.caller, ()) else {
-        fail("a verifier alone exposed the catalog")
+    assert(read == [17u8; 32])
+    let owner = store.Caller(issuer: 2u8, subject: b"owner")
+    let g = door(clock)
+    let Ok(Error(Denied)) = catalog(g, owner, ()) else {
+        fail("the way in exposed the catalog")
     }
     let plan = UpgradePlan(
         key: b"app",
@@ -91,9 +54,100 @@ fn scoped_admin(clock: Clock, random: Random) waits {
         template: sample_template(b"new"),
         fates: places.Fates(all: Some(Cancel), entries: []),
     )
-    let Ok(Error(Denied)) = plan_upgrade(g, valid.caller, take plan) else {
-        fail("a verifier alone prepared an upgrade")
+    let Ok(Error(Denied)) = plan_upgrade(g, owner, take plan) else {
+        fail("the way in prepared an upgrade")
     }
+}
+
+fn row(name: String, secret: Bytes, rights: Rights) -> Key {
+    Key(name: clone(name), hash: digest(secret), rights: clone(rights))
+}
+
+fn key_list(mut tx: store.Tx, h: Handles) -> Result[(), Refusal] {
+    let desk = desk_caller()
+    let owner = store.Caller(issuer: 2u8, subject: b"owner")
+    let ada = store.Caller(issuer: 3u8, subject: b"ada")
+    let shared: Rights = Only([Opens(app: b"guestbook", entries: ["main/read"])])
+    let Error(Denied) = first_key(mut tx, h, owner, digest(b"one")) else {
+        fail("a caller installed the first key")
+    }
+    first_key(mut tx, h, desk, digest(b"one"))?
+    // A relaunch with another key must not add a second owner.
+    first_key(mut tx, h, desk, digest(b"two"))?
+    assert(list.len(keys(tx, h, owner, ())?) == 1u64)
+
+    give(mut tx, h, owner, row("ada", b"ada-1", clone(shared)))?
+    let Error(Denied) = give(mut tx, h, ada, row("ada", b"ada-1", Everything)) else {
+        fail("a limited key raised its own rights")
+    }
+    let Error(Denied) = take_back(mut tx, h, ada, "owner") else {
+        fail("a limited key removed the owner")
+    }
+    let Error(Denied) = keys(tx, h, ada, ()) else {
+        fail("a limited key read the list")
+    }
+    let Ok(Mine(name: _, rights: shown)) = mine(tx, h, ada, ()) else {
+        fail("a key could not ask what it opens")
+    }
+    assert(shown == shared)
+    let Some(held) = key_by_hash(mut tx, h, desk, digest(b"ada-1"))? else {
+        fail("lost a given key")
+    }
+    let Some(opens) = reach(held, b"guestbook") else {
+        fail("a key lost the app it opens")
+    }
+    assert(permits(opens, b"\x03local%2Fguestbook@1/main/read(u64)->u64"))
+    assert(!permits(opens, b"\x03local%2Fguestbook@1/main/add(u64)->u64"))
+    assert(!permits(opens, b"\x03local%2Fguestbook@1/main/read_all(u64)->u64"))
+    assert(option.is_none(reach(held, b"mosaic")))
+
+    let Error(Conflict) = give(mut tx, h, owner, row("bo", b"ada-1", Everything)) else {
+        fail("one key took two names")
+    }
+    let Error(Denied) = give(mut tx, h, owner, row("owner", b"one", clone(shared))) else {
+        fail("the last owner lost their rights")
+    }
+    let Error(Denied) = take_back(mut tx, h, owner, "owner") else {
+        fail("the last owner was removed")
+    }
+
+    give(mut tx, h, owner, row("ada", b"ada-2", clone(shared)))?
+    assert(option.is_none(key_by_hash(mut tx, h, desk, digest(b"ada-1"))?))
+    assert(option.is_some(key_by_hash(mut tx, h, desk, digest(b"ada-2"))?))
+    assert(take_back(mut tx, h, owner, "ada")?)
+    assert(option.is_none(key_by_hash(mut tx, h, desk, digest(b"ada-2"))?))
+    let Error(Denied) = mine(tx, h, ada, ()) else {
+        fail("a removed key still had rights")
+    }
+    Ok(())
+}
+
+@test
+fn one_list_decides_every_key(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let mut name = string.with_capacity(32u64)
+    let dir = host.mkdtemp(parent, mut name) ?=> |_| "directory"
+    let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options()) ?=> |_| "open"
+    let h = store.bind_declaration(mut db, Migrate, schema) ?=> |_| "schema"
+    let outcome = store.run(
+        mut db,
+        None,
+        store.copy_env(h),
+        fn(mut tx: store.Tx, h: Handles) -> Result[(), Refusal] {
+            key_list(mut tx, h)
+        },
+    )
+        ?=> |_| "transaction"
+    let Committed(_) = take outcome else {
+        return Error("key list refused")
+    }
+    store.close(take db) ?=> |_| "close"
+    std.dir.remove_all(parent, name) ?=> |_| "cleanup"
+    Ok(())
 }
 
 @test
@@ -215,7 +269,7 @@ fn publication_worker_is_trigger_only() {
     let Some(worker) = view attempts.attempt else {
         fail("missing publisher")
     }
-    let DeadlineWire(_, _, _, bind_fact) = view wire.mode else {
+    let WatchedWire(_, _, _, _, bind_fact) = view wire.mode else {
         fail("missing bind")
     }
     assert(list.len(attempts.group.entries) == 1u64 && attempts.group.entries[0u64].meta.granted)
@@ -243,7 +297,6 @@ fn publication_worker_is_trigger_only() {
     }
 }
 
-// Exercise the same opaque codec as a finished handle arriving over Wire.
 fn sample_handle(data: Bytes) -> places.AssetSet {
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(std.codec.of_bytes(), mut raw, data))
@@ -265,41 +318,38 @@ fn reservation_phase(
     prior: Option[runner.triggers.Id],
 ) -> Result[runner.triggers.Id, Refusal] {
     let owner = store.Caller(issuer: 2u8, subject: b"admin")
-    let reader = store.Caller(issuer: 2u8, subject: b"reader")
+    let reader = store.Caller(issuer: 3u8, subject: b"reader")
     let mut request = Build(
         intent: sample_intent([1u8; 16]),
         tree: places.Tree(
             package: "app",
             grants: ["Clock"],
             files: [places.TreeFile(path: "hirsel.lock", content: b"reviewed lock")],
-            assets: Some(sample_handle(b"finished")),
+            assets: None,
         ),
-        installed: Some(clone(bytebuf.view_inline([5u8; 32], 0, 32))),
     )
     let Error(Denied) = publish(mut tx, h, reader, clone(request)) else {
         fail("reader wrote")
     }
-    let Error(InDoubt) = publication(tx, h, owner, Receipt(intent: sample_intent([9u8; 16]))) else {
+    let Error(InDoubt) = publication(tx, h, owner, sample_intent([9u8; 16])) else {
         fail("unknown intent reported as a pending build")
     }
     publish(mut tx, h, owner, clone(request))?
     let id = sample_intent([1u8; 16])
     let mut restored = clone(id)
     restored.generation = 8u64
-    let Error(InDoubt) = publication(tx, h, owner, Receipt(intent: take restored)) else {
+    let Error(InDoubt) = publication(tx, h, owner, take restored) else {
         fail("another namespace generation read this receipt")
     }
     let held = option.unwrap(result.unwrap(store.fetch(tx, h.requests, receipt_key(id)?)))
     if let Some(original) = prior {
         assert(original == held.trigger)
     }
-    let Error(Denied) = publication(tx, h, reader, Receipt(intent: clone(id))) else {
+    let Error(Denied) = publication(tx, h, reader, clone(id)) else {
         fail("reader saw a receipt")
     }
     if phase >= 2u64 {
-        let Error(
-            PublicationFailed(Conflict),
-        ) = publication(tx, h, owner, Receipt(intent: clone(id))) else {
+        let Error(PublicationFailed(Conflict)) = publication(tx, h, owner, clone(id)) else {
             fail("lost the terminal refusal")
         }
         request.intent = sample_intent([2u8; 16])
@@ -325,7 +375,7 @@ fn reservation_phase(
             result.unwrap(runner.triggers.finish(mut tx, h.attempts, attempt, Returned(take raw)))
             return Ok(held.trigger)
         }
-        let Some(found) = publication(tx, h, owner, Receipt(intent: take next))? else {
+        let Some(found) = publication(tx, h, owner, take next)? else {
             fail("lost admitted publication")
         }
         assert(encoded(found) == encoded(admitted))
@@ -341,7 +391,7 @@ fn reservation_phase(
             fail("third publication held")
         }
         result.unwrap(runner.triggers.park_doubt(mut tx, h.attempts, attempt, 0u64, 1u64))
-        let Error(InDoubt) = publication(tx, h, owner, Receipt(intent: clone(last))) else {
+        let Error(InDoubt) = publication(tx, h, owner, clone(last)) else {
             fail("parked work shown as pending")
         }
         let mut seen: List[runner.triggers.Id] = [parked.trigger]
@@ -354,7 +404,7 @@ fn reservation_phase(
             let row = option.unwrap(result.unwrap(store.fetch(tx, h.requests, receipt_key(last)?)))
             assert(!list.contains(seen, row.trigger))
             list.push(mut seen, row.trigger)
-            assert(option.is_none(publication(tx, h, owner, Receipt(intent: clone(last)))?))
+            assert(option.is_none(publication(tx, h, owner, clone(last))?))
             let again = option
                 .unwrap(result.unwrap(runner.triggers.fetch_pending(tx, h.attempts, row.trigger)))
             assert(runner.triggers.argument(again) == runner.triggers.argument(pending))
@@ -369,40 +419,32 @@ fn reservation_phase(
         publish(mut tx, h, owner, take request)?
         let kept = option.unwrap(result.unwrap(store.fetch(tx, h.requests, receipt_key(last)?)))
         assert(list.contains(seen, kept.trigger))
-        let Error(
-            PublicationFailed(Red(gates)),
-        ) = publication(tx, h, owner, Receipt(intent: take last)) else {
+        let Error(PublicationFailed(Red(gates))) = publication(tx, h, owner, take last) else {
             fail("lost the host refusal")
         }
         assert(gates == ["gate"])
-        let Error(
-            PublicationFailed(Conflict),
-        ) = publication(tx, h, owner, Receipt(intent: clone(id))) else {
+        let Error(PublicationFailed(Conflict)) = publication(tx, h, owner, clone(id)) else {
             fail("a later publication replaced the first receipt")
         }
         return Ok(held.trigger)
     }
-    assert(option.is_none(publication(tx, h, owner, Receipt(intent: clone(id)))?))
+    assert(option.is_none(publication(tx, h, owner, clone(id))?))
     let pending = option
         .unwrap(result.unwrap(runner.triggers.fetch_pending(tx, h.attempts, held.trigger)))
     let mut expected: Bytes = list.new()
     let codec: std.codec.Codec[Build] = std.codec.of()
     result.unwrap(std.codec.encode(codec, mut expected, request))
     assert(expected == runner.triggers.argument(pending))
-    request.tree.assets = Some(sample_handle(b"another"))
-    let Error(Conflict) = publish(mut tx, h, owner, clone(request)) else {
-        fail("changed handle")
+    request.tree.assets = Some(sample_handle(b"files"))
+    let Error(Invalid) = publish(mut tx, h, owner, clone(request)) else {
+        fail("an app brought files to serve")
     }
-    request.tree.assets = Some(sample_handle(b"finished"))
+    request.tree.assets = None
     request.tree.files[0u64].content = b"changed lock"
     let Error(Conflict) = publish(mut tx, h, owner, clone(request)) else {
         fail("changed source")
     }
     request.tree.files[0u64].content = b"reviewed lock"
-    request.installed = None
-    let Error(Conflict) = publish(mut tx, h, owner, clone(request)) else {
-        fail("dropped installation")
-    }
     request.intent = sample_intent([2u8; 16])
     let Error(Busy) = publish(mut tx, h, owner, take request) else {
         fail("overlapping build")
@@ -486,12 +528,25 @@ fn only_essentials_gets_service_classes() {
     assert(base_calls.mint.slots == [5u32])
     assert(full_calls.mint.slots == [5u32, 6u32, 8u32, 9u32])
     for need in base.needs {
-        assert(need.slot <= 5u32)
+        assert(need.kind != "Places" || need.slot == 5u32)
     }
 }
 
-fn reference_place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
-    runner.transact_recovered(mut r, code.describe(save_reference), 1048576, runner.DEFAULT_STEPS)
+type Note: codec + send {
+    text: String
+}
+
+fn save_note(
+    mut _tx: store.Tx,
+    _h: Handles,
+    _caller: runner.Caller,
+    take note: Note,
+) -> Result[u64, Refusal] {
+    Ok(string.byte_len(note.text))
+}
+
+fn note_place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
+    runner.transact_recovered(mut r, code.describe(save_note), 1048576, runner.DEFAULT_STEPS)
 }
 
 fn fingerprint(label: String) -> Bytes {
@@ -509,7 +564,7 @@ fn agent_pin() -> offers.Pin {
         .unwrap(runner.describe_release(
         take image,
         16777216,
-        code.describe(reference_place),
+        code.describe(note_place),
         code.describe(schema),
     ))
     let sdk = result.unwrap(runner.decode_description(raw))
@@ -524,14 +579,14 @@ fn agent_pin() -> offers.Pin {
         key: "save",
         member: clone(member.member),
         interface: "library",
-        identity: clone(code.identity(code.describe(save_reference))),
+        identity: clone(code.identity(code.describe(save_note))),
         kind: Transact,
         recovery: Some(Recovered),
         args_fp: sdk.exported[0].args_fp,
         result_fp: sdk.exported[0].result_fp,
         args_max: 4096,
         reply_max: sdk.exported[0].described.reply_max,
-        review: "Save a reference in the owner's library.",
+        review: "Save a note in the owner's library.",
     )
     let projection = result.unwrap(runner.describe_permissions(sdk, member, [clone(offer)]))
     let scope = platform.operator.AppScope(
@@ -585,15 +640,14 @@ fn provision_checked_agent(
     clock: Clock,
     random: Random,
 ) waits {
-    let (keys, signer) = owner_key(random)
-    let verifier: Grant = Verify(result.unwrap(admin_verifier(["--admin-jwks", take keys], clock)))
-    let ticket = signed(signer, "admin", "hub", host.wall_ms(clock) / 1000 + 600)
-    let Ok(Named(owner)) = bind(verifier, ticket) else {
-        fail("owner did not bind")
+    let owner = store.Caller(issuer: 2u8, subject: b"owner")
+    let Door(way_in) = door(clock) else {
+        fail("no way in")
     }
     let g: Grant = Operate(Hub(
         apps,
         services: [Service(name: "agent", pool: agents), Service(name: "accounts", pool: accounts)],
+        door: take way_in,
     ))
     let pin = agent_pin()
     let format: std.json.Format[offers.Pin] = result.unwrap(std.json.interop(RejectUnknown))
@@ -619,16 +673,16 @@ fn provision_checked_agent(
     let mut packet: Bytes = []
     result.unwrap(std.wsock.encode(mut encoder, mut packet, true, 2u8, encoded(frame)))
     assert(list.len(input.seed) > 1024 && list.len(input.seed) <= platform.DEFAULT_PLACE_SEED_BYTES)
-    let guest = store.Caller(issuer: 2u8, subject: b"guest")
-    let Error(Denied) = provision_call(g, guest, raw) else {
-        fail("guest provisioned the manager")
+    let reader = store.Caller(issuer: 3u8, subject: b"reader")
+    let Error(Denied) = provision_call(g, reader, raw) else {
+        fail("a limited key provisioned the manager")
     }
-    let Error(Denied) = provision_call(verifier, owner.caller, raw) else {
-        fail("verification granted service authority")
+    let Error(Denied) = provision_call(door(clock), owner, raw) else {
+        fail("the way in granted service authority")
     }
     let mut other = clone(input)
     other.name = "accounts"
-    let Error(Invalid) = provision_call(g, owner.caller, encoded(other)) else {
+    let Error(Invalid) = provision_call(g, owner, encoded(other)) else {
         fail("another service accepted a large seed")
     }
     let mut oversized = clone(input)
@@ -636,7 +690,7 @@ fn provision_checked_agent(
     list.fill(mut oversized.seed, platform.DEFAULT_PLACE_SEED_BYTES + 1, 0u8)
     let Error(
         Registry(Full(SeedBytes(limit))),
-    ) = provision_call(g, owner.caller, encoded(oversized)) else {
+    ) = provision_call(g, owner, encoded(oversized)) else {
         fail("host seed limit lost")
     }
     assert((int.widen(limit) : u64) == platform.DEFAULT_PLACE_SEED_BYTES)
@@ -647,7 +701,7 @@ fn provision_checked_agent(
         let (
             _,
             Provision(name: _, seed: take body, intent: _),
-        ) = result.unwrap(admit_service(g, owner.caller, take request))
+        ) = result.unwrap(admit_service(g, owner, take request))
         take body
     }
     let accepted = result.unwrap(take admitted)
@@ -660,143 +714,19 @@ fn provision_checked_agent(
         fail("manager discarded the checked selection")
     }
     assert(selection == encoded(pin.selected[0]))
-    assert(row.permission.tool == "app_bookmarks_save_save_reference")
-    assert(string.contains(row.permission.input, "\"decision\""))
+    assert(row.permission.tool == "app_bookmarks_save_save_note")
+    assert(string.contains(row.permission.input, "\"text\""))
 }
 
-fn recovery_phase(
-    mut tx: store.Tx,
-    h: Handles,
-    phase: u64,
-    before: Option[SavedUpgrade],
-) -> Result[SavedUpgrade, Refusal] {
-    let owner = store.Caller(issuer: 2u8, subject: b"admin")
-    let reader = store.Caller(issuer: 2u8, subject: b"reader")
-    let page = Page(after: None, limit: 16u32)
-    let book = references(tx, h, owner, clone(page))?
-    let hub = book.hub
-    let mut board = Observation(
-        issuer: b"ada",
-        installation: b"mosaic",
-        generation: 4u64,
-        birth: sample_birth("board"),
-        activation: 9u64,
-        route: "https://first.example",
+@test
+fn lost_home_reply() waits {
+    let plan = UpgradePlan(
+        key: b"home",
+        current: sample_template(b"old"),
+        template: sample_template(b"repaired"),
+        fates: places.Fates(all: Some(Cancel), entries: []),
     )
-    let mut edit = Edit(hub, key: b"board", revision: 0u64, decision: Confirm(clone(board)))
-    if phase == 0u64 {
-        let Error(Denied) = save_reference(mut tx, h, reader, clone(edit)) else {
-            fail("reader confirmed a reference")
-        }
-        assert(save_reference(mut tx, h, owner, take edit)? == 1u64)
-        let plan = UpgradePlan(
-            key: b"home",
-            current: sample_template(b"old"),
-            template: sample_template(b"repaired"),
-            fates: places.Fates(all: Some(Cancel), entries: []),
-        )
-        let saved = SavedUpgrade(hub, request: prepare_upgrade(plan, sample_state())?)
-        save_upgrade(mut tx, h, owner, clone(saved))?
-        return Ok(take saved)
-    }
-    let old = option.unwrap(clone(before))
-    let receipt = Receipt(intent: clone(old.request.intent))
-    let row = view book.rows[0u64]
-    assert(row.key == b"board" && encoded(row.observation) == encoded(board))
-    board.route = "https://second.example"
-    edit.revision = row.revision
-    edit.decision = Repair(clone(board))
-    if phase == 2u64 {
-        assert(hub != old.hub && row.revision == 1u64)
-        let Closed = row.state else {
-            fail("a pre-closure backup restored a confirmation")
-        }
-        let Error(Stale) = saved_upgrade(tx, h, owner, take receipt) else {
-            fail("a restored Hub replayed a Home upgrade")
-        }
-        let Error(Stale) = save_reference(mut tx, h, owner, clone(edit)) else {
-            fail("route repair reopened a restored reference")
-        }
-        edit.decision = Confirm(clone(board))
-        edit.hub = old.hub
-        let Error(Stale) = save_reference(mut tx, h, owner, clone(edit)) else {
-            fail("an old owner decision crossed a restore")
-        }
-        edit.hub = hub
-        assert(save_reference(mut tx, h, owner, take edit)? == 2u64)
-        return Ok(take old)
-    }
-    assert(hub == old.hub)
-    let Confirmed = row.state else {
-        fail("lost confirmation on ordinary reopen")
-    }
-    let recovered = saved_upgrade(tx, h, owner, take receipt)?
-    assert(encoded(recovered) == encoded(old.request))
-    assert(save_reference(mut tx, h, owner, clone(edit))? == 2u64)
-    let Error(Stale) = save_reference(mut tx, h, owner, clone(edit)) else {
-        fail("replayed an obsolete edit")
-    }
-    edit.revision = 2u64
-    let repaired = references(tx, h, owner, clone(page))?
-    assert(encoded(repaired.rows[0u64].observation) == encoded(board))
-    for field in 0u64 .. 6u64 {
-        let mut other = clone(board)
-        match field {
-            0 => {
-                other.issuer = b"ben"
-            },
-            1 => {
-                other.installation = b"calendar"
-            },
-            2 => {
-                other.generation += 1u64
-            },
-            3 => {
-                other.birth = sample_birth("replacement")
-            },
-            4 => {
-                other.activation += 1u64
-            },
-            _ => {
-                other.activation -= 1u64
-            },
-        }
-        edit.decision = Repair(clone(other))
-        match save_reference(mut tx, h, owner, clone(edit)) {
-            Error(Stale) | Error(Conflict) => (),
-            Error(Denied)
-                | Error(Invalid)
-                | Error(InDoubt)
-                | Error(Registry(_))
-                | Error(Move(_))
-                | Error(PublicationFailed(_))
-                | Error(Stopped(_))
-                | Error(Storage)
-                | Error(Busy)
-                | Ok(_) => fail("repair changed more than the route"),
-        }
-        if field == 5u64 {
-            edit.decision = Confirm(clone(other))
-            let Error(Stale) = save_reference(mut tx, h, owner, clone(edit)) else {
-                fail("selected an older activation")
-            }
-        }
-    }
-    board.birth = sample_birth("replacement")
-    edit.decision = Confirm(clone(board))
-    assert(save_reference(mut tx, h, owner, clone(edit))? == 3u64)
-    edit.revision = 3u64
-    edit.decision = Close
-    assert(save_reference(mut tx, h, owner, take edit)? == 4u64)
-    let closed = references(tx, h, owner, clone(page))?
-    let Closed = closed.rows[0u64].state else {
-        fail("owner closure ignored")
-    }
-    assert(encoded(closed.rows[0u64].observation) == encoded(board))
-    Ok(SavedUpgrade(hub, request: take recovered))
-}
-
-fn lost_home_reply(saved: Upgrade) waits {
+    let saved = result.unwrap(prepare_upgrade(plan, sample_state()))
     let mut sent: List[Bytes] = list.new()
     let mut host = scoped fn(request: Upgrade) -> Result[places.Moved, places.MoveRefused] waits {
         list.push(mut sent, encoded(request))
@@ -861,72 +791,4 @@ fn lost_home_reply(saved: Upgrade) waits {
             fail("historical Home receipt presented as serving")
         }
     }
-}
-
-@test
-fn hub_recovery(
-    parent: Dir,
-    clock: Clock,
-    random: Random,
-    tasks: Tasks,
-) -> Result[(), String] waits {
-    let mut source_name = string.with_capacity(64u64)
-    let mut backup_name = string.with_capacity(64u64)
-    let mut target_name = string.with_capacity(64u64)
-    let source = result.unwrap(host.mkdtemp(parent, mut source_name))
-    let backup = result.unwrap(host.mkdtemp(parent, mut backup_name))
-    let target = result.unwrap(host.mkdtemp(parent, mut target_name))
-    let options = runner.triggers.law_options()
-    let mut before: Option[SavedUpgrade] = None
-    for phase in 0u64 .. 3u64 {
-        let dir = if phase == 2u64 {
-            let _ = store.restore(tasks, backup, target, clock, random, options, Latest, [49u8; 16])
-                ?=> |_| "restore"
-            target
-        } else {
-            source
-        }
-        let mut db = store.open(tasks, dir, clock, random, options) ?=> |_| "open"
-        let h = store.bind_declaration(
-            mut db,
-            if phase == 0u64 {
-                Migrate
-            } else {
-                Open
-            },
-            schema,
-        )
-            ?=> |_| "schema"
-        let outcome = store.run(
-            mut db,
-            None,
-            (store.copy_env(h), phase, clone(before)),
-            fn(
-                mut tx: store.Tx,
-                env: (Handles, u64, Option[SavedUpgrade]),
-            ) -> Result[SavedUpgrade, Refusal] {
-                recovery_phase(mut tx, env.0, env.1, env.2)
-            },
-        )
-            ?=> |_| "transaction"
-        let Committed(saved) = take outcome else {
-            return Error("recovery refused")
-        }
-        store.durable(mut db, saved.ticket) ?=> |_| "durable"
-        if phase == 0u64 {
-            let attempt = b"abcdefghijklmnop"
-            let job = store.begin_backup(mut db, backup, clone(attempt)) ?=> |_| "backup"
-            let _ = store.export_copy(take job) ?=> |_| "copy"
-            store.release_export(mut db, attempt)
-            before = Some(clone(saved.value))
-        }
-        store.close(take db) ?=> |_| "close"
-        if phase == 1u64 {
-            lost_home_reply(saved.value.request)
-        }
-    }
-    std.dir.remove_all(parent, source_name) ?=> |_| "source cleanup"
-    std.dir.remove_all(parent, backup_name) ?=> |_| "backup cleanup"
-    std.dir.remove_all(parent, target_name) ?=> |_| "restore cleanup"
-    Ok(())
 }

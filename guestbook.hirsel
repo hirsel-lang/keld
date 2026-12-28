@@ -1,0 +1,19 @@
+pub fn compose() -> app.App {
+    let guestbook = app.place("guestbook", "guestbook")
+    let shelf = app.place("shelf", "guestbook")
+    let apps = app.configuration("apps")
+    app.new(
+        "guestbook",
+        [
+            app.local(guestbook),
+            app.expose(app.endpoint(guestbook, "book", app.Runner)),
+            app.host(shelf, app.Process),
+            app.create(shelf, apps, 1u64),
+            app.publish(shelf, apps, 1u64),
+            app.publication(apps, guestbook),
+            app.rooms(apps, [app.Packed]),
+            app.memory(apps, 805306368u64),
+            app.grants(apps, ["Dir(\".\")", "Clock", "Random", "Tasks", "Args"]),
+        ],
+    )
+}

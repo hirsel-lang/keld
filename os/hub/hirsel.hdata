@@ -6,11 +6,11 @@ pkg_v1.Package(
     sources: [
         ("main.hirsel", "main"),
         ("boot.hirsel", "main"),
+        ("keys.hirsel", "main"),
+        ("desk.hirsel", "main"),
         ("services.hirsel", "main"),
         ("lifecycle.hirsel", "main"),
-        ("recovery.hirsel", "main"),
         ("catalog.hirsel", "main"),
-        ("site.hirsel", "main"),
         ("client.hirsel", "main"),
         ("publication.hirsel", "main"),
     ],
@@ -18,7 +18,6 @@ pkg_v1.Package(
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Toolchain(package: "store", major: 1, authority: [])),
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),
-        ("jwtbind", Toolchain(package: "jwtbind", major: 1, authority: [])),
     ],
     program: Some(Program(
         grants: Some([
@@ -31,6 +30,7 @@ pkg_v1.Package(
             Places(parameter: "sessions", class: "sessions"),
             Places(parameter: "compilers", class: "compilers"),
             Places(parameter: "accounts", class: "accounts"),
+            Stderr,
         ]),
     )),
     build: Some(Build(root_limit: Some(805306368))),

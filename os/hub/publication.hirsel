@@ -10,50 +10,11 @@ pub type Publication: codec + send {
     pins: List[Pin]
 }
 
-pub type File: codec + send {
-    path: String,
-    digest: Bytes,
-    len: u64
-}
-
-pub type Assets: codec + send {
-    roots: List[String],
-    files: List[File]
-}
-
-pub type Need: codec + send {
-    upload: places.Upload,
-    cursor: u64
-}
-
-pub type Needed: codec + send {
-    digests: List[Bytes],
-    next: Option[u64]
-}
-
-pub type Put: codec + send {
-    upload: places.Upload,
-    digest: Bytes,
-    offset: u64,
-    chunk: Bytes
-}
-
-pub type Finish: codec + send {
-    upload: places.Upload
-}
-
-pub type Receipt: codec + send {
-    intent: places.Intent
-}
-
 // The caller knows the intent before sending. The trigger retains the exact
-// ordered tree, including the finished asset handle, across process restarts.
-// `installed` is the revision of the Keld installation whose review names this
-// tree. Only such a release can hold permissions. Without one the class is open.
+// ordered tree across process restarts.
 pub type Build: codec + send {
     intent: places.Intent,
-    tree: places.Tree,
-    installed: Option[Bytes]
+    tree: places.Tree
 }
 
 type Reservation: codec + send {
@@ -62,8 +23,7 @@ type Reservation: codec + send {
 }
 
 type Handles: shareable + send {
-    references: store.Table[Bytes, Bookmark],
-    upgrades: store.Table[Bytes, SavedUpgrade],
+    keys: store.Table[Bytes, Key],
     requests: store.Table[Bytes, Reservation],
     latest: store.Table[u64, runner.triggers.Id],
     attempts: runner.triggers.Tables
@@ -77,13 +37,11 @@ fn receipt_key(intent: places.Intent) -> Result[Bytes, Refusal] {
 }
 
 fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
-    let references: store.TableDecl[Bytes, Bookmark] = store.declare_table(mut d, "references")?
-    let upgrades: store.TableDecl[Bytes, SavedUpgrade] = store.declare_table(mut d, "upgrades")?
+    let keys: store.TableDecl[Bytes, Key] = store.declare_table(mut d, "keys")?
     let requests: store.TableDecl[Bytes, Reservation] = store.declare_table(mut d, "publications")?
     let latest: store.TableDecl[u64, runner.triggers.Id] = store.declare_table(mut d, "last_build")?
     Ok(Handles(
-        references: store.finish(mut d, take references)?,
-        upgrades: store.finish(mut d, take upgrades)?,
+        keys: store.finish(mut d, take keys)?,
         requests: store.finish(mut d, take requests)?,
         latest: store.finish(mut d, take latest)?,
         attempts: runner.triggers.declare_tables(mut d)?,
@@ -151,6 +109,10 @@ fn publish(
     if !administrator(caller) {
         return Error(Denied)
     }
+    // An app answers keys and serves no files.
+    if option.is_some(build.tree.assets) {
+        return Error(Invalid)
+    }
     let key = receipt_key(build.intent)?
     let mut raw: Bytes = list.new()
     let codec: std.codec.Codec[Build] = std.codec.of()
@@ -194,12 +156,12 @@ fn publication(
     tx: store.Tx,
     h: Handles,
     caller: runner.Caller,
-    take input: Receipt,
+    take input: places.Intent,
 ) -> Result[Option[Publication], Refusal] {
     if !administrator(caller) {
         return Error(Denied)
     }
-    let Some(row) = store.fetch(tx, h.requests, receipt_key(input.intent)?) ?=> |_| Storage else {
+    let Some(row) = store.fetch(tx, h.requests, receipt_key(input)?) ?=> |_| Storage else {
         return Error(InDoubt)
     }
     match progress(tx, h, row.trigger)? {
@@ -221,11 +183,7 @@ fn admit(
     if let Error(_) = runner.trigger_boundary(ctx) {
         return Ok(Error(Stopped("the attempt lost its place before it reached the host")))
     }
-    let guard: places.PublicationGuard = match view build.installed {
-        Some(revision) => Installed(clone(revision)),
-        None => None,
-    }
-    Ok(describe_publication(places.publish(apps, build.tree, guard, build.intent)))
+    Ok(describe_publication(places.publish(apps, build.tree, None, build.intent)))
 }
 
 fn describe_publication(
@@ -248,71 +206,4 @@ fn describe_publication(
             Ok(Publication(template: take template, describe: take data, pins: take pins))
         },
     }
-}
-
-fn begin_assets(
-    g: Grant,
-    caller: runner.Caller,
-    take input: Assets,
-) -> Result[Result[places.Upload, places.PublishRefused], Capacity] waits {
-    let Ok(apps) = applications(g, caller) else {
-        return Ok(Error(Denied("administrator required")))
-    }
-    let mut files: List[places.AssetFile] = list.new()
-    for file in input.files {
-        let Some(digest) = (inline.from_bytes(file.digest) : Option[Inline[u8, 32]]) else {
-            return Ok(Error(Invalid("expected a 32-byte asset digest")))
-        }
-        list.push(mut files, places.AssetFile(path: clone(file.path), digest, len: file.len))
-    }
-    Ok(places.begin_assets(
-        apps,
-        places.generation(apps),
-        places.AssetManifest(roots: clone(input.roots), files: take files),
-    ))
-}
-
-fn need(
-    g: Grant,
-    caller: runner.Caller,
-    take input: Need,
-) -> Result[Result[Needed, places.PublishRefused], Capacity] waits {
-    let Ok(apps) = applications(g, caller) else {
-        return Ok(Error(Denied("administrator required")))
-    }
-    match places.need(apps, input.upload, input.cursor) {
-        Error(take why) => Ok(Error(take why)),
-        Ok(page) => {
-            let mut digests: List[Bytes] = list.new()
-            for hash in page.digests {
-                list.push(mut digests, clone(bytebuf.view_inline(hash, 0, 32)))
-            }
-            Ok(Ok(Needed(digests: take digests, next: clone(page.next))))
-        },
-    }
-}
-
-fn put(
-    g: Grant,
-    caller: runner.Caller,
-    take input: Put,
-) -> Result[Result[(), places.PublishRefused], Capacity] waits {
-    let Ok(apps) = applications(g, caller) else {
-        return Ok(Error(Denied("administrator required")))
-    }
-    let Some(digest) = (inline.from_bytes(input.digest) : Option[Inline[u8, 32]]) else {
-        return Ok(Error(Invalid("expected a 32-byte digest")))
-    }
-    Ok(places.put(apps, input.upload, digest, input.offset, input.chunk))
-}
-
-fn finish_assets(
-    g: Grant,
-    caller: runner.Caller,
-    take input: Finish,
-) -> Result[Result[places.AssetSet, places.PublishRefused], Capacity] waits {
-    let Ok(apps) = applications(g, caller) else {
-        return Ok(Error(Denied("administrator required")))
-    }
-    Ok(places.finish_assets(apps, input.upload))
 }

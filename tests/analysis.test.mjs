@@ -60,7 +60,7 @@ test("the Keld lock links its own libraries directly and imports the Lash closur
     "accounts/lib", "accounts/place", "agents/manager", "agents/offers", "agents/session", "bundle",
     "dev/analysis/cli", "dev/analysis/engine", "dev/analysis/lib", "dev/analysis/place", "dev/analysis/reader",
     "dev/codebase/cli", "dev/codebase/lib", "dev/codebase/place", "dev/codebase/served", "dev/desktop/place",
-    "mosaic/place", "os/hub", "os/installer", "owner", "tests/site"
+    "guestbook", "mosaic/place", "os/hub", "os/installer", "owner", "tests/visitor"
   ]);
   // Every library a manifest pins, and Lash's own libraries, but none that the toolchain supplies.
   const pinned = [];

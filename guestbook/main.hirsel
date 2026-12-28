@@ -1,0 +1,196 @@
+// The two-host check's update raises this number and nothing else.
+const EDITION: u64 = 1
+
+const PAGE: u64 = 64
+
+type Line: codec + send {
+    author: Bytes,
+    text: String
+}
+
+pub type Page: codec + send {
+    edition: u64,
+    from: u64,
+    lines: List[Line]
+}
+
+pub type Entry: codec + send {
+    id: Bytes,
+    text: String
+}
+
+pub type Limit: codec + send {
+    key: Bytes,
+    newest: Option[u64]
+}
+
+type Handles: shareable + send {
+    lines: store.Table[u64, Line],
+    added: store.Table[Bytes, u64],
+    limits: store.Table[Bytes, u64]
+}
+
+fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
+    let lines: store.TableDecl[u64, Line] = store.declare_table(mut d, "lines")?
+    let added: store.TableDecl[Bytes, u64] = store.declare_table(mut d, "added")?
+    let limits: store.TableDecl[Bytes, u64] = store.declare_table(mut d, "limits")?
+    Ok(Handles(
+        lines: store.finish(mut d, take lines)?,
+        added: store.finish(mut d, take added)?,
+        limits: store.finish(mut d, take limits)?,
+    ))
+}
+
+fn end(tx: store.Tx, h: Handles) -> Result[u64, String] {
+    let mut newest = store.range_reverse(tx, h.lines, Unbounded, Unbounded) ?=> |_| "store"
+    Ok(
+        match store.next_in(tx, mut newest) ?=> |_| "store" {
+            Some((at, _)) => at + 1u64,
+            None => 0u64,
+        },
+    )
+}
+
+// The caller chooses `id`. Repeating a call whose answer was lost returns the
+// line it already added.
+pub fn add(
+    mut tx: store.Tx,
+    h: Handles,
+    who: runner.Caller,
+    take entry: Entry,
+) -> Result[u64, String] {
+    if list.len(entry.id) != 16
+        || std.string.trim(entry.text) == ""
+        || string.byte_len(entry.text) > 256 {
+        return Error("a line has a 16-byte id and 1 to 256 bytes of text")
+    }
+    let mut once = clone(entry.id)
+    list.extend(mut once, who.subject)
+    if let Some(at) = store.fetch(tx, h.added, once) ?=> |_| "store" {
+        return Ok(at)
+    }
+    let line = Line(author: clone(who.subject), text: clone(entry.text))
+    let at = end(tx, h)?
+    store.put(mut tx, h.lines, at, line) ?=> |_| "store"
+    store.put(mut tx, h.added, once, at) ?=> |_| "store"
+    Ok(at)
+}
+
+// How far back one key may read is this Place's rule, not the key list's.
+pub fn limit(
+    mut tx: store.Tx,
+    h: Handles,
+    _who: runner.Caller,
+    take rule: Limit,
+) -> Result[(), String] {
+    match rule.newest {
+        Some(count) => store.put(mut tx, h.limits, rule.key, count) ?=> |_| "store",
+        None => {
+            let _ = store.delete(mut tx, h.limits, rule.key) ?=> |_| "store"
+        },
+    }
+    Ok(())
+}
+
+fn page(tx: store.Tx, h: Handles, who: runner.Caller, after: u64) -> Result[Page, String] {
+    let mut from = after
+    if let Some(newest) = store.fetch(tx, h.limits, who.subject) ?=> |_| "store" {
+        from = std.order.max(from, int.saturating_sub(end(tx, h)?, newest))
+    }
+    let mut found: List[Line] = []
+    for at in from .. from + PAGE {
+        let Some(take line) = store.fetch(tx, h.lines, at) ?=> |_| "store" else {
+            break
+        }
+        list.push(mut found, take line)
+    }
+    Ok(Page(edition: EDITION, from, lines: take found))
+}
+
+pub fn read(
+    tx: store.Tx,
+    h: Handles,
+    who: runner.Caller,
+    take after: u64,
+) -> Result[runner.Answer[Result[Page, String]], Capacity] {
+    Ok(runner.Answer(value: page(tx, h, who, after), covers: runner.covers()))
+}
+
+fn register(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
+    runner.transact_unrecovered(mut r, code.describe(add), 262144u64, runner.DEFAULT_STEPS)?
+    runner.transact_unrecovered(mut r, code.describe(limit), 262144u64, runner.DEFAULT_STEPS)?
+    runner.query_as(mut r, code.describe(read), runner.slots(), 262144u64, runner.DEFAULT_STEPS)
+}
+
+fn startup() -> FrozenBytes {
+    runner.freeze_startup(Fixed(runner.empty_startup(16777216u64, 2u64, Some(8388608u64))))
+}
+
+fn provide(
+    plan: runner.Closed,
+    take unit: (),
+) -> Result[runner.StartupLive[(), Handles, (), ()], Exit] {
+    runner.empty_live(plan, take unit)
+}
+
+fn setup(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+) -> Result[runner.HostedBase[(), Handles], Exit] {
+    Ok(runner.HostedBase(
+        directory: dir,
+        sizes: store.default_settings(),
+        selection: runner.launch_selection(args)?,
+        place: code.describe(register),
+        schema: code.describe(schema),
+        session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
+        proxies: list.new(),
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        idle: None,
+    ))
+}
+
+pub fn main(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+) -> Result[(), Exit] waits {
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        clock,
+        code.describe(register),
+        code.describe(schema),
+        code.describe(startup),
+        code.describe(serve),
+    )? else {
+        return Ok(())
+    }
+    runner.store_hosted(setup(dir, clock, random, tasks, args)?, args)
+}
+
+fn serve(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    entry: places.ServingEntry,
+) -> Result[(), Exit] waits {
+    runner.serve_checked(
+        entry,
+        args,
+        setup(dir, clock, random, tasks, args)?,
+        code.describe(provide),
+        (),
+        None,
+    )
+}

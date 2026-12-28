@@ -135,7 +135,7 @@ fn deploy_keld(
     catalog: String,
     root: String,
     domain: String,
-    jwks: String,
+    key: String,
 ) -> Result[Placed, String] waits {
     let hub = deploy(
         run,
@@ -153,7 +153,7 @@ fn deploy_keld(
             "--set", "deploy.origin.hub=hub.\(domain)",
             "--set", "deploy.origin.home=home.\(domain)",
             "--set", "deploy.suffix.apps=*.apps.\(domain)",
-            "--set", "deploy.arguments=[\"--admin-jwks\",\(std.json.quote(jwks))]",
+            "--set", "deploy.arguments=[\"--owner-key\",\"\(key)\"]",
         ],
     )?
     approve_places(founder, hub.group)?

@@ -5,8 +5,10 @@ pub fn main(
     tasks: Tasks,
     args: Args,
     apps: places.Places,
+    errors: Stderr,
 ) -> Result[(), Exit] waits {
     let _ = apps
+    let _ = errors
     let Some(
         _,
     ) = runner.launch_factory(
@@ -28,17 +30,11 @@ fn serve(
     tasks: Tasks,
     args: Args,
     apps: places.Places,
+    errors: Stderr,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
     let services: List[Service] = list.new()
-    runner.serve_checked(
-        entry,
-        args,
-        setup(dir, clock, random, tasks, args)?,
-        code.describe(provide),
-        inputs(args, clock, apps, take services)?,
-        None,
-    )
+    serve_hub(entry, dir, clock, random, tasks, args, apps, errors, take services)
 }
 
 pub fn essentials(
@@ -52,12 +48,14 @@ pub fn essentials(
     sessions: places.Places,
     compilers: places.Places,
     accounts: places.Places,
+    errors: Stderr,
 ) -> Result[(), Exit] waits {
     let _ = apps
     let _ = agents
     let _ = sessions
     let _ = compilers
     let _ = accounts
+    let _ = errors
     let Some(
         _,
     ) = runner.launch_factory(
@@ -87,6 +85,7 @@ fn serve_essentials(
     sessions: places.Places,
     compilers: places.Places,
     accounts: places.Places,
+    errors: Stderr,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
     // The host requires this parameter because the agent manager creates sessions.
@@ -99,12 +98,28 @@ fn serve_essentials(
         Service(name: "compiler", pool: compilers),
         Service(name: "accounts", pool: accounts),
     ]
+    serve_hub(entry, dir, clock, random, tasks, args, apps, errors, take services)
+}
+
+fn serve_hub(
+    entry: places.ServingEntry,
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    apps: places.Places,
+    errors: Stderr,
+    take services: List[Service],
+) -> Result[(), Exit] waits {
+    let mut running = start(args, clock, random, tasks, errors, apps, take services)?
+    let inputs = option.unwrap(replace(mut running.inputs, None))
     runner.serve_checked(
         entry,
         args,
         setup(dir, clock, random, tasks, args)?,
         code.describe(provide),
-        inputs(args, clock, apps, take services)?,
+        take inputs,
         None,
     )
 }

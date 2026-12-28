@@ -9,35 +9,37 @@ pub fn compose() -> app.App {
             http.publish(http.origin_site(app.origin("hub"), hub)),
             app.memory(hub, 1610612736u64),
             app.create(hub, apps, 8u64),
-            app.manage(
-                hub,
-                apps,
-                [
-                    app.List,
-                    app.Remove,
-                    app.Upgrade,
-                    app.Grant,
-                    app.End,
-                    app.Status,
-                    app.Control,
-                    app.Link,
-                    app.Refer,
-                ],
-            ),
+            app.manage(hub, apps, operations()),
             app.publish(hub, apps, 16u64),
             app.local(mosaic),
             app.expose(app.endpoint(mosaic, "drawing", app.Runner)),
-            app.place_assets(mosaic, "web", "input/mosaic/web"),
             app.publication(apps, mosaic),
             app.rooms(apps, [app.Packed]),
             app.memory(apps, 805306368u64),
-            app.grants(
-                apps,
-                ["Dir(\".\")", "ReadOnlyDir(\"web\")", "Clock", "Random", "Tasks", "Args"],
-            ),
-            app.asset_bytes(apps, 16777216u64),
+            app.grants(apps, ["Dir(\".\")", "Clock", "Random", "Tasks", "Args"]),
             http.publish(http.suffix_site(app.suffix("apps"), apps)),
-            app.surface(apps, "web", app.Assets, "/", [app.Slot(app.origin("home"))], true),
+            app.surface(
+                apps,
+                "keys",
+                app.Wire,
+                "/hirsel",
+                [app.Fixed("https://keld.hirsel.ai"), app.Slot(app.origin("home"))],
+                true,
+            ),
         ],
     )
+}
+
+fn operations() -> List[app.Right] {
+    [
+        app.List,
+        app.Remove,
+        app.Upgrade,
+        app.Grant,
+        app.End,
+        app.Status,
+        app.Control,
+        app.Link,
+        app.Refer,
+    ]
 }

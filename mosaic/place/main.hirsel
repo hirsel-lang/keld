@@ -34,7 +34,6 @@ fn setup(
 
 pub fn main(
     dir: Dir,
-    web: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
@@ -51,13 +50,11 @@ pub fn main(
     )? else {
         return Ok(())
     }
-    let _ = web
     runner.store_hosted(setup(dir, clock, random, tasks, args)?, args)
 }
 
 fn serve(
     dir: Dir,
-    _web: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,

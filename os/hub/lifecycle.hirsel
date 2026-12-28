@@ -1,4 +1,4 @@
-type Page: codec + send {
+type Listing: codec + send {
     after: Option[Bytes],
     limit: u32
 }
@@ -64,7 +64,8 @@ pub type Refusal: codec + send =
 
 type Hub: send {
     apps: places.Places,
-    services: List[Service]
+    services: List[Service],
+    door: Door
 }
 
 fn operator(g: Grant, caller: runner.Caller) -> Option[View[Hub]] in g {
@@ -73,18 +74,18 @@ fn operator(g: Grant, caller: runner.Caller) -> Option[View[Hub]] in g {
     }
     match view g {
         Operate(hub) => Some(view hub),
-        Verify(_) | Publisher(_) => None,
+        Door(_) | Publisher(_) => None,
     }
 }
 
-fn applications(g: Grant, caller: runner.Caller) -> Result[places.Places, Refusal] {
+fn installed(g: Grant, caller: runner.Caller) -> Result[places.Places, Refusal] {
     match operator(g, caller) {
         Some(hub) => Ok(hub.apps),
         None => Error(Denied),
     }
 }
 
-fn inventory(g: Grant, caller: runner.Caller, page: Page) -> Result[Inventory, Refusal] waits {
+fn inventory(g: Grant, caller: runner.Caller, page: Listing) -> Result[Inventory, Refusal] waits {
     let Some(hub) = operator(g, caller) else {
         return Error(Denied)
     }
@@ -95,8 +96,9 @@ fn inventory(g: Grant, caller: runner.Caller, page: Page) -> Result[Inventory, R
     for item in hub.services {
         list.push(mut names, clone(item.name))
     }
-    let generation = places.generation(hub.apps)
-    let children = places.list(hub.apps, generation, page.after, page.limit) ?=> Registry
+    let from = hub.apps
+    let generation = places.generation(from)
+    let children = places.list(from, generation, page.after, page.limit) ?=> Registry
     Ok(Inventory(generation, children: take children, services: take names))
 }
 
@@ -179,7 +181,7 @@ fn review_upgrade(
     caller: runner.Caller,
     input: UpgradePlan,
 ) -> Result[Upgrade, Refusal] waits {
-    prepare_upgrade(input, observe(applications(g, caller)?, input.key)?)
+    prepare_upgrade(input, observe(installed(g, caller)?, input.key)?)
 }
 
 fn create(
@@ -187,7 +189,7 @@ fn create(
     caller: runner.Caller,
     input: Install,
 ) -> Result[places.Ensured, Refusal] waits {
-    let apps = applications(g, caller)?
+    let apps = installed(g, caller)?
     Ok(
         places.ensure(
             apps,
@@ -242,7 +244,7 @@ fn move_app(
     caller: runner.Caller,
     input: Upgrade,
 ) -> Result[UpgradeReceipt, Refusal] waits {
-    let apps = applications(g, caller)?
+    let apps = installed(g, caller)?
     replay_upgrade(
         input,
         places.generation(apps),
@@ -264,14 +266,14 @@ fn move_app(
 }
 
 fn retire(g: Grant, caller: runner.Caller, input: Remove) -> Result[(), Refusal] waits {
-    let apps = applications(g, caller)?
+    let apps = installed(g, caller)?
     Ok(places.remove(apps, input.key, input.expected, input.intent) ?=> Registry)
 }
 
 fn list_apps(
     g: Grant,
     caller: runner.Caller,
-    take input: Page,
+    take input: Listing,
 ) -> Result[Result[Inventory, Refusal], Capacity] waits {
     Ok(inventory(g, caller, input))
 }
@@ -281,7 +283,7 @@ fn describe(
     caller: runner.Caller,
     take input: Lookup,
 ) -> Result[Result[Description, Refusal], Capacity] waits {
-    match applications(g, caller) {
+    match installed(g, caller) {
         Error(take why) => Ok(Error(take why)),
         Ok(apps) => Ok(observe(apps, input.key)),
     }
