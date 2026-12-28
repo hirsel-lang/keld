@@ -32,7 +32,12 @@ fn fixture_status(
             Error(Exhausted) => {
                 exhausted = true
             },
-            Error(take reason) => return Ok(Error(take reason)),
+            Error(Unauthorized) => return Ok(Error(Unauthorized)),
+            Error(Invalid(take reason)) => return Ok(Error(Invalid(take reason))),
+            Error(Conflict) => return Ok(Error(Conflict)),
+            Error(Unavailable(take reason)) => return Ok(Error(Unavailable(take reason))),
+            Error(Disabled) => return Ok(Error(Disabled)),
+            Error(Duplicate) => return Ok(Error(Duplicate)),
             Ok(_) => (),
         }
     }
