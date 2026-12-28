@@ -2,7 +2,7 @@
 // `manager.call(name, argument)` and `accounts.call(name, argument)` follow
 // lib/wire.js: they answer the Ok value or throw {code, message}.
 import {
-  INSTRUCTIONS_MAX, allowance, blocked, bytes, catalog, compose, fault, hex, inDoubt, project, projectWork, sameCatalog, slug, some, validModel, validName,
+  INSTRUCTIONS_MAX, allowance, blocked, bytes, compose, fault, hex, inDoubt, project, projectWork, slug, some, validModel, validName,
 } from "./model.js";
 
 const PAGE = 64;
@@ -11,11 +11,12 @@ const TITLE_SCAN = 16;
 const READERS = 8;
 
 export class Agents {
-  constructor({manager, accounts, random, projectScopes = false}) {
+  constructor({manager, accounts, random, keld}) {
     this.manager = manager;
     this.accounts = accounts;
     this.random = random ?? (n => crypto.getRandomValues(new Uint8Array(n)));
-    this.projectScopes = projectScopes;
+    this.keld = keld;
+    this.keys = null;
     this.rows = new Map();
     this.account = accounts ? {status: null} : {error: fault("unavailable", "Accounts is not connected.")};
     // In-doubt create and fork requests, kept with every field they were sent with.
@@ -44,8 +45,8 @@ export class Agents {
 
   allowance() { return allowance(this.account); }
 
-  blocked(row, text, scope) {
-    return blocked({account: this.account, row, text, scope, projectScopes: this.projectScopes, offline: this.offline});
+  blocked(row, text) {
+    return blocked({account: this.account, row, text, offline: this.offline});
   }
 
   async refreshAccount() {
@@ -67,7 +68,6 @@ export class Agents {
     const row = {
       name, status: null, model: null, title: null, messages: [], work: [], from: 0, tools: new Map(),
       loaded: false, error: null, pendingSend: null, timer: null, reading: null,
-      access: null, accessError: null, accessReading: null, accessWriting: null,
     };
     this.rows.set(name, row);
     return row;
@@ -150,65 +150,31 @@ export class Agents {
   // calls share one pass.
   refresh() {
     this.refreshing ??= (async () => {
-      await Promise.allSettled([this.list(), this.refreshAccount()]);
-      await Promise.allSettled([...this.rows.values()].flatMap(row => [
-        row.loaded && row.status && Number(row.status.next_pos) > row.from ? this.load(row) : null,
-        row.access || row.accessError ? this.permissions(row) : null,
-      ]));
+      await Promise.allSettled([this.list(), this.refreshAccount(), this.refreshKeys()]);
+      await Promise.allSettled([...this.rows.values()].map(row =>
+        row.loaded && row.status && Number(row.status.next_pos) > row.from ? this.load(row) : null
+      ));
     })().finally(() => { this.refreshing = null; });
     return this.refreshing;
   }
 
-  // ---------- app access ----------
-
-  // Order reads after any pending edit. A failed refresh retires the
-  // snapshot so stale offers cannot remain actionable.
-  permissions(row) {
-    row.accessReading ??= (async () => {
-      try {
-        if (row.accessWriting) await row.accessWriting.catch(() => {});
-        const value = catalog(await this.manager.call("permissions", row.name));
-        if (this.rows.get(row.name) !== row) return row.access;
-        if (!sameCatalog(row.access, value)) row.access = value;
-        row.accessError = null;
-      } catch (error) {
-        row.access = null;
-        row.accessError = error;
-      } finally {
-        row.accessReading = null;
-        this.emit();
-      }
-      return row.access;
-    })();
-    return row.accessReading;
-  }
-
-  // Grant or revoke one whole app key, against the version the owner saw.
-  // A conflict or a lost reply is never retried: the current access is read
-  // back and the owner chooses again.
-  async consent(row, reviewed, {app, birth, key}, allow) {
-    if (row.accessReading) await row.accessReading;
-    if (this.closed || this.rows.get(row.name) !== row || !reviewed || reviewed !== row.access || row.accessWriting) {
-      throw fault("access_changed", "Review app access again.");
-    }
-    const choice = {app, birth, key, expected: reviewed.version, allow: Boolean(allow)};
-    let value;
+  async refreshKeys() {
     try {
-      row.accessWriting = this.manager.call("consent", {name: row.name, choice});
-      value = catalog(await row.accessWriting);
-    } catch (error) {
-      if (error?.code !== "stale" && !inDoubt(error)) throw error;
-      await this.permissions(row);
-      throw fault(inDoubt(error) ? "access_doubt" : "access_changed", error.message);
-    } finally {
-      row.accessWriting = null;
-    }
-    if (this.rows.get(row.name) === row) {
-      row.access = value;
-      row.accessError = null;
+      this.keys = this.keld.owner ? await this.keld.hub.call("keys") : null;
+    } catch {
+      this.keys = null;
     }
     this.emit();
-    return value;
+  }
+
+  summary(row) {
+    const name = row.status?.key_name;
+    if (!name) return "Checking key…";
+    if (!this.keys) return name + " · Apps unavailable";
+    const rights = this.keys.find(key => key.name === name)?.rights;
+    if (rights?.tag === "Everything") return name + " opens everything";
+    const apps = rights?.value.map(({app}) => new TextDecoder().decode(app));
+    return name + " opens " + (apps?.length ? apps.join(", ") : "nothing");
   }
 
   // Read the transcript from the last held position. A page spans exactly the
@@ -309,7 +275,17 @@ export class Agents {
   async retry(request) {
     const {name, model} = request.argument;
     try {
-      await this.manager.call(request.kind, request.argument);
+      request.hash ??= await this.manager.call(request.kind, request.argument);
+      const keyName = "agent:" + name;
+      const rights = {tag: "Only", value: [
+        {app: new TextEncoder().encode("accounts"), entries: ["main/generate"]},
+        {app: new TextEncoder().encode("agents"), entries: ["main/agents"]},
+      ]};
+      // A retry after a lost Hub answer must preserve edits made in Home.
+      const prior = (await this.keld.hub.call("keys")).find(k => k.name === keyName);
+      if (!prior) await this.keld.register(keyName, request.hash, rights);
+      else if (hex(prior.hash) !== hex(request.hash)) throw fault("exists", "That key name is in use.");
+      await this.refreshKeys();
     } catch (error) {
       this.hold(request, error);
       throw error;
@@ -322,20 +298,19 @@ export class Agents {
     return row;
   }
 
-  // A send names the payer's reviewed offer and the chosen scope. Every field
+  // A send names the reviewed offer. Every field
   // is fixed here and reused unchanged by a retry.
-  async send(row, {text, scope, context}) {
-    const reason = this.blocked(row, text, scope);
+  async send(row, {text, context}) {
+    const reason = this.blocked(row, text);
     if (reason) throw fault("invalid", reason);
     const a = this.allowance();
     row.pendingSend = {
-      shown: {text, context, scope},
+      shown: {text, context},
       request: {
         name: row.name,
         key: this.key(),
         text: compose(text, context),
         offer: {model: a.model, generation: a.generation},
-        scope: {tag: scope},
       },
       state: "sending", error: null,
     };
@@ -387,6 +362,7 @@ export class Agents {
     // Already gone is what was asked, as when an earlier reply was lost.
     try { await this.manager.call("remove", row.name); }
     catch (error) { if (error?.code !== "missing") throw error; }
+    await this.keld.hub.call("take_back", "agent:" + row.name);
     this.taken.add(row.name);
     this.drop(row);
     this.emit();
