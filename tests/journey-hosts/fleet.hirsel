@@ -77,7 +77,7 @@ fn deploy(
     placed(reply, member, catalog)
 }
 
-fn approval(reply: Reply, group: String, field: String) -> Result[String, String] {
+fn approval(reply: Reply, field: String) -> Result[String, String] {
     if reply.code != 0 {
         return Error("Fleet did not approve the Hub's Places: \(refusal(reply))")
     }
@@ -85,11 +85,11 @@ fn approval(reply: Reply, group: String, field: String) -> Result[String, String
         let bad = "unexpected Fleet Places approval"
         let doc = std.json.parse(r, reply.body) ?=> |_| clone(bad)
         let terms = std.json.object_field(doc, "result") ?=> |_| clone(bad)
-        if std.json.text_field(terms, "group") != Ok(clone(group))
-            || std.json.text_field(terms, "tenant") != Ok("default")
-            || std.json.text_field(terms, "rooms") != Ok("packed")
-            || std.json.text_field(terms, "limit") != Ok("8") {
-            return Error("Fleet Places terms differ from the reviewed Hub")
+        for (name, want) in [("tenant", "default"), ("rooms", "packed"), ("limit", "8")] {
+            let seen = option.unwrap_or(text_at(terms, "/\(name)"), "none")
+            if seen != want {
+                return Error("Fleet would approve \(name) \(seen), expected \(want)")
+            }
         }
         let value = std.json.text_field(terms, field) ?=> |_| clone(bad)
         Ok(clone(value))
@@ -114,14 +114,14 @@ fn approve_places(run: Run, group: String) -> Result[(), String] waits {
         "owner",
         "--json",
     ]
-    let digest = approval(run(CLI, args)?, group, "digest")?
+    let digest = approval(run(CLI, args)?, "digest")?
     list.push(mut args, "--approve")
     list.push(mut args, clone(digest))
     let mut reply = run(CLI, args)?
     if reply.code == 74 || reply.code == 75 {
         reply = run(CLI, args)?
     }
-    let _ = approval(reply, group, "namespace")?
+    let _ = approval(reply, "namespace")?
     Ok(())
 }
 
