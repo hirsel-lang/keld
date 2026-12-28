@@ -55,51 +55,36 @@ cache. It removes its directory on exit. The controller closes both workers
 on `stop` or EOF and waits for SSH to finish. A disconnected worker also sees
 EOF. Each remote session has a 25-minute maximum lifetime.
 
-Each worker generates an Ed25519 key in memory and passes only public JWKS
-to the Hub as `--admin-jwks`. The seed identifies the scenario and never
-determines trust. The controller compares hostnames, shared kit revisions
-and public key fingerprints. Each worker imports the frozen vendor archive,
-checks the selected headless entry and verifies its recipe with the four
-unused Places grants withheld.
+Each worker imports the frozen vendor archive and generates an administrator
+key in memory. Only the public JWKS reaches the Hub, as `--admin-jwks`. The
+seed identifies the scenario and never determines trust.
 
-Ada fetches the pinned invitations archive from Mosaic's own workspace
-into the worker's package store. Ada packs [Mosaic](../../mosaic/place/SHARING.md#check-the-app-archive)
-and Ben packs [Calendar](../../calendar/app.hirsel), both with frozen inputs.
-Each worker inspects the resulting archive, compares its root to the pack
-result and checks the single exposed Runner endpoint. Ada expects eight
-offers on `mosaic/drawing` and Ben expects three on `calendar/agenda`.
-The workers check the exact key sets, callable paths in the checked
-identities, operation kinds and recovery modes. These checks do not deploy
-an App, grant access or earn an installation event.
+Ada packs [Keld](../../app.hirsel), whose archive carries the Hub and Mosaic.
+Ben packs Keld and [Calendar](../../calendar/app.hirsel). Each worker inspects
+its archives and checks the exposed endpoints, offers and permissions against
+the pack result.
 
-Each worker runs a loopback bucket, a Fleet controller and a Host under a
-transient service. It creates a new recovery key and logs in locally to
-the new Catalog. It submits the Hub recipe, approves creation and admission,
-reviews the registration for node 1, approves it, places it and checks the
-installed operation and serving status. It uses its short-lived admin
-credential to read `main/catalog`, `main/list_apps` and `main/references`.
+Each worker then starts a loopback bucket, a Fleet controller and a Host, and
+installs in this order:
 
-Each worker requests a loopback operator listener in its own network namespace.
-It checks for an empty operator inventory and runs
-`hirsel host pair owner.invitation --context local`. With a separate, empty
-HOME and XDG_CONFIG_HOME it runs
-`hirsel login 127.0.0.1:17444 --invitation owner.invitation`. It checks that
-the CLI consumed the file, that active-context `host show` and explicit-context
-`ps --group hub` read the original Catalog, and that the Hub is serving.
-The local inventory must now contain only the new operator's fingerprint.
-The controller requires distinct operator fingerprints, Catalogs and Hub Store
-identities. No credential, Store content or launch URL goes into the receipt.
+1. Log in locally as the founder and pair the owner's separate, empty profile
+   over the operator listener with `hirsel host pair` and `hirsel login`.
+2. Deploy the Keld archive through the paired profile, so the owner's key owns
+   the installation and can invite people to it.
+3. Approve the Hub's use of Places as the founder with `--context local`. A
+   paired profile cannot manage a Places namespace.
+4. On Ada, publish Mosaic through the Hub and install it as a created Place.
+   On Ben, deploy Calendar from its own archive.
 
-Each worker plans its optional App from the archive and compares the plan's
-inputs and permissions with the inspected archive before submitting. It
-checks that the other App is absent, replays the reviewed plan, checks the
-serving group and verifies each active selection with `call --list`. After
-draining the Host, the paired profile must receive an explicit unavailable
-response. On restart the worker checks the same Hub Store, Catalog and
-operator. The paired owner must read the same active permissions and see
-the other App as absent. The local profile then resubmits the plan and
-must receive an unchanged result. Only then can the controller emit the
-five Install events. A command failure or a missing helper fails the scene.
+Hosts serve HTTP behind a TLS proxy (`host.edge.tls=proxy`), with origins under
+`ada.keld.test` and `ben.keld.test`.
+
+After draining the Host the paired profile must receive an explicit unavailable
+response. On restart the worker checks for the same Hub Store, Catalog,
+operator and installed App, and submitting the release again must change
+nothing. The controller requires distinct operator fingerprints, Catalogs and
+Hub Stores. Only then does it emit the five Install events. No credential,
+Store content or launch URL goes into the receipt.
 
 The focused tests exercise the CLI arguments, profile separation and
 receipt checks using scripted replies. They reject changes to the archive,
@@ -108,11 +93,6 @@ member request, Catalog, permission selection or post-restart readback.
 ```sh
 (cd tests/journey-hosts && "$HIRSEL" test . --frozen --test-timeout 300 --all -j 4)
 ```
-
-The [guest adapter](guest/README.md) handles issuer approval, the one-use
-browser form, Query pulls and recovered guest strokes. Its protocol tests
-use scripted operator replies. Live calls require a paired owner, deployed
-selections and a verified recipient.
 
 ## Scope
 
