@@ -114,7 +114,7 @@ store and code store. Set CODE to a relative path beneath the
 checkout, such as the ignored `.hirsel/code`.
 
 ```sh
-hirsel build os/hub --entry main.essentials --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
+hirsel build os/hub --entry local/hub@1/main/essentials --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
 hirsel build agents/manager --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
 hirsel build agents/session --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
 hirsel build accounts/place --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
