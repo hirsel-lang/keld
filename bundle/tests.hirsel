@@ -4,17 +4,8 @@ fn fixture(dir: Dir, path: String, data: String) waits {
 
 fn stage_view(dir: Dir, name: String) waits {
     let p = result.unwrap(plan(name))
-    let root = if p.app == "dev" {
-        "dev"
-    } else {
-        "\(p.app)/web"
-    }
-    let html = if p.app == "dev" {
-        "dev/bindings/index.html"
-    } else {
-        "\(root)/index.html"
-    }
-    fixture(dir, html, "selected html")
+    let root = "\(p.app)/web"
+    fixture(dir, "\(root)/index.html", "selected html")
     for path in p.assets {
         fixture(dir, "\(root)/\(path)", path)
     }
@@ -93,7 +84,7 @@ fn closed_plans_and_paths() {
         "home",
         "client",
         "agent",
-        "mosaic/../dev",
+        "mosaic/../surface",
         "accounts/extra",
         "unknown",
     ] {
@@ -244,33 +235,6 @@ fn conversation_clients_must_agree(dir: Dir) waits {
     let out = result.unwrap(std.dir.narrow(dir, "out"))
     assert(result.is_err(assemble(dir, out, "conversation", None)))
     assert(result.is_err(std.dir.stat(out, "web")))
-}
-
-@test
-fn dev_selects_compiler_explicitly(dir: Dir) waits {
-    stage_view(dir, "dev")
-    fixture(dir, "dev/web/test/unit.test.js", "tests")
-    fixture(dir, "dev/web/private.js", "extra")
-    fixture(dir, "dev/bindings/start.js", "other startup")
-    stage_sdk(dir, "codebase", "\x03hirsel%2Eai%2Fcodebase@1/codebase/create_target()->()")
-    assert(result.is_err(public_files(dir, "dev-compiler")))
-    stage_sdk(dir, "compiler", "\x03local%2Fanalysis_place@1/main/inspect_lock()->()")
-    let dev = result.unwrap(public_files(dir, "dev"))
-    let full = result.unwrap(public_files(dir, "dev-compiler"))
-    assert(list.len(full.files) == list.len(dev.files) + 5)
-    let _ = result.unwrap(std.dir.create_dir_all(dir, "out"))
-    let out = result.unwrap(std.dir.narrow(dir, "out"))
-    result.unwrap(publish(out, dev, "web"))
-    for path in [
-        "web/web/test",
-        "web/web/private.js",
-        "web/bindings/start.js",
-        "web/bindings/view.js",
-        "web/sdk/compiler",
-    ] {
-        assert(result.is_err(std.dir.stat(out, path)))
-    }
-    assert(result.unwrap(read(out, "web/web/dev.js", 128u64)) == b"web/dev.js")
 }
 
 @test

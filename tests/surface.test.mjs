@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {probe} from "../essentials-ui/probe.mjs";
 import {mount} from "../surface/web/app.js";
-import {makeClient} from "../dev/web/test/fixture.js";
+import {makeClient} from "./codebase-fixture.mjs";
 import {parseContext} from "../conversation/web/model.js";
 import {reviewLink} from "../web/lib/review.js";
 

@@ -1,4 +1,4 @@
-// Run with the canonical browser SDK directory produced by the workbench release.
+// Pass the generated SDK directory with codebase/ and, for --compiler, compiler/.
 import assert from "node:assert/strict";
 import {resolve} from "node:path";
 import {pathToFileURL} from "node:url";

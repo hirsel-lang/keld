@@ -120,9 +120,9 @@ offer key generated at runtime. It checks owner selection, session consent,
 stale approvals, fresh grants and the tool inventory reconstructed for a
 submitted Lash turn.
 
-The [hosted guest](../agents/session/hosted_laws.hirsel) runs with Hirsel's
+The [hosted caller](../agents/session/hosted_laws.hirsel) runs with Hirsel's
 `platform@1/platform/hosted_place_host` Catalog fixture. From the Keld
-workspace, build the guest with the matching rolling kit.
+workspace, build the caller with the matching rolling kit.
 
 ```sh
 hirsel test agents/session --frozen \

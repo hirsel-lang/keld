@@ -1,4 +1,4 @@
-import {sha, treeRev} from "../dev/web/test/fixture.js";
+import {sha, treeRev} from "./codebase-fixture.mjs";
 
 export const source = "export const searchable = true;\n";
 function revision(files) {
@@ -7,11 +7,10 @@ function revision(files) {
 }
 const project = revision({"menu.js": source});
 export const tip = project.rev;
-const draftProject = revision({"hirsel.hdata": "menu manifest", "hirsel.lock": "menu pins", "menu.hirsel": "fn menu() {}\n"});
 
 export const projectSDK = `
 import {digest, encoder, hex, option} from "/bindings/wire.js";
-const project = location.search === "?draft" ? ${JSON.stringify(draftProject)} : ${JSON.stringify(project)};
+const project = ${JSON.stringify(project)};
 const blobs = new Map(project.rows.map(r => [r.file, encoder.encode(r.text)]));
 const author = encoder.encode("agent:" + "1".repeat(40));
 const base = {rev: digest("${treeRev([])}"), generation: 4n};

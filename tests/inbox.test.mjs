@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {probe} from "../essentials-ui/probe.mjs";
 import {mount} from "../inbox/web/app.js";
 import {parseReview} from "../web/lib/review.js";
-import {makeClient} from "../dev/web/test/fixture.js";
+import {makeClient} from "./codebase-fixture.mjs";
 
 let ui;
 const settle = () => new Promise(resolve => setImmediate(resolve));

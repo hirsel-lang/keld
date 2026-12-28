@@ -21,7 +21,7 @@ in the subject on every connection.
 
 The Agents service decides everything else. It accepts this credential only
 for the two operations below and only for the agent it names. The
-credential carries no owner, Hub, Dev, Accounts or provider authority. The
+credential carries no owner, Hub, Codebase, Analysis, Accounts or provider authority. The
 client cannot choose a model, a host, a route or a grant, and it cannot run
 commands.
 

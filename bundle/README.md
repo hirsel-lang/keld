@@ -117,11 +117,9 @@ desktop handler with `hirsel test --all dev/desktop/place --grant Fs --exact loc
 | inbox | inbox/web, essentials-ui, web/lib and dev/bindings | codebase |
 | surface | surface/web, essentials-ui, web/lib and dev/bindings | codebase |
 | mosaic | mosaic/web | none |
-| dev | dev/web, web/lib and dev/bindings | codebase |
-| dev-compiler | dev/web, web/lib and dev/bindings | codebase, compiler |
 
 [views.hirsel](views.hirsel) lists every selected file. Preserve these relative
-paths. Only Dev takes its index from `dev/bindings/index.html`. Accounts,
+paths. Accounts,
 Conversation, Inbox and Surface use the shared start and wire modules with a fixed
 per-view registration. New apps and files require an explicit inventory change.
 There is no discovery or recursive copy.

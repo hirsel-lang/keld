@@ -6,12 +6,12 @@ store populated. Keep installed tests separate from tests using local doubles.
 
 | Area | Failure to catch | Executable checks | Model |
 | --- | --- | --- | --- |
-| Codebase | Two owners approve against one head, an identical save supersedes a proposal, a replay changes the predecessor | [Store restart](../dev/codebase/lib/laws.hirsel), [all six transaction orders](../dev/codebase/lib/race.hirsel), [review UI](../dev/web/test/dom.test.js) | [Lean](lean/Codebase.lean), [TLA+](tla/Codebase.tla) |
-| Dev | A late check follows a new proposal or counts a missing member as complete | [Frozen inputs and eviction](../tests/analysis.test.mjs), [editor races](../dev/web/test/dom.test.js), [Chromium](../tests/conversation-ui-browser.mjs) | [Native compiler tests](../dev/analysis/cli/tests.hirsel) require a matching worker |
+| Codebase | Two owners approve against one head, an identical save supersedes a proposal, a replay changes the predecessor | [Store restart](../dev/codebase/lib/laws.hirsel), [all six transaction orders](../dev/codebase/lib/race.hirsel), [review UI](../tests/surface.test.mjs) | [Lean](lean/Codebase.lean), [TLA+](tla/Codebase.tla) |
+| Analysis | A retry follows a different revision or counts a missing member as complete | [Frozen inputs and eviction](../tests/analysis.test.mjs) | [Native compiler tests](../dev/analysis/cli/tests.hirsel) require a matching worker |
 | Installed sites | A catalog issues a handoff, or an approval survives a changed selection | [Home](../tests/home.browser.mjs), [owner lifecycle](../owner/open_laws.hirsel) | Typed browser client with a synthetic operator and owner page |
 | Hub | Publication reply disappears or an upgrade leaves a stale observation | [Receipt readback, saved upgrade and reopen](../os/hub/laws.hirsel) | [Lean](lean/Hub.lean) |
 | Accounts | A delayed edit clears usage, a duplicate claim spends twice, or renewal bypasses a disconnect | [Ledger](../accounts/place/tests.hirsel), [generation](../accounts/place/generation_tests.hirsel), [synthetic renewal](../accounts/place/renewal_tests.hirsel), [reconnect](../tests/accounts-ui.test.mjs) | [TLA+ allowance model](tla/Allowance.tla) |
-| Agents | An agent credential reaches another agent, or a link silently selects a different proposal | [Manager](../agents/manager/tests.hirsel), [author](../agents/session/author.hirsel), [Conversation and optional Dev](../tests/conversation-ui-browser.mjs) | Compare exact issuer, agent name, revision, generation and proposal in the relevant test |
+| Agents | An agent credential reaches another agent, or a link silently selects a different proposal | [Manager](../agents/manager/tests.hirsel), [author](../agents/session/author.hirsel), [Conversation](../tests/conversation-ui-browser.mjs) | Compare exact issuer, agent name, revision, generation and proposal in the relevant test |
 | Mosaic | A retry commits twice, a read uses the wrong grant, or a lost reply looks successful | [Store and power cuts](../mosaic/place/laws.hirsel), [browser session](../tests/mosaic.test.mjs) | Two stale artists compared with an independent array model |
 
 ## Essentials source check
@@ -75,7 +75,7 @@ npm ci
 npm test
 shots=$(mktemp -d)
 node tests/conversation-ui-browser.mjs "$shots/conversation"
-hirsel inspect app.hirsel --frozen --json > "$shots/app.json"
+hirsel inspect essentials.hirsel --frozen --json > "$shots/app.json"
 node tests/essentials.browser.mjs out/essentials "$shots/app.json"
 node tests/accounts-ui-browser.mjs "$shots/accounts"
 node tests/home.browser.mjs "$shots/home"
@@ -83,12 +83,9 @@ node tests/home.browser.mjs "$shots/home"
 
 The browser tests use synthetic services. Essentials follows the actual
 Inbox link into Surface, cancels a landing and opens the saved revision in
-Conversation. The optional Dev editor also checks the same proposal and
-cancels the dialog. The [draft journey](../tests/dev-draft.mjs)
-checks broken source, repairs it, then restores the original editor contents.
-The synthetic wire records both compiler requests and verifies zero writes.
-The mounted Dev tests
-also exercise approval, lost replies, stale checks and competing writers.
+Conversation. The [Surface tests](../tests/surface.test.mjs) cover stale
+approvals and lost replies. The [Analysis tests](../tests/analysis.test.mjs)
+check draft diagnostics against the selected revision without saving edits.
 The Accounts scenes exercise saved usage, reconnect and uncertain edits.
 Home keeps installed rows inspection-only. These checks cover
 display behavior. [Authenticated site opening](../os/API.md#installed-sites)
@@ -113,22 +110,9 @@ A successful local login identifies the Catalog. Verify pairing independently
 by enrolling a separate operator, reading back its key fingerprint and
 checking access from the new context.
 
-## Dev completion inputs
-
-Hirsel `d271af92f2bee16fad8388662a4af5af1bf76fe8` adds
-`compiler.query_workspace(snapshot, Completions(path, offset), max_rows)`.
-Use the UTF-8 byte offset in that snapshot. Each `WorkspaceAnswer.completions`
-row carries a label, kind, optional detail and documentation, and a half-open
-replacement range `[start, end)` in bytes. Pinned sources return no candidates.
-
-Upstream reported eight compiler, six LSP workspace and seven other editor
-checks passing, including five successive edits compared with fresh results.
-Each completion query still starts a fresh editor check for the owning member.
-Reuse remains upstream work. Dev has not adopted this interface yet.
-
 ## In-memory dependencies and App preparation
 
-The [Dev source tests](../dev/analysis/API.md#in-memory-dependency-review)
+The [Analysis source tests](../dev/analysis/API.md#in-memory-dependency-review)
 exercise Hirsel's dependency planner (`8bedfbf0`) and unsigned App preparation
 (`1ae58605`). The component build at `8bedfbf0` timed out during compiler
 checking. The source checks below used Compiler's tested candidate
@@ -217,25 +201,11 @@ hirsel test --all agents/session --frozen --exact local/agent_session@1/agent/ap
 hirsel test --all mosaic/place --frozen --grant Clock --grant Random --grant Tasks
 ```
 
-On a disposable project with the editable `improve-discovery` change, the
-Desktop workspace and an owner compiler connection, run
-`node tests/selfhost.mjs "$OWNER_PROFILE" "$OUTPUT" draft`.
-The same browser journey expects a real diagnostic, complete coverage of the
-three Desktop entries after repair and unchanged base, tip and head.
-
 For the [installed authoring fixture](../agents/API.md#tests), use a disposable
 project with the specified sealed fixture seed and read-only links. The
 `installed_author_round` selector writes a real proposal. Independently verify
-the author, proposal number, original head, tip and changed files before
-providing the fixture's `review.json` beside its owner profile.
-
-1. Run `node tests/selfhost.mjs "$OWNER_PROFILE" "$OUTPUT" review` only for
-   that approved fixture. This checks compiler coverage and lands the change.
-2. Rebuild from the accepted head and reopen the same stores. Run
-   `node tests/selfhost.mjs "$READER_PROFILE" "$OUTPUT" reopen` to check both
-   edits and read-only access. Use the separate `contested` fixture to test a
-   competing save during confirmation.
-3. Keep the installation digest and exact project revision with the result.
-   Preserve unresolved operations and inspect their receipts before any retry.
-   Compiler diagnostics include test sources. Executing those tests requires
-   a separate run against that revision.
+the author, proposal number, original head, tip and changed files in Surface.
+Keep the installation digest and exact project revision with the result.
+Check unresolved operations against their receipts before retrying.
+Compiler diagnostics include test sources. Executing those tests requires
+a separate run against that revision.

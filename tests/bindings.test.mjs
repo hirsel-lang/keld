@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {Codebase} from "../dev/bindings/codebase.js";
-import {profile} from "../dev/bindings/profile.js";
+import {connections} from "../dev/bindings/start.js";
 import {Wire, count, digest, endpoint, hex, option, principal, result} from "../dev/bindings/wire.js";
 
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -53,7 +53,7 @@ test("an aborted point read releases its handle and listeners", async () => {
 });
 
 function project(calls) {
-  return new Codebase({state: () => "open", ...calls}, "owner", "Dev");
+  return new Codebase({state: () => "open", ...calls}, "owner", "Keld");
 }
 
 test("a paginated tree is bound to the exact digest, including executable mode", async () => {
@@ -150,16 +150,16 @@ test("a recovered symbolic link reaches Codebase with its original kind and targ
   assert.equal(result.outcome, "saved");
 });
 
-test("a connection file grants Dev no agent authority and opens Agents only at a plain secure address", () => {
+test("Surface can link to Conversation without agent or compiler authority", () => {
   const credential = (aud, sub) => "e30." + Buffer.from(JSON.stringify({
     iss: "keld", aud, sub, exp: Math.floor(Date.now() / 1000) + 60,
   })).toString("base64url") + ".signed";
   const browser = "https://desk.test";
   const base = {
-    version: 1, project: "Keld", browser,
-    codebase: {url: "wss://source.test/hirsel", token: credential("codebase", "reader:user")},
+    version: 1, app: "surface", project: "Keld", browser,
+    codebase: {url: "wss://source.test/hirsel", token: credential("codebase", "reader:dev")},
   };
-  const read = file => profile(JSON.stringify(file), browser);
+  const read = file => connections(file, "surface", browser);
   const conversationView = "https://agents.test/";
   assert.equal(read({...base, conversationView}).conversationView, conversationView);
   assert.equal(read({...base, conversationView: "http://agents.localhost:4000/"}).conversationView, "http://agents.localhost:4000/");
@@ -167,11 +167,11 @@ test("a connection file grants Dev no agent authority and opens Agents only at a
   for (const view of ["http://agents.test/", "https://u:p@agents.test/", "https://agents.test/#context=x",
     "javascript:alert(1)", "https://agents.test/ x", "https://agents.test/?project=Keld", "https://agents.test/path",
     "https://agents.test:0/", "https://source.test/", browser, 7]) {
-    assert.throws(() => read({...base, conversationView: view}), {code: "invalid"}, String(view));
+    assert.throws(() => read({...base, conversationView: view}), {code: "forbidden"}, String(view));
   }
   const owner = {...base, codebase: {...base.codebase, token: credential("codebase", "owner")}};
   const compiler = {url: "wss://compiler.test/hirsel", token: credential("compiler", "dev")};
-  assert.ok(read({...owner, compiler}).compiler);
+  assert.throws(() => read({...owner, compiler}), {code: "forbidden"});
   for (const file of [
     {...owner, agent: {url: "wss://agents.test/hirsel", token: credential("agent", "dev")}},
     {...owner, agent: null},
@@ -180,7 +180,7 @@ test("a connection file grants Dev no agent authority and opens Agents only at a
     {...owner, codebase: {...owner.codebase, access: credential("codebase", "agent:dev")}},
     {...owner, version: 2},
   ]) {
-    assert.throws(() => read(file), {code: "invalid"});
+    assert.throws(() => read(file), {code: "forbidden"});
   }
-  assert.throws(() => profile(JSON.stringify(owner), "https://other.test"), {code: "invalid"});
+  assert.throws(() => connections(owner, "surface", "https://other.test"), {code: "forbidden"});
 });

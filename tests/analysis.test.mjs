@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import test from "node:test";
 
-import {makeClient} from "../dev/web/test/fixture.js";
+import {makeClient} from "./codebase-fixture.mjs";
 import {inspectLock} from "./locks.mjs";
 import {inspectLock as inspectRemote} from "../dev/bindings/locks.js";
 import {checkDraft, checkRevision, offset, queryRevision} from "../dev/bindings/analysis.js";
-import {Dev} from "../dev/bindings/dev.js";
-import {profile} from "../dev/bindings/profile.js";
+import {Codebase} from "../dev/bindings/codebase.js";
 import {digest, encoder, hex, option, result} from "../dev/bindings/wire.js";
 
 function layout(bytes) {
@@ -55,7 +54,7 @@ test("the Keld lock links its own libraries directly and imports the Lash closur
   const lock = await locked(".");
   const keld = layout(lock);
   const rootOf = id => lock.toString().split(`("${id}", LockRow(`)[1].match(/sha256:([0-9a-f]{64})/)[1];
-  // The owner test adds a toolchain edge. Dev still needs the same files and pinned frames.
+  // The owner test adds a toolchain edge. Analysis still needs the same files and pinned frames.
   assert.deepEqual(layout(await readFile(new URL("../hirsel.test.lock", import.meta.url))), keld);
   assert.deepEqual(keld.dirs, [
     "accounts/lib", "accounts/place", "agents/manager", "agents/offers", "agents/session", "bundle",
@@ -344,23 +343,6 @@ test("incomplete symbol answers expose missing members and reject unusable range
   await assert.rejects(lookup(), /range/);
 });
 
-test("the browser cannot use an installer token, read-only account or shared origin for analysis", () => {
-  const token = (aud, sub) => "x." + Buffer.from(JSON.stringify({
-    aud, sub, iss: "keld", exp: Math.floor(Date.now()/1000) + 60,
-  })).toString("base64url") + ".x";
-  const browser = "https://desk.test";
-  const make = (subject, host = "compiler.test", reader = false) => profile(JSON.stringify({
-    version: 1, project: "Keld", browser,
-    codebase: {url: "wss://source.test/hirsel", token: token("codebase", reader ? "reader:user" : "owner")},
-    compiler: {url: "wss://" + host + "/hirsel", token: token("compiler", subject)},
-  }), browser);
-  assert.ok(make("dev").compiler);
-  assert.throws(() => make("installer"));
-  assert.throws(() => make("dev", "desk.test"));
-  assert.throws(() => make("dev", "source.test"));
-  assert.throws(() => make("dev", "compiler.test", true));
-});
-
 test("a failed Keld workspace leaves both sibling inventories complete", async () => {
   const {data, client} = await fixture();
   const lock = await locked(".");
@@ -468,7 +450,7 @@ test("a draft the saved inventory cannot answer is refused before the compiler s
   await assert.rejects(checkDraft(client, null, "saved", [put("mosaic/place/main.hirsel")]), {code: "forbidden"});
 });
 
-test("Dev advertises draft checks only with a compiler and never writes to the Codebase", async () => {
+test("draft diagnostics use the reviewed lock and never write to Codebase", async () => {
   const {client} = await fixture();
   const wire = {state: () => "open", async call(name) { throw new Error("unexpected Codebase call " + name); },
                 async close() {}};
@@ -477,10 +459,11 @@ test("Dev advertises draft checks only with a compiler and never writes to the C
     assert.equal(request.changes.length, 1);
     return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), assetsMember()]);
   }};
-  const dev = Object.assign(new Dev(wire, "owner", "Dev", compiler), {revision: client.revision, file: client.file});
-  assert.ok((await dev.session()).operations.includes("compiler.draft"));
-  assert.ok(!(await new Dev(wire, "owner", "Dev").session()).operations.includes("compiler.draft"));
-  const report = await dev.checkDraft("saved", [{path: "mosaic/place/main.hirsel", kind: "file", bytes: bytes("fn y()")}]);
+  const project = Object.assign(new Codebase(wire, "owner", "Mosaic"), {
+    revision: client.revision, file: client.file,
+    inspectLock: (content, options) => inspectRemote(compiler, content, options),
+  });
+  const report = await checkDraft(project, compiler, "saved", [{path: "mosaic/place/main.hirsel", kind: "file", bytes: bytes("fn y()")}]);
   assert.deepEqual(report, {rev: "saved", truncated: false, diagnostics: [], workspaces: [
     {workspace: "mosaic", lock: "mosaic/hirsel.lock", snapshot: "snapshot", compiler: "id", target: "test-host"},
   ], members: [
@@ -490,7 +473,7 @@ test("Dev advertises draft checks only with a compiler and never writes to the C
   ]});
 });
 
-test("Dev reopens the reviewed files and pins on eviction while another change advances", async () => {
+test("Analysis reopens the reviewed files and pins on eviction while another change advances", async () => {
   const {cb} = makeClient({files: {
     "hirsel.hdata": "notes", "hirsel.lock": "formatter 1.2", "notes.hirsel": "fn notes() {}",
     "tests.hirsel": "@test fn check() {}", "icon.png": Uint8Array.of(0, 1),
@@ -531,8 +514,9 @@ test("Dev reopens the reviewed files and pins on eviction while another change a
     const pins = request.roots.map(root => member("@" + root, root === helper ? "helper@1" : "fmt@1"));
     return answer([member("ws", "notes@1"), ...pins]);
   }};
-  const dev = new Dev(wire, "owner", "Notes", compiler);
-  const report = await dev.check(reviewed.rev);
+  const project = new Codebase(wire, "owner", "Notes");
+  project.inspectLock = (content, options) => inspectRemote(compiler, content, options);
+  const report = await checkRevision(project, compiler, reviewed.rev);
   assert.equal(report.rev, reviewed.rev);
   assert.deepEqual(report.members.map(row => row.coverage), ["complete", "complete", "complete"]);
   assert.deepEqual(report.workspaces, [{workspace: ".", lock: cb.entries(reviewed.rev).find(e => e.path === "hirsel.lock").file,
@@ -546,12 +530,12 @@ test("Dev reopens the reviewed files and pins on eviction while another change a
   const files = request => Object.fromEntries(request.members[0].files.map(f => [f.path, f.content]));
   assert.deepEqual(files(sent[0]), {"hirsel.hdata": bytes("notes"), "notes.hirsel": bytes("fn notes() {}"),
     "tests.hirsel": bytes("@test fn check() {}")});
-  const other = await dev.check(cb.changes.get("notes-43").tip.rev);
+  const other = await checkRevision(project, compiler, cb.changes.get("notes-43").tip.rev);
   assert.notEqual(other.rev, reviewed.rev);
   assert.deepEqual(sent[2].roots, [old]);
   assert.deepEqual(files(sent[2])["notes.hirsel"], bytes("fn later() {}"));
   evictions = 2;
-  const refused = await dev.check(reviewed.rev);
+  const refused = await checkRevision(project, compiler, reviewed.rev);
   assert.equal(sent.length, 5);
   assert.deepEqual(refused.workspaces, []);
   assert.deepEqual(refused.members.map(m => m.coverage), ["unavailable", "unavailable", "unavailable"]);

@@ -11,12 +11,10 @@ read-only asset directory. Each can be selected independently by member key.
 | [Inbox](inbox/web) | `inbox` | See pending proposals for the connected project, including targets that moved. |
 | [Surface](surface/web) | `surface` | Compare saved versions, inspect verified content, discuss it or confirm an exact landing as owner. |
 
-The editor and compiler panels are an optional [Dev workbench](dev/web/README.md).
 Accounts, Mosaic and Loops also have separate bundles. The Hub, Agents,
 Accounts and Analysis services retain their own grants. Home, Mosaic and
 Essentials use Hirsel UI. Browser adapters and automation use JavaScript.
-The [root workspace](hirsel.hdata) owns Desktop
-and those services. [Mosaic](mosaic/place/hirsel.hdata) ships in the Keld archive as
+The [root workspace](hirsel.hdata) owns Desktop and those services. [Mosaic](mosaic/place/hirsel.hdata) ships in the Keld archive as
 a reviewed app that the Hub creates from its Place package and
 [web bundle](bundle/README.md#mosaic). [Calendar](calendar/app.hirsel) is a separate
 archive with its own workspace. The [installation test](tests/journey-hosts/README.md)
@@ -32,7 +30,7 @@ host permission offers. Agents use those same offers through their own grants.
 | Issue verifier keys, credentials and connection files | [Owner](owner/README.md) |
 | Manage an agent and its tools | [Agents](agents/API.md), [external MCP](docs/agent-mcp.md), [app permissions](docs/app-tools.md) |
 | Review model allowances | [Accounts](accounts/README.md) |
-| Work on a project | [Codebase CLI](dev/codebase/API.md#native-codebase-cli), [Analysis](dev/analysis/API.md), [Dev UI](dev/web/README.md) |
+| Work on a project | [Codebase CLI](dev/codebase/API.md#native-codebase-cli), [Analysis](dev/analysis/API.md) |
 | Assemble a browser view | [Bundle](bundle/README.md), [Desktop](dev/desktop/place) |
 
 ## From a request to a decision
@@ -169,8 +167,8 @@ exercise UI behavior without an installed Hub.
 The [two-host adapter](tests/journey-hosts/README.md) probes installation.
 It still needs owner pairing and live App installation to complete Install. Automatic
 host setup, local workspace upload, Home catalog refresh and personal session
-renewal require host integration. [Home](home) consumes a display catalog. Never distribute a Hub credential to them.
-Dev works directly on verified Codebase bytes without a filesystem checkout.
+renewal require host integration. [Home](home) consumes a display catalog.
+Keep Hub credentials out of the catalog.
 Compiler diagnostics include test sources. Keld still needs to demonstrate a
 build and test of the frozen proposal through the installed service. A successful recipe
 build or SDK export does not establish an installed service, a working

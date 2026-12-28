@@ -42,39 +42,7 @@ fn plan(view_name: String) -> Result[Plan, String] {
             clients: [],
             registration: b"",
         )),
-        "dev"
-            | "dev-compiler" => Ok(Plan(
-            app: "dev",
-            assets: [
-                "bindings/analysis.js",
-                "bindings/codebase.js",
-                "bindings/dev.js",
-                "bindings/entry.js",
-                "bindings/locks.js",
-                "bindings/login.css",
-                "bindings/profile.js",
-                "bindings/wire.js",
-                "web/dev.css",
-                "web/dev.js",
-                "web/lib/diff.js",
-                "web/lib/hirsel.js",
-                "web/views/center.js",
-                "web/views/editor.js",
-                "web/views/masthead.js",
-                "web/views/nav.js",
-                "web/views/side.js",
-                "web/workspace.js",
-            ],
-            clients: if view_name == "dev" {
-                ["codebase"]
-            } else {
-                ["codebase", "compiler"]
-            },
-            registration: b"",
-        )),
-        _ => Error(
-            "expected essentials, conversation, inbox, surface, loops, accounts, mosaic, dev or dev-compiler",
-        ),
+        _ => Error("expected essentials, conversation, inbox, surface, loops, accounts or mosaic"),
     }
 }
 
@@ -84,13 +52,6 @@ fn shared(app: String) -> List[String] {
         "surface" => [
             "web/lib/digest.js",
             "web/lib/review.js",
-            "web/lib/comparison.js",
-            "web/lib/text.js",
-        ],
-        "dev" => [
-            "web/lib/digest.js",
-            "web/lib/review.js",
-            "web/lib/dom.js",
             "web/lib/comparison.js",
             "web/lib/text.js",
         ],
@@ -135,18 +96,8 @@ fn ui_assets(app: String) -> List[(String, String, bool)] {
 }
 
 fn view_files(input: Dir, p: Plan, mut bundle: Bundle) -> Result[(), String] waits {
-    let dev = p.app == "dev"
-    let root = if dev {
-        "dev"
-    } else {
-        "\(p.app)/web"
-    }
-    let html = if dev {
-        "dev/bindings/index.html"
-    } else {
-        "\(root)/index.html"
-    }
-    capture(input, html, "index.html", mut bundle)?
+    let root = "\(p.app)/web"
+    capture(input, "\(root)/index.html", "index.html", mut bundle)?
     for name in p.assets {
         capture(input, "\(root)/\(name)", name, mut bundle)?
     }

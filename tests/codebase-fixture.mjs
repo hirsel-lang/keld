@@ -1,10 +1,4 @@
-// Test-only in-memory client implementing dev/web/API.md. Never imported by the UI.
-//
-// It follows the Codebase semantics in dev/codebase/API.md: guarded writes on
-// a change tip, retained Conflict rows on a guard mismatch, idempotent retries
-// by requestId, propose/land guarded on the target head. Tree digests are
-// computed here with node:crypto, independently of the UI's lib/digest.js.
-
+// In-memory Codebase for project views. Compute tree digests independently of web/lib/digest.js.
 import { createHash } from "node:crypto";
 
 const enc = new TextEncoder();
@@ -18,7 +12,7 @@ function cmpBytes(a, b) {
   return a.length - b.length;
 }
 
-export function sortTree(entries) {
+function sortTree(entries) {
   return entries.slice().sort((x, y) => cmpBytes(Buffer.from(x.path), Buffer.from(y.path)));
 }
 
@@ -53,20 +47,15 @@ export function makeClient({ files = {}, operations, principal = "owner", kinds 
   const targets = new Map([["main", { name: "main", head: { rev: mainRev, generation: 1 }, proposal: null }]]);
   const changes = new Map();
   const proposals = new Map();
-  const conflicts = [];
   const seen = new Map(); // requestId → result
   const listeners = new Set();
 
   const cb = {
     calls: [],          // [method, args]
-    writes: 0,          // writes that changed a tip
     faults: {},         // method → array of one-shot behaviours: Error | {code} | "apply-then-lose" | function
-    report: null,       // CheckReport to return from check(), or a function (rev) → report
-    tipOverride: null,  // when set, a saved write reports this rev instead of the real one
-    blobs, revs, targets, changes, proposals, conflicts,
+    blobs, targets, changes, proposals,
     emit(ev) { for (const fn of listeners) fn(ev); },
     entries(rev) { return revs.get(rev); },
-    text(rev, path) { const e = revs.get(rev).find((x) => x.path === path); return e ? new TextDecoder().decode(blobs.get(e.file)) : null; },
     /** Another writer saves onto a change, as the Codebase would. */
     foreignWrite(change, writes, { event = true } = {}) {
       const c = changes.get(change);
@@ -110,15 +99,13 @@ export function makeClient({ files = {}, operations, principal = "owner", kinds 
   }
 
   const clone = (x) => (x ? structuredClone(x) : x);
-  const ops = operations || ["codebase.read", "codebase.open_change", "codebase.write", "codebase.propose", "codebase.land", "compiler.check"];
+  const ops = operations || ["codebase.read", "codebase.land"];
 
   const client = {
     async session() { await gate("session"); return { principal, project: "Keld", operations: ops.slice() }; },
     async targets() { await gate("targets"); return [...targets.values()].map(clone); },
     async changes() { await gate("changes"); return [...changes.values()].map(clone); },
-    async change(name) { await gate("change", name); return clone(changes.get(name)); },
     async proposals() { await gate("proposals"); return [...proposals.values()].map(clone); },
-    async conflicts() { await gate("conflicts"); return conflicts.map(clone); },
     async revision(rev) {
       await gate("revision", rev);
       if (!revs.has(rev)) throw err("missing", `No revision ${rev.slice(0, 12)}`);
@@ -128,54 +115,6 @@ export function makeClient({ files = {}, operations, principal = "owner", kinds 
       await gate("file", d);
       if (!blobs.has(d)) throw err("missing", `No file ${d.slice(0, 12)}`);
       return blobs.get(d).slice();
-    },
-    async openChange({ name, target, requestId }) {
-      await gate("openChange", { name, target, requestId });
-      if (changes.has(name)) throw err("exists", `A change named ${name} exists.`);
-      cb.openChange(name, target);
-      cb.emit({ type: "change", change: clone(changes.get(name)) });
-      return clone(changes.get(name).tip);
-    },
-    async write(req) {
-      const f = await gate("write", req);
-      if (seen.has(req.requestId)) return clone(seen.get(req.requestId));
-      const c = changes.get(req.change);
-      if (!c) throw err("missing", `No change ${req.change}`);
-      if (c.state === "landed") throw err("stale", "The change already landed.");
-      const onRev = req.onto ? req.onto.rev : req.expected.rev;
-      const rev = applyTo(onRev, req.writes);
-      let result;
-      if (c.tip.rev !== req.expected.rev || c.tip.generation !== req.expected.generation) {
-        const id = conflicts.length + 1;
-        conflicts.push({ id, change: c.name, writer: principal, expected: req.expected, current: c.tip, onto: req.onto, head: targets.get(c.target).head, tree: rev });
-        result = { outcome: "competing", conflict: id, tip: clone(c.tip) };
-      } else {
-        c.tip = { rev, generation: c.tip.generation + 1 };
-        if (req.onto) c.base = req.onto;
-        c.state = "open";
-        cb.writes++;
-        result = { outcome: "saved", tip: clone(c.tip) };
-        if (cb.tipOverride) result = { outcome: "saved", tip: { rev: cb.tipOverride, generation: c.tip.generation } };
-        cb.emit({ type: "change", change: clone(c) });
-      }
-      seen.set(req.requestId, result);
-      if (f === "apply-then-lose") throw new TypeError("network connection lost");
-      return clone(result);
-    },
-    async propose({ change, expected, requestId }) {
-      const f = await gate("propose", { change, expected, requestId });
-      if (seen.has(requestId)) return seen.get(requestId);
-      const c = changes.get(change);
-      if (c.tip.rev !== expected.rev || c.tip.generation !== expected.generation) throw err("moved", "The change moved.", { current: clone(c.tip) });
-      const id = proposals.size + 1;
-      proposals.set(id, { id, change, target: c.target, base: c.base, tip: c.tip, proposer: principal, state: "pending" });
-      c.state = "proposed"; c.proposal = id;
-      targets.get(c.target).proposal = id;
-      seen.set(requestId, id);
-      cb.emit({ type: "proposal", proposal: clone(proposals.get(id)) });
-      cb.emit({ type: "change", change: clone(c) });
-      if (f === "apply-then-lose") throw new TypeError("network connection lost");
-      return id;
     },
     async land({ target, expected, proposal, requestId }) {
       const fault = await gate("land", { target, expected, proposal, requestId });
@@ -194,12 +133,6 @@ export function makeClient({ files = {}, operations, principal = "owner", kinds 
       cb.emit({ type: "change", change: clone(c) });
       if (fault === "apply-then-lose") throw new TypeError("network connection lost");
       return clone(t.head);
-    },
-    async check(rev) {
-      await gate("check", rev);
-      const r = typeof cb.report === "function" ? cb.report(rev) : cb.report;
-      if (!r) throw err("unavailable", "No report configured.");
-      return clone({ ...r, rev });
     },
     subscribe(fn) {
       listeners.add(fn);

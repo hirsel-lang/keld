@@ -6,7 +6,7 @@ fn selects_public_modules_and_styles() {
     assert(module_file.name == "bindings/session.js")
     assert(module_file.content_type == "text/javascript; charset=utf-8")
     assert(
-        option.unwrap(asset_for(b"/web/dev.css", "|web/dev.css|")).content_type
+        option.unwrap(asset_for(b"/web/lib/project.css", "|web/lib/project.css|")).content_type
             == "text/css; charset=utf-8",
     )
     for path in [
@@ -59,7 +59,7 @@ fn staged_view_allowlist_serves_only_approved_assets() {
         b"/secret.js",
         b"/accounts.js",
         b"/conversation.css",
-        b"/web/dev.js",
+        b"/web/lib/review.js",
         b"/bindings/codebase.js",
         b"/otes.js",
         b"/app.js|entry.js",

@@ -6,9 +6,8 @@ import {mkdir} from "node:fs/promises";
 import {homedir} from "node:os";
 import {resolve} from "node:path";
 import {chromium} from "playwright-core";
-import {source, tip, projectSDK} from "./project-sdk.mjs";
-import {treeRev} from "../dev/web/test/fixture.js";
-import {checkDraftInEditor} from "./dev-draft.mjs";
+import {source, tip} from "./project-sdk.mjs";
+import {treeRev} from "./codebase-fixture.mjs";
 
 const output = resolve(process.argv[2] ?? "/tmp/conversation-ui-shots");
 const web = resolve(import.meta.dirname, "../conversation/web");
@@ -87,46 +86,6 @@ export function start(mount) {
   return mount(document.getElementById("app"), profile, {agent: {kind: "agent"}, accounts: {kind: "accounts"}}, {connect, refreshMs});
 }`;
 
-const compilerSDK = `
-const returned = value => ({tag:"Returned",value:{tag:"Ok", value}});
-window.checks = [];
-const entries = {
-  inspect_lock:({content}) => {
-    if (new TextDecoder().decode(content) !== "menu pins") throw Error("wrong lock");
-    return returned({members:[[".","local/menu@1"]],pins:[]});
-  },
-  analyze:({members,changes,include_tests,queries}) => {
-    const text = f => new TextDecoder().decode(f.content);
-    window.checks.push({base:members[0].files.map(text), include_tests, query:queries[0].tag,
-      edits:changes.map(c => [c.tag,c.value.directory,c.value.file.path,text(c.value.file)])});
-    const diagnostics = window.checks.at(-1).edits[0][3].startsWith("fn damaged(")
-      ? [{at:{file:"ws/menu.hirsel",line:1n,column:13n,end_line:1n,end_column:14n},
-          rule:"syntax",message:"Expected a parameter",related:[],fixes:[]}] : [];
-    return returned([{revision:"snapshot",compiler_id:"fixture",target:"test-host",include_tests,
-      members:[{directory:"ws",identity:"local/menu@1",coverage:{tag:"Complete"},diagnostics,dropped:0n}]}]);
-  },
-};
-export function bind() {return {call:{modules:{main:{entries}}},subscribeDecoded:{modules:{}}};}
-`;
-
-function devRoute(route, path) {
-  const js = body => route.fulfill({contentType:"text/javascript", body});
-  if (path === "/sdk/codebase/entries.js") return js(projectSDK);
-  if (path === "/sdk/compiler/entries.js") return js(compilerSDK);
-  if (path === "/sdk/client/memory.js") return js("export class MemoryStorage {}");
-  if (path === "/sdk/client/live.js") return js(`export class Client {
-    static open() { return new Client(); }
-    state = "Ready"; observe() { return () => {}; } observeState() { return () => {}; }
-    whenReady() {} close() {}
-  }`);
-  if (path === "/") path = "/bindings/index.html";
-  if (/^\/web\/lib\/(review|digest|dom|text|comparison)\.js$/.test(path)) {
-    return route.fulfill({path:resolve(import.meta.dirname, "..", path.slice(1))});
-  }
-  if (!/^\/(web|bindings)\/(lib\/|views\/)?[a-z-]+\.(js|css|html)$/.test(path)) return route.abort();
-  return route.fulfill({path:resolve(import.meta.dirname, "../dev", path.slice(1))});
-}
-
 await mkdir(output, {recursive: true});
 const browser = await chromium.launch({
   headless: true, chromiumSandbox: true,
@@ -144,7 +103,6 @@ async function page(viewport, colorScheme = "light") {
   p.on("console", m => { if (m.type() === "error") faults.push(m.text()); });
   await ctx.route("**/*", route => {
     const url = new URL(route.request().url());
-    if (url.origin === "https://dev.example.test") return devRoute(route, url.pathname);
     if (url.origin !== "http://conversation.localhost") { faults.push("external " + url.href); return route.abort(); }
     const file = url.pathname.slice(1) || "index.html";
     if (file === "essentials-ui/host.js" || file.startsWith("essentials-ui/dist/") || ["web/lib/review.js", "web/lib/digest.js"].includes(file)) {
@@ -575,55 +533,7 @@ try {
     await p.waitForFunction(n => window.doubles.manager.calls.filter(c => c[0] === "sessions").length > n, listed);
     assert.deepEqual(await calls(p, "submit"), []);
 
-    // The optional Dev editor also accepts the same public review selection.
     await p.context().close();
-    const dev = await page(viewport);
-    await dev.goto("https://dev.example.test/" + new URL(expected).hash);
-    await dev.waitForFunction(() => !location.hash && document.querySelector("#profile"));
-    assert.equal(await dev.evaluate(() => window.opener), null);
-    const claims = {iss:"keld", aud:"codebase", sub:"owner", exp:Math.floor(Date.now()/1000) + 60};
-    const token = "test." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".fixture";
-    const profile = {browser:"https://dev.example.test", project:"Home", version:1,
-      codebase:{url:"wss://codebase.example.test/hirsel", token}};
-    await dev.locator("#profile").setInputFiles({name:"dev.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(profile))});
-    await dev.locator("#login button").click();
-    const review = dev.locator(".view-review");
-    await review.getByText("Proposal #12 pending", {exact:false}).waitFor();
-    await review.getByText("export const searchable", {exact:false}).first().waitFor();
-    await shot(dev, label + "-dev-review");
-    await review.getByRole("button", {name:"LAND → MAIN"}).click();
-    const dlg = dev.getByRole("dialog");
-    await dlg.getByText(/No compiler attached/).waitFor();
-    await dlg.getByRole("button", {name:"CANCEL"}).click();
-    await dev.getByRole("button", {name:"REVIEWS 1"}).click();
-    await dev.locator(".pending-review").waitFor();
-    await shot(dev, label + "-dev-queue");
-    assert.deepEqual(await dev.evaluate(() => window.writes), []);
-    await dev.context().close();
-  }
-  // 10. Dev sends a separate in-memory edit against verified Codebase bytes.
-  {
-    const dev = await page({width: 1280, height: 800});
-    await dev.goto("https://dev.example.test/?draft");
-    const place = (aud, sub) => {
-      const claims = {iss:"keld", aud, sub, exp:Math.floor(Date.now()/1000) + 60};
-      return {url:"wss://" + aud + ".example.test/hirsel",
-        token:"test." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".fixture"};
-    };
-    const profile = {browser:"https://dev.example.test", project:"Home", version:1,
-      codebase:place("codebase", "owner"), compiler:place("compiler", "dev")};
-    await dev.locator("#profile").setInputFiles({name:"dev.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(profile))});
-    await dev.locator("#login button").click();
-    await dev.locator(".change-row").filter({hasText:"menu-search"}).click();
-    await dev.locator('[role=treeitem][data-path="menu.hirsel"]').click();
-    await checkDraftInEditor(dev, 1, () => shot(dev, "desktop-dev-draft"));
-    const expected = ["fn damaged( {\n", "fn menu() {}\n\n// in-memory edit\n"];
-    assert.deepEqual(await dev.evaluate(() => window.checks), expected.map(text => ({
-      base:["menu manifest","fn menu() {}\n"], include_tests:true, query:"Diagnostics",
-      edits:[["Put","ws","menu.hirsel",text]],
-    })));
-    assert.deepEqual(await dev.evaluate(() => window.writes), []);
-    await dev.context().close();
   }
   assert.deepEqual(faults, []);
   console.log("conversation-ui browser: ok, screenshots in " + output);

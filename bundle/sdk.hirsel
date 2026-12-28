@@ -104,7 +104,6 @@ fn belongs(component: String, id: String) -> bool {
             id,
             "\x03hirsel%2Eai%2Fcodebase@1/codebase/create_target(",
         ),
-        "compiler" => string.starts_with(id, "\x03local%2Fanalysis_place@1/main/inspect_lock("),
         _ => false,
     }
 }
