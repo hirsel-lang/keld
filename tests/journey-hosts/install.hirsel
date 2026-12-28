@@ -401,7 +401,6 @@ fn exercise(
     let (second, next_pid) = serve(s)?
     recovered(s, run, "hub")?
     recovered(s, run, installed.placed.group)?
-    hub_ready(run, catalog)?
     if !observed(workstation(run, ["host", "show", "--json"])?, "host show", catalog, None) {
         return Error("paired Catalog not recovered")
     }
@@ -414,21 +413,6 @@ fn exercise(
         emit(s, item)?
     }
     Ok((take second, take next_pid, take controller, take bucket))
-}
-
-// A restarted host answers its owner before every group has recovered.
-fn recovered(s: System, run: Run, group: String) -> Result[(), String] waits {
-    let mut last = ""
-    for _ in 0u64 .. 180 {
-        match serving(run, group) {
-            Ok(()) => return Ok(()),
-            Error(why) => {
-                last = clone(why)
-            },
-        }
-        std.clock.sleep_ns(s.clock, 1000000000u64)
-    }
-    Error("\(group) did not recover after restart: \(last)")
 }
 
 fn wait_stop(input: Stdin) -> Result[(), String] waits {

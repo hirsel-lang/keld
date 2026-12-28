@@ -67,6 +67,24 @@ fn serving(run: Run, group: String) -> Result[(), String] waits {
     Ok(())
 }
 
+// An idle HTTP App sleeps, so a recovered group may be cold until its next caller.
+fn recovered(s: System, run: Run, group: String) -> Result[(), String] waits {
+    let mut last = ""
+    for _ in 0u64 .. 180 {
+        let reply = run(CLI, ["status", "--group", clone(group), "--json"])?
+        region r {
+            let doc = std.json.parse(r, reply.body) ?=> |_| "invalid App status"
+            let health = text_at(doc, "/result/health")
+            if reply.code == 0 && (health == Some("Serving") || health == Some("Cold")) {
+                return Ok(())
+            }
+            last = option.unwrap_or(health, refusal(reply))
+        }
+        std.clock.sleep_ns(s.clock, 1000000000u64)
+    }
+    Error("\(group) did not recover after restart: \(last)")
+}
+
 fn readback(
     run: Run,
     catalog: String,
@@ -160,7 +178,6 @@ fn recheck_app(run: Run, catalog: String, app: Installed) -> Result[(), String] 
     let owner = scoped fn(_: String, words: List[String]) -> Result[Reply, String] waits {
         workstation(run, words)
     }
-    serving(owner, app.placed.group)?
     if readback(owner, catalog, app.member, app.root, app.placed)? != app.offers {
         return Error("\(app.member) changed after restart")
     }
