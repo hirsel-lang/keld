@@ -90,6 +90,13 @@ fn parse(a: List[String]) -> Result[Command, String] {
     }
 }
 
+fn app_host(host: String) -> bool {
+    let Some((birth, suffix)) = string.split_once(host, ".apps.") else {
+        return false
+    }
+    birth != "" && !string.contains(birth, ".") && suffix != ""
+}
+
 fn execute(mut s: Session, dir: Dir, take cmd: Command) -> Result[Output, String] waits {
     let line = match take cmd {
         Target(take a) => show(call(mut s, codebase.create_target_entry(), take a)?),
@@ -122,7 +129,7 @@ fn endpoint(url: String) -> Result[std.websocket.Endpoint, String] {
             peer.host == "127.0.0.1"
                 || peer.host == "localhost"
                 || string.ends_with(peer.host, ".localhost")
-                || string.ends_with(peer.host, ".apps.keld.test")
+                || app_host(peer.host)
         ) {
         return Error("expected a loopback Codebase URL with path /hirsel")
     }

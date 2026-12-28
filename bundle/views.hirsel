@@ -176,13 +176,34 @@ fn view_files(input: Dir, p: Plan, mut bundle: Bundle) -> Result[(), String] wai
     Ok(())
 }
 
+fn catalog_sites(input: Dir) -> Result[List[String], String] waits {
+    let data = read(input, "essentials-sites.json", 4096u64)?
+    let format: std.json.Format[List[String]] = std.json.typed() ?=> |_| "invalid site origins"
+    let sites = std.json.decode_typed(format, take data, 4096u64) ?=> |_| "invalid site origins"
+    if list.len(sites) != 3u64 {
+        return Error("expected conversation, inbox and surface origins")
+    }
+    for site in sites {
+        if !string.starts_with(site, "https://") || string.byte_len(site) <= 8u64 {
+            return Error("site origins must be nonempty HTTPS URLs")
+        }
+    }
+    Ok(take sites)
+}
+
 fn essentials(input: Dir) -> Result[Bundle, String] waits {
+    let sites = catalog_sites(input)?
     let mut preset = empty_bundle()
     let mut catalog = string.from("{\"hub\":null,\"links\":[")
     for (
+        i,
         name,
         title,
-    ) in [("conversation", "Conversation"), ("inbox", "Inbox"), ("surface", "Surface")] {
+    ) in [
+        (0u64, "conversation", "Conversation"),
+        (1u64, "inbox", "Inbox"),
+        (2u64, "surface", "Surface"),
+    ] {
         let view_bundle = public_files(input, name)?
         for file in view_bundle.files {
             add(mut preset, "\(name)/web/\(file.path)", clone(file.body))?
@@ -191,7 +212,7 @@ fn essentials(input: Dir) -> Result[Bundle, String] waits {
             string.push(mut catalog, ",")
         }
         string.push(
-            mut catalog, "{\"name\":\"\(title)\",\"icon\":\"\(name)\",\"view\":\"https://\(name).keld.test/\"}",
+            mut catalog, "{\"name\":\"\(title)\",\"icon\":\"\(name)\",\"view\":\"\(sites[i])\"}",
         )
     }
     string.push(mut catalog, "]}")

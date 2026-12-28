@@ -19,6 +19,9 @@ mkdir -p "$STAGE/input/dev" "$STAGE/input/essentials-ui" "$STAGE/out" \
    "$STAGE/input/clients/agent/sdk" "$STAGE/input/clients/accounts/sdk" "$STAGE/input/clients/codebase/sdk"
 cp -R essentials-ui/host.js essentials-ui/dist "$STAGE/input/essentials-ui/"
 cp -R conversation inbox surface web "$STAGE/input/"
+cat > "$STAGE/input/essentials-sites.json" <<JSON
+["https://${CONVERSATION_HOST}/","https://${INBOX_HOST}/","https://${SURFACE_HOST}/"]
+JSON
 cp -R dev/bindings "$STAGE/input/dev/"
 hirsel sdk ts agents/manager --frozen --browser-only --output "$STAGE/input/clients/agent/sdk/agent"
 hirsel sdk ts accounts/place --frozen --browser-only --output "$STAGE/input/clients/accounts/sdk/accounts"
@@ -31,10 +34,12 @@ Review the returned SHA-256. A fresh assembly with `./bundle essentials SHA256`
 checks all three roots and the catalog before publication. Place that reviewed
 `out/essentials` directory under the same relative path at the workspace root
 before App inspection. Keep it immutable. The catalog contains only display
-links to the three sites declared in the App. Supply its links to [Home](../home)
-alongside the live Hub inventory. Its initial `hub: null` indicates that
-no inventory has been read. The sites use separate HTTPS hosts under
-`keld.test`. Use the actual issued browser origins for connection profiles.
+links to the three sites declared in the App. Set `CONVERSATION_HOST`,
+`INBOX_HOST` and `SURFACE_HOST` to the exact host values chosen for
+`deploy.origin.conversation`, `deploy.origin.inbox` and `deploy.origin.surface`
+before writing `essentials-sites.json`. Supply its links to [Home](../home) alongside the
+live Hub inventory. Its initial `hub: null` indicates that no inventory has
+been read. Use the actual issued browser origins for connection profiles.
 
 `hirsel inspect essentials.hirsel --frozen --json` checks the composition. Hosting and
 activation still require operator approval. To exercise the assembled views

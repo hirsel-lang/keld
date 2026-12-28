@@ -322,6 +322,11 @@ fn essentials_are_separate_and_installed_together(dir: Dir) waits {
     stage_sdk(dir, "accounts", "\x03hirsel%2Eai%2Finference@1/main/status()->()")
     assert(result.is_err(assemble(dir, dir, "essentials", None)))
     assert(result.is_err(std.dir.stat(dir, "essentials")))
+    fixture(
+        dir,
+        "essentials-sites.json",
+        "[\"https://conversation.example.test/\",\"https://inbox.example.test/\",\"https://surface.example.test/\"]",
+    )
     stage_sdk(dir, "codebase", "\x03hirsel%2Eai%2Fcodebase@1/codebase/create_target()->()")
     let pin = inventory_digest(result.unwrap(essentials(dir)), "essentials")
     assert(result.is_err(assemble(dir, dir, "essentials", Some("wrong"))))
@@ -331,8 +336,15 @@ fn essentials_are_separate_and_installed_together(dir: Dir) waits {
     let installed = result.unwrap(std.dir.narrow(dir, "essentials"))
     let links = result
         .unwrap(string.from_utf8(result.unwrap(read(installed, "catalog.json", 4096))))
-    for name in ["conversation", "inbox", "surface"] {
-        assert(string.contains(links, "https://\(name).keld.test/"))
+    for (
+        name,
+        host,
+    ) in [
+        ("conversation", "conversation.example.test"),
+        ("inbox", "inbox.example.test"),
+        ("surface", "surface.example.test"),
+    ] {
+        assert(string.contains(links, "https://\(host)/"))
         let root = result.unwrap(std.dir.narrow(installed, "\(name)/web"))
         assert(result.unwrap(read(root, "index.html", 128)) == b"selected html")
         let registration = result.unwrap(read(root, "bindings/view.js", 2048))

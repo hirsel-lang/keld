@@ -10,12 +10,15 @@ import {catalog} from "../home/catalog.js";
 import {projectSDK, source, tip} from "./project-sdk.mjs";
 
 const root = resolve(process.argv[2] || "out/essentials");
-const rows = catalog(JSON.parse(await readFile(resolve(root, "catalog.json"))), new URL("https://home.keld.test"));
+const rows = catalog(JSON.parse(await readFile(resolve(root, "catalog.json"))), new URL("https://home.example.test"));
 assert.deepEqual(rows.map(row => row.name), ["Conversation", "Inbox", "Surface"]);
 const sites = new Map();
 for (const row of rows) {
   const name = row.name.toLowerCase();
-  assert.equal(row.view, "https://" + name + ".keld.test/");
+  const origin = new URL(row.view);
+  assert.equal(origin.protocol, "https:");
+  assert.equal(origin.pathname, "/");
+  assert.equal(origin.hostname.split(".")[0], name);
   const path = resolve(root, name, "web");
   const routes = new Set((await readFile(resolve(path, "routes"), "utf8")).split("|"));
   for (const asset of ["host.js", "dist/sdk/compute.wasm", "dist/ui_host_web/web/host.js"]) {
@@ -98,7 +101,7 @@ function service(aud, sub) {
     token:"test." + Buffer.from(JSON.stringify(payload)).toString("base64url") + ".fixture"};
 }
 async function signIn(page, app, fields) {
-  const browser = "https://" + app + ".keld.test";
+  const browser = new URL(rows.find(row => row.name.toLowerCase() === app).view).origin;
   const input = page.locator("input[type=file]");
   await input.waitFor();
   assert.equal(await page.evaluate(() => window.opener), null);

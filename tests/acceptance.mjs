@@ -70,11 +70,23 @@ async function frozen(home) {
     });
     assert.equal(placements.length, Object.keys(created).length, app + " creation count");
     assert.deepEqual(Object.fromEntries(placements), created, app + " created Places");
+    const composed = app === "essentials.hirsel";
+    const memory = Object.fromEntries(rows("Memory").map(([key, {bytes}]) => [key, bytes]));
+    assert.deepEqual(memory, composed ? {
+      accounts: 1610612736,
+      agents: 2147483648,
+      apps: 1610612736,
+      compilers: 8589934592,
+      conversation: 1073741824,
+      hub: 1610612736,
+      inbox: 1073741824,
+      sessions: 1073741824,
+      surface: 1073741824,
+    } : {apps: 805306368, hub: 1610612736}, app + " rolling memory ceilings");
     const holding = pattern => Object.entries(found.requested_grants)
       .filter(([, grants]) => grants.some(grant => pattern.test(grant))).map(([key]) => key).sort();
-    const composed = app === "essentials.hirsel";
     assert.deepEqual(rows("Memory").filter(([key]) => key === "compilers").map(([, {bytes}]) => bytes),
-      composed ? [4 * 1024 ** 3] : [], app + " analysis process budget");
+      composed ? [8 * 1024 ** 3] : [], app + " analysis process budget");
     assert.deepEqual(holding(/^Places/), composed ? ["agents", "hub"] : ["hub"], app + " creation authority");
     assert.deepEqual(holding(/^(Net|Secret)/), composed ? ["agents", "sessions"] : [], app + " network and secrets");
     assert.deepEqual(Object.entries(found.grant_resolution).filter(([, [state]]) => state !== "Resolved"), [],
