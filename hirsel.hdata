@@ -2,7 +2,6 @@ pkg_v1.Workspace(
     members: [
         "os/hub",
         "os/installer",
-        "mosaic/place",
         "agents/session",
         "agents/manager",
         "agents/offers",
@@ -17,9 +16,7 @@ pkg_v1.Workspace(
         "dev/codebase/place",
         "dev/codebase/served",
         "dev/codebase/cli",
-        "dev/desktop/place",
         "owner",
-        "bundle",
         "guestbook",
         "tests/visitor",
     ],

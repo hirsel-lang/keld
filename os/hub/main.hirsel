@@ -3,7 +3,12 @@ type Grant: send = Door(Door) | Operate(Hub) | Publisher(places.Places)
 const BIND_BYTES: u64 = 131072
 
 fn share_hub(hub: Hub) -> Hub {
-    Hub(apps: hub.apps, services: clone(hub.services), door: share_door(hub.door))
+    Hub(
+        address: string.from(hub.address),
+        apps: hub.apps,
+        services: clone(hub.services),
+        door: share_door(hub.door),
+    )
 }
 
 fn mint(seed: Grant, h: Handles, _input: ()) -> Result[Grant, Capacity] {
@@ -30,6 +35,7 @@ fn mint_publisher(
 }
 
 fn place(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.RegisterError] {
+    runner.http_fallback(mut reg, show_page)
     runner.with_reply_max(mut reg, 49152u64, register)
 }
 
@@ -97,17 +103,22 @@ fn allow[A: codec, R: codec](
     result.unwrap(runner.triggers.allow(mut entries, result.unwrap(runner.triggers.granted(entry))))
 }
 
+// Positions in `main`'s parameters.
+const WEB: u32 = 1
+
+const CLOCK: u32 = 2
+
+const APPS: u32 = 6
+
+const AGENTS: u32 = 7
+
+const COMPILERS: u32 = 9
+
+const ACCOUNTS: u32 = 10
+
+const ERRORS: u32 = 11
+
 fn startup() -> FrozenBytes {
-    plan(6u32, list.new())
-}
-
-fn essentials_startup() -> FrozenBytes {
-    plan(10u32, service_slots())
-}
-
-const APPS: u32 = 5
-
-fn plan(errors: u32, services: List[u32]) -> FrozenBytes {
     let mut entries = runner.triggers.empty_entries()
     allow(mut entries, code.describe(catalog))
     allow(mut entries, code.describe(list_apps))
@@ -123,8 +134,9 @@ fn plan(errors: u32, services: List[u32]) -> FrozenBytes {
     let mut plan = runner.empty_startup(16777216u64, 16u64, Some(8388608u64))
     plan
         .needs = [
-        runner.ProviderNeed(slot: 1u32, kind: "Clock", purpose: "bind", operations: ["wall_ms"]),
-        runner.ProviderNeed(slot: errors, kind: "Stderr", purpose: "http", operations: ["write"]),
+        runner.ProviderNeed(slot: CLOCK, kind: "Clock", purpose: "bind", operations: ["wall_ms"]),
+        runner.ProviderNeed(slot: ERRORS, kind: "Stderr", purpose: "http", operations: ["write"]),
+        runner.ProviderNeed(slot: WEB, kind: "Dir", purpose: "http_fallback", operations: ["read"]),
         runner.ProviderNeed(
             slot: APPS,
             kind: "Places",
@@ -144,7 +156,7 @@ fn plan(errors: u32, services: List[u32]) -> FrozenBytes {
         ),
     ]
     let mut slots: List[u32] = [APPS]
-    for slot in services {
+    for slot in [AGENTS, COMPILERS, ACCOUNTS] {
         list.push(mut slots, slot)
         list.push(
             mut plan.needs,
@@ -167,7 +179,7 @@ fn plan(errors: u32, services: List[u32]) -> FrozenBytes {
                 identity: clone(code.identity(code.describe(mint))),
                 mint_bytes: 65536u64,
                 mint_steps: runner.DEFAULT_STEPS,
-                slots: [1u32],
+                slots: [CLOCK],
             ),
         ),
         group: runner.GroupFact(
@@ -185,7 +197,7 @@ fn plan(errors: u32, services: List[u32]) -> FrozenBytes {
         .http = Some(runner.HttpFact(
         identities: [clone(code.identity(code.describe(open_desk)))],
         routes: list.new(),
-        slots: [errors, APPS],
+        slots: [WEB, APPS, ERRORS],
         limits: http_limits(),
     ))
     plan
@@ -258,8 +270,9 @@ fn setup(
     random: Random,
     tasks: Tasks,
     args: Args,
+    take own: std.http_origin.OriginPolicy,
 ) -> Result[runner.HostedBase[Grant, Handles], Exit] {
-    let mut session = runner.wire_defaults(1048576u64, std.http_origin.native_origin())
+    let mut session = runner.wire_defaults(1048576u64, take own)
     session.n_granted = 10485760u64
     session.n_pool = 134217728u64
     Ok(runner.HostedBase(
@@ -278,23 +291,42 @@ fn setup(
     ))
 }
 
-fn owner_key(words: List[String]) -> Result[Bytes, Exit] {
+type Launch {
+    address: String,
+    owner: Bytes
+}
+
+fn launch(argv: Args) -> Result[Launch, Exit] {
+    let mut words: List[String] = list.new()
+    for i in 0u64 .. args.len(argv) {
+        list.push(mut words, string.from(option.unwrap(args.get(argv, i))))
+    }
+    launch_words(words)
+}
+
+fn launch_words(words: List[String]) -> Result[Launch, Exit] {
     let refused = Exit(status: 2u8)
-    let mut found: Option[Bytes] = None
+    let address = word_after(words, "--address")?
+    let owner = std.hex.decode_string(word_after(words, "--owner-key")?) ?=> |_| refused
+    if !string.starts_with(address, "https://") || list.len(owner) != 32u64 {
+        return Error(refused)
+    }
+    Ok(Launch(address: take address, owner: take owner))
+}
+
+fn word_after(words: List[String], name: String) -> Result[String, Exit] {
+    let refused = Exit(status: 2u8)
+    let mut found: Option[String] = None
     for i in 0u64 .. list.len(words) {
-        if words[i] == "--owner-key" {
+        if words[i] == name {
             if option.is_some(found) || i + 1u64 == list.len(words) {
                 return Error(refused)
             }
-            let hash = std.hex.decode_string(words[i + 1u64]) ?=> |_| refused
-            if list.len(hash) != 32u64 {
-                return Error(refused)
-            }
-            found = Some(take hash)
+            found = Some(string.from(words[i + 1u64]))
         }
     }
-    let hash = (take found) ?=> |_| refused
-    Ok(hash)
+    let word = (take found) ?=> |_| refused
+    Ok(word)
 }
 
 // The tasks live as long as this value, which `serve` holds until the Hub stops.
@@ -305,7 +337,8 @@ type Running {
 }
 
 fn start(
-    argv: Args,
+    take first: Launch,
+    web: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
@@ -313,11 +346,7 @@ fn start(
     apps: places.Places,
     take services: List[Service],
 ) -> Result[Running, Exit] {
-    let mut words: List[String] = list.new()
-    for i in 0u64 .. args.len(argv) {
-        list.push(mut words, string.from(option.unwrap(args.get(argv, i))))
-    }
-    let first = owner_key(words)?
+    let Launch(address: take address, owner: take owner) = take first
     let mut secret: Bytes = list.with_capacity(32u64)
     host.random(random, mut secret)
     let (take mail, take inbox): (Sender[Mail], Receiver[Mail]) = channel.new(DESK_ASKS)
@@ -332,16 +361,16 @@ fn start(
     let desk = Desk(
         mail: take mail,
         inbox: None,
-        first: take first,
+        first: take owner,
         clock,
         apps,
         seats: map.new(),
         admitted: map.new(),
         swept_ms: 0u64,
     )
-    let mut http = desk_http(errors, take desk)
+    let mut http = desk_http(web, errors, take desk)
     runner.installed_worker(mut http, take policy, attend, DESK_BYTES)
-    let hub = Hub(apps, services: take services, door: share_door(door))
+    let hub = Hub(address: take address, apps, services: take services, door: share_door(door))
     Ok(Running(
         inputs: Some(Inputs(door: take door, hub: take hub, http: take http)),
         delivery: take delivery,

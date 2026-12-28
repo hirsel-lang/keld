@@ -350,9 +350,8 @@ batches can already be visible.
 
 ## Limits and gaps
 
-- Dev and Agents read verified revisions directly in memory. The [workbench](../web/README.md)
-  checks drafts without exporting a snapshot or creating a local checkout.
-  CLI snapshot exchange is independent of the editing workflow.
+- Agents read verified revisions directly in memory. CLI snapshot exchange is
+  independent of the editing workflow.
 - Paths must be UTF-8. Mode bits other than the executable bit, empty directories,
   ownership and timestamps are not recorded.
 - A capture of more than 256 edits is several guarded writes, so intermediate tips

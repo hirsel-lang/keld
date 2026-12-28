@@ -101,8 +101,7 @@ Conversation only for a project already configured on the manager. This
 exposes the per-message scope choices. The manager enforces the project and
 scope. A link carries no credential, unsaved text or approval.
 
-Mosaic opens through [host permission offers](../mosaic/place/SHARING.md).
-It needs no connection profile or signing key.
+Mosaic opens with a [key](../os/API.md#keys) and needs no connection profile.
 
 Accounts opens as a viewer. For the optional
 Dev tools, choose `dev` for read-only access or `dev-owner` to edit and land

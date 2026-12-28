@@ -1,15 +1,15 @@
 // Conversation view logic against local doubles of the manager and Accounts wires.
 import {after, test} from "node:test";
 import assert from "node:assert/strict";
-import {mount} from "../conversation/web/app.js";
-import {probe} from "../essentials-ui/probe.mjs";
+import {mount} from "../web/pages/conversation/app.js";
+import {probe} from "./probe.mjs";
 import {Window} from "happy-dom";
-import {Agents} from "../conversation/web/client.js";
+import {Agents} from "../web/pages/conversation/client.js";
 import {
-  accessGroups, activeApps, allowance, blocked, compose, decompose, explain, labels, mcpCommand, parseContext, phase, reviewLink, slug,
+  accessGroups, activeApps, allowance, blocked, compose, decompose, explain, labels, parseContext, phase, reviewLink, slug,
   suggest, validModel,
   validName,
-} from "../conversation/web/model.js";
+} from "../web/pages/conversation/model.js";
 import {Accounts, Manager} from "./conversation-ui-double.mjs";
 
 const REV = "ab".repeat(32);
@@ -440,13 +440,6 @@ test("A refresh shows another device's agents and messages without sending or re
   assert.equal(ops(manager, "sessions").length, 2);
 });
 
-test("The MCP command names one agent exactly and refuses anything a shell or option parser would reinterpret", () => {
-  assert.equal(mcpCommand("menu-0a1b"), 'AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp menu-0a1b)" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call');
-  for (const name of ["", "a b", "a'b", "$(id)", "a;b", "a\nb", "é", "-x", "Menu", undefined, "a".repeat(65)]) {
-    assert.equal(mcpCommand(name), null, JSON.stringify(name));
-  }
-});
-
 // Transcript entries as the session's repo tools write them (agents/session/repo.hirsel).
 const call = (id, name, args) => ({tag: "Assistant", value: {text: "", calls: [{id, name,
   args: {tag: "Inline", value: new TextEncoder().encode(JSON.stringify(args))}}]}});
@@ -492,28 +485,22 @@ test("Project work follows each change only through a call and its own result, a
 
 test("The Surface review link carries exactly the agreed fields, or nothing", () => {
   const tip = {rev: "d4".repeat(32), generation: String(Number.MAX_SAFE_INTEGER)};
-  const href = reviewLink("https://surface.example.test/", {change: "menu-search", tip, proposal: 0});
-  const url = new URL(href);
-  assert.equal(url.origin + url.pathname + url.search, "https://surface.example.test/");
+  const url = new URL(reviewLink({change: "menu-search", tip, proposal: 0}), "https://hub.example.test");
   assert.ok(url.hash.startsWith("#review="));
   assert.deepEqual(JSON.parse(decodeURIComponent(url.hash.slice(8))), {change: "menu-search", tip, proposal: 0});
-  assert.deepEqual(JSON.parse(decodeURIComponent(new URL(reviewLink("https://surface.example.test/", {change: "c", tip, proposal: null})).hash.slice(8))),
+  assert.deepEqual(JSON.parse(decodeURIComponent(new URL(reviewLink({change: "c", tip, proposal: null}), "https://hub.example.test").hash.slice(8))),
     {change: "c", tip, proposal: null});
   const no = [
-    [null, {change: "c", tip, proposal: 1}],
-    ["https://user:pw@surface.example.test/", {change: "c", tip, proposal: 1}],
-    ["javascript:alert(1)", {change: "c", tip, proposal: 1}],
-    ["https://surface.example.test/", {change: "c", tip: null, proposal: null}],
-    ["https://surface.example.test/", {change: "c", tip, proposal: 2 ** 53}],
-    ["https://surface.example.test/", {change: "c", tip, proposal: -1}],
-    ["https://surface.example.test/", {change: "c", tip, proposal: "1"}],
-    ["https://surface.example.test/", {change: "c", tip: {...tip, generation: "18446744073709551616"}, proposal: null}],
-    ["https://surface.example.test/", {change: "c", tip: {...tip, generation: "9007199254740992"}, proposal: null}],
-    ["https://surface.example.test/?project=another", {change: "c", tip, proposal: 1}],
-    ["https://surface.example.test/", {change: "c", tip: {...tip, generation: 5}, proposal: null}],
-    ["https://surface.example.test/", {change: "two words", tip, proposal: null}],
+    {change: "c", tip: null, proposal: null},
+    {change: "c", tip, proposal: 2 ** 53},
+    {change: "c", tip, proposal: -1},
+    {change: "c", tip, proposal: "1"},
+    {change: "c", tip: {...tip, generation: "18446744073709551616"}, proposal: null},
+    {change: "c", tip: {...tip, generation: "9007199254740992"}, proposal: null},
+    {change: "c", tip: {...tip, generation: 5}, proposal: null},
+    {change: "two words", tip, proposal: null},
   ];
-  for (const [view, item] of no) assert.equal(reviewLink(view, item), null, JSON.stringify([view, item]));
+  for (const item of no) assert.equal(reviewLink(item), null, JSON.stringify(item));
 });
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -523,9 +510,7 @@ async function openView(t) {
   for (const key of ["window", "document", "history", "location"]) globalThis[key] = win[key];
   const ui = probe("Conversation");
   const manager = new Manager(), accounts = new Accounts();
-  const part = {url:"wss://service.keld.test/", token:"fixture"};
-  const app = await mount(null, {agent:part, accounts:part, project:"Mosaic", forkReady:true},
-    {agent:manager, accounts}, {ui, connect:async value => value, random});
+  const app = await mount(null, {open:async name => ({agents:manager, accounts})[name], project:true}, {ui, random});
   t.after(async () => {
     await app.unmount();
     await win.happyDOM.close();

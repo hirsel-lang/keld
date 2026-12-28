@@ -1,5 +1,5 @@
-// Renders accounts/web in a sandboxed browser with routed stand-ins for the
-// supplied bindings. No network: every request is answered from disk or here.
+// Renders Accounts in a sandboxed browser with a stand-in for its connection. No
+// network: every request is answered from the built pages or here.
 import assert from "node:assert/strict";
 import {mkdir, readFile} from "node:fs/promises";
 import {homedir} from "node:os";
@@ -9,37 +9,30 @@ import {chromium} from "playwright-core";
 const [output] = process.argv.slice(2);
 assert.ok(output, "usage: accounts-ui-browser.mjs <output dir>");
 await mkdir(output, {recursive: true});
-const web = new URL("../accounts/web/", import.meta.url);
+const pages = new URL("../out/pages/", import.meta.url);
 const origin = "https://accounts.test";
-const start = `
+const keld = `
 const scene = JSON.parse(decodeURIComponent(location.hash.slice(1)));
-export async function start(mount) {
-  const done = await mount(document.getElementById("app"),
-    {accounts: {url: "wss://place.test", token: "t", sub: scene.sub}, providerReady: scene.ready,
-     home: "https://home.test/", conversationView: "https://agents.test/"}, {accounts: {}});
-  window.unmount = done.unmount;
+const row = scene.row && {state: {tag: scene.row[0]}, offer: {generation: 3n, model: scene.row[1]}, limit: BigInt(scene.row[2]), used: BigInt(scene.row[3])};
+export const pages = {home: "/", conversation: "/conversation/"};
+export function page(title, mount) {
+  return mount(document.getElementById("app"), {name: "ada", opens: () => scene.owner, async open() {
+    if (!row) throw Object.assign(new Error("Could not connect. Check your connection and try again."), {code: "unavailable"});
+    return {state: () => scene.link ?? "open", listen: () => () => {}, close: async () => {},
+      call: async name => {
+        if (name === "configure" && scene.lose) throw Object.assign(new Error("The Place did not confirm the operation."), {code: "unknown_outcome"});
+        return row;
+      }};
+  }});
 }`;
-const wire = `
-const scene = JSON.parse(decodeURIComponent(location.hash.slice(1)));
-let row = scene.row && {state: {tag: scene.row[0]}, offer: {generation: 3n, model: scene.row[1]}, limit: BigInt(scene.row[2]), used: BigInt(scene.row[3])};
-export async function connect() {
-  if (!row) throw Object.assign(new Error("Check the Place address, browser origin and sign-in credential."), {code: "unavailable"});
-  return {state: () => scene.link ?? "open", listen: () => () => {}, close: async () => {},
-    call: async name => {
-      if (name === "configure" && scene.lose) throw Object.assign(new Error("The Place did not confirm the operation."), {code: "unknown_outcome"});
-      return row;
-    }};
-}`;
-const types = {html: "text/html", js: "text/javascript", css: "text/css", svg: "image/svg+xml"};
+const types = {html: "text/html", js: "text/javascript", css: "text/css", svg: "image/svg+xml", ttf: "font/ttf"};
 const scenes = [
-  ["owner-active", {sub: "owner", ready: true, row: ["Enabled", "deepseek/deepseek-v4.1-flash-1214", 400, 137]}, true],
-  ["owner-off", {sub: "owner", ready: true, row: ["Disconnected", "deepseek/deepseek-v4.1-flash-1214", 0, 0]}],
-  ["owner-noprovider", {sub: "owner", ready: false, row: ["Paused", "openai/gpt-oss-120b", 50, 50]}],
-  ["viewer", {sub: "viewer", ready: true, row: ["Enabled", "anthropic/claude-sonnet-5.5", 1000, 12]}],
-  ["viewer-no-provider", {sub: "viewer", ready: false, row: ["Disconnected", "a/b", 0, 0]}],
-  ["offline", {sub: "viewer", ready: true, row: null}],
-  ["owner-reconnecting", {sub: "owner", ready: true, link: "reconnecting", row: ["Enabled", "a/b", 10, 4]}],
-  ["owner-lost-reply", {sub: "owner", ready: true, lose: true, row: ["Paused", "openai/gpt-oss-120b", 50, 31]}, true],
+  ["owner-active", {owner: true, row: ["Enabled", "deepseek/deepseek-v4.1-flash-1214", 400, 137]}, true],
+  ["owner-off", {owner: true, row: ["Disconnected", "deepseek/deepseek-v4.1-flash-1214", 0, 0]}],
+  ["viewer", {owner: false, row: ["Enabled", "anthropic/claude-sonnet-5.5", 1000, 12]}],
+  ["offline", {owner: false, row: null}],
+  ["owner-reconnecting", {owner: true, link: "reconnecting", row: ["Enabled", "a/b", 10, 4]}],
+  ["owner-lost-reply", {owner: true, lose: true, row: ["Paused", "openai/gpt-oss-120b", 50, 31]}, true],
 ];
 const faults = [];
 const browser = await chromium.launch({
@@ -55,23 +48,17 @@ try {
     await page.route("**/*", async route => {
       const url = new URL(route.request().url());
       if (url.origin !== origin) return route.abort();
-      const path = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
-      if (path === "bindings/start.js") return route.fulfill({contentType: types.js, body: start});
-      if (path === "bindings/wire.js") return route.fulfill({contentType: types.js, body: wire});
+      const path = url.pathname.slice(1).replace(/\/$/, "/index.html");
+      if (path === "lib/keld.js") return route.fulfill({contentType: types.js, body: keld});
       try {
-        const body = await readFile(new URL(path, web));
+        const body = await readFile(new URL(path, pages));
         return route.fulfill({contentType: types[path.split(".").pop()] ?? "application/octet-stream", body});
       } catch { faults.push("missing " + path); return route.fulfill({status: 404}); }
     });
     for (const [name, scene, review] of scenes) {
-      await page.goto(origin + "/#" + encodeURIComponent(JSON.stringify(scene)));
+      await page.goto(origin + "/accounts/#" + encodeURIComponent(JSON.stringify(scene)));
       await page.reload();
       await page.locator(".allowance .badge").filter({hasNotText: "Loading"}).waitFor({state: "attached"});
-      if (!scene.ready) {
-        assert.equal(await page.locator(".allowance .badge").textContent(), "Unavailable");
-        await page.getByText(/Agent sending is off/).waitFor();
-        assert.equal(await page.locator(".allowance :is(button,input)").count(), 0);
-      }
       assert.equal(await page.locator(".card").count(), 2);
       if (review) {
         await page.locator("#acct-calls").fill("250");

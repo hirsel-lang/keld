@@ -1,24 +1,22 @@
 # Design decisions
 
-## 18 December 2026
+## 28 December 2026
 
-**Essentials.** Conversation, Inbox and Surface are independently hosted Places
-with distinct site origins and asset roots. Each uses the existing Desktop program.
-The preset packages the three roots together. Membership gives no authority
-over services. Inbox reads live proposal rows, Surface verifies saved revisions
-and Conversation can receive a saved selection.
+**One list of keys (Sam).** Each Place has API entries. A key gives access to one or more entries of one or more Places. The Place itself enforces how much access an entry gives, such as only the last week of rows or at most 16 cells in a stroke. People, agents and pages use the same keys, and the Hub keeps the one list. Remote people are not a separate kind of user.
+
+**Pages are not part of an app (Sam).** An app is a Place that answers keys. Keld's pages are one static site that the Hub serves at its own address, and a page signs in with the visitor's key. A page can do what the visitor's key can do.
+
+**One Keld.** There is one App definition. Each installable app has its own folder, workspace and lock, and is packed alone.
 
 ## 16 December 2026
 
-**A headless root.** Boot one owner-controlled Hub. The Hirsel CLI exposes its typed entries over MCP. The owner chooses which operations to make available to a client. Each desktop view runs independently of the Hub.
-
-**Home is an optional view.** The operator reads the live app inventory, each activation and the named services. Only display fields go to Home. Opening a view takes the user to its own origin with no shared opener or Hub credentials. A failed refresh clears obsolete launch targets and shows that the inventory is unavailable.
+**A headless root.** Boot one owner-controlled Hub. The Hirsel CLI exposes its typed entries over MCP. The owner chooses which operations to make available to a client.
 
 **One installation path.** A local project and a package selection both supply a pinned source tree and any required package frames or assets. The host checks, tests and admits the tree under an approved class. The Hub selects the template for a specific instance. A protected upgrade refers to the instance and its current activation. A stale selection needs a new review. A failed or uncertain operation must remain visible.
 
 **One owner for each change.** A session refers to a project and a named change. Codebase retains the base and saved tip, including empty files, binary data and broken source. Draft diagnostics apply only to the selected edits. Review uses the saved revision. A partial set of search results never proves that a caller is absent.
 
-**Permissions follow the caller.** A public address identifies an instance. A credential authorizes a particular caller. App content receives a separate browser origin. Open application classes have no access to the agent provider key or the root administrator account.
+**Permissions follow the caller.** A public address identifies an instance. A credential authorizes a particular caller. Open application classes have no access to the agent provider key or the root administrator account.
 
 **Project state.** The Agents service owns conversations backed by Lash. Codebase owns project history. The browser holds the current layout. A disconnected view cannot claim an edit was saved.
 
@@ -39,8 +37,6 @@ and Conversation can receive a saved selection.
 **Retried operations.** Bind upgrades to the birth, observed activation, target and explicit fates. Use the same request ID on a retry. Fork from an exact retained cut of the reviewed parent birth. Reusing an old session name does not authorize an old removal or make a fork the previous holder of its credential.
 
 **Workspace evidence.** Supply the actual workspace declaration, member files and exact bytes of non-toolchain libraries. The compiler resolves the installed toolchain. Treat error recovery, incomplete coverage and a row limit as visible facts. Only a complete result for every member can establish absence.
-
-**Boot in stages.** Build the browser bundle before publishing it. The review digest includes every public path, byte length and content hash. Setup freezes the checked inventory in a private directory. Each stage records the child birth, exact issued endpoint and active template with its activation number. A Hub restart may change its local revision. If the endpoint changes, or an upgrade returns the child to an earlier template under a new activation, the owner must review the new observation before setup can resume.
 
 **Queries from a session.** The session uses the compiler's typed query operation under a separate credential. It verifies the Codebase tree and every requested file at the selected revision. The session reads the frozen lock at the requested revision and derives the inventory with `std.lock.inventory`. A changed lock can only use roots already present at the compiler. The browser, session and installer use separate credentials.
 

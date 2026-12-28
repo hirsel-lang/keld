@@ -1,24 +1,25 @@
-// Conversation in a sandboxed Chromium against local doubles of both wires.
+// Conversation in a sandboxed Chromium against local doubles of both wires. Build the pages first.
 // Usage: node tests/conversation-ui-browser.mjs OUTPUT_DIR
-import {activate, control, fill, frame, graphicsArgs, role, textbox} from "../essentials-ui/playwright.mjs";
+import {activate, control, fill, frame, graphicsArgs, role, textbox} from "./playwright.mjs";
 import assert from "node:assert/strict";
 import {mkdir} from "node:fs/promises";
 import {homedir} from "node:os";
 import {resolve} from "node:path";
 import {chromium} from "playwright-core";
-import {source, tip} from "./project-sdk.mjs";
-import {treeRev} from "./codebase-fixture.mjs";
+import {sha, treeRev} from "./codebase-fixture.mjs";
 
 const output = resolve(process.argv[2] ?? "/tmp/conversation-ui-shots");
-const web = resolve(import.meta.dirname, "../conversation/web");
-const assets = new Set(["index.html", "entry.js", "app.js", "client.js", "model.js", "conversation.css"]);
+const pages = resolve(import.meta.dirname, "../out/pages");
+const source = "export const searchable = true;\n";
+const tip = treeRev([{path: "menu.js", kind: "file", file: sha(source)}]);
 const REV = "c0ffee".padEnd(64, "0");
 const context = {change: "home-menu", tip: {rev: REV, generation: 7}, selections: [{path: "home/home.js", start: 10, end: 42}]};
 
-// The page's start.js stands in for the lead's shared bindings/start.js.
-const start = `
+// Stands in for the module that signs a person in and opens their apps.
+const keld = `
 import {Manager, Accounts} from "/test/double.js";
-export function start(mount) {
+export const pages = {home: "/", conversation: "/conversation/", surface: "/surface/"};
+export async function page(title, mount) {
   const q = new URLSearchParams(location.search);
   const manager = new Manager();
   if (q.get("seed") === "1") {
@@ -70,20 +71,16 @@ export function start(mount) {
   }
   const accounts = new Accounts({state: q.get("account") || "Enabled"});
   window.doubles = {manager, accounts};
-  const profile = {
-    agent: {url: "wss://agent.example.test/hirsel", token: "test"}, accounts: {url: "wss://accounts.example.test/hirsel", token: "test"},
-    home: "https://home.example.test/", surfaceView: "https://surface.example.test/", accountsView: "https://accounts.example.test/",
-    project: q.get("project") || undefined, forkReady: q.get("fork") !== "off",
-  };
-  const connect = async bindings => {
-    if (bindings.kind === "agent" && q.has("unavailable")) {
+  const open = async name => {
+    if (name === "agents" && q.has("unavailable")) {
       await new Promise(resolve => { window.rejectConnection = resolve; });
       throw Object.assign(new Error("Service unavailable"), {code: "unavailable"});
     }
-    return bindings.kind === "agent" ? manager : accounts;
+    return name === "agents" ? manager : accounts;
   };
-  const refreshMs = Number(q.get("refresh")) || undefined;
-  return mount(document.getElementById("app"), profile, {agent: {kind: "agent"}, accounts: {kind: "accounts"}}, {connect, refreshMs});
+  const refresh = Number(q.get("refresh"));
+  if (refresh) setInterval(() => window.dispatchEvent(new Event("focus")), refresh);
+  await mount(document.getElementById("app"), {open, has: async () => q.has("project")});
 }`;
 
 await mkdir(output, {recursive: true});
@@ -96,7 +93,6 @@ const faults = [];
 
 async function page(viewport, colorScheme = "light") {
   const ctx = await browser.newContext({viewport, colorScheme, hasTouch:viewport.width === 390, deviceScaleFactor:viewport.width === 390 ? 2 : 1});
-  await ctx.grantPermissions(["clipboard-read", "clipboard-write"], {origin: "http://conversation.localhost"});
   const p = await ctx.newPage();
   p.setDefaultTimeout(8000);
   p.on("pageerror", e => faults.push(e.message));
@@ -104,14 +100,10 @@ async function page(viewport, colorScheme = "light") {
   await ctx.route("**/*", route => {
     const url = new URL(route.request().url());
     if (url.origin !== "http://conversation.localhost") { faults.push("external " + url.href); return route.abort(); }
-    const file = url.pathname.slice(1) || "index.html";
-    if (file === "essentials-ui/host.js" || file.startsWith("essentials-ui/dist/") || ["web/lib/review.js", "web/lib/digest.js"].includes(file)) {
-      return route.fulfill({path: resolve(import.meta.dirname, "..", file)});
-    }
-    if (file === "bindings/start.js") return route.fulfill({contentType: "text/javascript", body: start});
+    const file = url.pathname.slice(1);
+    if (file === "lib/keld.js") return route.fulfill({contentType: "text/javascript", body: keld});
     if (file === "test/double.js") return route.fulfill({path: resolve(import.meta.dirname, "conversation-ui-double.mjs"), contentType: "text/javascript"});
-    if (!assets.has(file)) { faults.push("unexpected " + file); return route.fulfill({status: 404}); }
-    return route.fulfill({path: resolve(web, file)});
+    return route.fulfill({path: resolve(pages, file.endsWith("/") ? file + "index.html" : file)});
   });
   return p;
 }
@@ -131,7 +123,7 @@ const field = (p, name) => textbox(p, name).textContent();
 const viewports = [["desktop", {width:1280, height:800}], ["phone", {width:390, height:844}]];
 async function open(viewport, query, dark = false) {
   const p = await page(viewport, dark ? "dark" : "light");
-  await p.goto("http://conversation.localhost/" + query);
+  await p.goto("http://conversation.localhost/conversation/" + query);
   await role(p, "application", "Conversation").waitFor();
   return p;
 }
@@ -160,14 +152,14 @@ async function conversations() {
     await p.evaluate(() => window.rejectConnection());
     await heading(p, "Can't reach the agent service");
     await p.setViewportSize(phone);
-    await p.evaluate(() => history.replaceState(null, "", "/"));
+    await p.evaluate(() => history.replaceState(null, "", "/conversation/"));
     await activate(p, "Reconnect");
     await p.getByText("No agents yet.").waitFor();
     assert.ok(await control(p, "New agent").isEnabled());
     await p.context().close();
   }
   {
-    const p = await open(phone, "?account=Disconnected&fork=off");
+    const p = await open(phone, "?account=Disconnected");
     await status(p, "Model off");
     assert.equal(await textbox(p, "Message").count(), 0);
     await activate(p, "New agent");
@@ -182,7 +174,6 @@ async function conversations() {
     await activate(p, "Create agent");
     await heading(p, "Planner");
     assert.ok(await control(p, "Send").isDisabled());
-    assert.equal(await control(p, "Fork").count(), 0);
     assert.equal(await field(p, "Message"), "Plan a reading list");
     assert.deepEqual((await calls(p, "create")).map(c => c.system), [{tag:"Some", value:"Separate must-reads from suggestions."}]);
     assert.deepEqual(await calls(p, "submit"), []);
@@ -213,6 +204,7 @@ async function conversations() {
     await shot(p, "desktop-unconfirmed");
     await activate(p, "Retry exactly");
     await p.getByText(/Context · home-menu/).waitFor();
+    await control(p, "Retry exactly").waitFor({state:"detached"});
     const [first, second] = await calls(p, "submit");
     assert.deepEqual(first, second);
     assert.equal(first.scope.tag, "Propose");
@@ -442,16 +434,8 @@ async function conversations() {
     assert.equal(await control(p, "Allow Mosaic Paint small").count(), 0);
     await activate(p, "Revoke Mosaic Paint small");
     await control(p, "Allow Mosaic Paint small").waitFor();
-    assert.equal(await control(p, "Use from an MCP client").getAttribute("aria-expanded"), "false");
-    await activate(p, "Use from an MCP client");
     assert.deepEqual((await calls(p, "consent")).map(c => c.choice.allow), [true, false]);
-    await p.getByText(/15 minutes/).waitFor();
-    const command = 'AGENT_MCP_JWT_HEX="$(hirsel run owner --frozen -- hex agent-mcp menu)" hirsel mcp --url "$AGENTS_URL" --credential-env AGENT_MCP_JWT_HEX --allow main/app_tools --allow main/app_call';
-    await p.getByText(command, {exact:true}).waitFor();
-    await activate(p, "Copy command");
-    await status(p, /^Copied/);
-    assert.equal(await p.evaluate(() => navigator.clipboard.readText()), command);
-    await shot(p, label + "-access-mcp");
+    await shot(p, label + "-access");
     await activate(p, "Close");
     const birth = "mosaic-birth-" + "a".repeat(50);
     await p.evaluate(birth => {
@@ -511,7 +495,7 @@ try {
     await role(p, "group", "menu-search").getByText("Proposed #12").waitFor();
     await role(p, "alert", "Last step: change not found").waitFor();
     assert.equal(await role(p, "group", "menu-docs").getByRole("link").count(), 0);
-    const expected = "https://surface.example.test/#review=" + encodeURIComponent(JSON.stringify(
+    const expected = "/surface/#review=" + encodeURIComponent(JSON.stringify(
       {change:"menu-search", tip:{rev:tip,generation:"5"}, proposal:12}));
     assert.equal(await head.getAttribute("data-href"), expected);
     assert.equal(await role(p,"link","Review and land in Surface").getAttribute("data-href"), expected);

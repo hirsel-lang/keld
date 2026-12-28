@@ -13,15 +13,31 @@ pkg_v1.Package(
         ("catalog.hirsel", "main"),
         ("client.hirsel", "main"),
         ("publication.hirsel", "main"),
+        ("pages.hirsel", "main"),
     ],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Toolchain(package: "store", major: 1, authority: [])),
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+        (
+            "assets",
+            Published(
+                package: "hirsel.ai/assets",
+                major: 1,
+                root: "sha256:6ae0577cbf6aceef8a3c157735fa67a5669048a202b025b2881522caa2929a65",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/assets",
+                    rev: "f16053bcd015612beefcd94c7d15c03fe8e740b4",
+                    dir: None,
+                ),
+                authority: [Dir, Stderr],
+            ),
+        ),
     ],
     program: Some(Program(
         grants: Some([
             Dir("."),
+            ReadOnlyDir("web"),
             Clock,
             Random,
             Tasks,

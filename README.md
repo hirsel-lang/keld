@@ -1,174 +1,83 @@
 # Keld
 
-**Essentials** is the default Keld desktop. Its three applications use
-ordinary hosted Places. Each serves a web view on its own origin using
-the same [Desktop program](dev/desktop/place/main.hirsel) with a different
-read-only asset directory. Each can be selected independently by member key.
+Keld runs small apps on your own Hirsel host. You hold a key, and you make
+keys for other people. A key lists which entries of which apps it opens.
+The app behind an entry decides anything finer.
 
-| App | Member | What you can do |
-| --- | --- | --- |
-| [Conversation](conversation/web) | `conversation` | Direct an agent, fork a conversation and send a saved change to Surface. |
-| [Inbox](inbox/web) | `inbox` | See pending proposals for the connected project, including targets that moved. |
-| [Surface](surface/web) | `surface` | Compare saved versions, inspect verified content, discuss it or confirm an exact landing as owner. |
-
-Accounts, Mosaic and Loops also have separate bundles. The Hub, Agents,
-Accounts and Analysis services retain their own grants. Home, Mosaic and
-Essentials use Hirsel UI. Browser adapters and automation use JavaScript.
-The [root workspace](hirsel.hdata) owns Desktop and those services. [Mosaic](mosaic/place/hirsel.hdata) ships in the Keld archive as
-a reviewed app that the Hub creates from its Place package and
-[web bundle](bundle/README.md#mosaic). [Calendar](calendar/app.hirsel) is a separate
-archive with its own workspace. The [installation test](tests/journey-hosts/README.md)
-installs both on disposable hosts.
-People draw through a [board port](mosaic/web/README.md) backed by
-host permission offers. Agents use those same offers through their own grants.
-
-| Task | Native entry point |
+| Part | What it does |
 | --- | --- |
-| Install Keld on a Hirsel host | [Keld App](app.hirsel), [installer](os/API.md#install-keld) |
-| Review the Hub with Agents, Accounts and Analysis | [Essentials App](essentials.hirsel) |
-| Read inventory, publish or recover a change | [Hub operations](os/API.md) |
-| Issue verifier keys, credentials and connection files | [Owner](owner/README.md) |
-| Manage an agent and its tools | [Agents](agents/API.md), [external MCP](docs/agent-mcp.md), [app permissions](docs/app-tools.md) |
-| Review model allowances | [Accounts](accounts/README.md) |
-| Work on a project | [Codebase CLI](dev/codebase/API.md#native-codebase-cli), [Analysis](dev/analysis/API.md) |
-| Assemble a browser view | [Bundle](bundle/README.md), [Desktop](dev/desktop/place) |
+| [Hub](os/API.md) | Keeps the list of keys, installs apps and serves Keld's web pages |
+| [Mosaic](mosaic/app.hirsel) | A shared drawing board, installed as an app |
+| [Calendar](calendar/README.md) | A shared calendar, installed as an app |
 
-## From a request to a decision
+The [App definition](app.hirsel) is the Hub and the apps it creates. Its pages
+are one static site under [web/pages](web/pages), built with Hirsel UI. A page
+signs in with a key and has no other access. Every app is its own
+folder with its own `app.hirsel`, workspace and lock, and is packed and
+installed separately.
 
-Use the [Essentials package](bundle/README.md) to prepare the three sites.
-Issue separate [connection profiles](owner/README.md#browser-connections) for
-their origins and the same configured project. Use `--surface` for Conversation
-and Inbox, and `--conversation` for Surface. Each app opens its own profile.
-These links carry a saved selection without source text, credentials or grants.
+## Not yet in the App
 
-1. Choose **Propose changes** in Conversation. Sending needs a working model.
-2. Open **Inbox** to review pending proposals, even with the model offline.
-   Inbox subscribes to Codebase. It has no agent credentials and cannot land changes.
-3. Choose **Review** or open the change from Conversation. Surface reads the tip
-   and proposal from Codebase. Compare another change, expand a document or
-   choose **Discuss** to attach the saved selection to a draft.
-4. To land, compare against the original version with an explicit `surface-owner`
-   profile. Confirm the target and proposal. A moved selection requires a new
-   review. An unconfirmed write is never resent automatically.
+These services work in their own packages but still use separate signed
+credentials instead of keys. They join the App once they take keys, and their
+pages show nothing until then.
 
-Surface presents verified saved bytes. Running untrusted previews, obtaining
-test receipts, deploying and activating a revision require separate support.
-Inbox currently handles proposal decisions for one project. Agent questions
-remain in Conversation.
+| Service | Where |
+| --- | --- |
+| Agents: conversations that can change projects | [agents](agents/API.md) |
+| Accounts: model sign-in and allowances. This build cannot sign in to a provider or run a live model | [accounts](accounts/README.md) |
+| Codebase and Analysis: projects, reviews and compiler answers | [codebase](dev/codebase/API.md), [analysis](dev/analysis/API.md) |
 
-## Frozen inputs
+The [owner program](owner/README.md) issues those separate credentials.
 
-Use the shared Hirsel kit with its matching libraries, worker and runtime.
-For the [installation test](tests/journey-hosts/README.md), use the same kit revision on
-both hosts. Record that revision alongside the Keld commit.
+## Run it
 
-The [vendor archive](vendor/README.md) contains the pinned Lash revision,
-Desktop assets and dependencies selected by the workspace lock.
-
-Set STORE to a fresh package store beneath the checkout, such as the ignored
-`.hirsel/keld-store`, and run the commands from the repository root. Archive
-import accepts only paths relative to the working directory. Import the whole
-archive once and use this store for every frozen command. No provider
-connection is required.
+Use one Hirsel kit for everything. Import the [vendored packages](vendor/README.md)
+once into a store beneath the checkout, then build the pages and the Hub.
 
 ```sh
-STORE=.hirsel/keld-store
+STORE=.hirsel/keld-store CODE=.hirsel/code
 hirsel vendor import . --archive vendor/keld.hpkg-set --package-store "$STORE"
-
-# After staging the Mosaic web files under input/mosaic/web
-hirsel inspect app.hirsel --frozen --package-store "$STORE" --json
-
-# After assembling the Essentials assets under out/essentials
-hirsel inspect essentials.hirsel --frozen --package-store "$STORE" --json
+node web/build.mjs "$STORE"
+HUB=$(hirsel build os/hub --emit recipe --frozen --code-store "$CODE" --package-store "$STORE")
 ```
 
-Examples elsewhere assume the populated default store. Add
+[Install Keld](os/API.md#install-keld) makes your first key and deploys
+the App. Then [install an app](os/API.md#install-an-app) and open the Hub's address in
+a browser.
+
+Examples elsewhere assume the default package store. Add
 `--package-store "$STORE"` before any program argument separator when using
-an explicit store.
+another one.
 
-## Provision the supporting services
-
-The repository contains no active signing keys or usable public trust sets.
-Give either Hub entry the hash of your [owner key](os/API.md#keys) at launch.
-Set the other service pins in a deployment checkout in [manager trust](agents/manager/trust.hirsel),
-[Accounts](accounts/place/trust.hirsel) and [Analysis](dev/analysis/place/trust.hirsel).
-Keep service keys distinct. Sessions sign with their own key: pin its public
-JWKS as `SESSION_JWKS` in the trust file of every service that admits agents.
-Keep the two host secrets `agents_manager_key` and `agents_session_seed` in
-host custody. Review the intended browser origins and the session seed before
-provisioning. Never commit deployment pins or secrets.
-
-The Essentials App uses the offline Accounts entry. It has no provider network or
-secret grant. This build cannot sign in to ChatGPT or run a live model.
-The Keld App selects the Hub's default entry, which can create only the
-`apps` configuration. Essentials selects the entry that also holds service grants. A successful inspection still lists unresolved
-recipes and effective grants. Review the exact source and grants before
-preparing any installation.
-
-For the Essentials App, build immutable recipes with the same compiler, package
-store and code store. Set CODE to a relative path beneath the
-checkout, such as the ignored `.hirsel/code`.
-
-```sh
-hirsel build os/hub --entry local/hub@1/main/essentials --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
-hirsel build agents/manager --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
-hirsel build agents/session --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
-hirsel build accounts/place --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
-hirsel build dev/analysis/place --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
-```
-
-Review the hosted release with the five hashes, each under its member name.
-Use the same package and code stores so the planner can verify the recipes.
-An offline plan starts no services.
-
-```sh
-hirsel deploy essentials.hirsel --plan --offline --package-store "$STORE" --code-store "$CODE" \
-  --recipe "hub=$HUB" \
-  --recipe "agents=$AGENTS" --recipe "sessions=$SESSIONS" \
-  --recipe "accounts=$ACCOUNTS" --recipe "compilers=$COMPILERS"
-```
-
-Inspect any remaining unchecked entries before relying on the plan. The
-agent manager creates its own sessions during operation.
-
-Do not reset existing state to recover an uncertain operation. Use the
-[Hub protocol](os/API.md) for staging, publication, readback and recovery.
-
-## Native checks
+## Checks
 
 Choose the command for the changed package. The [verification guide](proofs/README.md)
-lists matching simulations and end-to-end exercises.
-
-Each test run must approve every grant kind its package's tests declare with
-`--grant KIND`. A run that lacks one stops before building and names it.
+lists simulations and browser checks. A test run must approve every grant its
+package's tests declare, and one that lacks a grant names it.
 
 ```sh
-hirsel test --all owner --frozen
-hirsel test --all mosaic/place --frozen --grant Clock --grant Random --grant Tasks
-hirsel test --all bundle --frozen --grant Fs
 hirsel test --all os/hub --frozen --grant Clock --grant Random --grant Tasks --grant Fs
 hirsel test --all agents/manager --frozen --grant Clock --grant Random --grant Net
 hirsel test --all accounts/place --frozen --grant Clock --grant Random --grant Tasks --grant Fs
 hirsel test --all dev/codebase/lib --frozen --grant Clock --grant Random --grant Tasks --grant Fs
 hirsel test --all dev/codebase/cli --frozen --grant Fs
-hirsel test --all dev/desktop/place --frozen
+hirsel test --all owner --frozen
+(cd mosaic && hirsel test --all place --frozen --grant Clock --grant Random --grant Tasks)
+npm ci && npm test
 ```
 
 The served Codebase and session integration laws need the installed
 Places harness. The [workspace law](dev/analysis/cli/inputs_test.hirsel)
 needs the registered Compiler worker, checked images and read-only input grants.
-[Agents](agents/API.md#tests) describes the isolated authoring fixture.
-Run `npm ci` and `npm test` only for browser tests. Local browser doubles
-exercise UI behavior without an installed Hub.
 
-## Installation limits
+## Limits
 
-The [two-host adapter](tests/journey-hosts/README.md) probes installation.
-It still needs owner pairing and live App installation to complete Install. Automatic
-host setup, local workspace upload, Home catalog refresh and personal session
-renewal require host integration. [Home](home) consumes a display catalog.
-Keep Hub credentials out of the catalog.
-Compiler diagnostics include test sources. Keld still needs to demonstrate a
-build and test of the frozen proposal through the installed service. A successful recipe
-build or SDK export does not establish an installed service, a working
-provider or a deployment.
+- A change to any page redeploys the Hub, because the Hub serves the pages.
+- Every page has all the access of the key you sign in with. The browser keeps
+  that key until you sign out.
+- An app can change data only through entries registered with
+  `transact_unrecovered`. Hirsel does not yet carry the other kind to an installed app,
+  so an app that needs safe retries numbers its own requests, as Mosaic does.
+- The host needs a public address or a direct connection. Keld does not cross
+  home routers by itself.

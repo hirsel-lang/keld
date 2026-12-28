@@ -1,4 +1,4 @@
-// In-memory Codebase for project views. Compute tree digests independently of web/lib/digest.js.
+// In-memory Codebase for project views. Compute tree digests independently of web/pages/lib/digest.js.
 import { createHash } from "node:crypto";
 
 const enc = new TextEncoder();
@@ -30,10 +30,10 @@ export function treeRev(entries) {
 const err = (code, message, extra = {}) => Object.assign({ code, message }, extra);
 
 /**
- * makeClient({ files: {path: string|Uint8Array}, operations?, principal? })
+ * makeClient({ files: {path: string|Uint8Array}, lands? })
  * Returns { client, cb } where `cb` is the fixture's control surface.
  */
-export function makeClient({ files = {}, operations, principal = "owner", kinds = {} } = {}) {
+export function makeClient({ files = {}, lands = true, kinds = {} } = {}) {
   const blobs = new Map();
   const revs = new Map();
   const put = (bytes) => { const d = sha(bytes); blobs.set(d, bytes); return d; };
@@ -66,7 +66,7 @@ export function makeClient({ files = {}, operations, principal = "owner", kinds 
     },
     openChange(name, target = "main") {
       const t = targets.get(target);
-      changes.set(name, { name, target, base: t.head, tip: t.head, state: "open", author: principal, proposal: null });
+      changes.set(name, { name, target, base: t.head, tip: t.head, state: "open", author: "ada", proposal: null });
     },
     advanceTarget(target, writes) {
       const t = targets.get(target);
@@ -99,10 +99,9 @@ export function makeClient({ files = {}, operations, principal = "owner", kinds 
   }
 
   const clone = (x) => (x ? structuredClone(x) : x);
-  const ops = operations || ["codebase.read", "codebase.land"];
 
   const client = {
-    async session() { await gate("session"); return { principal, project: "Keld", operations: ops.slice() }; },
+    lands,
     async targets() { await gate("targets"); return [...targets.values()].map(clone); },
     async changes() { await gate("changes"); return [...changes.values()].map(clone); },
     async proposals() { await gate("proposals"); return [...proposals.values()].map(clone); },

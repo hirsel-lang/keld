@@ -63,6 +63,7 @@ pub type Refusal: codec + send =
     | Stopped(String)
 
 type Hub: send {
+    address: String,
     apps: places.Places,
     services: List[Service],
     door: Door

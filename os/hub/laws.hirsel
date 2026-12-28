@@ -19,30 +19,48 @@ fn door(clock: Clock) -> Grant {
 }
 
 @test
-fn launch_names_one_owner_key(clock: Clock) waits {
+fn launch_names_one_address_and_one_owner_key(clock: Clock) waits {
     let hash = "1111111111111111111111111111111111111111111111111111111111111111"
+    let at = "https://keld.test"
     let bad_inputs: List[
         List[String],
     ] = [
         [],
-        ["--owner-key"],
-        ["--owner-key", ""],
-        ["--owner-key", "invalid"],
-        ["--owner-key", "1111"],
-        ["--owner-key", string.from(hash), "--owner-key", string.from(hash)],
-        ["--owner-key", string.from(hash), "--owner-key"],
+        ["--owner-key", string.from(hash)],
+        ["--address", string.from(at)],
+        ["--address", string.from(at), "--owner-key"],
+        ["--address", string.from(at), "--owner-key", ""],
+        ["--address", string.from(at), "--owner-key", "invalid"],
+        ["--address", string.from(at), "--owner-key", "1111"],
+        [
+            "--address",
+            string.from(at),
+            "--owner-key",
+            string.from(hash),
+            "--owner-key",
+            string.from(hash),
+        ],
+        [
+            "--address",
+            string.from(at),
+            "--address",
+            string.from(at),
+            "--owner-key",
+            string.from(hash),
+        ],
+        ["--address", "http://keld.test", "--owner-key", string.from(hash)],
     ]
     for invalid in bad_inputs {
-        let Error(Exit(status: 2u8)) = owner_key(invalid) else {
-            fail("accepted a missing, invalid or ambiguous owner key")
+        let Error(Exit(status: 2u8)) = launch_words(invalid) else {
+            fail("accepted a missing, invalid or repeated launch word")
         }
     }
     let Ok(
         read,
-    ) = owner_key(["--origin", "http://one.test", "--owner-key", string.from(hash)]) else {
-        fail("refused the owner key")
+    ) = launch_words(["--owner-key", string.from(hash), "--address", string.from(at)]) else {
+        fail("refused the launch")
     }
-    assert(read == [17u8; 32])
+    assert(read.owner == [17u8; 32] && read.address == at)
     let owner = store.Caller(issuer: 2u8, subject: b"owner")
     let g = door(clock)
     let Ok(Error(Denied)) = catalog(g, owner, ()) else {
@@ -277,8 +295,8 @@ fn publication_worker_is_trigger_only() {
         code.identity(code.describe(admit)),
         attempts.group.entries[0u64].meta.path,
     ))
-    assert(attempts.group.slots == [5u32] && worker.slots == [5u32])
-    assert(bind_fact.slots == [1u32])
+    assert(attempts.group.slots == [6u32] && worker.slots == [6u32])
+    assert(bind_fact.slots == [2u32])
     let mut display = false
     let mut planning = false
     for row in wire.group.entries {
@@ -292,8 +310,9 @@ fn publication_worker_is_trigger_only() {
         }
     }
     assert(display && planning)
+    // Position 8 is the agent sessions, which only the agent manager may use.
     for need in plan.needs {
-        assert(need.slot != 7u32)
+        assert(need.slot != 8u32)
     }
 }
 
@@ -509,26 +528,25 @@ fn publication_survives_reopen(
 }
 
 @test
-fn only_essentials_gets_service_classes() {
-    let codec: std.codec.Codec[runner.StartupPlan] = std.codec.of()
-    let Fixed(
-        full,
-    ) = result.unwrap(std.codec.decode(codec, bytebuf.as_bytes(essentials_startup()))) else {
-        fail("missing Essentials Hub plan")
+fn pages_open_by_folder_and_never_leave_the_tree() {
+    let found: List[
+        (Bytes, String, String),
+    ] = [
+        (b"/", "index.html", "text/html; charset=utf-8"),
+        (b"/inbox/", "inbox/index.html", "text/html; charset=utf-8"),
+        (b"/ui/page/compute.wasm", "ui/page/compute.wasm", "application/wasm"),
+    ]
+    for (path, name, kind) in found {
+        let Some(file) = page_file(path) else {
+            fail("missing page")
+        }
+        assert(file.name == name && file.content_type == kind)
     }
-    let Fixed(base) = result.unwrap(std.codec.decode(codec, bytebuf.as_bytes(startup()))) else {
-        fail("missing Hub plan")
-    }
-    let Some(full_calls) = view full.calls else {
-        fail("missing service caller")
-    }
-    let Some(base_calls) = view base.calls else {
-        fail("missing Hub caller")
-    }
-    assert(base_calls.mint.slots == [5u32])
-    assert(full_calls.mint.slots == [5u32, 6u32, 8u32, 9u32])
-    for need in base.needs {
-        assert(need.kind != "Places" || need.slot == 5u32)
+    let refused: List[
+        Bytes,
+    ] = [b"", b"//", b"/../secret.txt", b"/inbox/../../secret.txt", b"/inbox", b"/key.pem"]
+    for path in refused {
+        assert(option.is_none(page_file(path)))
     }
 }
 
@@ -645,6 +663,7 @@ fn provision_checked_agent(
         fail("no way in")
     }
     let g: Grant = Operate(Hub(
+        address: "https://keld.test",
         apps,
         services: [Service(name: "agent", pool: agents), Service(name: "accounts", pool: accounts)],
         door: take way_in,

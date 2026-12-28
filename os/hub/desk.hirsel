@@ -49,10 +49,6 @@ const SURFACE: String = "keys"
 
 const SURFACE_PATH: String = "/hirsel"
 
-// The host admits only listed origins, and a client that is not a page has none
-// of its own. Every Keld client states this one.
-pub const CLIENT_ORIGIN: String = "https://keld.hirsel.ai"
-
 const DESK_MS: u64 = 5000u64
 
 const DESK_CALL_MS: u32 = 4000u32
@@ -513,7 +509,7 @@ fn opened(g: Grant, caller: runner.Caller, app: Bytes) -> Result[Opened, Refusal
             clone(at),
             string.from(SURFACE),
             string.from(SURFACE_PATH),
-            [string.from(CLIENT_ORIGIN)],
+            [string.from(hub.address)],
         ),
         ByHub(string.from(SURFACE)),
     )
@@ -521,17 +517,18 @@ fn opened(g: Grant, caller: runner.Caller, app: Bytes) -> Result[Opened, Refusal
     Ok(Opened(
         host: take at,
         path: string.from(SURFACE_PATH),
-        origin: string.from(CLIENT_ORIGIN),
+        origin: string.from(hub.address),
         describe: take describe,
     ))
 }
 
 fn http_config() -> std.http.Config {
     let mut c = std.http.defaults()
-    c.sockets_max = 16u64
-    c.http_max = 4u64
-    c.conns_max = 16u64
-    c.ip_sockets_max = 16u64
+    c.sockets_max = 64u64
+    c.http_max = 32u64
+    c.conns_max = 64u64
+    c.ip_sockets_max = 64u64
+    c.handler_ms = 10000u64
     c.body_max = 4096u64
     c.heartbeat_ms = 0u64
     c
@@ -598,13 +595,13 @@ fn http_limits() -> runner.HttpStartupLimits {
 }
 
 // The Hub serves no HTTP route. Its worker belongs to the HTTP application.
-fn desk_http(errors: Stderr, take desk: Desk) -> runner.PlaceHttp[Grant, Handles, Desk] {
+fn desk_http(web: Dir, errors: Stderr, take desk: Desk) -> runner.PlaceHttp[Grant, Handles, Desk] {
     runner.PlaceHttp(
         settings: runner.DriverHttp(
             raw: std.router.builder(),
             app: runner.HttpApp(seed: take desk, connect: open_desk, drive: None),
             managed: list.new(),
-            fallback: None,
+            fallback: Some(runner.HttpFallback(dir: web, path: ".", respond: None)),
             http: http_config(),
             relay: http_relay(),
             server_bytes: Some(HTTP_BYTES),

@@ -1,6 +1,6 @@
-// Loops in the sandboxed Chrome: the app is served at its own origin from loops/web with its CSP,
+// Loops in the sandboxed Chrome: the app is served at its own origin from web/pages/loops with its CSP,
 // and driven by keyboard, mouse and touch on a laptop and a phone viewport.
-// Run: /home/sam/.cache/hirsel-scratch/keld/browser --test tests/loops-browser.mjs
+// Run: node --test tests/loops-browser.mjs
 import {test, after, before} from "node:test";
 import assert from "node:assert/strict";
 import {readdir, readFile, mkdir} from "node:fs/promises";
@@ -8,7 +8,7 @@ import {homedir, tmpdir} from "node:os";
 import {resolve} from "node:path";
 import {chromium} from "playwright-core";
 
-const root = resolve(import.meta.dirname, "../loops/web");
+const root = resolve(import.meta.dirname, "../web/pages/loops");
 const origin = "http://loops.localhost";
 const shots = process.env.LOOPS_SHOTS || resolve(tmpdir(), "loops-shots");
 let browser;

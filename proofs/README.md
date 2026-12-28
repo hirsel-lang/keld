@@ -7,20 +7,18 @@ store populated. Keep installed tests separate from tests using local doubles.
 | Area | Failure to catch | Executable checks | Model |
 | --- | --- | --- | --- |
 | Codebase | Two owners approve against one head, an identical save supersedes a proposal, a replay changes the predecessor | [Store restart](../dev/codebase/lib/laws.hirsel), [all six transaction orders](../dev/codebase/lib/race.hirsel), [review UI](../tests/surface.test.mjs) | [Lean](lean/Codebase.lean), [TLA+](tla/Codebase.tla) |
-| Analysis | A retry follows a different revision or counts a missing member as complete | [Frozen inputs and eviction](../tests/analysis.test.mjs) | [Native compiler tests](../dev/analysis/cli/tests.hirsel) require a matching worker |
-| Installed sites | A catalog issues a handoff, or an approval survives a changed selection | [Home](../tests/home.browser.mjs), [owner lifecycle](../owner/open_laws.hirsel) | Typed browser client with a synthetic operator and owner page |
+| Analysis | A retry follows a different revision or counts a missing member as complete | [Native compiler tests](../dev/analysis/cli/tests.hirsel) with a matching worker | |
+| Keys and pages | A limited key opens more than it lists, or a key that was taken back keeps its open page | [Hub laws](../os/hub/laws.hirsel), [live browser run](../tests/keld.live.mjs) | Two signed-in browsers on an installed Keld |
 | Hub | Publication reply disappears or an upgrade leaves a stale observation | [Receipt readback, saved upgrade and reopen](../os/hub/laws.hirsel) | [Lean](lean/Hub.lean) |
 | Accounts | A delayed edit clears usage, a duplicate claim spends twice, or renewal bypasses a disconnect | [Ledger](../accounts/place/tests.hirsel), [generation](../accounts/place/generation_tests.hirsel), [synthetic renewal](../accounts/place/renewal_tests.hirsel), [reconnect](../tests/accounts-ui.test.mjs) | [TLA+ allowance model](tla/Allowance.tla) |
 | Agents | An agent credential reaches another agent, or a link silently selects a different proposal | [Manager](../agents/manager/tests.hirsel), [author](../agents/session/author.hirsel), [Conversation](../tests/conversation-ui-browser.mjs) | Compare exact issuer, agent name, revision, generation and proposal in the relevant test |
 | Mosaic | A retry commits twice, a read uses the wrong grant, or a lost reply looks successful | [Store and power cuts](../mosaic/place/laws.hirsel), [browser session](../tests/mosaic.test.mjs) | Two stale artists compared with an independent array model |
 
-## Essentials source check
+## App definition
 
-Prepare the [frozen inputs](../README.md#frozen-inputs) and assemble the
-[Essentials bundle](../bundle/README.md). Run `node tests/acceptance.mjs frozen`
-to inspect the two App definitions. The [browser test](../tests/essentials.browser.mjs)
-checks presentation with synthetic services. The [two-host adapter](../tests/journey-hosts/README.md)
-checks installation separately.
+`node tests/acceptance.mjs frozen` imports the [vendored packages](../vendor/README.md)
+into an empty store and checks which member may create Places and that
+none holds a network or a secret.
 
 ## Seeded native checks
 
@@ -38,9 +36,9 @@ hirsel test --all accounts/place --frozen --grant Clock --grant Random --grant T
 hirsel test --all agents/manager --frozen --grant Clock --grant Random --grant Net --sim --seeds 8 -j 2 \
   --filter each_sign_in_reaches --filter only_current_exact_permissions \
   --filter only_pinned_apps
-hirsel test --all mosaic/place --frozen --grant Clock --grant Random --grant Tasks --sim --seeds 8 -j 2 \
+(cd mosaic && hirsel test --all place --frozen --grant Clock --grant Random --grant Tasks --sim --seeds 8 -j 2 \
   --filter strokes_are_guarded --filter two_stale_artists \
-  --filter drawing_grants_replay --filter stroke_receipts
+  --filter sketches_stay_small --filter stroke_receipts)
 ```
 
 The Codebase and Accounts races enumerate orderings inside each test.
@@ -74,119 +72,22 @@ set -e
 npm ci
 npm test
 shots=$(mktemp -d)
+node web/build.mjs .hirsel/keld-store
 node tests/conversation-ui-browser.mjs "$shots/conversation"
-hirsel inspect essentials.hirsel --frozen --json > "$shots/app.json"
-node tests/essentials.browser.mjs out/essentials "$shots/app.json"
 node tests/accounts-ui-browser.mjs "$shots/accounts"
-node tests/home.browser.mjs "$shots/home"
+node --test tests/loops-browser.mjs
 ```
 
-The browser tests use synthetic services. Essentials follows the actual
-Inbox link into Surface, cancels a landing and opens the saved revision in
-Conversation. The [Surface tests](../tests/surface.test.mjs) cover stale
-approvals and lost replies. The [Analysis tests](../tests/analysis.test.mjs)
-check draft diagnostics against the selected revision without saving edits.
-The Accounts scenes exercise saved usage, reconnect and uncertain edits.
-Home keeps installed rows inspection-only. These checks cover
-display behavior. [Authenticated site opening](../os/API.md#installed-sites)
-requires its own installed proof.
-
-## Next operator client
-
-The [owner tests](../owner/README.md#open-site) use the typed
-`platform@1/browser` client from Hirsel `0392e81a`. All five Open App
-tests passed uncached in the standalone owner package with matching
-`1f5768cb` sources and driver. This resolves the older driver's
-`LANG-7` failure. Authentication, form delivery, redemption and
-installed access remain unverified.
-
-Hirsel `b25bb45e` joins launcher pairing to a durable, single-use Catalog
-claim. Use the existing `hirsel host pair` flow (`HOPAIR03`). A lost final
-reply can leave the key enrolled. Repeat pairing for the same key with a
-fresh claim. Check operator enrollment,
-pinned web access and app consent separately.
-
-A successful local login identifies the Catalog. Verify pairing independently
-by enrolling a separate operator, reading back its key fingerprint and
-checking access from the new context.
-
-## In-memory dependencies and App preparation
-
-The [Analysis source tests](../dev/analysis/API.md#in-memory-dependency-review)
-exercise Hirsel's dependency planner (`8bedfbf0`) and unsigned App preparation
-(`1ae58605`). The component build at `8bedfbf0` timed out during compiler
-checking. The source checks below used Compiler's tested candidate
-`1f5768cb90bf6bc401a79fc94793128a99c8264a` with matching driver, worker,
-runtime and libraries. Its dependency API and implementation match the
-landing. All three native selectors passed uncached.
-
-- `dependency_review` checked authority refusal, a test-only assets frame,
-  exact diagnostic coverage, stale and missing locks, a missing frame and
-  removal with a leftover test lock.
-- `app_preview_after_test_edit` excluded that frame from the production
-  archive, checked repeatable bytes and refused modified HTML and SVG.
-- `independent_reviews` kept the first review intact through a second edit,
-  missing manifest and fresh compiler open.
-
-The earlier isolated Analysis checks left a mismatch between the Keld
-locks and the compiler's networking libraries. Use the complete Keld
-workspace when checking dependency selection. Import the [vendor archive](../vendor/README.md)
-into an empty store before running the frozen tests.
-
-## Fleet networking inputs
-
-Hirsel `a5086f7c` aligned Runner with HTTP/3 1.0.10 and QUIC 1.8.0. The
-root lock, test lock and Mosaic lock must use those same roots. Check all
-three with the matching compiler
-and libraries. The [archive](../vendor/README.md) includes the exact
-published frames. Updating those inputs leaves Keld networking paused.
-
-Leave path selection to Fleet. `path_driver.begin_round` reads authenticated
-endpoint state. The caller no longer supplies an advertisement. QUIC now
-negotiates and carries `AddAddress`, `ReachOut` and `RemoveAddress`.
-The iroh driver binds negotiated extensions,
-attributes committed packets with `poll_with_origins` and reports accepted
-QUIC bytes per contact with `traffic`. Each direction of a witness hop needs
-its own `begin_watch` and `end_watch`. Verify application delivery separately.
-
-On QUIC 1.7.0 upstream reported 38 uncached passes in same-host simulation, including a
-lost reply on the same connection and three 4,096-byte blocks crossing one
-stream from direct to relay and back to a changed direct address.
-
-### Path measurements on QUIC 1.8.0
-
-The newer iroh source `b9c02505135635f0f0687ebbbef75bf37c6ca2ad` selects
-QUIC `980eedff3cb8249a4537caaa956d2addb6e3e468`
-(`sha256:704ffaff8dd23ccc26aa91646cdf73b2713a45f07a28cc4aa73c6d14350bf4f9`).
-Keld does not depend on iroh directly. This pairing is for upstream planning.
-
-After confirming multipath, validating paths and resolving staged batches,
-Fleet calls `path_driver.observe_path(mut d, mut ep, id, boot)` once each
-for the incumbent and candidate. Immediately after each receive, including
-`Tick`, it calls `take_observations(mut d, mut ep, boot, mono)` with the same
-clock values. Share one `path_driver.measurement_allowance(packet_limit,
-profile_byte_limit)` per allocation across drivers, switches and rebinds.
-With fresh outbound data, call
-`path_driver.request_measurement(mut d, mut ep, mut allowance, id, boot)`
-and inspect `path_driver.measurement_remaining(allowance)`. In 12 upstream
-synthetic checks, two contexts shared five probes and 6,000 bytes. Only
-the last credit's winner moved. The next probe was refused with 1,199
-bytes left. Late or ambiguous observations
-cannot justify a move. Probe acknowledgments confer no delivery credit or authority.
-
-Upstream reported 19 QUIC and 46 iroh focused passes. In same-host simulation,
-one sustained improvement led to one move, with 4,096 unique stream bytes
-delivered before it and another 4,096 afterward. Authenticated Fleet operation,
-placement and installed wake remain unqualified.
-
-When interrupting a connection, check that the original operation has one
-effect and its own receipt. Keep the outcome unconfirmed until readback
-settles it.
+These tests use synthetic services. The [Surface tests](../tests/surface.test.mjs)
+cover stale approvals and lost replies.
 
 ## Installed acceptance
 
-The [Mosaic restart check](../mosaic/web/README.md#check-a-restart) reads the
-board and history from a live installation.
+With Keld and Mosaic installed, check keys and pages in two real browsers:
+
+```sh
+node tests/keld.live.mjs https://hub.example.com < owner.key
+```
 
 Use one matching Hirsel installation with the Places harness, compiler worker
 and checked images. Run loopback tests with isolated stores. A missing harness
@@ -198,7 +99,6 @@ hirsel test --all dev/analysis/cli --frozen --exact local/analysis_cli@1/main/in
 hirsel test --all dev/codebase/served --frozen --grant Clock --grant Random --grant Tasks --grant Net --grant Telemetry
 hirsel test --all agents/session --frozen --exact local/agent_session@1/agent/test_codebase_tool_round
 hirsel test --all agents/session --frozen --exact local/agent_session@1/agent/app_permissions_round
-hirsel test --all mosaic/place --frozen --grant Clock --grant Random --grant Tasks
 ```
 
 For the [installed authoring fixture](../agents/API.md#tests), use a disposable

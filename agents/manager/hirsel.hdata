@@ -4,7 +4,12 @@ pkg_v1.Package(
     min_hirsel: "0.6.0",
     description: Some("Creates, forks, removes and relays to one caller's agents."),
     charge: ChargeV1,
-    sources: [("main.hirsel", "main"), ("agents.hirsel", "main"), ("auth.hirsel", "auth"), ("trust.hirsel", "trust")],
+    sources: [
+        ("main.hirsel", "main"),
+        ("agents.hirsel", "main"),
+        ("auth.hirsel", "auth"),
+        ("trust.hirsel", "trust"),
+    ],
     dependencies: [
         ("offers", Inherit),
         (
@@ -47,6 +52,8 @@ pkg_v1.Package(
             Clock,
             Random,
             Tasks,
+            Args,
+            Seed,
             Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
             Net(Connect(cidr: "127.0.0.0/8", first_port: 1, last_port: 65535)),
             Secret(parameter: "manager_key", source: Sealed("agents_manager_key"), policy: "mac"),
@@ -56,11 +63,7 @@ pkg_v1.Package(
     tests: Some(Tests(
         sources: [("tests.hirsel", "main")],
         root_limit: Some(67108864),
-        grants: [
-            Random,
-            Clock,
-            Net(Connect(cidr: "127.0.0.0/8", first_port: 1, last_port: 65535)),
-        ],
+        grants: [Random, Clock, Net(Connect(cidr: "127.0.0.0/8", first_port: 1, last_port: 65535))],
         runs: [
             (
                 "local/agent_manager@1/main/checked_tool_inventory",

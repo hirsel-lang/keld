@@ -78,12 +78,11 @@ The Hub pins the [analysis Place](place/main.hirsel) in its own process. It acce
 
 Dev requires saving edits to `hirsel.hdata`, `hirsel.lock` and
 `hirsel.test.lock` before checking a draft. The current clients read the
-member and library inventory from `hirsel.lock`. The [Keld inventory test](../../tests/analysis.test.mjs)
-checks that the owner test dependency leaves those members and roots
-unchanged. The installed clients still need the new Compiler operation
+member and library inventory from `hirsel.lock`.
+The installed clients still need the new Compiler operation
 before they can check workspaces with additional test-only roots.
 
-Check the source inventory and pinned bytes for the root, Desktop and Mosaic
+Check the source inventory and pinned bytes for the root and Mosaic workspaces
 without analysing a workspace. Use the same populated store as the build.
 
 ```sh
@@ -110,7 +109,7 @@ tests. It has no installed entry, write operation or approval authority.
   root, declarations, requirements and library list. Review pins only
   the App root. No signing, staging or publication takes place.
 
-The [native tests](cli/dependencies_test.hirsel) use the Desktop assets
+The [native tests](cli/dependencies_test.hirsel) use an assets
 frame from the read-only package store. The workspaces under review are
 created in memory. Use a matching worker and frozen Analysis workspace.
 

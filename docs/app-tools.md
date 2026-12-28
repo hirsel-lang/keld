@@ -74,7 +74,7 @@ grant and the session checks the caller and current selection again.
 ## Execution boundary
 
 Lash and MCP run app calls in the [session Place](../agents/session/main.hirsel).
-The [Essentials App](../essentials.hirsel) gives the manager a `Places` grant to create
+The App gives the manager a `Places` grant to create
 sessions. Each session uses its own `places.Seed` to call
 `places.seed_hosted_exchange` (Hirsel `db885134043`). The host authenticates
 that session's serving birth. The session gains no creation, listing or

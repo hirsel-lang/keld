@@ -28,7 +28,7 @@ pkg_v1.Package(
     program: Some(Program(
         module: Some("main"),
         function: Some("offline"),
-        grants: Some([Dir("."), Clock, Random, Tasks]),
+        grants: Some([Dir("."), Clock, Random, Tasks, Args, Seed]),
     )),
     build: Some(Build(root_limit: Some(805306368))),
     place: Some(Place(n_place: Some(1048576))),

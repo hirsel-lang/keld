@@ -19,6 +19,8 @@ pub const REQUEST_BYTES: u64 = 16u64
 
 pub const PLACE_BYTES: u64 = 16777216u64
 
+pub const SKETCH_CELLS: u64 = 16u64
+
 const BOARD: String = "main"
 
 const WRITE_BYTES: u64 = 8388608u64
@@ -70,7 +72,7 @@ pub type Clash: codec + key + send {
 
 pub type Outcome: codec + send = Applied(Receipt) | Clashed(Clash)
 
-pub type MosaicError: codec + send = Forbidden | Invalid(String) | Missing(String) | Stale | Store
+pub type MosaicError: codec + send = Invalid(String) | Missing(String) | Stale | Store
 
 pub opaque type Tables: shareable + send {
     boards: store.Table[String, Board],
@@ -231,11 +233,7 @@ fn apply_paint(
     t: Tables,
     caller: runner.Caller,
     take p: Paint,
-    limit: u64,
 ) -> Result[Outcome, MosaicError] {
-    if limit == SKETCH_CELLS && list.len(p.pixels) > limit {
-        return Error(Invalid("small stroke limit is 16 cells"))
-    }
     check_request(p.request, p.device)?
     check_pixels(p.pixels)?
     if let Some(done) = replayed(tx, t, caller, p.request, p.device, None, p.pixels)? {
@@ -319,37 +317,136 @@ fn apply_undo(
     Ok(Applied(take receipt))
 }
 
+fn board(
+    tx: store.Tx,
+    t: Tables,
+    _caller: runner.Caller,
+    take _input: (),
+) -> Result[runner.Answer[Result[Board, MosaicError]], Capacity] {
+    Ok(runner.Answer(value: load(tx, t), covers: runner.covers()))
+}
+
+fn recent(tx: store.Tx, t: Tables, before: u64) -> Result[List[Stroke], MosaicError] {
+    let mut cursor = order.min(before, load(tx, t)?.version)
+    let mut rows: List[Stroke] = []
+    let mut cells = 0u64
+    while cursor > 0 && list.len(rows) < 12 {
+        cursor -= 1
+        let Some(take stroke) = store.seq_fetch(tx, t.strokes, cursor) ?=> |_| Store else {
+            break
+        }
+        cells += list.len(stroke.pixels)
+        if cells > 2 * CELLS {
+            break
+        }
+        list.push(mut rows, take stroke)
+    }
+    Ok(take rows)
+}
+
+fn history(
+    tx: store.Tx,
+    t: Tables,
+    _caller: runner.Caller,
+    take before: u64,
+) -> Result[runner.Answer[Result[List[Stroke], MosaicError]], Capacity] {
+    Ok(runner.Answer(value: recent(tx, t, before), covers: runner.covers()))
+}
+
+// A key opens entries. One that opens `sketch` but not `paint` draws only small strokes.
+fn sketch(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take p: Paint,
+) -> Result[Outcome, MosaicError] {
+    if list.len(p.pixels) > SKETCH_CELLS {
+        return Error(Invalid("a sketch changes at most 16 cells"))
+    }
+    apply_paint(mut tx, t, caller, take p)
+}
+
+fn paint(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take p: Paint,
+) -> Result[Outcome, MosaicError] {
+    apply_paint(mut tx, t, caller, take p)
+}
+
+fn undo(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take command: Undo,
+) -> Result[Outcome, MosaicError] {
+    apply_undo(mut tx, t, caller, take command)
+}
+
+pub type Drawing: codec + send {
+    cells: Bytes,
+}
+
+fn drawing(tx: store.Tx, t: Tables) -> Result[Drawing, MosaicError] {
+    let Board(version: _, cells: take cells) = load(tx, t)?
+    Ok(Drawing(cells: take cells))
+}
+
+pub fn export_drawing(
+    mut tx: store.Tx,
+    t: Tables,
+    _caller: runner.Caller,
+    take _input: (),
+) -> Result[Drawing, MosaicError] {
+    drawing(tx, t)
+}
+
+pub fn import_drawing(
+    mut tx: store.Tx,
+    t: Tables,
+    _caller: runner.Caller,
+    take source: Drawing,
+) -> Result[(), MosaicError] {
+    initialize(mut tx, t, take source)
+}
+
+fn initialize(mut tx: store.Tx, t: Tables, take source: Drawing) -> Result[(), MosaicError] {
+    if store.contains(tx, t.boards, BOARD) ?=> |_| Store {
+        return Error(Invalid("board already initialized"))
+    }
+    if list.len(source.cells) != CELLS {
+        return Error(Invalid("drawing size"))
+    }
+    for cell in source.cells {
+        if cell > COLOURS {
+            return Error(Invalid("drawing colour"))
+        }
+    }
+    let Drawing(cells: take cells) = take source
+    store.put(mut tx, t.boards, BOARD, Board(version: 0, cells: take cells)) ?=> |_| Store
+    Ok(())
+}
+
 pub fn register(mut r: runner.Registry[(), Tables]) -> Result[(), runner.RegisterError] {
-    runner.on_permission(mut r, code.describe(permit))?
-    runner.transact_recovered(mut r, code.describe(undo_own), WRITE_BYTES, runner.DEFAULT_STEPS)?
+    runner.transact_unrecovered(mut r, code.describe(undo), WRITE_BYTES, runner.DEFAULT_STEPS)?
+    runner.query_as(mut r, code.describe(board), runner.slots(), READ_BYTES, runner.DEFAULT_STEPS)?
     runner.query_as(
         mut r,
-        code.describe(board_read),
+        code.describe(history),
         runner.slots(),
         READ_BYTES,
         runner.DEFAULT_STEPS,
     )?
-    runner.query_as(
-        mut r,
-        code.describe(history_read),
-        runner.slots(),
-        READ_BYTES,
-        runner.DEFAULT_STEPS,
-    )?
-    runner.transact_recovered(mut r, code.describe(paint_full), WRITE_BYTES, runner.DEFAULT_STEPS)?
-    runner.transact_recovered(
-        mut r,
-        code.describe(sketch_small),
-        WRITE_BYTES,
-        runner.DEFAULT_STEPS,
-    )?
-    runner.transact_recovered(
+    runner.transact_unrecovered(mut r, code.describe(paint), WRITE_BYTES, runner.DEFAULT_STEPS)?
+    runner.transact_unrecovered(mut r, code.describe(sketch), WRITE_BYTES, runner.DEFAULT_STEPS)?
+    runner.transact_unrecovered(
         mut r,
         code.describe(export_drawing),
         WRITE_BYTES,
         runner.DEFAULT_STEPS,
     )?
-    runner.transact_recovered(
+    runner.transact_unrecovered(
         mut r,
         code.describe(import_drawing),
         WRITE_BYTES,

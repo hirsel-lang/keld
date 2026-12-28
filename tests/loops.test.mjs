@@ -1,8 +1,8 @@
 // Loops state laws: pattern validation, A/B isolation, undo, and browser-local library history.
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import * as M from "../loops/web/model.js";
-import * as L from "../loops/web/library.js";
+import * as M from "../web/pages/loops/model.js";
+import * as L from "../web/pages/loops/library.js";
 
 class Memory {
   constructor(entries = {}) { this.map = new Map(Object.entries(entries)); }

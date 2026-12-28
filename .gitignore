@@ -6,8 +6,9 @@
 *.pem
 *.key
 *.log
-node_modules/
+node_modules
 .DS_Store
 
 /out/
 /input/
+*.hpkg

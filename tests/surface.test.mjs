@@ -1,10 +1,10 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {probe} from "../essentials-ui/probe.mjs";
-import {mount} from "../surface/web/app.js";
+import {probe} from "./probe.mjs";
+import {mount} from "../web/pages/surface/app.js";
 import {makeClient} from "./codebase-fixture.mjs";
-import {parseContext} from "../conversation/web/model.js";
-import {reviewLink} from "../web/lib/review.js";
+import {parseContext} from "../web/pages/conversation/model.js";
+import {reviewLink} from "../web/pages/lib/review.js";
 
 let ui;
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -34,9 +34,9 @@ async function boot(t, setup, options = {}) {
   cb.proposals.set(0, {id: 0, change: c.name, target: "main", tip, base: c.base, proposer: "agent:a", state: "pending"});
   const item = {change: c.name, tip: {rev: tip.rev, generation: String(tip.generation)}, proposal: 0};
   setup?.({cb, item, client});
-  const review = new URL(reviewLink("https://surface.example.test", item)).hash;
+  const review = new URL(reviewLink(item), "https://hub.example.test").hash;
   ui = probe("surface");
-  const app = mount(null, client, {ui, review, conversationView: "https://talk.example.test/"});
+  const app = mount(null, client, {ui, review});
   t.after(() => app.unmount());
   await settle();
   return {cb, app, client, item, lands: () => cb.calls.filter(([method]) => method === "land").map(([, request]) => request)};
@@ -49,11 +49,10 @@ test("Surface opens a saved proposal, shows only inert verified document text an
   assert.equal(cb.calls.some(([k]) => k === "file"), false);
   const doc = await open("brief.md");
   assert.deepEqual(doc.map(s => s.split("\n").slice(3).join("\n")), ["Original", '<img src="x" onerror="alert(1)">']);
-  assert.equal(ui.role("Link").length, 1);
   assert.match((await open("logo")).join(" ").replaceAll("\n", " "), /Absent.*Binary content/);
   assert.match((await open("old")).join(" ").replaceAll("\n", " "), /gone.*Absent/);
-  const link = ui.find("Discuss ↗");
-  assert.deepEqual(parseContext(new URL(link.href).hash), {change: item.change, tip: item.tip, selections: []});
+  const link = ui.find("Discuss");
+  assert.deepEqual(parseContext(new URL(link.href, "https://hub.example.test").hash), {change: item.change, tip: item.tip, selections: []});
   assert.deepEqual(lands(), []);
 });
 
@@ -92,8 +91,8 @@ test("only owner confirmation lands exactly the reviewed pending proposal once",
   assert.equal(button("Land proposal…"), undefined);
 });
 
-test("forged reader operations cannot authorize a landing", async t => {
-  const {lands} = await boot(t, null, {principal: "reader:dev", operations: ["codebase.read", "codebase.land"]});
+test("a key that cannot land is never offered a landing", async t => {
+  const {lands} = await boot(t, null, {lands: false});
   assert.ok(ui.find("Modified brief.md"));
   assert.equal(button("Land proposal…"), undefined);
   assert.deepEqual(lands(), []);

@@ -1,5 +1,0 @@
-:root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif }
-body { margin: 0 }
-#app > article { margin: 18vh auto; width: min(94%, 28rem); box-sizing: border-box; padding: 2rem; border: 1px solid GrayText; border-radius: .75rem }
-#app > article::before { content: "Conversation"; display: block; font-size: 1.65rem; font-weight: 600; margin-bottom: 1rem }
-#app > article input { max-width: 100%; margin-top: .75rem }

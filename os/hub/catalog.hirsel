@@ -50,8 +50,14 @@ fn rows_of(from: places.Places) -> Result[List[AppRow], Refusal] waits {
 fn read_catalog(hub: Hub) -> Result[Catalog, Refusal] waits {
     let mut services: List[ServiceRow] = list.new()
     for s in hub.services {
-        let state = service_state(s.pool)?
-        let reach = match view state.child {
+        let state = service_state(s.pool)
+        // An App that leaves a service out gives the Hub no right to its pool.
+        if let Error(Registry(places.Denied)) = view state {
+            list.push(mut services, ServiceRow(name: clone(s.name), reach: None))
+            continue
+        }
+        let found = (take state)?
+        let reach = match view found.child {
             Some(child) => Some(clone(child.reach)),
             None => None,
         }

@@ -1,0 +1,19 @@
+pub fn compose() -> app.App {
+    let mosaic = app.place("mosaic", "place")
+    let shelf = app.place("shelf", "place")
+    let apps = app.configuration("apps")
+    app.new(
+        "mosaic",
+        [
+            app.local(mosaic),
+            app.expose(app.endpoint(mosaic, "drawing", app.Runner)),
+            app.host(shelf, app.Process),
+            app.create(shelf, apps, 1u64),
+            app.publish(shelf, apps, 1u64),
+            app.publication(apps, mosaic),
+            app.rooms(apps, [app.Packed]),
+            app.memory(apps, 1610612736u64),
+            app.grants(apps, ["Dir(\".\")", "Clock", "Random", "Tasks", "Args", "Stderr"]),
+        ],
+    )
+}

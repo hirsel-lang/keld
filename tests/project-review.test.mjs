@@ -1,18 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
-import {sha256, treeDigest} from "../web/lib/digest.js";
-import {matchesProposal, parseReview, reviewLink} from "../web/lib/review.js";
-import {Codebase} from "../dev/bindings/codebase.js";
-import {digest, encoder, guard} from "../dev/bindings/wire.js";
+import {sha256, treeDigest} from "../web/pages/lib/digest.js";
+import {matchesProposal, parseReview, reviewLink} from "../web/pages/lib/review.js";
+import {Codebase} from "../web/pages/lib/codebase.js";
+import {digest, encoder, guard} from "../web/pages/lib/wire.js";
 
 test("the review selects the exact saved tip and proposal with its frozen edition", async () => {
   const change = "request-id-42";
   const tip = {rev: "a".repeat(64), generation: 3};
   const base = {rev: "b".repeat(64), generation: 1};
-  const surface = "http://surface.localhost/";
-  const link = new URL(reviewLink(surface, {change, tip: {...tip, generation: "3"}, proposal: 7}));
-  assert.equal(link.origin + link.pathname, surface);
+  const link = new URL(reviewLink({change, tip: {...tip, generation: "3"}, proposal: 7}), "https://hub.example.test");
   const review = parseReview(link.hash);
   assert.deepEqual(review, {change, tip, proposal: 7});
   const row = {change, target: "main", base: guard(base), tip: guard(tip), state: {tag: "Pending"},
@@ -21,7 +19,7 @@ test("the review selects the exact saved tip and proposal with its frozen editio
     assert.equal(name, "read_proposal");
     assert.equal(id, 7n);
     return row;
-  }}, "owner", "Mosaic");
+  }}, true);
   const point = await client.proposal(review.proposal);
   assert.equal(point.edition, 29);
   assert.equal(point.root, "c".repeat(64));

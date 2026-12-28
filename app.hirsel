@@ -1,33 +1,34 @@
 pub fn compose() -> app.App {
     let hub = app.place("hub", "os/hub")
     let apps = app.configuration("apps")
-    let mosaic = app.place("mosaic", "mosaic/place")
     app.new(
         "keld",
         [
             app.host(hub, app.Process),
             http.publish(http.origin_site(app.origin("hub"), hub)),
+            app.place_assets(hub, "web", "out/pages"),
             app.memory(hub, 1610612736u64),
             app.create(hub, apps, 8u64),
             app.manage(hub, apps, operations()),
             app.publish(hub, apps, 16u64),
-            app.local(mosaic),
-            app.expose(app.endpoint(mosaic, "drawing", app.Runner)),
-            app.publication(apps, mosaic),
             app.rooms(apps, [app.Packed]),
-            app.memory(apps, 805306368u64),
-            app.grants(apps, ["Dir(\".\")", "Clock", "Random", "Tasks", "Args"]),
+            app.memory(apps, 1610612736u64),
+            app.grants(apps, ["Dir(\".\")", "Clock", "Random", "Tasks", "Args", "Stderr"]),
             http.publish(http.suffix_site(app.suffix("apps"), apps)),
-            app.surface(
-                apps,
-                "keys",
-                app.Wire,
-                "/hirsel",
-                [app.Fixed("https://keld.hirsel.ai"), app.Slot(app.origin("home"))],
-                true,
-            ),
+            app.surface(apps, "keys", app.Wire, "/hirsel", [app.Slot(app.origin("hub"))], true),
         ],
     )
+}
+
+// One pinned service the Hub starts on demand, in its own process.
+fn service(hub: app.PlaceRef, configuration: app.PlaceRef, memory: u64) -> app.Decl {
+    app
+        .group([
+        app.create(hub, configuration, 1u64),
+        app.manage(hub, configuration, operations()),
+        app.rooms(configuration, [app.Process]),
+        app.memory(configuration, memory),
+    ])
 }
 
 fn operations() -> List[app.Right] {

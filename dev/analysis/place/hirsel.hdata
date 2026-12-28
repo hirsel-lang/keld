@@ -21,7 +21,7 @@ pkg_v1.Package(
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),
         ("jwtbind", Toolchain(package: "jwtbind", major: 1, authority: [])),
     ],
-    program: Some(Program(grants: Some([Dir("."), Clock, Random, Tasks]))),
+    program: Some(Program(grants: Some([Dir("."), Clock, Random, Tasks, Args, Seed]))),
     build: Some(Build(root_limit: Some(4294967296))),
     place: Some(Place(n_place: Some(1048576))),
     tests: Some(Tests(

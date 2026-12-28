@@ -3,9 +3,8 @@
 [keld.hpkg-set](keld.hpkg-set) is a private Hirsel vendor archive for the
 [workspace lock](../hirsel.lock). Import it into an empty package store
 using the [frozen setup](../README.md#frozen-inputs). It includes the
-Desktop assets library and the Lash harness. Its embedded lock must match
-the workspace lock byte for byte. Keep all package frames out of web assets.
-The archive SHA-256 is `e2e1bbfa2e3a4e2a6f26a7dba3c46e2b79ed72f2a37a2f82033dc4b3579f7f60`.
+Lash harness. Its embedded lock must match the workspace lock byte for byte. Keep all package frames out of web assets.
+The archive SHA-256 is `31bec0b90262e7cb5fec9f6f25388d5a6416ea614ddcee70aca790d31c4b8928`.
 
 ## Codebase
 

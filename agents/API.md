@@ -7,8 +7,7 @@ external MCP clients use the same approved app tools. Neither needs a project.
 Creating, reading and removing agents work with a disconnected account. A model
 request needs a reviewed allowance in [Accounts](../accounts/README.md).
 
-[manager](manager/main.hirsel) creates each agent's own Place, a right given by the
-[composition](../essentials.hirsel), and passes messages between agents. Each agent runs the
+[manager](manager/main.hirsel) creates each agent's own Place, and passes messages between agents. Each agent runs the
 [session program](session/main.hirsel). Use a fresh deployment and Store for this
 session schema and manager seed.
 
@@ -19,7 +18,7 @@ credential. The Accounts service owns the model transport.
 
 ## Calling the manager
 
-The [Conversation app](../conversation/web) opens the manager and a read-only
+The [Conversation page](../web/pages/conversation) opens the manager and a read-only
 Accounts connection. The generated SDK exposes the following entries in module
 `main`.
 
@@ -188,7 +187,7 @@ Repeating an exact request returns its original turn. Reusing the key with a dif
 access choice or allowance returns `Conflict`. Turns of one agent run one at a time, in
 the order their messages arrived. Only the owner can land a reviewed proposal in Surface.
 
-Surface and the [optional Dev tools](../dev/web/API.md) can open a draft with
+Surface can open a draft with
 a saved change, revision and optional byte range. The user can discard this hint.
 Conversation clears the URL fragment once read. The handoff sends neither
 a credential nor an unsaved edit.
@@ -296,18 +295,8 @@ isolated fixture with a disposable project, an installed compiler and
 Codebase, the fixture's sealed `author_fixture_seed` and a read-only
 `links` directory with `links.json` containing the two Wire URLs as
 `codebase` and `compiler`. The scripted session asks for diagnostics on the
-saved tip in the root (including Desktop) and Mosaic workspaces before proposing. It
+saved tip in the root and Mosaic workspaces before proposing. It
 checks the three expected packages, distinct coverage rows and absence of
 dropped or reported diagnostics. This includes test sources without executing
 the tests. It submits a real proposal. Check the original
-head, author and exact proposed bytes before owner review. The browser
-exercise in [selfhost.mjs](../tests/selfhost.mjs) requires an installed
-fixture and an independent review receipt.
-
-The installed MCP acceptance case requires a clean Hub, an explicitly
-pinned Mosaic birth and independent owner approvals for `board_read` and
-`history_read`. Use the [installed reader](../tests/journey-strokes/README.md)
-to check board and history pages separately from the agent. Withdraw full paint,
-retain small strokes, then reopen the same stores. Verify surviving consent and
-request replay, reapproval, and that a deleted agent's name is refused.
-Check all cells and stroke history independently. No provider is needed.
+head, author and exact proposed bytes before owner review.

@@ -1,44 +1,6 @@
 pub fn main(
     dir: Dir,
-    clock: Clock,
-    random: Random,
-    tasks: Tasks,
-    args: Args,
-    apps: places.Places,
-    errors: Stderr,
-) -> Result[(), Exit] waits {
-    let _ = apps
-    let _ = errors
-    let Some(
-        _,
-    ) = runner.launch_factory(
-        clock,
-        code.describe(place),
-        code.describe(schema),
-        code.describe(startup),
-        code.describe(serve),
-    )? else {
-        return Ok(())
-    }
-    runner.store_hosted(setup(dir, clock, random, tasks, args)?, args)
-}
-
-fn serve(
-    dir: Dir,
-    clock: Clock,
-    random: Random,
-    tasks: Tasks,
-    args: Args,
-    apps: places.Places,
-    errors: Stderr,
-    entry: places.ServingEntry,
-) -> Result[(), Exit] waits {
-    let services: List[Service] = list.new()
-    serve_hub(entry, dir, clock, random, tasks, args, apps, errors, take services)
-}
-
-pub fn essentials(
-    dir: Dir,
+    web: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
@@ -50,32 +12,26 @@ pub fn essentials(
     accounts: places.Places,
     errors: Stderr,
 ) -> Result[(), Exit] waits {
-    let _ = apps
-    let _ = agents
-    let _ = sessions
-    let _ = compilers
-    let _ = accounts
-    let _ = errors
     let Some(
         _,
     ) = runner.launch_factory(
         clock,
         code.describe(place),
         code.describe(schema),
-        code.describe(essentials_startup),
-        code.describe(serve_essentials),
+        code.describe(startup),
+        code.describe(serve),
     )? else {
         return Ok(())
     }
-    runner.store_hosted(setup(dir, clock, random, tasks, args)?, args)
+    let _ = (web, apps, agents, sessions, compilers, accounts, errors)
+    // The host prepares an update without the Hub's own launch words.
+    let own = std.http_origin.native_origin()
+    runner.store_hosted(setup(dir, clock, random, tasks, args, take own)?, args)
 }
 
-fn service_slots() -> List[u32] {
-    [6u32, 8u32, 9u32]
-}
-
-fn serve_essentials(
+fn serve(
     dir: Dir,
+    web: Dir,
     clock: Clock,
     random: Random,
     tasks: Tasks,
@@ -98,28 +54,11 @@ fn serve_essentials(
         Service(name: "compiler", pool: compilers),
         Service(name: "accounts", pool: accounts),
     ]
-    serve_hub(entry, dir, clock, random, tasks, args, apps, errors, take services)
-}
-
-fn serve_hub(
-    entry: places.ServingEntry,
-    dir: Dir,
-    clock: Clock,
-    random: Random,
-    tasks: Tasks,
-    args: Args,
-    apps: places.Places,
-    errors: Stderr,
-    take services: List[Service],
-) -> Result[(), Exit] waits {
-    let mut running = start(args, clock, random, tasks, errors, apps, take services)?
+    let first = launch(args)?
+    let own = std.http_origin.origin_policy([string.from(first.address)], false)
+        ?=> |_| Exit(status: 2u8)
+    let base = setup(dir, clock, random, tasks, args, take own)?
+    let mut running = start(take first, web, clock, random, tasks, errors, apps, take services)?
     let inputs = option.unwrap(replace(mut running.inputs, None))
-    runner.serve_checked(
-        entry,
-        args,
-        setup(dir, clock, random, tasks, args)?,
-        code.describe(provide),
-        take inputs,
-        None,
-    )
+    runner.serve_checked(entry, args, take base, code.describe(provide), take inputs, None)
 }

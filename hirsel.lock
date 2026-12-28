@@ -229,13 +229,6 @@ pkg_v1.Lock(
             kind: Toolchain,
             edges: ["runner@1", "std@1", "store@1"],
         )),
-        ("keld.hirsel.ai/mosaic@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "mosaic/place",
-            ),
-            edges: ["runner@1", "std@1", "store@1"],
-        )),
         ("local/accounts@1", LockRow(
             kind: Member(
                 version: "1.0.0",
@@ -271,13 +264,6 @@ pkg_v1.Lock(
             ),
             edges: ["hirsel.ai/analysis@1", "hirsel.ai/analysis_engine@1", "jwtbind@1", "local/inventory@1", "runner@1", "std@1", "store@1"],
         )),
-        ("local/bundle@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "bundle",
-            ),
-            edges: ["std@1"],
-        )),
         ("local/codebase_cli@1", LockRow(
             kind: Member(
                 version: "1.0.0",
@@ -299,13 +285,6 @@ pkg_v1.Lock(
             ),
             edges: ["hirsel.ai/codebase@1", "jwtbind@1", "local/codebase_place@1", "runner@1", "std@1", "store@1"],
         )),
-        ("local/desktop@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "dev/desktop/place",
-            ),
-            edges: ["hirsel.ai/assets@1", "runner@1", "std@1", "store@1"],
-        )),
         ("local/guestbook@1", LockRow(
             kind: Member(
                 version: "1.0.0",
@@ -318,7 +297,7 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "os/hub",
             ),
-            edges: ["runner@1", "std@1", "store@1"],
+            edges: ["hirsel.ai/assets@1", "runner@1", "std@1", "store@1"],
         )),
         ("local/installer@1", LockRow(
             kind: Member(

@@ -34,50 +34,19 @@ async function files(root) {
 async function frozen(home) {
   const store = relative(repo, join(home, "store"));
   await command(repo, "vendor", "import", ".", "--archive", "vendor/keld.hpkg-set", "--package-store", store);
-  const inspect = async app => JSON.parse(await command(
-    repo, "inspect", app, "--frozen", "--package-store", store, "--json",
+  const found = JSON.parse(await command(
+    repo, "inspect", "app.hirsel", "--frozen", "--package-store", store, "--json",
   )).result;
-  for (const [app, selected, created] of [
-    ["app.hirsel", ["hub", "mosaic"], {apps: ["hub", 8, "Packed"]}],
-    ["essentials.hirsel", ["conversation", "hub", "inbox", "surface"], {
-      accounts: ["hub", 1, "Process"], agents: ["hub", 1, "Process"], apps: ["hub", 8, "Packed"],
-      compilers: ["hub", 1, "Process"], sessions: ["agents", 4096, "Packed"],
-    }],
-  ]) {
-    const found = await inspect(app);
-    const rows = kind => found.release.configuration.flatMap(({Owned}) =>
-      Owned && Object.hasOwn(Owned.detail, kind) ? [[Owned.member.key, Owned.detail[kind]]] : []);
-    assert.deepEqual(found.selected.slice().sort(), selected, app + " members");
-    const rooms = new Map(rows("Rooms").map(([key, {allowed}]) => [key, allowed]));
-    const placements = rows("Create").map(([key, {configuration, limit}]) => {
-      const room = rooms.get(configuration.key);
-      assert.equal(room?.length, 1, configuration.key + " room");
-      return [configuration.key, [key, limit, room[0]]];
-    });
-    assert.equal(placements.length, Object.keys(created).length, app + " creation count");
-    assert.deepEqual(Object.fromEntries(placements), created, app + " created Places");
-    const composed = app === "essentials.hirsel";
-    const memory = Object.fromEntries(rows("Memory").map(([key, {bytes}]) => [key, bytes]));
-    assert.deepEqual(memory, composed ? {
-      accounts: 1610612736,
-      agents: 2147483648,
-      apps: 1610612736,
-      compilers: 8589934592,
-      conversation: 1073741824,
-      hub: 1610612736,
-      inbox: 1073741824,
-      sessions: 1073741824,
-      surface: 1073741824,
-    } : {apps: 805306368, hub: 1610612736}, app + " rolling memory ceilings");
-    const holding = pattern => Object.entries(found.requested_grants)
-      .filter(([, grants]) => grants.some(grant => pattern.test(grant))).map(([key]) => key).sort();
-    assert.deepEqual(rows("Memory").filter(([key]) => key === "compilers").map(([, {bytes}]) => bytes),
-      composed ? [8 * 1024 ** 3] : [], app + " analysis process budget");
-    assert.deepEqual(holding(/^Places/), composed ? ["agents", "hub"] : ["hub"], app + " creation authority");
-    assert.deepEqual(holding(/^(Net|Secret)/), composed ? ["agents", "sessions"] : [], app + " network and secrets");
-    assert.deepEqual(Object.entries(found.grant_resolution).filter(([, [state]]) => state !== "Resolved"), [],
-      app + " has unresolved grants");
-  }
+  const rows = kind => found.release.configuration.flatMap(({Owned}) =>
+    Owned && Object.hasOwn(Owned.detail, kind) ? [[Owned.member.key, Owned.detail[kind]]] : []);
+  assert.deepEqual(found.selected, ["hub"]);
+  assert.deepEqual(rows("Create").map(([key, {configuration, limit}]) => [key, configuration.key, limit]), [["hub", "apps", 8]]);
+  assert.deepEqual(rows("Rooms").map(([key, {allowed}]) => [key, allowed]), [["apps", ["Packed"]]]);
+  const holding = pattern => Object.entries(found.requested_grants)
+    .filter(([, grants]) => grants.some(grant => pattern.test(grant))).map(([key]) => key);
+  assert.deepEqual(holding(/^Places/), ["hub"], "only the Hub creates Places");
+  assert.deepEqual(holding(/^(Net|Secret)/), [], "nothing holds a network or a secret");
+  assert.deepEqual(Object.entries(found.grant_resolution).filter(([, [state]]) => state !== "Resolved"), []);
 }
 
 async function customization(dir) {

@@ -55,29 +55,29 @@ entries the key opens.
 
 ## Install Keld
 
-The [App definition](../app.hirsel) packs the Hub and its reviewed apps into
-one archive. The host builds them from the archive.
+Build the pages and the Hub as in [Run it](../README.md#run-it), then deploy
+the [App definition](../app.hirsel) from the checkout.
 
 ```sh
-hirsel pack app.hirsel --frozen --package-store "$STORE" --output keld.hpkg --json
-hirsel deploy keld.hpkg --as keld --root "$ROOT" --node 1 --package-store "$STORE" \
-  --set deploy.listen=127.0.0.1:18481 --set deploy.origin.hub=hub.example.com \
-  --set deploy.origin.home=home.example.com --set 'deploy.suffix.apps=*.apps.example.com' \
-  --set "deploy.arguments=[\"--owner-key\",\"$OWNER_HASH\"]" --yes --json
+hirsel deploy app.hirsel --recipe "hub=$HUB" --code-store "$CODE" --package-store "$STORE" \
+  --set deploy.trusted=true --set deploy.listen=127.0.0.1:18481 \
+  --set deploy.origin.hub=hub.example.com --set 'deploy.suffix.apps=*.apps.example.com' \
+  --set "deploy.arguments=[\"--address\",\"https://hub.example.com\",\"--owner-key\",\"$OWNER_HASH\"]" \
+  --wait --json
 ```
 
-`ROOT` is `result.root` from packing. Keep `result.revision` from the deployment.
-Update Keld by deploying another archive under the same name. Every plan that
-contacts a host needs the three origins. `home` is the one page origin that
-may call apps from a browser.
+`--address` is the Hub's own page origin. Only pages from that origin may call
+the Hub or an installed app from a browser. Repeat the command to update Keld.
 
 ## Install an app
 
-Read the app's review from its archive and give it to the
-[installer](installer/main.hirsel) with an `Everything` key on standard input.
+Each app is its own folder. Pack it there, read its review from the archive and
+give that to the [installer](installer/main.hirsel) with an `Everything` key on
+standard input.
 
 ```sh
-hirsel inspect keld.hpkg --member mosaic --offline --json > review.json
+(cd mosaic && hirsel pack app.hirsel -o mosaic.hpkg --frozen)
+hirsel inspect mosaic/mosaic.hpkg --member mosaic --offline --json > review.json
 hirsel build os/installer --frozen --package-store "$STORE" --output keld-install
 ./keld-install ws://127.0.0.1:18481/hirsel mosaic --review review.json < owner.key
 ```
@@ -86,11 +86,12 @@ It publishes, then installs or upgrades, and prints one JSON receipt. It is
 safe to repeat. An upgrade that finds held work needs `--held cancel` or
 `--held release`.
 
-An app answers keys and serves no files. Its page is an ordinary static site
-that connects with a key like any other visitor.
+An app answers keys and serves no files. A page for it lives under
+[web/pages](../web/pages) and connects with a key like any other visitor. An
+app without a page is still reachable by key.
 
 The [App definition](../app.hirsel) permits eight live apps and sixteen
-templates. Apps are packed into a shared process, each with up to 768 MiB, and
+templates. Apps are packed into a shared process, each with up to 1.5 GiB, and
 can request their own directory, clock, randomness and tasks. No provider or
 network passes to an app. Retired data is retained.
 
@@ -269,7 +270,7 @@ any Places it created running.
 
 ## Pinned services and limits
 
-The ordinary Hub exposes no pinned services. For a composition with services,
+The [App definition](../app.hirsel) has no pinned services yet. In a composition with them,
 use only names listed by `catalog`. Each has one `primary` key. Only the Hub
 owner can provision it. A retry with the same seed returns the existing birth.
 A different seed conflicts. Confirm the issued birth, origin and browser

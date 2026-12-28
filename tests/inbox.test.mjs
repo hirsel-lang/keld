@@ -1,8 +1,8 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {probe} from "../essentials-ui/probe.mjs";
-import {mount} from "../inbox/web/app.js";
-import {parseReview} from "../web/lib/review.js";
+import {probe} from "./probe.mjs";
+import {mount} from "../web/pages/inbox/app.js";
+import {parseReview} from "../web/pages/lib/review.js";
 import {makeClient} from "./codebase-fixture.mjs";
 
 let ui;
@@ -10,7 +10,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 const action = () => ui.find("Review better-menu in Surface");
 
 async function open(t, prepare) {
-  const {client, cb} = makeClient({principal: "reader:dev", operations: ["codebase.read"]});
+  const {client, cb} = makeClient({lands: false});
   cb.openChange("better-menu");
   const change = cb.changes.get("better-menu");
   change.proposal = 0;
@@ -20,7 +20,7 @@ async function open(t, prepare) {
   cb.proposals.set(p.id, p);
   prepare?.(cb);
   ui = probe("inbox");
-  const app = mount(null, client, {ui, surfaceView: "https://surface.keld.test/"});
+  const app = mount(null, client, {ui});
   t.after(() => app.unmount());
   await settle();
   return {cb, change, p, app};
@@ -28,12 +28,11 @@ async function open(t, prepare) {
 
 test("a current proposal opens the exact Surface revision without a credential or a write", async t => {
   const {cb, change, p} = await open(t);
-  const url = new URL(action().href);
-  assert.equal(url.origin, "https://surface.keld.test");
+  const url = new URL(action().href, "https://hub.keld.test");
+  assert.equal(url.pathname, "/surface/");
   assert.equal(url.search, "");
   assert.equal(action().kind.tag, "Link");
   assert.deepEqual(parseReview(url.hash), {change: change.name, tip: change.tip, proposal: 0});
-  assert.deepEqual(ui.role("Button"), []);
   const key = action().key;
   cb.advanceTarget("main", []);
   await settle();
@@ -44,7 +43,7 @@ test("a current proposal opens the exact Surface revision without a credential o
   await settle();
   assert.equal(action(), undefined);
   assert.match(ui.all(), /caught up/);
-  assert.ok(cb.calls.every(([name]) => ["changes", "proposals", "targets", "session"].includes(name)));
+  assert.ok(cb.calls.every(([name]) => ["changes", "proposals", "targets"].includes(name)));
 });
 
 test("inconsistent subscriptions and late reads never leave a stale launch action", async t => {

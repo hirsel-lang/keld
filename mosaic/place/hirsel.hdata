@@ -6,9 +6,7 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [
         ("mosaic.hirsel", "mosaic"),
-        ("permissions.hirsel", "mosaic"),
         ("main.hirsel", "main"),
-        ("offers.hirsel", "main"),
     ],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
