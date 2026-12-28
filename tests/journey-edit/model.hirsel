@@ -61,7 +61,7 @@ fn local_delivery(
                 }
                 return Error(Rejected("tool not offered to this turn"))
             },
-            _ => (),
+            lash.Inform(..) | lash.System(..) | lash.Note(..) => (),
         }
     }
     Error(Rejected("no local request"))
