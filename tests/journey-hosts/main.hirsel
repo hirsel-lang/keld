@@ -1,5 +1,19 @@
 const PICK: String = "/workspace/code/hirsel-briefs/tools/pick-box"
 
+// One commit's sources, this executable, and the public files Mosaic serves.
+const BUNDLE: String =
+    #|set -eu
+    #|umask 077
+    #|work=$(mktemp -d "${TMPDIR:-/tmp}/keld-bundle.XXXXXXXX")
+    #|trap 'rm -rf -- "$work"' EXIT
+    #|git archive --format=tar --prefix=src/ "$1" >"$work/input.tar"
+    #|git archive --format=tar "$1" mosaic | tar -xf - -C "$work"
+    #|node "$work/mosaic/ui/build.mjs" >&2
+    #|rm -f "$work/mosaic/web/README.md"
+    #|tar -rf "$work/input.tar" -C "$work" --transform 's,^mosaic/,src/input/mosaic/,' mosaic/web
+    #|tar -rf "$work/input.tar" -C "$(dirname "$2")" journey-hosts
+    #|cat "$work/input.tar"
+
 const BOOT: String =
     #|set -eu
     #|umask 077
@@ -13,10 +27,9 @@ const BOOT: String =
     #|test "$(stat -c %s "$job/input.tar")" = "$size"
     #|tar -xf "$job/input.tar" -C "$job"
     #|rm "$job/input.tar"
-    #|kit="$HOME/.cache/hirsel/self-host"
-    #|if [ ! -r "$kit/revision" ] || [ "$(head -1 "$kit/revision")" != "$revision" ]; then
-    #|  kit="$PWD/keld-kit-$revision"
-    #|fi
+    #|for kit in "$HOME/.cache/hirsel/self-host" "$HOME"/.cache/hirsel/self-host-kits/* "$PWD/keld-kit-$revision"; do
+    #|  [ -r "$kit/revision" ] && [ "$(head -1 "$kit/revision")" = "$revision" ] && break
+    #|done
     #|kit=$(readlink -f "$kit")
     #|test "$(head -1 "$kit/revision")" = "$revision"
     #|printf '%s  %s\n' "$digest" "$kit/hirsel" | sha256sum --check --status
@@ -64,15 +77,9 @@ fn snapshot(s: System, vars: Env) -> Result[Bytes, String] waits {
     let (
         code,
         take archive,
-    ) = capture(
-        s,
-        "/usr/bin/git",
-        ["archive", "--format=tar", "--add-file=\(image)", "--prefix=src/", rev],
-        "",
-        67108864,
-    )?
+    ) = capture(s, "/usr/bin/bash", ["-c", BUNDLE, "keld", rev, clone(image)], "", 67108864)?
     if code != 0 || list.is_empty(archive) {
-        return Error("cannot archive Keld")
+        return Error("cannot bundle Keld")
     }
     Ok(take archive)
 }

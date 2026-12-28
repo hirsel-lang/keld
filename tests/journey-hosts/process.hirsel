@@ -115,12 +115,27 @@ fn capture(
     credential: String,
     limit: u64,
 ) -> Result[(u8, Bytes), String] waits {
-    let mut child = start(s, path, words, false, credential)?
+    collect(s, start(s, path, words, false, credential)?, limit)
+}
+
+fn collect(s: System, take child: Child, limit: u64) -> Result[(u8, Bytes), String] waits {
+    let mut child = take child
     let until = deadline(s, 660)
     while read_more(mut child, until, limit)? {}
     let code = status(mut child, until)?
     let Child(buffer: take body, ..) = take child
     Ok((code, take body))
+}
+
+fn answered(take ended: Result[(u8, Bytes), String]) -> Result[Reply, String] {
+    let (code, take data) = match take ended {
+        Ok(value) => value,
+        Error("child read or timeout") => return Ok(Reply(code: 74, body: "")),
+        Error("wait or timeout") => return Ok(Reply(code: 74, body: "")),
+        Error(why) => return Error(why),
+    }
+    let body = string.from_utf8(take data) ?=> |_| "invalid child reply"
+    Ok(Reply(code, body: take body))
 }
 
 fn command(
@@ -129,12 +144,17 @@ fn command(
     words: List[String],
     credential: String,
 ) -> Result[Reply, String] waits {
-    let (code, take data) = match capture(s, path, words, credential, 4194304) {
-        Ok(value) => value,
-        Error("child read or timeout") => return Ok(Reply(code: 74, body: "")),
-        Error("wait or timeout") => return Ok(Reply(code: 74, body: "")),
-        Error(why) => return Error(why),
-    }
-    let body = string.from_utf8(take data) ?=> |_| "invalid child reply"
-    Ok(Reply(code, body: take body))
+    answered(capture(s, path, words, credential, 4194304))
+}
+
+fn feed(
+    s: System,
+    path: String,
+    words: List[String],
+    input: String,
+) -> Result[Reply, String] waits {
+    let mut child = start(s, path, words, true, "")?
+    send(mut child, string.as_bytes(input), deadline(s, 30))?
+    child.input = None
+    answered(collect(s, take child, 4194304))
 }

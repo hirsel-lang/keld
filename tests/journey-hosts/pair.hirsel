@@ -12,7 +12,8 @@ fn workstation(run: Run, words: List[String]) -> Result[Reply, String] waits {
     run("/usr/bin/env", args)
 }
 
-fn observed(reply: Reply, verb: String, catalog: String, enrolled: Option[String]) -> bool {
+// `subject` is the enrolled key for `host operators` and the group for `status` and `ps`.
+fn observed(reply: Reply, verb: String, catalog: String, subject: Option[String]) -> bool {
     if reply.code != 0 {
         return false
     }
@@ -38,7 +39,7 @@ fn observed(reply: Reply, verb: String, catalog: String, enrolled: Option[String
             let Ok(keys) = std.json.array_field(data, "keys") else {
                 return false
             }
-            let Some(expected) = view enrolled else {
+            let Some(expected) = view subject else {
                 return std.json.array_len(keys) == Some(0u64)
             }
             let Some(key) = std.json.array_get(keys, 0) else {
@@ -59,8 +60,11 @@ fn observed(reply: Reply, verb: String, catalog: String, enrolled: Option[String
         if verb == "host show" {
             return result.is_ok(std.json.text_field(data, "incarnation"))
         }
+        let Some(group) = view subject else {
+            return false
+        }
         if verb == "status" {
-            return std.json.text_field(data, "group") == Ok("hub")
+            return std.json.text_field(data, "group") == Ok(clone(group))
                 && std.json.text_field(data, "health") == Ok("Serving")
         }
         let Ok(groups) = std.json.array_field(data, "groups") else {
@@ -71,7 +75,7 @@ fn observed(reply: Reply, verb: String, catalog: String, enrolled: Option[String
         }
         return verb == "ps"
             && std.json.array_len(groups) == Some(1u64)
-            && std.json.text_field(row, "group") == Ok("hub")
+            && std.json.text_field(row, "group") == Ok(clone(group))
             && std.json.text_field(row, "health") == Ok("Serving")
     }
 }
@@ -84,7 +88,7 @@ fn enrolled(run: Run, expected: Option[String]) -> Result[(), String] waits {
     Ok(())
 }
 
-fn pair(run: Run, catalog: String) -> Result[String, String] waits {
+fn pair(run: Run, catalog: String, hub: String) -> Result[String, String] waits {
     enrolled(run, None)?
     let made = run(CLI, ["host", "pair", INVITATION, "--context", "local"])?
     if made.code != 0 || made.body != "" {
@@ -109,8 +113,11 @@ fn pair(run: Run, catalog: String) -> Result[String, String] waits {
     if !observed(active, "host show", catalog, None) {
         return Error("paired host readback failed")
     }
-    let explicit = workstation(run, ["ps", "--context", PAIR_ADDRESS, "--group", "hub", "--json"])?
-    if !observed(explicit, "ps", catalog, None) {
+    let explicit = workstation(
+        run,
+        ["ps", "--context", PAIR_ADDRESS, "--group", clone(hub), "--json"],
+    )?
+    if !observed(explicit, "ps", catalog, Some(clone(hub))) {
         return Error("paired Hub readback failed")
     }
     enrolled(run, Some(clone(key)))?

@@ -1,8 +1,16 @@
 type Installed {
+    instance: String,
     member: String,
     root: String,
-    placed: Placed,
-    offers: String,
+    revision: String,
+    group: String,
+    permissions: String,
+}
+
+// Where the host put the Mosaic that the owner created from Keld's publication.
+type Created: key {
+    place: String,
+    origin: String,
 }
 
 fn offered(member: String) -> List[String] {
@@ -12,6 +20,7 @@ fn offered(member: String) -> List[String] {
     [
         "board_read",
         "export_drawing",
+        "history_read",
         "import_drawing",
         "invite_guest",
         "invite_owner",
@@ -21,13 +30,13 @@ fn offered(member: String) -> List[String] {
     ]
 }
 
-fn offers(run: Run, member: String) -> Result[Reply, String] waits {
+fn offers(run: Run, instance: String, member: String) -> Result[Reply, String] waits {
     run(
         CLI,
         [
             "call",
             "--instance",
-            clone(member),
+            clone(instance),
             "--tenant",
             "default",
             "--member",
@@ -38,20 +47,30 @@ fn offers(run: Run, member: String) -> Result[Reply, String] waits {
     )
 }
 
-fn absent(run: Run, installed: String) -> Result[(), String] waits {
-    let member = if installed == "mosaic" {
-        "calendar"
-    } else {
-        "mosaic"
+// Ada never installs Calendar and Ben never creates a Mosaic.
+// Each host holds its Hub and its own App, and nothing of the other's.
+fn holds(run: Run, take expected: List[String]) -> Result[(), String] waits {
+    let reply = run(CLI, ["ps", "--json"])?
+    if reply.code != 0 {
+        return Error("ps failed: \(refusal(reply))")
     }
-    let reply = offers(run, member)?
+    let mut found: List[String] = []
     region r {
-        let doc = std.json.parse(r, reply.body) ?=> |_| "invalid absent App reply"
-        if reply.code != 1
-            || text_at(doc, "/error/message")
-                != Some("tenant default has no installation named \(member) on this host") {
-            return Error("cannot confirm that \(member) is absent")
+        let doc = std.json.parse(r, reply.body) ?=> |_| "invalid ps reply"
+        let data = std.json.object_field(doc, "result") ?=> |_| "invalid ps reply"
+        let rows = std.json.array_field(data, "groups") ?=> |_| "invalid ps reply"
+        for i in 0u64 .. option.unwrap_or(std.json.array_len(rows), 0u64) {
+            let row = option.unwrap(std.json.array_get(rows, i))
+            list.push(mut found, std.json.text_field(row, "group") ?=> |_| "invalid ps reply")
         }
+    }
+    let mut wanted = take expected
+    list.sort_ordered(mut found)
+    list.sort_ordered(mut wanted)
+    if found != wanted {
+        let mut names = ""
+        string.join(mut names, found, ", ")
+        return Error("the host holds other Places than its own: \(names)")
     }
     Ok(())
 }
@@ -85,14 +104,9 @@ fn recovered(s: System, run: Run, group: String) -> Result[(), String] waits {
     Error("\(group) did not recover after restart: \(last)")
 }
 
-fn readback(
-    run: Run,
-    catalog: String,
-    member: String,
-    root: String,
-    placed: Placed,
-) -> Result[String, String] waits {
-    let reply = offers(run, member)?
+fn readback(run: Run, catalog: String, app: Installed) -> Result[String, String] waits {
+    let member = view app.member
+    let reply = offers(run, app.instance, member)?
     if reply.code != 0 {
         return Error("\(member) readback failed: \(refusal(reply))")
     }
@@ -103,11 +117,11 @@ fn readback(
         let data = std.json.object_field(doc, "result") ?=> |_| clone(bad)
         let rows = std.json.array_field(data, "permissions") ?=> |_| clone(bad)
         if std.json.text_field(target, "authority") != Ok(clone(catalog))
-            || std.json.text_field(data, "alias") != Ok(clone(member))
+            || std.json.text_field(data, "alias") != Ok(clone(app.instance))
             || std.json.text_field(data, "member") != Ok(clone(member))
-            || std.json.text_field(data, "group") != Ok(clone(placed.group))
-            || std.json.text_field(data, "revision") != Ok(clone(placed.revision))
-            || std.json.text_field(data, "root") != Ok(clone(root))
+            || std.json.text_field(data, "group") != Ok(clone(app.group))
+            || std.json.text_field(data, "revision") != Ok(clone(app.revision))
+            || std.json.text_field(data, "root") != Ok(clone(app.root))
             || std.json.bool_field(data, "settled") != Ok(true) {
             return Error(clone(bad))
         }
@@ -115,7 +129,7 @@ fn readback(
         for i in 0u64 .. option.unwrap_or(std.json.array_len(rows), 0u64) {
             let row = option.unwrap(std.json.array_get(rows, i))
             let key = std.json.text_field(row, "key") ?=> |_| clone(bad)
-            let reads = key == "board_read" || key == "calendar.read"
+            let reads = key == "board_read" || key == "history_read" || key == "calendar.read"
             let kind = if reads {
                 "query"
             } else {
@@ -131,24 +145,21 @@ fn readback(
         if keys != offered(member) {
             return Error("\(member) offers the wrong operations")
         }
+        let declared = std.json.text_field(data, "declarations") ?=> |_| clone(bad)
+        let decision = std.json.text_field(data, "decision") ?=> |_| clone(bad)
+        Ok("\(declared) \(decision)")
     }
-    Ok(clone(reply.body))
 }
 
-fn redeploy(
-    run: Run,
-    catalog: String,
-    member: String,
-    root: String,
-) -> Result[Placed, String] waits {
+fn deploy_calendar(run: Run, catalog: String, root: String) -> Result[Placed, String] waits {
     deploy(
         run,
-        member,
+        "calendar",
         catalog,
         [
-            "\(member).hpkg",
+            "calendar.hpkg",
             "--as",
-            clone(member),
+            "calendar",
             "--root",
             clone(root),
             "--package-store",
@@ -157,34 +168,87 @@ fn redeploy(
     )
 }
 
-fn install_app(
+fn install_calendar(
     run: Run,
-    member: String,
-    root: String,
     catalog: String,
+    root: String,
+    hub: Placed,
 ) -> Result[Installed, String] waits {
-    absent(run, member)?
-    let placed = redeploy(run, catalog, member, root)?
+    holds(run, [clone(hub.group)])?
+    let placed = deploy_calendar(run, catalog, root)?
     if !placed.changed {
-        return Error("\(member) was already installed on a fresh host")
+        return Error("calendar was already installed on a fresh host")
     }
     serving(run, placed.group)?
-    let offers = readback(run, catalog, member, root, placed)?
-    absent(run, member)?
-    Ok(Installed(member: clone(member), root: clone(root), placed, offers))
+    let mut app = Installed(
+        instance: "calendar",
+        member: "calendar",
+        root: clone(root),
+        revision: clone(placed.revision),
+        group: clone(placed.group),
+        permissions: "",
+    )
+    app.permissions = readback(run, catalog, app)?
+    holds(run, [clone(hub.group), clone(app.group)])?
+    Ok(take app)
 }
 
-fn recheck_app(run: Run, catalog: String, app: Installed) -> Result[(), String] waits {
+type Install = scoped fn() -> Result[Reply, String] waits
+
+fn created(install: Install) -> Result[Created, String] waits {
+    let reply = install()?
+    if reply.code != 0 {
+        return Error("Mosaic installer exited \(reply.code)")
+    }
+    region r {
+        let doc = std.json.parse(r, reply.body) ?=> |_| "invalid installer reply"
+        let place = std.json.text_field(doc, "place") ?=> |_| "missing created Mosaic"
+        let origin = std.json.text_field(doc, "origin") ?=> |_| "missing Mosaic address"
+        if string.is_empty(place) || origin != "https://\(place).apps.\(DOMAIN)" {
+            return Error("Mosaic has the wrong address")
+        }
+        Ok(Created(place: take place, origin: take origin))
+    }
+}
+
+fn install_mosaic(
+    run: Run,
+    install: Install,
+    catalog: String,
+    root: String,
+    hub: Placed,
+) -> Result[(Installed, Created), String] waits {
+    holds(run, [clone(hub.group)])?
+    let made = created(install)?
+    serving(run, made.place)?
+    let Some(stem) = string.strip_suffix(hub.group, "-hub") else {
+        return Error("unexpected Hub group")
+    }
+    let mut app = Installed(
+        instance: "keld",
+        member: "mosaic",
+        root: clone(root),
+        revision: clone(hub.revision),
+        group: "\(stem)-mosaic",
+        permissions: "",
+    )
+    app.permissions = readback(run, catalog, app)?
+    holds(run, [clone(hub.group), clone(made.place)])?
+    Ok((take app, take made))
+}
+
+// The paired owner sees the same App after a restart.
+fn recheck(
+    run: Run,
+    catalog: String,
+    app: Installed,
+    take groups: List[String],
+) -> Result[(), String] waits {
     let owner = scoped fn(_: String, words: List[String]) -> Result[Reply, String] waits {
         workstation(run, words)
     }
-    if readback(owner, catalog, app.member, app.root, app.placed)? != app.offers {
+    if readback(owner, catalog, app)? != app.permissions {
         return Error("\(app.member) changed after restart")
     }
-    absent(owner, app.member)?
-    let again = redeploy(run, catalog, app.member, app.root)?
-    if again.changed || again.revision != app.placed.revision {
-        return Error("repeating the \(app.member) deployment changed it")
-    }
-    Ok(())
+    holds(owner, take groups)
 }

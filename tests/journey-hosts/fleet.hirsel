@@ -85,7 +85,10 @@ fn approval(reply: Reply, group: String, field: String) -> Result[String, String
         let bad = "unexpected Fleet Places approval"
         let doc = std.json.parse(r, reply.body) ?=> |_| clone(bad)
         let terms = std.json.object_field(doc, "result") ?=> |_| clone(bad)
-        for (name, want) in [("tenant", clone(group)), ("rooms", "packed"), ("limit", "8")] {
+        for (
+            name,
+            want,
+        ) in [("group", clone(group)), ("tenant", "default"), ("rooms", "packed"), ("limit", "8")] {
             let seen = option.unwrap_or(text_at(terms, "/\(name)"), "none")
             if seen != want {
                 return Error("Fleet would approve \(name) \(seen), expected \(want)")
@@ -125,38 +128,42 @@ fn approve_places(run: Run, group: String) -> Result[(), String] waits {
     Ok(())
 }
 
-fn deploy_hub(run: Run, catalog: String, recipe: String, jwks: String) -> Result[(), String] waits {
+fn deploy_keld(
+    run: Run,
+    catalog: String,
+    root: String,
+    jwks: String,
+) -> Result[Placed, String] waits {
     let hub = deploy(
         run,
         "hub",
         catalog,
         [
-            "headless.hirsel",
-            "--recipe", "hub=\(recipe)",
-            "--code-store",
-            ".hirsel/code",
+            "keld.hpkg",
+            "--as",
+            "keld",
+            "--root",
+            clone(root),
             "--package-store",
             ".hirsel/keld-store",
-            "--set",
-            "deploy.listen=127.0.0.1:18481",
-            "--set",
-            "deploy.origin.hub=hub.keld.test",
-            "--set",
-            "deploy.origin.home=home.keld.test",
-            "--set",
-            "deploy.suffix.apps=*.apps.keld.test",
-            "--set",
-            "deploy.trusted.hub=true",
+            "--set", "deploy.listen=\(HUB_ADDRESS)",
+            "--set", "deploy.origin.hub=hub.\(DOMAIN)",
+            "--set", "deploy.origin.home=home.\(DOMAIN)",
+            "--set", "deploy.suffix.apps=*.apps.\(DOMAIN)",
             "--set", "deploy.arguments=[\"--admin-jwks\",\(std.json.quote(jwks))]",
         ],
     )?
     approve_places(run, hub.group)?
-    hub_ready(run, catalog)
+    hub_ready(run, catalog, hub.group)?
+    Ok(take hub)
 }
 
-fn hub_ready(run: Run, catalog: String) -> Result[(), String] waits {
-    let ready = run(CLI, ["status", "--group", "hub", "--ready", "--context", "local", "--json"])?
-    if !observed(ready, "status", catalog, None) {
+fn hub_ready(run: Run, catalog: String, group: String) -> Result[(), String] waits {
+    let ready = run(
+        CLI,
+        ["status", "--group", clone(group), "--ready", "--context", "local", "--json"],
+    )?
+    if !observed(ready, "status", catalog, Some(clone(group))) {
         return Error("host cannot confirm the Hub: \(refusal(ready))")
     }
     Ok(())

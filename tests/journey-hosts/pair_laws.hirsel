@@ -1,5 +1,7 @@
 const CATALOG: String = "000000000000000b0000000000000025"
 
+const HUB: String = "app-0000000b00000025-hub"
+
 const FOREIGN: String = "000000000000000b0000000000000026"
 
 type Case: key =
@@ -28,7 +30,7 @@ fn observation(name: String, catalog: String, result: String) -> Reply {
 
 fn transcript(which: Case, step: u64, path: String, words: List[String]) -> Reply {
     let key = std.sha256.hex(b"workstation")
-    let hub = "{\"group\":\"hub\",\"health\":\"Serving\"}"
+    let hub = "{\"group\":\"\(HUB)\",\"health\":\"Serving\"}"
     let endpoint = "127.0.0.1:17444"
     let owner: List[
         String,
@@ -45,7 +47,7 @@ fn transcript(which: Case, step: u64, path: String, words: List[String]) -> Repl
             assert(
                 path == "/kit/hirsel"
                     && words
-                        == ["status", "--group", "hub", "--ready", "--context", "local", "--json"],
+                        == ["status", "--group", HUB, "--ready", "--context", "local", "--json"],
             )
             observation("status", CATALOG, hub)
         },
@@ -116,7 +118,7 @@ fn transcript(which: Case, step: u64, path: String, words: List[String]) -> Repl
         },
         7 => {
             let mut args: List[String] = clone(owner)
-            for arg in ["ps", "--context", clone(endpoint), "--group", "hub", "--json"] {
+            for arg in ["ps", "--context", clone(endpoint), "--group", HUB, "--json"] {
                 list.push(mut args, clone(arg))
             }
             assert(path == "/usr/bin/env" && words == args)
@@ -138,8 +140,8 @@ fn transcript(which: Case, step: u64, path: String, words: List[String]) -> Repl
 
 fn check_pair(run: Run) -> Result[String, String] waits {
     let catalog = login_host(run)?
-    hub_ready(run, catalog)?
-    pair(run, catalog)
+    hub_ready(run, catalog, HUB)?
+    pair(run, catalog, HUB)
 }
 
 @test
