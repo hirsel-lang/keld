@@ -208,15 +208,14 @@ fn point_through(fonts: Dir, width: f32, height: f32, scale: f32) waits {
         fail("timeline missed")
     }
     assert(v == 0)
-    // The guest's approved read contains a Board only.
-    let mut guest = option.unwrap(clone(page.data))
-    guest.changes = []
-    guest.history = false
-    guest.earliest = guest.version
-    guest.undo = true
+    let mut board_only = option.unwrap(clone(page.data))
+    board_only.changes = []
+    board_only.history = false
+    board_only.earliest = board_only.version
+    board_only.undo = true
     let prefs = clone(page.prefs)
     let t = page.root.now * 1000.0
-    sync(mut page, clone(guest), prefs)
+    sync(mut page, clone(board_only), prefs)
     let _ = step(mut page, [], t + 16.0)
     for node in page.root.a11y.nodes {
         assert(node.role != RoleAlert && node.role != RoleSlider)
@@ -225,11 +224,11 @@ fn point_through(fonts: Dir, width: f32, height: f32, scale: f32) waits {
     gesture(mut page, false, 112)
     let reason = "Stroke refused: small stroke limit is 16 cells"
     let UndoLast = press(mut page, "Undo")[0] else {
-        fail("guest could not undo their own stroke")
+        fail("undo without history missed")
     }
-    guest.notice = clone(reason)
-    guest.warning = true
-    sync(mut page, take guest, prefs)
+    board_only.notice = clone(reason)
+    board_only.warning = true
+    sync(mut page, take board_only, prefs)
     let _ = step(mut page, [], t + 80.0)
     let mut refused = false
     let mut unchanged = false

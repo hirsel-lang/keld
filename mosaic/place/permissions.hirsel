@@ -8,13 +8,42 @@ pub const KEY_PAINT: String = "paint_full"
 
 pub const SKETCH_CELLS: u64 = 16u64
 
+fn permit(context: runner.PermissionContext, offer: runner.PermissionOffer, raw: Bytes) -> bool {
+    let offered = main.app_permissions()
+    list.len(context.issuer) == 16
+        && list.len(context.install_id) == 16
+        && !list.is_empty(context.caller)
+        && !list.is_empty(context.grant)
+        && !list.is_empty(context.session)
+        && context.birth != 0
+        && context.checked.offers == offered
+        && context.offer < list.len(offered)
+        && offered[context.offer] == offer
+        && list.len(raw) <= offer.args_max
+}
+
+fn bound(tx: store.Tx, caller: runner.Caller, key: String) -> Result[(), MosaicError] {
+    let Some(origin) = store.bound_grant(tx) else {
+        return Error(Forbidden)
+    }
+    let offers = main.app_permissions()
+    if origin.offer >= list.len(offers)
+        || offers[origin.offer].key != key
+        || caller != runner.permission_caller_for(origin.issuer, origin.caller)
+        || list.is_empty(origin.grant)
+        || list.len(origin.projection) != 32 {
+        return Error(Forbidden)
+    }
+    Ok(())
+}
+
 pub fn board_read(
     tx: store.Tx,
     t: Tables,
     caller: runner.Caller,
     take _input: (),
 ) -> Result[runner.Answer[Result[Board, MosaicError]], Capacity] {
-    let value = match access(tx, t, caller, KEY_READ) {
+    let value = match bound(tx, caller, KEY_READ) {
         Ok(_) => load(tx, t),
         Error(take error) => Error(take error),
     }
@@ -27,10 +56,7 @@ fn recent(
     caller: runner.Caller,
     before: u64,
 ) -> Result[List[Stroke], MosaicError] {
-    let origin = bound(tx, caller, "history_read")?
-    if guest(origin) {
-        return Error(Forbidden)
-    }
+    bound(tx, caller, "history_read")?
     let mut cursor = order.min(before, load(tx, t)?.version)
     let mut rows: List[Stroke] = []
     let mut cells = 0u64
@@ -63,7 +89,7 @@ pub fn sketch_small(
     caller: runner.Caller,
     take p: Paint,
 ) -> Result[Outcome, MosaicError] {
-    let _ = access(tx, t, caller, KEY_SKETCH)?
+    bound(tx, caller, KEY_SKETCH)?
     apply_paint(mut tx, t, caller, take p, SKETCH_CELLS)
 }
 
@@ -73,8 +99,18 @@ pub fn paint_full(
     caller: runner.Caller,
     take p: Paint,
 ) -> Result[Outcome, MosaicError] {
-    let _ = access(tx, t, caller, KEY_PAINT)?
+    bound(tx, caller, KEY_PAINT)?
     apply_paint(mut tx, t, caller, take p, CELLS)
+}
+
+pub fn undo_own(
+    mut tx: store.Tx,
+    t: Tables,
+    caller: runner.Caller,
+    take command: Undo,
+) -> Result[Outcome, MosaicError] {
+    bound(tx, caller, "undo_own")?
+    apply_undo(mut tx, t, caller, take command)
 }
 
 pub type Drawing: codec + send {
@@ -92,7 +128,7 @@ pub fn export_drawing(
     caller: runner.Caller,
     take _input: (),
 ) -> Result[Drawing, MosaicError] {
-    let _ = access(tx, t, caller, "export_drawing")?
+    bound(tx, caller, "export_drawing")?
     drawing(tx, t)
 }
 
@@ -102,7 +138,7 @@ pub fn import_drawing(
     caller: runner.Caller,
     take source: Drawing,
 ) -> Result[(), MosaicError] {
-    let _ = access(tx, t, caller, "import_drawing")?
+    bound(tx, caller, "import_drawing")?
     initialize(mut tx, t, take source)
 }
 

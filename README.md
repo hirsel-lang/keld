@@ -13,15 +13,15 @@ read-only asset directory. Each can be selected independently by member key.
 
 The editor and compiler panels are an optional [Dev workbench](dev/web/README.md).
 Accounts, Mosaic and Loops also have separate bundles. The Hub, Agents,
-Accounts and Analysis services retain their own grants. Home, Mosaic, invitations,
-Essentials and the [journey viewer](journey-viewer/README.md) use Hirsel UI. Browser adapters
-and automation use JavaScript. The [root workspace](hirsel.hdata) owns Desktop
-and those services. [Mosaic](mosaic/place/SHARING.md) ships in the Keld archive as
+Accounts and Analysis services retain their own grants. Home, Mosaic and
+Essentials use Hirsel UI. Browser adapters and automation use JavaScript.
+The [root workspace](hirsel.hdata) owns Desktop
+and those services. [Mosaic](mosaic/place/hirsel.hdata) ships in the Keld archive as
 a reviewed app that the Hub creates from its Place package and
 [web bundle](bundle/README.md#mosaic). [Calendar](calendar/app.hirsel) is a separate
 archive with its own workspace. The [installation test](tests/journey-hosts/README.md)
 installs both on disposable hosts.
-Owners and guests draw through a [board port](mosaic/web/README.md) backed by
+People draw through a [board port](mosaic/web/README.md) backed by
 host permission offers. Agents use those same offers through their own grants.
 
 | Task | Native entry point |
@@ -34,7 +34,6 @@ host permission offers. Agents use those same offers through their own grants.
 | Review model allowances | [Accounts](accounts/README.md) |
 | Work on a project | [Codebase CLI](dev/codebase/API.md#native-codebase-cli), [Analysis](dev/analysis/API.md), [Dev UI](dev/web/README.md) |
 | Assemble a browser view | [Bundle](bundle/README.md), [Desktop](dev/desktop/place) |
-| Follow one journey through the installed product | [Showcase](docs/showcase.md) |
 
 ## From a request to a decision
 
@@ -62,7 +61,7 @@ remain in Conversation.
 ## Frozen inputs
 
 Use the shared Hirsel kit with its matching libraries, worker and runtime.
-For the [two-host journey](docs/showcase.md), use the same kit revision on
+For the [installation test](tests/journey-hosts/README.md), use the same kit revision on
 both hosts. Record that revision alongside the Keld commit.
 
 The [vendor archive](vendor/README.md) contains the pinned Lash revision,

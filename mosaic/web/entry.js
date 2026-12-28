@@ -78,7 +78,9 @@ export async function openBoard(port, timeout = 12000) {
   }
   try {
     const initial = await send("open", null);
-    if (initial?.role !== "owner" && initial?.role !== "guest") throw failure("unavailable", "Missing board role.");
+    if (!initial?.board || (initial.role !== undefined && initial.role !== "owner")) {
+      throw failure("unavailable", "Invalid board access.");
+    }
     board ??= initial.board;
     return {
       role: initial.role,

@@ -76,8 +76,6 @@ pub opaque type Tables: shareable + send {
     boards: store.Table[String, Board],
     strokes: store.SeqTable[Stroke],
     requests: store.Table[Bytes, u64],
-    invitations: invitations.Tables,
-    sessions: store.Table[(Bytes, u64), invitations.Receipt],
 }
 
 pub fn schema(mut d: store.Declare) -> Result[Tables, store.Error] {
@@ -90,17 +88,7 @@ pub fn schema(mut d: store.Declare) -> Result[Tables, store.Error] {
     let strokes = store.finish_seq(mut d, take strokes)?
     let requests: store.TableDecl[Bytes, u64] = store.declare_table(mut d, "requests")?
     let requests = store.finish(mut d, take requests)?
-    let sessions: store.TableDecl[
-        (Bytes, u64),
-        invitations.Receipt,
-    ] = store.declare_table(mut d, "invitation_receipts")?
-    Ok(Tables(
-        boards: take boards,
-        strokes: take strokes,
-        requests: take requests,
-        invitations: invitations.schema(mut d)?,
-        sessions: store.finish(mut d, take sessions)?,
-    ))
+    Ok(Tables(boards: take boards, strokes: take strokes, requests: take requests))
 }
 
 fn blank() -> Board {
@@ -277,7 +265,6 @@ fn apply_undo(
     t: Tables,
     caller: runner.Caller,
     take u: Undo,
-    access: Access,
 ) -> Result[Outcome, MosaicError] {
     check_request(u.request, u.device)?
     if let Some(done) = replayed(tx, t, caller, u.request, u.device, Some(u.stroke), [])? {
@@ -285,11 +272,6 @@ fn apply_undo(
     }
     let Some(target) = store.seq_fetch(tx, t.strokes, u.stroke) ?=> |_| Store else {
         return Error(Missing("stroke"))
-    }
-    if let Invited(limit) = access {
-        if target.artist != caller.subject || list.len(target.pixels) > limit {
-            return Error(Forbidden)
-        }
     }
     if let Some(_) = target.undone_by {
         return Error(Stale)
@@ -339,18 +321,6 @@ fn apply_undo(
 
 pub fn register(mut r: runner.Registry[(), Tables]) -> Result[(), runner.RegisterError] {
     runner.on_permission(mut r, code.describe(permit))?
-    runner.transact_recovered(
-        mut r,
-        code.describe(invite_owner),
-        WRITE_BYTES,
-        runner.DEFAULT_STEPS,
-    )?
-    runner.transact_recovered(
-        mut r,
-        code.describe(invite_guest),
-        WRITE_BYTES,
-        runner.DEFAULT_STEPS,
-    )?
     runner.transact_recovered(mut r, code.describe(undo_own), WRITE_BYTES, runner.DEFAULT_STEPS)?
     runner.query_as(
         mut r,

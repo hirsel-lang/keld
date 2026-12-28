@@ -14,19 +14,15 @@ Bind the exact key, interface and operation identity. Never select by ordinal.
    as event 1. Restrict create before the first call. The receiver cannot infer
    who owns a blank installation. Subsequent changes require that same caller
    and a Runner-bound transaction grant.
-2. Select only `calendar.read` in Jo's invitation. The issuer owns redemption
-   and session withdrawal. After verifying the accepted receipt against the
-   current issuer, birth, activation, projection and claimant with
-   `os/invitations`, use the authenticated guest's
-   `runner.permission_caller(context).subject` for Ben's subscription change.
-   Never take a claimed subject from a phone. An invitation receipt by itself
-   cannot call Calendar. The host must bind the guest to the selected offer.
+2. Give Jo's key only the `calendar.read` offer. For Ben's subscription
+   change, use the subject from Jo's authenticated Runner caller,
+   `runner.permission_caller(context).subject`.
 3. Start Jo's cursor at zero. Request the next event for each delivery. A live
    host selection and a stored reader entry are both required. The query checks
    the reader and event in one snapshot and exposes no raw table slots. This is
    a pull subscription. Each host invocation returns a single answer.
 4. To withdraw, remove the reader through Ben's subscription operation and
-   withdraw the issuer's session. Keep withdrawal pending until both are
+   revoke the read grant for Jo's key. Keep withdrawal pending until both are
    acknowledged. After removal, every cursor returns a denial, including one
    saved before removal. Create a new event and check its title through Ben's
    own read. Reopening a Store preserves the removal. A restored older Store
@@ -50,6 +46,5 @@ hirsel test place --all --exact local/calendar@1/main/read_only_until_withdrawal
 The law joins the checked offers to Runner's description and exercises the
 Store operations with caller fixtures across power cuts. It checks refusal
 of an unbound create, invokes the owner mutation bodies directly without
-minting grants, and reads through the registered query function. It does
-not exercise guest pairing, QR redemption, transport or host consent. The
-issuer runs outside this independent workspace.
+minting grants, and reads through the registered query function.
+Transport and host consent are outside this law.

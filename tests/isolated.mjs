@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
-import { press } from "./journey-browser/devices.mjs";
+import { press } from "../essentials-ui/playwright.mjs";
 
 const pair = JSON.parse(await readFile(resolve(process.argv[2], "origins.json"), "utf8"));
 assert.deepEqual(Object.keys(pair).sort(), ["copper", "indigo"]);
@@ -16,7 +16,7 @@ assert.equal(inventory.apps.length, 2);
 async function openFromHome(profile) {
   // Only Home uses the test transport. Both children still serve their own HTTP responses.
   const home = await profile.newPage();
-  const click = target => press({page: home, name: "owner"}, target);
+  const click = target => press(home, target);
   const links = [];
   const assets = new Set([
     "index.html", "home.css", "home.js", "catalog.js", "inventory.js", "mark.svg",

@@ -118,7 +118,7 @@ export class Session {
         this.emit({type: "connection", state: "closed"});
         reject(error);
       };
-      if (!["owner", "guest"].includes(this.source.role) || typeof this.source.stroke !== "function" ||
+      if ((this.source.role !== undefined && !this.hasHistory) || typeof this.source.stroke !== "function" ||
           typeof this.source.undo !== "function" || (this.hasHistory && typeof this.source.history !== "function")) {
         return fail(Object.assign(new Error("Missing drawing permission."), {code: "unavailable"}));
       }

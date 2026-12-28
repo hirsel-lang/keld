@@ -2,7 +2,6 @@ pkg_v1.Workspace(
     members: [
         "os/hub",
         "os/installer",
-        "os/invitations",
         "mosaic/place",
         "agents/session",
         "agents/manager",
@@ -22,18 +21,8 @@ pkg_v1.Workspace(
         "owner",
         "bundle",
         "tests/site",
-        "os/guest",
     ],
     dependencies: Some([
-        (
-            "invitations",
-            Path(
-                package: "keld.hirsel.ai/invitations",
-                major: 1,
-                path: "os/invitations",
-                authority: [],
-            ),
-        ),
         ("offers", Path(package: "local/offers", major: 1, path: "agents/offers", authority: [])),
         (
             "inference",

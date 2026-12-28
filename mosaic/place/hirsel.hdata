@@ -6,7 +6,6 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [
         ("mosaic.hirsel", "mosaic"),
-        ("sharing.hirsel", "mosaic"),
         ("permissions.hirsel", "mosaic"),
         ("main.hirsel", "main"),
         ("offers.hirsel", "main"),
@@ -15,16 +14,6 @@ pkg_v1.Package(
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Toolchain(package: "store", major: 1, authority: [])),
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),
-        ("platform", Toolchain(package: "platform", major: 1, authority: [])),
-        (
-            "invitations",
-            Path(
-                package: "keld.hirsel.ai/invitations",
-                major: 1,
-                path: "../../os/invitations",
-                authority: [],
-            ),
-        ),
     ],
     program: Some(Program(grants: Some([Dir("."), ReadOnlyDir("web"), Clock, Random, Tasks]))),
     build: Some(Build(root_limit: Some(805306368))),
@@ -32,7 +21,6 @@ pkg_v1.Package(
     tests: Some(Tests(
         sources: [
             ("laws.hirsel", "mosaic"),
-            ("sharing_laws.hirsel", "mosaic"),
         ],
         root_limit: Some(268435456),
         grants: [Clock, Random, Tasks],

@@ -6,7 +6,10 @@ export const textbox = (p, name) => role(p, "textbox", name);
 export const frame = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 
 export async function activate(p, name, type = "button") {
-  const item = role(p, type, name);
+  await press(p, role(p, type, name), name);
+}
+
+export async function press(p, item, name = "control") {
   await item.waitFor();
   await frame(p);
   assert.notEqual(await item.getAttribute("aria-disabled"), "true", name);

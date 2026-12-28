@@ -7,18 +7,21 @@ The frame sends `{type: "mosaic-ready"}` once. Reply to that window at that
 origin with `{type: "mosaic-connect"}` and transfer one end of a new
 `MessageChannel`. Only the first such message from the frame's parent is used.
 The parent keeps the other end and all host authority. Never send a service
-address, credential, invitation, grant or key to the frame.
+address, credential, grant or key to the frame.
 
 Each request is `{id, op, args}`. Reply on the port with `{id, value}` or
 `{id, error: {code, message}}`. Echo the string ID. Send plain structured
 clones, including `bigint` for u64, numbers for u32/u8 and `Uint8Array` for
 bytes. Do not JSON encode or transfer the buffers. The parent resolves the
 approved offer, supplies the host session and unwraps Runner's answer.
-The [offer table](../place/SHARING.md) gives the checked types.
+Select the exact [offer](../place/offers.hirsel) for each operation on member
+`mosaic`, interface `drawing`. Supply `role: "owner"` on open only with
+history access. A board without that field uses its own acknowledged
+strokes for undo and never requests history.
 
 | op | args | value |
 | --- | --- | --- |
-| `open` | `null` | `{role: "owner" \| "guest", board: {version, cells}}` from an authorized `board_read`. Start delivery on this same port. |
+| `open` | `null` | `{board: {version, cells}, role?: "owner"}` from an authorized `board_read`. Start delivery on this same port. |
 | `stroke` | `{request, device, pixels: [{at, from, to}]}` | Hirsel `Result[Outcome, MosaicError]` from the approved `paint_full` or `sketch_small`. |
 | `undo` | `{request, device, stroke}` | Same result from `undo_own`. The target is a zero-based stroke ID. |
 | `history` | `before` (bigint) | The successful `history_read` list, newest first. Owner only. |
@@ -49,9 +52,22 @@ and `undone_by`. Options are `{tag: "None"}` or `{tag: "Some", value: id}`.
 The next cursor is the final row's version minus one. Stop at zero, an
 empty page or the 96-stroke retention boundary.
 
+Use `export_drawing` to copy only the current 432 colour bytes. The
+`import_drawing` offer initializes a blank board once, at version zero,
+without carrying over strokes or request IDs.
+
 For an embedded client, call `await mount(root, {home, open})` from
 [app.js](app.js). The optional `home` callback returns to Home. Each
-`await open()` returns an adapter with `role`, `watchBoard(next, fail)`
+`await open()` returns an adapter with optional `role`, `watchBoard(next, fail)`
 (immediate initial board, then updates, returns unsubscribe), `stroke(args)`,
 `undo(args)`, owner-only `history(before)` and `close()`. The async methods
 use the same arguments and values as the port. Call `unmount()` on exit.
+
+## Check a restart
+
+On a fresh board, provide two authorized launch links on one JSON line
+to `node tests/mosaic.live.mjs drive`. Use `ada` for the owner and `jo`
+for a touch device with drawing access and no history. The check paints
+from both devices, undoes a stroke and replays history. After restarting
+the host, supply a fresh `ada` link to `node tests/mosaic.live.mjs verify`
+to check the retained cells and history before the next write.

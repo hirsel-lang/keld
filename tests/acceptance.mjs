@@ -3,27 +3,13 @@ import {spawn} from "node:child_process";
 import {once} from "node:events";
 import {existsSync} from "node:fs";
 import {cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile} from "node:fs/promises";
-import {constants, tmpdir} from "node:os";
+import {tmpdir} from "node:os";
 import {join, relative, resolve} from "node:path";
 import {text} from "node:stream/consumers";
 
 const repo = resolve(import.meta.dirname, "..");
 const hirsel = process.env.HIRSEL || "hirsel";
 const env = {...process.env, HIRSEL: hirsel, HIRSEL_MAX_JOBS: process.env.HIRSEL_MAX_JOBS || "2"};
-
-async function journey(args) {
-  const hosts = join(repo, "out/journey-hosts");
-  const child = spawn(join(repo, "out/keld-journey"), args, {
-    cwd: repo, stdio: "inherit", env: existsSync(hosts) ? {KELD_HOSTS: hosts, ...env} : env,
-  });
-  try {
-    const [code, signal] = await once(child, "close");
-    return code ?? 128 + constants.signals[signal];
-  } catch {
-    console.error("Could not start out/keld-journey. Build it using journey/README.md.");
-    return 2;
-  }
-}
 
 async function command(cwd, ...args) {
   const child = spawn(hirsel, args, {cwd, env, stdio: ["ignore", "pipe", "pipe"]});
@@ -154,5 +140,6 @@ if (args.length === 1 && ["frozen", "customization"].includes(args[0])) {
     await rm(stage, {recursive: true, force: true});
   }
 } else {
-  process.exitCode = await journey(args.length ? args : ["run"]);
+  console.error("Usage: node tests/acceptance.mjs frozen|customization");
+  process.exitCode = 2;
 }

@@ -39,7 +39,7 @@ The Hirsel test drives the web protocol and retained root with the bundled fonts
 390 × 844 and 844 × 390 (scale 2) and 1280 × 860 (scale 1). It finds actions
 by accessible name, presses their measured bounds, checks all 432 cell
 labels and bounds, samples rendered colour using the UI test rasterizer, and
-exercises keyboard painting, drag, cancellation, undo, rewind and a guest
+exercises keyboard painting, drag, cancellation, undo, rewind and a board
 view without history. Its subscription snapshot and refusal notice are test
 inputs. The Node test supplies typed replies to the session adapter. These
 checks cover rendering and binding separately. Browser transport, grants
@@ -47,10 +47,9 @@ and durable delivery require a run against a serving Mosaic.
 
 ## Connect a board
 
-The [board port](../web/README.md) connects both owners and guests.
-The host supplies an initial board and subsequent authorized reads.
-The owner also receives pages of recent strokes for replay. Guests
-can undo their own strokes from this tab without reading history.
+The [board port](../web/README.md) delivers the initial board and subsequent
+authorized reads. With history access the owner can replay recent strokes.
+A tab can undo its own strokes without reading history.
 
 Each drag becomes one sorted stroke with the first observed logical colour
 under each changed cell. Eraser writes zero. Fill selects the four-connected
@@ -83,7 +82,7 @@ the canvas. The mirror itself passes pointer events through.
   **Live** requires an open connection, an empty send queue and a board
   update covering every accepted stroke. The independent **Board version N**
   status always shows the latest subscribed version, including during rewind.
-- The guest alert **Stroke refused: small stroke limit is 16 cells** appears
+- The alert **Stroke refused: small stroke limit is 16 cells** appears
   only for a 17-cell submission whose checked receiver returns
   `Error(Invalid("small stroke limit is 16 cells"))`. The client
   sends the entire stroke. Other errors and lost replies have separate notices.

@@ -61,7 +61,7 @@ test("the Keld lock links its own libraries directly and imports the Lash closur
     "accounts/lib", "accounts/place", "agents/manager", "agents/offers", "agents/session", "bundle",
     "dev/analysis/cli", "dev/analysis/engine", "dev/analysis/lib", "dev/analysis/place", "dev/analysis/reader",
     "dev/codebase/cli", "dev/codebase/lib", "dev/codebase/place", "dev/codebase/served", "dev/desktop/place",
-    "mosaic/place", "os/guest", "os/hub", "os/installer", "os/invitations", "owner", "tests/site"
+    "mosaic/place", "os/hub", "os/installer", "owner", "tests/site"
   ]);
   // Every library a manifest pins, and Lash's own libraries, but none that the toolchain supplies.
   const pinned = [];
@@ -77,15 +77,15 @@ test("the Keld lock links its own libraries directly and imports the Lash closur
   assert.throws(() => layout(bytes("// unfinished")), {code: "invalid"});
 });
 
-const invitations = "keld.hirsel.ai/invitations@1";
-const issuer = "e34465d136afaa3c0b66703e28142328139feb6e74b9c109e479084640305692";
+const assets = "hirsel.ai/assets@1";
+const assetsRoot = "6ae0577cbf6aceef8a3c157735fa67a5669048a202b025b2881522caa2929a65";
 const nested = bytes(`// hirsel.lock: written by hirsel; do not edit.
 pkg_v1.Lock(
     packages: [
-        ("${invitations}", LockRow(
+        ("${assets}", LockRow(
             kind: Published(
                 version: "1.0.0",
-                root: "sha256:${issuer}",
+                root: "sha256:${assetsRoot}",
                 source: Archive("place/library.hpkg"),
             ),
             edges: ["std@1"],
@@ -95,7 +95,7 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "place",
             ),
-            edges: ["${invitations}", "std@1"],
+            edges: ["${assets}", "std@1"],
         )),
         ("std@1", LockRow(
             kind: Toolchain,
@@ -109,8 +109,8 @@ test("a lock's layout survives formatting and rejects malformed graph edges", as
   const lock = new TextDecoder().decode(nested);
   const reformatted = lock.replace(/^ +/gm, "");
   assert.notEqual(reformatted, lock);
-  assert.equal(inspectLock(nested).names.get("@" + issuer), invitations);
-  assert.deepEqual(layout(bytes(reformatted)), {dirs: ["place"], roots: [issuer]});
+  assert.equal(inspectLock(nested).names.get("@" + assetsRoot), assets);
+  assert.deepEqual(layout(bytes(reformatted)), {dirs: ["place"], roots: [assetsRoot]});
   const bad = lock.replace('edges: ["std@1"]', 'edges: ["missing@1"]');
   assert.notEqual(bad, lock);
   assert.throws(() => layout(bytes(bad)), {code: "invalid"});
@@ -167,7 +167,7 @@ async function fixture() {
 const member = (directory, identity = "") => ({
   directory, identity, diagnostics: [], dropped: 0n, coverage: {tag: "Complete"},
 });
-const invitationMember = () => member("@" + issuer, invitations);
+const assetsMember = () => member("@" + assetsRoot, assets);
 const answer = members => [{members, compiler_id: "id", revision: "snapshot", target: "test-host", include_tests: true}];
 
 test("saved workspace check preserves inputs and maps diagnostics and safe fixes", async () => {
@@ -184,7 +184,7 @@ test("saved workspace check preserves inputs and maps diagnostics and safe fixes
     const d = {at, rule: "name", message: "Invalid name", declared: option(null), required: option("identifier"),
                related: [{at, role: "use"}],
                fixes: [{applicability: {tag: "Safe"}, edits}, {applicability: {tag: "Maybe"}, edits}]};
-    return answer([member("ws"), {...member("ws/place", "keld.hirsel.ai/mosaic@1"), diagnostics: [d], dropped: 1n}, invitationMember()]);
+    return answer([member("ws"), {...member("ws/place", "keld.hirsel.ai/mosaic@1"), diagnostics: [d], dropped: 1n}, assetsMember()]);
   }};
   const result = await checkRevision(client, compiler, "saved");
   assert.equal(result.rev, "saved");
@@ -207,7 +207,7 @@ test("a stopped check never reads the next workspace or returns a partial verdic
   const compiler = {async call() {
     calls++;
     controller.abort();
-    return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), invitationMember()]);
+    return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), assetsMember()]);
   }};
   await assert.rejects(checkRevision(client, compiler, "saved", options), {code: "cancelled"});
   assert.deepEqual(progress, [{index: 1, total: 2, workspace: "mosaic"}]);
@@ -230,7 +230,7 @@ test("a missing member, a failed workspace or a malformed file cannot produce a 
   assert.equal(report.members.at(-1).coverage, "unavailable");
   data.set("broken/hirsel.lock", bytes("truncated"));
   const broken = await checkRevision(client, {async call() { throw new Error("Missing root"); }}, "saved");
-  assert.deepEqual(broken.members.map(m => m.package), ["mosaic/ (workspace)", "keld.hirsel.ai/mosaic@1", invitations, "broken/"]);
+  assert.deepEqual(broken.members.map(m => m.package), ["mosaic/ (workspace)", "keld.hirsel.ai/mosaic@1", assets, "broken/"]);
   assert.ok(broken.members.every(m => m.coverage === "unavailable"));
   assert.ok(broken.members.some(m => m.reason === "Missing root"));
 });
@@ -242,7 +242,7 @@ test("a worker refusal retains every declared agent entry and the successful sib
   data.set("agents/hirsel.lock", lock);
   const compiler = {async call(name, request) {
     if (request.roots.length !== 1) throw new Error("Compiler limit reached (wall).");
-    return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), invitationMember()]);
+    return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), assetsMember()]);
   }};
   const report = await checkRevision(client, compiler, "saved");
   const unavailable = report.members.filter(row => row.coverage === "unavailable");
@@ -270,7 +270,7 @@ test("input refusal after reading the lock cannot silently erase a member", asyn
 test("a complete directory with the wrong identity cannot yield a clean verdict", async () => {
   const {client} = await fixture();
   const report = await checkRevision(client, {call: async () =>
-    answer([member("ws"), member("ws/place", "other/hub@1"), invitationMember()])}, "saved");
+    answer([member("ws"), member("ws/place", "other/hub@1"), assetsMember()])}, "saved");
   assert.equal(report.members.length, 3);
   assert.ok(report.members.every(m => m.coverage === "unavailable" && /identity/.test(m.reason)));
 });
@@ -279,7 +279,7 @@ test("unexpected and duplicate coverage rows cannot yield a clean verdict", asyn
   const {client} = await fixture();
   for (const extra of ["ws/outside", "ws/place"]) {
     const report = await checkRevision(client, {call: async () => answer([
-      member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), invitationMember(), member(extra),
+      member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), assetsMember(), member(extra),
     ])}, "saved");
     assert.equal(report.members.length, 3);
     assert.ok(report.members.every(row => row.coverage === "unavailable"));
@@ -296,10 +296,10 @@ test("symbol queries use the nearest saved lock and preserve native site byte of
     assert.equal(method, "analyze");
     assert.equal(request.include_tests, true);
     assert.deepEqual(request.changes, []);
-    assert.deepEqual(request.roots, [issuer]);
+    assert.deepEqual(request.roots, [assetsRoot]);
     assert.deepEqual(request.members.map(m => m.directory), ["ws", "ws/place"]);
     calls.push(...request.queries);
-    return [{...answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), invitationMember()])[0],
+    return [{...answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), assetsMember()])[0],
       resolution: {tag: "Resolved"}, definition: option(name),
       sites: [{path: "ws/place/main.hirsel", start: 3n, end: 5n, definition: name},
               {path: "@inert/lib.hirsel", start: 0n, end: 1n, definition: name}],
@@ -369,8 +369,8 @@ test("a failed Keld workspace leaves both sibling inventories complete", async (
   data.set("other/hirsel.lock", nested);
   const compiler = {async call(method, request) {
     if (request.roots.length === roots.length) throw new Error("Compiler limit reached (wall).");
-    assert.deepEqual(request.roots, [issuer]);
-    return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), invitationMember()]);
+    assert.deepEqual(request.roots, [assetsRoot]);
+    return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), assetsMember()]);
   }};
   const {members} = await checkRevision(client, compiler, "saved");
   assert.equal(members.length, names.size + 6);
@@ -392,7 +392,7 @@ test("a draft check applies unsaved puts and deletions over the saved snapshot a
     const at = {file: "ws/place/main.hirsel", line: 2n, column: 4n, end_line: 2n, end_column: 5n};
     const d = {at, rule: "name", message: "Invalid name", declared: option(null), required: option(null),
                related: [], fixes: [{applicability: {tag: "Safe"}, edits: [{at, text: "y"}]}]};
-    return answer([member("ws"), {...member("ws/place", "keld.hirsel.ai/mosaic@1"), diagnostics: [d]}, invitationMember()]);
+    return answer([member("ws"), {...member("ws/place", "keld.hirsel.ai/mosaic@1"), diagnostics: [d]}, assetsMember()]);
   }};
   const result = await checkDraft(client, compiler, "saved", [
     {path: "mosaic/place/main.hirsel", kind: "file", bytes: edited},
@@ -425,7 +425,7 @@ test("draft bytes are pinned before reads and a broken sibling stays visible wit
   const calls = [];
   const checking = checkDraft(client, {async call(name, request) {
     calls.push(request.changes);
-    return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), invitationMember()]);
+    return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), assetsMember()]);
   }}, "saved", [
     {path: "mosaic/place/main.hirsel", kind: "file", bytes: edits},
     {path: "broken/main.hirsel", kind: "file", bytes: bytes("fn broken()")},
@@ -440,7 +440,7 @@ test("a draft the saved inventory cannot answer is refused before the compiler s
   const {client, data} = await fixture();
   data.set("mosaic/stray.hirsel", bytes("fn stray()"));
   let calls = 0;
-  const compiler = {async call() { calls++; return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), invitationMember()]); }};
+  const compiler = {async call() { calls++; return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), assetsMember()]); }};
   const put = (path, extra) => ({path, kind: "file", bytes: bytes("fn x()"), ...extra});
   const refusals = [
     [[put("mosaic/hirsel.lock")], /lock/],
@@ -473,9 +473,9 @@ test("Dev advertises draft checks only with a compiler and never writes to the C
   const wire = {state: () => "open", async call(name) { throw new Error("unexpected Codebase call " + name); },
                 async close() {}};
   const compiler = {async call(name, request) {
-    if (name === "inspect_lock") return {members: [["place", "keld.hirsel.ai/mosaic@1"]], pins: [[issuer, invitations]]};
+    if (name === "inspect_lock") return {members: [["place", "keld.hirsel.ai/mosaic@1"]], pins: [[assetsRoot, assets]]};
     assert.equal(request.changes.length, 1);
-    return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), invitationMember()]);
+    return answer([member("ws"), member("ws/place", "keld.hirsel.ai/mosaic@1"), assetsMember()]);
   }};
   const dev = Object.assign(new Dev(wire, "owner", "Dev", compiler), {revision: client.revision, file: client.file});
   assert.ok((await dev.session()).operations.includes("compiler.draft"));
@@ -486,7 +486,7 @@ test("Dev advertises draft checks only with a compiler and never writes to the C
   ], members: [
     {workspace: "mosaic", package: "mosaic/ (workspace)", coverage: "complete", reason: undefined},
     {workspace: "mosaic", package: "keld.hirsel.ai/mosaic@1", coverage: "complete", reason: undefined},
-    {workspace: "mosaic", package: invitations, coverage: "complete", reason: undefined},
+    {workspace: "mosaic", package: assets, coverage: "complete", reason: undefined},
   ]});
 });
 

@@ -37,7 +37,7 @@ async function connected(t, role, handle, timeout = 1000) {
   const {port1, port2} = new MessageChannel();
   t.after(() => { port1.close(); port2.close(); });
   port2.onmessage = ({data}) => {
-    if (data.op === "open") return port2.postMessage({id: data.id, value: {role, board: board(0n)}});
+    if (data.op === "open") return port2.postMessage({id: data.id, value: {board: board(0n), ...(role && {role})}});
     if (data.op !== "close") handle(data, port2);
   };
   const session = new Session(await openBoard(port1, timeout), {device: "tablet"});
@@ -56,7 +56,7 @@ function event(session, when) {
 
 test("a board push cannot confirm a lost stroke and a retry recovers the identical request", async t => {
   let first, retry;
-  const session = await connected(t, "guest", (data, port) => {
+  const session = await connected(t, undefined, (data, port) => {
     if (!first) {
       first = data;
       port.postMessage({op: "board", value: board(1n, 4)});
@@ -135,7 +135,6 @@ test("owner replay crosses page boundaries and an undo before the reply retires 
 test("a stale stroke keeps a competing colour and gives the remaining cells a fresh request", async () => {
   const calls = [];
   const session = await new Session({
-    role: "guest",
     watchBoard(next) { next(board(0n)); return () => {}; },
     async stroke(args) {
       calls.push(args);

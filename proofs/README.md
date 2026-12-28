@@ -12,15 +12,15 @@ store populated. Keep installed tests separate from tests using local doubles.
 | Hub | Publication reply disappears or an upgrade leaves a stale observation | [Receipt readback, saved upgrade and reopen](../os/hub/laws.hirsel) | [Lean](lean/Hub.lean) |
 | Accounts | A delayed edit clears usage, a duplicate claim spends twice, or renewal bypasses a disconnect | [Ledger](../accounts/place/tests.hirsel), [generation](../accounts/place/generation_tests.hirsel), [synthetic renewal](../accounts/place/renewal_tests.hirsel), [reconnect](../tests/accounts-ui.test.mjs) | [TLA+ allowance model](tla/Allowance.tla) |
 | Agents | An agent credential reaches another agent, or a link silently selects a different proposal | [Manager](../agents/manager/tests.hirsel), [author](../agents/session/author.hirsel), [Conversation and optional Dev](../tests/conversation-ui-browser.mjs) | Compare exact issuer, agent name, revision, generation and proposal in the relevant test |
-| Mosaic | A retry commits twice, a guest reads owner history, or a lost reply looks successful | [Store and power cuts](../mosaic/place/laws.hirsel), [browser session](../tests/mosaic.test.mjs) | Two stale artists compared with an independent array model |
+| Mosaic | A retry commits twice, a read uses the wrong grant, or a lost reply looks successful | [Store and power cuts](../mosaic/place/laws.hirsel), [browser session](../tests/mosaic.test.mjs) | Two stale artists compared with an independent array model |
 
 ## Essentials source check
 
 Prepare the [frozen inputs](../README.md#frozen-inputs) and assemble the
 [Essentials bundle](../bundle/README.md). Run `node tests/acceptance.mjs frozen`
 to inspect the two App definitions. The [browser test](../tests/essentials.browser.mjs)
-checks presentation with synthetic services. The [two-host journey](../docs/showcase.md)
-tracks installed observations separately.
+checks presentation with synthetic services. The [two-host adapter](../tests/journey-hosts/README.md)
+checks installation separately.
 
 ## Seeded native checks
 
@@ -40,7 +40,7 @@ hirsel test --all agents/manager --frozen --grant Clock --grant Random --grant N
   --filter only_pinned_apps
 hirsel test --all mosaic/place --frozen --grant Clock --grant Random --grant Tasks --sim --seeds 8 -j 2 \
   --filter strokes_are_guarded --filter two_stale_artists \
-  --filter invitations_through_first_use --filter stroke_receipts
+  --filter drawing_grants_replay --filter stroke_receipts
 ```
 
 The Codebase and Accounts races enumerate orderings inside each test.
@@ -64,7 +64,7 @@ For a new invariant, exercise a successful history and verify that a broken
 transition in a scratch copy yields a counterexample. Both techniques reason
 about hand-written models. The native tests exercise the implementation.
 
-## Browser journeys
+## Browser checks
 
 Use the Hirsel CLI on PATH for lock inspection and a sandbox-capable Chromium
 installation. Set `CHROME` to its executable if outside the default location.
@@ -105,8 +105,8 @@ installed access remain unverified.
 
 Hirsel `b25bb45e` joins launcher pairing to a durable, single-use Catalog
 claim. Use the existing `hirsel host pair` flow (`HOPAIR03`). A lost final
-reply can leave the key enrolled. Recover with a fresh invitation for the
-same key. Never replay the old invitation. Check operator enrollment,
+reply can leave the key enrolled. Repeat pairing for the same key with a
+fresh claim. Check operator enrollment,
 pinned web access and app consent separately.
 
 A successful local login identifies the Catalog. Verify pairing independently
@@ -201,8 +201,8 @@ settles it.
 
 ## Installed acceptance
 
-The [showcase](../docs/showcase.md) records each installed observation.
-A blocked scene leaves its dependent scenes unverified.
+The [Mosaic restart check](../mosaic/web/README.md#check-a-restart) reads the
+board and history from a live installation.
 
 Use one matching Hirsel installation with the Places harness, compiler worker
 and checked images. Run loopback tests with isolated stores. A missing harness
