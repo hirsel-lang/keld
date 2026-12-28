@@ -1,0 +1,383 @@
+const CHECKS: String = "join restart update move drain fork restore lost-reply removed-key"
+
+const PICK: String = "/workspace/code/hirsel-briefs/tools/pick-box"
+
+const BUNDLE: String =
+    #|set -eo pipefail
+    #|git ls-files -z | tar --null -T - -cf - out/keld-two-hosts
+
+const BOOT: String =
+    #|set -eu
+    #|umask 077
+    #|test "$(hostname)" = "$box"
+    #|printf '%s\n' "$(head -1 /proc/sys/kernel/random/boot_id)"
+    #|mkdir -p "$HOME/.cache/hirsel-scratch"
+    #|cd "$HOME/.cache/hirsel-scratch"
+    #|job=$(mktemp -d "$PWD/keld-two-hosts.XXXXXXXX")
+    #|trap 'rm -rf -- "${job:?}"' EXIT
+    #|trap 'exit 1' HUP INT TERM
+    #|cd "$job"
+    #|head -c "$size" > input.tar
+    #|test "$(stat -c %s input.tar)" = "$size"
+    #|tar -xf input.tar
+    #|rm input.tar
+    #|for kit in "$HOME/.cache/hirsel/self-host" "$HOME"/.cache/hirsel/self-host-kits/*; do
+    #|  [ -r "$kit/revision" ] && [ "$(head -1 "$kit/revision")" = "$revision" ] && break
+    #|done
+    #|kit=$(realpath "$kit")
+    #|test "$(head -1 "$kit/revision")" = "$revision"
+    #|printf '%s  %s\n' "$digest" "$kit/hirsel" | sha256sum --check --status
+    #|printf '%s\n' "${job##*/}"
+    #|mkdir -p home/.config/hirsel data run/hirsel tmp state
+    #|systemd-run --user --pipe --collect --wait --quiet --expand-environment=no \
+    #|  -p Delegate=yes -p DelegateSubgroup=hirsel-launcher -p RuntimeMaxSec=1200 \
+    #|  -p LimitNOFILE=65536 -p TimeoutStopSec=15 --working-directory="$job" -- bash -euc '
+    #|  p=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+    #|  [[ $p == */hirsel-launcher ]]
+    #|  p=${p%/hirsel-launcher}
+    #|  echo +memory +pids >"$p/cgroup.subtree_control"
+    #|  exec bwrap --die-with-parent --new-session --unshare-pid --unshare-user --uid 0 --gid 0 --cap-drop ALL \
+    #|    --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+    #|    --dev /dev --proc /proc --ro-bind /etc /etc --ro-bind /sys /sys --bind "$p" "$p" \
+    #|    --bind "$PWD" /job --bind "$1" "$1" --ro-bind "$2" /kit --clearenv \
+    #|    --setenv PATH /usr/bin:/bin --setenv HOME /job/home --setenv TMPDIR /job/tmp --setenv GROUP "$p" \
+    #|    --setenv HIRSEL_CACHE_DIR "$1" --setenv HIRSEL_MAX_JOBS 8 --setenv HIRSEL_OFFLINE 1 \
+    #|    --setenv HIRSEL_NO_RESIDENT 1 --setenv XDG_STATE_HOME /job/data \
+    #|    --setenv XDG_RUNTIME_DIR /job/run --setenv XDG_CONFIG_HOME /job/home/.config \
+    #|    --chdir /job -- /job/out/keld-two-hosts --host "$3"
+    #|' run "$HOME/.cache/hirsel" "$kit" "$port"
+
+fn random_text(s: System, n: u64) -> String {
+    let mut raw: Bytes = list.with_capacity(n)
+    host.random(s.random, mut raw)
+    std.hex.encode(raw)
+}
+
+fn emit(s: System, text: String) -> Result[(), String] waits {
+    stdout.write_line(s.out, text) ?=> |_| "cannot write result"
+    Ok(())
+}
+
+fn info(s: System, path: String, words: List[String]) -> Result[String, String] waits {
+    let answer = command(s, path, words, "")?
+    if answer.code != 0 {
+        return Error("cannot run \(path)")
+    }
+    Ok(clone(string.trim(answer.body)))
+}
+
+fn log(s: System, text: String) -> Result[(), String] waits {
+    let mut f = host.open(s.log, "out/keld-two-hosts.log", Append) ?=> |_| "log open"
+    std.file.write_all(mut f, string.as_bytes("\(host.mono_ns(s.clock) / 1000000u64) \(text)\n"))
+        ?=> |_| "log write"
+    host.close(take f) ?=> |_| "log close"
+    Ok(())
+}
+
+fn answer(s: System, mut remote: Child) -> Result[String, String] waits {
+    loop {
+        let reply = line(mut remote, deadline(s, 510))?
+        if let Some(step) = string.strip_prefix(reply, "+ ") {
+            log(s, step)?
+        } else if let Some(why) = string.strip_prefix(reply, "! ") {
+            return Error(clone(why))
+        } else {
+            return Ok(take reply)
+        }
+    }
+}
+
+fn ask(s: System, mut remote: Child, request: String) -> Result[(), String] waits {
+    send(mut remote, string.as_bytes("\(request)\n"), deadline(s, 5))?
+    if answer(s, mut remote)? != "ok" {
+        return Error("unexpected host answer")
+    }
+    Ok(())
+}
+
+fn machine(s: System, vars: Env, revision: String) -> Result[String, String] waits {
+    let boxes = match env.get(vars, "KELD_HOSTS") {
+        Ok(Some(name)) => clone(name),
+        Ok(None) => info(s, PICK, ["4"])?,
+        Error(_) => return Error("cannot read KELD_HOSTS"),
+    }
+    let mut at = 0u64
+    while let Some((box, next)) = string.next_split(boxes, at, "\n") {
+        at = next
+        if !list.contains(["bazelbox-02", "bazelbox-03", "bazelbox-04", "bazelbox-05"], box) {
+            continue
+        }
+        let reserved = command(s, "/usr/bin/grep", ["-qw", clone(box), "\(PICK).reserved"], "")?
+        if reserved.code != 1 {
+            continue
+        }
+        let available = command(
+            s,
+            "/usr/bin/ssh",
+            [
+                "-T",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=12",
+                clone(
+                    box,
+                ), "grep -qsx \(revision) .cache/hirsel/self-host/revision .cache/hirsel/self-host-kits/*/revision",
+            ],
+            "",
+        )?
+        if available.code == 0 {
+            return Ok(clone(box))
+        }
+    }
+    Error("no unreserved server with the pinned Hirsel revision")
+}
+
+fn connect(s: System, vars: Env, port: u64) -> Result[(String, Child), String] waits {
+    let Ok(Some(cli)) = env.get(vars, "HIRSEL") else {
+        return Error("set HIRSEL to the pinned kit executable")
+    }
+    let Some(dir) = string.strip_suffix(cli, "/hirsel") else {
+        return Error("invalid HIRSEL")
+    }
+    let revision = info(s, "/usr/bin/head", ["-1", "\(dir)/revision"])?
+    let sum = info(s, "/usr/bin/sha256sum", [clone(cli)])?
+    let Some((digest, _)) = string.split_once(sum, " ") else {
+        return Error("cannot identify compiler")
+    }
+    if string.byte_len(revision) != 40 || result.is_err(std.hex.decode_string(revision)) {
+        return Error("invalid kit revision")
+    }
+    let box = machine(s, vars, revision)?
+    let visitor = info(s, "/usr/bin/hostname", [])?
+    log(s, "server \(box) visitor \(visitor) kit \(revision)")?
+    let (code, take data) = capture(s, "/usr/bin/bash", ["-c", BUNDLE], "", 67108864u64)?
+    if code != 0 || list.is_empty(data) {
+        return Error("bundle failed, run from the Keld root")
+    }
+    let cmd = "revision=\(revision)\ndigest=\(digest)\nsize=\(list.len(data))\nbox=\(box)\nport=\(port)\n\(BOOT)"
+    let mut child = start(
+        s,
+        "/usr/bin/ssh",
+        [
+            "-T",
+            "-S", "out/keld-\(port).sock",
+            "-o",
+            "ControlMaster=no",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-o",
+            "ConnectTimeout=12",
+            "-L", "127.0.0.1:\(port):127.0.0.1:\(port)",
+            "-L", "127.0.0.1:\(port + 7):127.0.0.1:\(port + 1)",
+            clone(box),
+            cmd,
+        ],
+        true,
+        "",
+    )?
+    send(mut child, data, deadline(s, 60))?
+    Ok((take box, take child))
+}
+
+fn prepare(
+    s: System,
+    mut remote: Child,
+    box: String,
+    visitor: String,
+    port: u64,
+    fleet: bool,
+    mut peer: Option[Peer],
+) -> Result[(), String] waits {
+    let boot = line(mut remote, deadline(s, 15))?
+    if boot == info(s, "/usr/bin/head", ["-1", "/proc/sys/kernel/random/boot_id"])?
+        || string.byte_len(boot) != 36 {
+        return Error("need two different machines")
+    }
+    let job = line(mut remote, deadline(s, 15))?
+    if !string.starts_with(job, "keld-two-hosts.") || string.contains(job, "/") {
+        return Error("invalid server scratch")
+    }
+    let node = info(s, "/usr/bin/bash", ["-c", "command -v node"])?
+    let _ = info(
+        s,
+        "/usr/bin/scp",
+        ["-q", "-o", "BatchMode=yes", node, "\(box):.cache/hirsel-scratch/\(job)/node"],
+    )?
+    if fleet {
+        send(mut remote, b"fleet\n", deadline(s, 5))?
+        peer = Some(join_fleet(s, mut remote, box, port)?)
+    } else {
+        send(mut remote, b"directory\n", deadline(s, 5))?
+    }
+    if answer(s, mut remote)? != "built" {
+        return Error("guestbook client unavailable")
+    }
+    let _ = info(
+        s,
+        "/usr/bin/scp",
+        [
+            "-q",
+            "-o",
+            "BatchMode=yes", "\(box):.cache/hirsel-scratch/\(job)/visitor",
+            clone(visitor),
+        ],
+    )?
+    if answer(s, mut remote)? != "ready" {
+        return Error("guestbook unavailable")
+    }
+    Ok(())
+}
+
+fn report(
+    s: System,
+    name: String,
+    result: Result[String, String],
+    start_ns: u64,
+) -> Result[bool, String] waits {
+    let elapsed = (host.mono_ns(s.clock) - start_ns) / 1000000u64
+    let summary = match result {
+        Ok(reason) => "pass \(elapsed)ms \(reason)",
+        Error(why) => {
+            if let Some(reason) = string.strip_prefix(why, "blocked ") {
+                "blocked \(elapsed)ms \(reason)"
+            } else {
+                "fail \(elapsed)ms \(why)"
+            }
+        },
+    }
+    log(s, "\(name) \(summary)")?
+    emit(s, "\(name) \(summary)")?
+    Ok(core.result.is_ok(result))
+}
+
+fn run(s: System, vars: Env, check: String, seed: u64) -> Result[bool, String] waits {
+    let mut choices: List[
+        String,
+    ] = ["join", "lost-reply", "removed-key", "fork", "restore", "restart", "update"]
+    if check != "all" {
+        if !list.contains(choices, check) && check != "move" && check != "drain" {
+            return Error("expected all or one of \(CHECKS)")
+        }
+        choices = [clone(check)]
+    }
+    log(s, "begin \(check) seed \(seed)")?
+    let mut green = session(s, vars, choices, seed)?
+    if check == "all" {
+        for name in ["move", "drain"] {
+            if !session(s, vars, [clone(name)], seed)? {
+                green = false
+            }
+        }
+    }
+    Ok(green)
+}
+
+fn session(s: System, vars: Env, choices: List[String], seed: u64) -> Result[bool, String] waits {
+    let started = host.mono_ns(s.clock)
+    let port = 20000u64 + (int.parse_uint(random_text(s, 2), 16) ?=> |_| "invalid port") % 30000u64
+    let (box, take connected) = match connect(s, vars, port) {
+        Ok(take pair) => take pair,
+        Error(why) => {
+            for name in choices {
+                let _ = report(s, name, Error(clone(why)), started)?
+            }
+            return Ok(false)
+        },
+    }
+    let mut remote = take connected
+    let visitor = "out/visit-\(random_text(s, 8))"
+    let mut peer: Option[Peer] = None
+    let fleet = choices[0] == "move" || choices[0] == "drain"
+    let setup = prepare(s, mut remote, box, visitor, port, fleet, mut peer)
+    let mut green = true
+    let mut book = Book(
+        visitor: clone(visitor),
+        hub: "127.0.0.1:\(port + 7)",
+        edge: "127.0.0.1:\(port)",
+        seed,
+        edition: 1,
+        lines: [],
+    )
+    for i in 0u64 .. list.len(choices) {
+        let name = view choices[i]
+        let from = if i == 0 {
+            started
+        } else {
+            host.mono_ns(s.clock)
+        }
+        let mut outcome = match setup {
+            Ok(()) => exercise(s, mut remote, mut book, name, mut peer, port),
+            Error(why) => Error(clone(why)),
+        }
+        if i + 1 == list.len(choices) {
+            if let Some(mut other) = peer {
+                if !close_peer(s, mut other) {
+                    outcome = Error("peer teardown failed")
+                }
+            }
+            remote.input = None
+            let stopped = status(mut remote, deadline(s, 45))
+            let removed = host.remove(s.log, visitor)
+            if stopped != Ok(0u8) || (result.is_ok(setup) && result.is_err(removed)) {
+                log(s, "teardown failed")?
+                if result.is_ok(outcome) {
+                    outcome = Error("teardown failed")
+                }
+            }
+        }
+        if !report(s, name, outcome, from)? {
+            green = false
+        }
+    }
+    Ok(green)
+}
+
+pub fn main(
+    argv: Args,
+    net: Net,
+    clock: Clock,
+    random: Random,
+    exec: HostExec,
+    input: Stdin,
+    out: Stdout,
+    dir: Dir,
+    vars: Env,
+) -> Result[(), Exit] waits {
+    let s = System(run: exec, clock, random, out, log: dir)
+    let Some(check) = args.get(argv, 0) else {
+        return Error(Exit(status: 64u8))
+    }
+    let arg = if let Some(n) = args.get(argv, 1) {
+        clone(n)
+    } else {
+        "0"
+    }
+    let Ok(seed) = int.parse_uint(arg, 10) else {
+        return Error(Exit(status: 64u8))
+    }
+    if check == "--founder" || check == "--peer" {
+        relay(net, clock, check == "--founder", seed) ?=> |_| Exit(status: 1u8)
+        return Ok(())
+    }
+    if check == "--host" {
+        if let Error(why) = serve(s, input, seed) {
+            let _ = emit(s, "! \(why)")
+            return Error(Exit(status: 1u8))
+        }
+        return Ok(())
+    }
+    if args.len(argv) > 2 {
+        return Error(Exit(status: 64u8))
+    }
+    match run(s, vars, check, seed) {
+        Ok(true) => Ok(()),
+        Ok(false) => Error(Exit(status: 1u8)),
+        Error(why) => {
+            let _ = emit(s, "\(check) fail \(why)")
+            Error(Exit(status: 1u8))
+        },
+    }
+}

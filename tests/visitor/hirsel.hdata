@@ -27,15 +27,6 @@ pkg_v1.Package(
                 ],
             ),
         ),
-        (
-            "guestbook",
-            Path(
-                package: "local/guestbook",
-                major: 1,
-                path: "../../guestbook",
-                authority: [Dir, Net, Clock, Random, Stderr, Tasks, Args, Places, Telemetry],
-            ),
-        ),
     ],
     program: Some(Program(
         grants: Some([

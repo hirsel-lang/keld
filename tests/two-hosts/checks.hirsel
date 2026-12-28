@@ -1,0 +1,234 @@
+type Book {
+    visitor: String,
+    hub: String,
+    edge: String,
+    seed: u64,
+    edition: u64,
+    lines: List[String]
+}
+
+fn visit(s: System, book: Book, key: String, args: List[String]) -> Result[Child, String] waits {
+    let output = "exec \"$@\" 2>&1"
+    let mut words: List[
+        String,
+    ] = [
+        "-c",
+        output,
+        "visit",
+        clone(book.visitor),
+        clone(book.hub),
+        clone(book.hub),
+        clone(book.edge),
+    ]
+    for arg in args {
+        list.push(mut words, clone(arg))
+    }
+    let mut child = start(s, "/usr/bin/bash", words, true, "")?
+    send(mut child, string.as_bytes(key), deadline(s, 5))?
+    child.input = None
+    Ok(take child)
+}
+
+type Line: codec {
+    author: Bytes,
+    text: String
+}
+
+type Page: codec {
+    edition: u64,
+    from: u64,
+    lines: List[Line]
+}
+
+fn page(book: Book, body: String) -> Result[(), String] {
+    let format: std.json.Format[Page] = std.json.typed() ?=> |_| "cannot describe guestbook page"
+    let page = std.json.from_string(format, body, 1048576u64) ?=> |_| "invalid guestbook page"
+    if page.edition != book.edition {
+        return Error("unexpected edition")
+    }
+    if page.from != 0 || list.len(page.lines) != list.len(book.lines) {
+        return Error("missing or duplicate lines")
+    }
+    for i in 0u64 .. list.len(book.lines) {
+        if page.lines[i].text != book.lines[i] || page.lines[i].author != b"friend" {
+            return Error("wrong line or author at \(i)")
+        }
+    }
+    Ok(())
+}
+
+fn visitor_result(reply: Reply, verb: String) -> Result[(), String] {
+    if reply.code != 0 {
+        let why = string.trim(reply.body)
+        for known in [
+            "the Hub refused this key",
+            "the Hub did not answer",
+            "no open_app answer",
+            "open_app registry conflict",
+            "open_app registry denied",
+            "open_app registry unavailable",
+            "open_app registry gone",
+            "open_app registry exposed",
+            "open_app registry busy",
+            "open_app registry full",
+            "open_app registry unpublished",
+            "open_app registry waited",
+            "open_app registry in doubt",
+            "open_app registry request too large",
+            "open_app stale",
+            "open_app busy",
+            "this key does not open that app",
+            "the app refused this key",
+            "the app refused this call",
+            "the connection ended before the answer",
+            "no app answered",
+            "unreadable answer",
+            "this key may not make that call",
+        ] {
+            if why == known {
+                return Error("visitor \(verb) failed, \(known)")
+            }
+        }
+        return Error("visitor \(verb) exited \(reply.code)")
+    }
+    Ok(())
+}
+
+fn read_book(s: System, book: Book, key: String) -> Result[(), String] waits {
+    let reply = answered(collect(s, visit(s, book, key, ["read", "0"])?, 65536))?
+    visitor_result(reply, "read")?
+    page(book, reply.body)?
+    log(s, "read \(list.len(book.lines)) lines in edition \(book.edition)")
+}
+
+fn add(
+    s: System,
+    mut book: Book,
+    key: String,
+    name: String,
+    lose: bool,
+) -> Result[(), String] waits {
+    let at = list.len(book.lines)
+    let text = "\(name)-\(book.seed)"
+    let digest = std.sha256.hex(string.as_bytes(text))
+    let words: List[String] = ["add", clone(string.slice(digest, 0, 32)), clone(text)]
+    list.push(mut book.lines, clone(text))
+    if lose {
+        let mut discard = clone(words)
+        discard[0] = "lose-answer"
+        let lost = answered(collect(s, visit(s, book, key, discard)?, 4096))?
+        if lost.code != 1 || string.trim(lost.body) != "add answer discarded" {
+            return Error("could not discard the first answer")
+        }
+        read_book(s, book, key)?
+    }
+    let added = answered(collect(s, visit(s, book, key, words)?, 4096))?
+    visitor_result(added, "add")?
+    let format: std.json.Format[u64] = std.json.typed() ?=> |_| "cannot describe position"
+    let position = std.json.from_string(format, added.body, 65536u64) ?=> |_| "invalid add answer"
+    if position != at {
+        return Error("add returned wrong position")
+    }
+    read_book(s, book, key)
+}
+
+fn give(s: System, mut remote: Child, name: String) -> Result[String, String] waits {
+    let key = random_text(s, 24)
+    let hash = std.sha256.hex(string.as_bytes(key))
+    ask(s, mut remote, "\(name) \(hash)")?
+    Ok(take key)
+}
+
+fn remove(s: System, mut remote: Child, book: Book, key: String) -> Result[String, String] waits {
+    let other = give(s, mut remote, "other")?
+    read_book(s, book, other)?
+    let mut watcher = visit(s, book, key, ["follow", "0"])?
+    page(book, line(mut watcher, deadline(s, 10))?)?
+    let start = host.mono_ns(s.clock)
+    let end = deadline(s, 15)
+    ask(s, mut remote, "remove")?
+    let why = line(mut watcher, end) ?=> |_| "open connection did not end within 15 seconds"
+    if why != "the connection ended before the answer" || status(mut watcher, end)? != 1 {
+        return Error("no closure of the open connection")
+    }
+    let ms = (host.mono_ns(s.clock) - start) / 1000000u64
+    let fresh = answered(collect(s, visit(s, book, key, ["read", "0"])?, 4096))?
+    if fresh.code != 1 || string.trim(fresh.body) != "the Hub refused this key" {
+        return Error("new connection lacked an explicit key refusal")
+    }
+    read_book(s, book, other)?
+    Ok("open connection ended in \(ms)ms, reconnect refused, other key reads")
+}
+
+fn exercise(
+    s: System,
+    mut remote: Child,
+    mut book: Book,
+    name: String,
+    mut peer: Option[Peer],
+    port: u64,
+) -> Result[String, String] waits {
+    log(s, "begin \(name)")?
+    let key = give(s, mut remote, "friend")?
+    add(s, mut book, key, name, false)?
+    match name {
+        "join" => Ok("guest added and read its line"),
+        "restart" => {
+            ask(s, mut remote, "restart")?
+            read_book(s, book, key)?
+            Ok("same key and lines after restart")
+        },
+        "update" => {
+            ask(s, mut remote, "update")?
+            book.edition = 2
+            let end = host.mono_ns(s.clock) + 10000000000u64
+            loop {
+                match read_book(s, book, key) {
+                    Ok(()) => return Ok("edition 2 serves the same lines"),
+                    Error(
+                        "visitor read failed, open_app registry busy",
+                    ) if host.mono_ns(s.clock) < end => {
+                        log(s, "waiting for exposure after upgrade")?
+                        std.clock.sleep_ns(s.clock, 250000000u64)
+                    },
+                    Error(why) => {
+                        if string.starts_with(why, "visitor read failed, open_app registry ") {
+                            return Error("blocked same Place upgraded, \(why)")
+                        }
+                        return Error(clone(why))
+                    },
+                }
+            }
+        },
+        "lost-reply" => {
+            add(s, mut book, key, "retry", true)?
+            Ok("committed before retry, exactly one line after retry")
+        },
+        "removed-key" => remove(s, mut remote, book, key),
+        "move" | "drain" => {
+            send(mut remote, string.as_bytes("\(name)\n"), deadline(s, 5))?
+            let place = answer(s, mut remote)?
+            if let Some(mut other) = peer {
+                ask(s, mut other.node, place)?
+            } else {
+                return Error("missing second host")
+            }
+            if answer(s, mut remote)? != "ok" {
+                return Error("drain incomplete")
+            }
+            book.hub = "127.0.0.1:\(port + 1)"
+            book.edge = "127.0.0.1:\(port + 5)"
+            read_book(s, book, key)?
+            Ok("node 1 drained, same key and lines on node 2")
+        },
+        "fork" => {
+            ask(s, mut remote, name)?
+            Error("fork result unavailable")
+        },
+        "restore" => {
+            ask(s, mut remote, "restore")?
+            Ok("adopted on a clean host with identical lines")
+        },
+        _ => Error("unknown check"),
+    }
+}

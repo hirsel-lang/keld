@@ -52,6 +52,9 @@ another one.
 
 ## Checks
 
+The [two-host check](tests/two-hosts/README.md) installs the
+[guestbook](guestbook/app.hirsel) on one machine and visits it from another.
+
 Choose the command for the changed package. The [verification guide](proofs/README.md)
 lists simulations and browser checks. A test run must approve every grant its
 package's tests declare, and one that lacks a grant names it.

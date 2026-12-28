@@ -1,6 +1,6 @@
 pub fn compose() -> app.App {
-    let guestbook = app.place("guestbook", "guestbook")
-    let shelf = app.place("shelf", "guestbook")
+    let guestbook = app.place("guestbook", "place")
+    let shelf = app.place("shelf", "place")
     let apps = app.configuration("apps")
     app.new(
         "guestbook",

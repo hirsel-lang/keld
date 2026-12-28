@@ -1,0 +1,22 @@
+pkg_v1.Workspace(
+    members: [],
+    root_package: Some(Package(
+        name: "local/keld_two_hosts",
+        version: "1.0.0",
+        min_hirsel: "0.6.0",
+        charge: ChargeV1,
+        sources: [("main.hirsel", "main"), ("process.hirsel", "main"), ("host.hirsel", "main"), ("checks.hirsel", "main"), ("recovery.hirsel", "main"), ("fleet.hirsel", "main")],
+        dependencies: [
+            ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ],
+        program: Some(Program(grants: Some([
+            Args, Clock, Random, HostExec, Stdin, Stdout, Dir("."),
+            Net(Listen(cidr: "127.0.0.0/8", first_port: 1, last_port: 65535)),
+            Net(Connect(cidr: "127.0.0.0/8", first_port: 1, last_port: 65535)),
+            Net(UdpBind(cidr: "127.0.0.0/8", first_port: 1, last_port: 65535)),
+            Net(UdpSend(cidr: "127.0.0.0/8", first_port: 1, last_port: 65535)),
+            Env(["HIRSEL", "KELD_HOSTS"]),
+        ]))),
+        build: Some(Build(root_limit: Some(268435456))),
+    )),
+)

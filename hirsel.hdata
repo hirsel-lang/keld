@@ -17,7 +17,6 @@ pkg_v1.Workspace(
         "dev/codebase/served",
         "dev/codebase/cli",
         "owner",
-        "guestbook",
         "tests/visitor",
     ],
     dependencies: Some([

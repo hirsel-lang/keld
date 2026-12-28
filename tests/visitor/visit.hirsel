@@ -30,11 +30,59 @@ fn find_app(r: Reach, app: Bytes) -> Result[hub.main.Opened, String] waits {
         None,
         30000u64,
     )
-        ?=> |_| "the Hub refused this key or did not answer"
+        ?=> |why| {
+            if let ConnectDenied | Unbound(_) = why {
+                "the Hub refused this key"
+            } else {
+                "the Hub did not answer"
+            }
+        }
     let reply = runner.client.call(mut client, hub.main.open_app_entry(), clone(app), WITHIN_MS)
     runner.client.close(take client)
-    let Ok(Replied(answer: Returned(Ok(take opened)), ..)) = take reply else {
+    if let Ok(Replied(answer: Returned(Error(why)), ..)) = view reply {
+        if let Registry(Conflict) = why {
+            return Error("open_app registry conflict")
+        }
+        if let Registry(Denied) = why {
+            return Error("open_app registry denied")
+        }
+        if let Registry(Unavailable) = why {
+            return Error("open_app registry unavailable")
+        }
+        if let Registry(Gone) = why {
+            return Error("open_app registry gone")
+        }
+        if let Registry(Exposed(_)) = why {
+            return Error("open_app registry exposed")
+        }
+        if let Registry(Busy) = why {
+            return Error("open_app registry busy")
+        }
+        if let Registry(Full(_)) = why {
+            return Error("open_app registry full")
+        }
+        if let Registry(Unpublished) = why {
+            return Error("open_app registry unpublished")
+        }
+        if let Registry(Waited(_)) = why {
+            return Error("open_app registry waited")
+        }
+        if let Registry(InDoubt) = why {
+            return Error("open_app registry in doubt")
+        }
+        if let Registry(RequestTooLarge) = why {
+            return Error("open_app registry request too large")
+        }
+        if let Stale = why {
+            return Error("open_app stale")
+        }
+        if let Busy = why {
+            return Error("open_app busy")
+        }
         return Error("this key does not open that app")
+    }
+    let Ok(Replied(answer: Returned(Ok(take opened)), ..)) = take reply else {
+        return Error("no open_app answer")
     }
     Ok(take opened)
 }
@@ -83,7 +131,7 @@ fn visit(r: Reach, app: hub.main.Opened, entry: String) -> Result[Visit, String]
     Ok(Visit(line: take line, names: take names))
 }
 
-fn ask[A: codec, R: codec](mut v: Visit, arg: A) -> Result[R, String] waits {
+fn request[A: codec](mut v: Visit, arg: A) -> Result[runner.Frame, String] waits {
     let codec: std.codec.Codec[A] = std.codec.of()
     let mut raw: Bytes = []
     std.codec.encode(codec, mut raw, arg) ?=> |_| "unsendable argument"
@@ -97,6 +145,11 @@ fn ask[A: codec, R: codec](mut v: Visit, arg: A) -> Result[R, String] waits {
                 | Eof
                 | Busy => "the connection ended before the answer",
         }
+    Ok(take reply)
+}
+
+fn ask[A: codec, R: codec](mut v: Visit, arg: A) -> Result[R, String] waits {
+    let reply = request(mut v, arg)?
     let Batch(_, _, _, take groups, _, take local, _, _, _) = take reply else {
         return Error("the app refused this call")
     }

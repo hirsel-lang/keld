@@ -1,8 +1,9 @@
 type System {
     run: HostExec,
     clock: Clock,
+    random: Random,
     out: Stdout,
-    err: Stderr
+    log: Dir
 }
 
 type Child {
@@ -44,10 +45,7 @@ fn start(
             Null
         },
         stdout: Pipe,
-        // Keep CLI diagnostics visible for one-shot commands as well as the
-        // line-oriented worker.  The install adapter's stderr is its
-        // diagnostic channel, while stdout remains the protocol stream.
-        stderr: Inherited,
+        stderr: Null,
         foreground: false,
     )
     let Spawned(
@@ -120,7 +118,7 @@ fn capture(
 
 fn collect(s: System, take child: Child, limit: u64) -> Result[(u8, Bytes), String] waits {
     let mut child = take child
-    let until = deadline(s, 660)
+    let until = deadline(s, 480)
     while read_more(mut child, until, limit)? {}
     let code = status(mut child, until)?
     let Child(buffer: take body, ..) = take child

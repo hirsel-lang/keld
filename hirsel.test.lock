@@ -285,13 +285,6 @@ pkg_v1.Lock(
             ),
             edges: ["hirsel.ai/codebase@1", "jwtbind@1", "local/codebase_place@1", "runner@1", "std@1", "store@1"],
         )),
-        ("local/guestbook@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "guestbook",
-            ),
-            edges: ["runner@1", "std@1", "store@1"],
-        )),
         ("local/hub@1", LockRow(
             kind: Member(
                 version: "1.0.0",
@@ -332,7 +325,7 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "tests/visitor",
             ),
-            edges: ["local/guestbook@1", "local/hub@1", "runner@1", "std@1"],
+            edges: ["local/hub@1", "runner@1", "std@1"],
         )),
         ("platform@1", LockRow(
             kind: Toolchain,

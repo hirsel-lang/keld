@@ -1,5 +1,26 @@
+type Entry: codec {
+    id: Bytes,
+    text: String
+}
+
+type Line: codec {
+    author: Bytes,
+    text: String
+}
+
+type Page: codec {
+    edition: u64,
+    from: u64,
+    lines: List[Line]
+}
+
+type Limit: codec {
+    key: Bytes,
+    newest: Option[u64]
+}
+
 const USAGE: String =
-    "usage: guestbook-visit HUB_ADDR HUB_NAME APP_ADDR add ID_HEX TEXT | read AFTER | follow AFTER | limit KEY NEWEST|none < key"
+    "usage: guestbook-visit HUB_ADDR HUB_NAME APP_ADDR add|lose-answer ID_HEX TEXT | read AFTER | follow AFTER | limit KEY NEWEST|none < key"
 
 fn credential(input: Stdin) -> Result[Bytes, String] waits {
     let mut token: Bytes = list.with_capacity(4097u64)
@@ -48,23 +69,28 @@ fn run(
     )
     let app = find_app(r, b"guestbook")?
     match (words[3], list.len(words)) {
-        ("add", 6u64) => {
+        ("add", 6u64) | ("lose-answer", 6u64) => {
             let id = std.hex.decode_string(words[4]) ?=> |_| "invalid id"
             let mut v = visit(r, app, "main/add")?
-            let at: u64 = ask(mut v, guestbook.main.Entry(id: take id, text: clone(words[5])))?
+            let entry = Entry(id: take id, text: clone(words[5]))
+            if words[3] == "lose-answer" {
+                let _ = request(mut v, entry)?
+                return Error("add answer discarded")
+            }
+            let at: u64 = ask(mut v, entry)?
             json(at)
         },
         ("read", 5u64) => {
             let after = int.parse_uint(words[4], 10) ?=> |_| "AFTER is a number"
             let mut v = visit(r, app, "main/read")?
-            let page: guestbook.main.Page = ask(mut v, after)?
+            let page: Page = ask(mut v, after)?
             json(page)
         },
         ("follow", 5u64) => {
             let mut after = int.parse_uint(words[4], 10) ?=> |_| "AFTER is a number"
             let mut v = visit(r, app, "main/read")?
             loop {
-                let page: guestbook.main.Page = ask(mut v, after)?
+                let page: Page = ask(mut v, after)?
                 after = page.from + list.len(page.lines)
                 if !list.is_empty(page.lines) {
                     stdout.write_line(out, json(page)?) ?=> |_| "cannot write"
@@ -79,7 +105,7 @@ fn run(
                 Some(int.parse_uint(words[5], 10) ?=> |_| "NEWEST is a number")
             }
             let mut v = visit(r, app, "main/limit")?
-            let rule = guestbook.main.Limit(key: clone(string.as_bytes(words[4])), newest)
+            let rule = Limit(key: clone(string.as_bytes(words[4])), newest)
             let _: () = ask(mut v, rule)?
             Ok("limited")
         },

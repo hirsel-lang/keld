@@ -1,0 +1,4 @@
+pub fn compose() -> app.App {
+    let book = app.place("guestbook", "place")
+    app.new("restored", [app.host(book, app.Process), app.memory(book, 805306368u64)])
+}

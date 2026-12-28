@@ -1,0 +1,186 @@
+fn field(body: String, pointer: String) -> Result[String, String] {
+    region r {
+        let doc = std.json.parse(r, body) ?=> |_| "invalid CLI reply"
+        Ok(text_at(doc, pointer) ?=> |_| "missing \(pointer)")
+    }
+}
+
+fn rows(s: System, state: String, group: String) -> Result[String, String] waits {
+    let live = checked(
+        s, "read \(state) lines",
+        H,
+        ["store", "rows", "group:\(group)", "lines", "--state", clone(state), "--json"],
+    )?
+    region r {
+        let doc = std.json.parse(r, live) ?=> |_| "invalid rows"
+        let lines = std.json.pointer(doc, "/result/rows") ?=> |_| "missing rows"
+        if option.unwrap_or(std.json.array_len(lines), 0u64) == 0 {
+            return Error("empty backup source")
+        }
+        let mut data = string.new()
+        std.json.push_json(mut data, lines)
+        Ok(take data)
+    }
+}
+
+fn adopt(
+    s: System,
+    assembly: String,
+    expected: String,
+    receipt: String,
+) -> Result[(), String] waits {
+    let _ = checked(
+        s,
+        "prepare standalone guestbook",
+        "/usr/bin/cp",
+        ["tests/two-hosts/standalone.hirsel", "guestbook/standalone.hirsel"],
+    )?
+    emit(s, "+ host adopt")?
+    let mut reply = command(
+        s,
+        H,
+        [
+            "host",
+            "adopt",
+            "@restore.json",
+            "--as",
+            "guestbook/standalone.hirsel",
+            "--assembly",
+            clone(assembly),
+            "--context",
+            "local",
+            "--wait",
+            "--json",
+            "--package-store",
+            "guestbook/.hirsel/keld-store",
+        ],
+        "",
+    )?
+    if reply.code == 75 && field(reply.body, "/outcome/kind")? == "AwaitDecision" {
+        let id = field(reply.body, "/operation/id")?
+        let plan = checked(
+            s,
+            "inspect adoption",
+            H,
+            ["op", "inspect", clone(id), "--context", "local", "--json"],
+        )?
+        if field(plan, "/result/recovery/child")? != field(receipt, "/result/child")?
+            || field(plan, "/result/recovery/boundary")? != field(receipt, "/result/boundary")?
+            || field(plan, "/result/recovery/destination")? != "groups/guestbook" {
+            return Error("adoption describes a different restore")
+        }
+        let digest = field(plan, "/result/plan_digest")?
+        emit(s, "+ approve restored guestbook")?
+        reply = command(
+            s,
+            H,
+            ["op", "decide", clone(id), "--context", "local", "--approve", digest, "--json"],
+            "",
+        )?
+        if reply.code == 0 || reply.code == 75 {
+            let code = reply.code
+            emit(s, "+ op decide exited \(code), read adoption status")?
+            let final = command(
+                s,
+                H,
+                ["op", "get", id, "--context", "local", "--wait=90s", "--json"],
+                "",
+            )?
+            if final.code == 75 && code == 75 {
+                let why = field(reply.body, "/error/code")?
+                let after = field(final.body, "/error/code")?
+                return Error(
+                    "blocked adoption decision exited 75 \(why), op get exited 75 \(after)",
+                )
+            }
+            reply = take final
+        }
+    }
+    if reply.code != 0 {
+        for why in [
+            "restored assembly identity mismatch",
+            "restored assembly or provenance",
+            "the restored child is not serving the installed release",
+            "adoption requires one independent hosted Place",
+            "restored assembly failed Describe",
+        ] {
+            if string.contains(reply.body, why) {
+                return Error("blocked host adopt refused this created Place, \(why)")
+            }
+        }
+        let why = field(reply.body, "/error/code")?
+        return Error("host adopt exited \(reply.code) \(why)")
+    }
+    let fresh = checked(
+        s,
+        "check adopted guestbook",
+        H,
+        ["status", "--group", "guestbook", "--ready", "--json"],
+    )?
+    if field(fresh, "/result/health")? != "Serving"
+        || field(fresh, "/result/assembly")? != assembly {
+        return Error("restored guestbook not serving")
+    }
+    if rows(s, "replacement", "guestbook")? != expected {
+        return Error("restored lines changed")
+    }
+    Ok(())
+}
+
+fn restore(
+    s: System,
+    place: String,
+    port: u64,
+    assembly: String,
+    expected: String,
+) -> Result[(), String] waits {
+    let source = "state/groups/\(place)"
+    let _ = checked(s, "locate stopped guestbook", "/usr/bin/test", ["-d", clone(source)])?
+    let _ = checked(
+        s,
+        "backup custody",
+        H,
+        [
+            "store",
+            "custody-init",
+            "--state",
+            "state",
+            "--deployment",
+            "guestbook",
+            "--tenant",
+            "default",
+            "--json",
+        ],
+    )?
+    let _ = checked(
+        s,
+        "backup guestbook",
+        H,
+        ["store", "backup", clone(source), "backup", "--custody", "state"],
+    )?
+    initialize(s, "replacement")?
+    let reply = checked(
+        s,
+        "restore latest",
+        H,
+        [
+            "store",
+            "restore",
+            "--from",
+            "backup",
+            "--target",
+            "latest",
+            "--to",
+            "replacement/groups/guestbook",
+            "--custody",
+            "state",
+            "--json",
+        ],
+    )?
+    std.file.write(s.log, "restore.json", string.as_bytes(reply))
+        ?=> |_| "cannot retain restore receipt"
+    let mut replacement = launch(s, "replacement", port + 2)?
+    let admitted = adopt(s, assembly, expected, reply)
+    stop(s, mut replacement)?
+    take admitted
+}
