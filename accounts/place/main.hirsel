@@ -7,23 +7,24 @@ fn verify(
     let Verify(operator, session) = view g else {
         return Error(Rejected)
     }
-    let verified = match jwtbind.verify_public(operator, credential) {
-        Ok(take auth) => {
-            if auth.caller.subject != b"owner" && auth.caller.subject != b"viewer" {
-                return Error(Rejected)
-            }
-            take auth
-        },
-        Error(Rejected) => {
-            let agent = jwtbind.verify_public(session, credential)?
-            if !inference.main.session_subject(agent.caller.subject, b"agent:") {
-                return Error(Rejected)
-            }
-            take agent
-        },
-        Error(e) => return Error(e),
+    let mut verified = jwtbind.verify_public(operator, credential)
+    let by_session = if let Error(Rejected) = verified {
+        true
+    } else {
+        false
     }
-    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, ..) = take verified
+    if by_session {
+        verified = jwtbind.verify_public(session, credential)
+    }
+    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, ..) = (take verified)?
+    let admitted = if by_session {
+        inference.main.session_subject(caller.subject, b"agent:")
+    } else {
+        caller.subject == b"owner" || caller.subject == b"viewer"
+    }
+    if !admitted {
+        return Error(Rejected)
+    }
     Ok(Named(runner.BoundCaller(origin: None, caller: take caller, expires_at_ms: Some(expires))))
 }
 

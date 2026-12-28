@@ -16,7 +16,12 @@ fn open_frozen(
     let test_lock = match std.file.read_bounded(root, mut raw, "hirsel.test.lock", 1048576) {
         Ok(()) => Some(take raw),
         Error(ReadError(Io(NotFound))) => None,
-        Error(_) => return Error(Invalid("Unreadable or oversized hirsel.test.lock.")),
+        Error(
+            std.file.ReadError(
+                std.file.Io(Denied | Exists | Closed | Other(..) | NoSpace) | std.file.NotUtf8,
+            )
+                | std.file.TooLarge(..),
+        ) => return Error(Invalid("Unreadable or oversized hirsel.test.lock.")),
     }
     let active = match view test_lock {
         Some(content) => view content,
@@ -120,7 +125,12 @@ fn read_pin(
             }
             return archive_content(read_file(root, file, 33554432)?, pin.root, cap)
         },
-        Error(_) => return Error("Unreadable or oversized pinned package \(pin.root)."),
+        Error(
+            std.file.ReadError(
+                std.file.Io(Denied | Exists | Closed | Other(..) | NoSpace) | std.file.NotUtf8,
+            )
+                | std.file.TooLarge(..),
+        ) => return Error("Unreadable or oversized pinned package \(pin.root)."),
     }
     if inventory.content_root(content) != pin.root {
         return Error("Pinned package content does not match root \(pin.root).")
@@ -148,7 +158,7 @@ fn collect(
         match entry.kind {
             Directory => continue,
             File => (),
-            _ => return Error("unexpected file kind at \(entry.name)"),
+            Symlink | Other => return Error("unexpected file kind at \(entry.name)"),
         }
         if leaf != "hirsel.hdata" && !string.ends_with(leaf, ".hirsel") {
             continue

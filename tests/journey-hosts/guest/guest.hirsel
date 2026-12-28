@@ -2,6 +2,9 @@ pub type Exchange = scoped fn(take platform.operator.Ask) -> Option[platform.ope
 
 pub type Target = Reader | Site(u64, String)
 
+// The host refuses a longer session than its `host.guest_max_ms`, five minutes by default.
+const SESSION_MS: u64 = 300000
+
 pub type Failure =
     Denied
     | Changed
@@ -59,7 +62,7 @@ fn observed(
     )) else {
         return Error(Disconnected)
     }
-    let AppPermissionsAnswer(Some(take page)) = take reply else {
+    let AppPermissionsAnswer(AppServing(take page)) = take reply else {
         return Error(Changed)
     }
     let serving = invitations.serving(issuer, page, grant.choice) ?=> |_| Changed
@@ -117,7 +120,7 @@ pub fn end(mut grant: Grant, exchange: Exchange) -> platform.browser.CloseOutcom
             take result
         },
         Unconfirmed => CloseUncertain,
-        _ => {
+        Pending | Ended => {
             grant.state = Ended
             CloseConfirmed
         },
@@ -205,7 +208,7 @@ fn approve_with(
     if platform.browser.session_expired(owner, now) || until_ms <= now {
         return Error(Denied)
     }
-    let until = std.order.min(until_ms, int.saturating_add(now, platform.operator.GUEST_MAX_MS))
+    let until = std.order.min(until_ms, int.saturating_add(now, SESSION_MS))
     let answer = request(grant.choice, target, recipient, until, now, exchange)
     if let Error(Uncertain) = view answer {
         grant.state = Unconfirmed

@@ -1,7 +1,18 @@
 fn lock_refusal(c: Compiler, request: compiler.DependencyRequest, reason: String) waits {
     match frozen_dependencies(c, request) {
         Error(DependencyRefusal(Rejected(text))) => assert(string.contains(text, reason)),
-        _ => fail("expected a refusal for \(reason)"),
+        Ok(..)
+            | Error(
+                DependencyRefusal(
+                    Unsupported(..)
+                        | Minimum(..)
+                        | Limit(..)
+                        | Busy
+                        | Unavailable(..)
+                        | Internal(..),
+                )
+                    | DependencyDiagnostics(..),
+            ) => fail("expected a refusal for \(reason)"),
     }
 }
 
@@ -45,7 +56,10 @@ fn dependency_review(c: Compiler, _source: Dir, packages: Dir, toolchain: Dir) w
         },
         Error(DependencyRefusal(Rejected(text))) => fail(take text),
         Error(DependencyRefusal(Unavailable(text))) => fail(take text),
-        _ => fail("the dependency needs explicit authority review"),
+        Ok(..)
+            | Error(
+                DependencyRefusal(Unsupported(..) | Minimum(..) | Limit(..) | Busy | Internal(..)),
+            ) => fail("the dependency needs explicit authority review"),
     }
     let allowed: compiler.DependencyEdit = BindDependency(
         alias: "assets",
@@ -59,7 +73,11 @@ fn dependency_review(c: Compiler, _source: Dir, packages: Dir, toolchain: Dir) w
         Ok(take value) => take value,
         Error(DependencyDiagnostics(diagnostics_json: reason, ..)) => fail(take reason),
         Error(DependencyRefusal(Rejected(text))) => fail(take text),
-        _ => fail("review refused"),
+        Error(
+            DependencyRefusal(
+                Unsupported(..) | Minimum(..) | Limit(..) | Busy | Unavailable(..) | Internal(..),
+            ),
+        ) => fail("review refused"),
     }
     assert(list.len(input.files) == 2 && input.files[0].content == manifest)
     assert(
@@ -155,7 +173,11 @@ fn app_preview_after_test_edit(c: Compiler, _source: Dir, packages: Dir) waits {
         Ok(take value) => take value,
         Error(DependencyDiagnostics(diagnostics_json: reason, ..)) => fail(take reason),
         Error(DependencyRefusal(Rejected(text))) => fail(take text),
-        _ => fail("member review refused"),
+        Error(
+            DependencyRefusal(
+                Unsupported(..) | Minimum(..) | Limit(..) | Busy | Unavailable(..) | Internal(..),
+            ),
+        ) => fail("member review refused"),
     }
     assert(review.selected.roots == [ASSETS_ROOT, MIME_ROOT])
     for file in review.plan.manifests {
@@ -173,7 +195,9 @@ fn app_preview_after_test_edit(c: Compiler, _source: Dir, packages: Dir) waits {
         Ok(take value) => take value,
         Error(Rejected(s)) => fail(take s),
         Error(Internal(s)) => fail(take s),
-        _ => fail("could not reopen the preview"),
+        Error(
+            Unsupported(..) | Minimum(..) | Limit(..) | Busy | Unavailable(..),
+        ) => fail("could not reopen the preview"),
     }
     assert(list.is_empty(first.app.libraries))
     sources.review = Some(clone(first.app.root))

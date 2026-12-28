@@ -116,7 +116,7 @@ fn unique_members(x: std.json.Json) -> bool {
                 }
             }
         },
-        _ => (),
+        std.json.Null | std.json.False | std.json.True | std.json.Num(..) | std.json.Str(..) => (),
     }
     true
 }
@@ -142,7 +142,7 @@ fn object(s: String, schema: bool) -> bool {
                 }
                 std.json.as_text(t) == Some("object")
             },
-            _ => false,
+            Error(..) => false,
         }
     }
 }
@@ -223,7 +223,7 @@ pub fn valid_apps(apps: List[Installed]) -> bool {
 fn current_book(tx: store.Tx, h: Handles, id: store.StoreId) -> Result[Book, lash.Refused] {
     match store.fetch(tx, h.apps.book, 0u64) ?=> |_| Storage {
         Some(take book) if book.store == id => Ok(take book),
-        _ => Ok(Book(store: id, version: 0u64, tools: [])),
+        None | Some(..) => Ok(Book(store: id, version: 0u64, tools: [])),
     }
 }
 
@@ -440,7 +440,15 @@ fn uncertain(request: lash.Request) -> bool {
             ToolResult(_, InDoubt, _) => {
                 unknown = true
             },
-            _ => (),
+            lash.Inform(..)
+                | lash.Assistant(..)
+                | lash.ToolResult(
+                    _,
+                    lash.Returned(..) | lash.Failed(..) | lash.Denied(..) | lash.Gone,
+                    _,
+                )
+                | lash.System(..)
+                | lash.Note(..) => (),
         }
     }
     unknown
@@ -484,7 +492,16 @@ pub fn invoke(
                         let c: std.codec.Codec[Outcome] = std.codec.of()
                         Ok(std.codec.decode(c, raw) ?=> |_| Storage)
                     },
-                    Some(_) => Ok(Unknown),
+                    Some(
+                        runner.triggers.BusinessError(..)
+                            | runner.triggers.Raised(..)
+                            | runner.triggers.OutOfTime(..)
+                            | runner.triggers.OutOfBytes(..)
+                            | runner.triggers.Gone
+                            | runner.triggers.Cancelled
+                            | runner.triggers.Cap
+                            | runner.triggers.ReplyMax(..),
+                    ) => Ok(Unknown),
                     None => {
                         let pending = runner.triggers.fetch_pending(tx, t, record.trigger)
                             ?=> |_| Storage
@@ -586,7 +603,7 @@ fn app_action(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
             return match dispatch(g, id, b, request, arguments) {
                 Returned(take text) => Ok(string.into_bytes(take text)),
                 Denied(take reason) => Error(Refused(take reason)),
-                _ => Error(Unavailable),
+                agent.Waiting | agent.Unknown => Error(Unavailable),
             }
         }
     }
@@ -686,6 +703,7 @@ fn dispatch(
                 Error(Invalid) => Denied("arguments do not match the checked offer"),
                 Error(Denied) => Denied("app permission is inactive"),
                 Error(Conflict) => Denied("app request conflicts with its original intent"),
+                Error(NotApplied) => Denied("the app is updating and applied nothing. Try again"),
                 Error(Uncertain) => Unknown,
             }
         },
@@ -731,6 +749,8 @@ fn dispatch(
     match take reply {
         Ok(runner.client.Replied(answer: Returned(Ok(take text)), ..)) => Returned(take text),
         Ok(runner.client.Replied(answer: Returned(Error(take why)), ..)) => Denied(take why),
-        _ => Unknown,
+        Ok(runner.client.Replied(answer: Failed(..) | Refused(..) | Abandoned, ..)) | Error(_) => {
+            Unknown
+        },
     }
 }

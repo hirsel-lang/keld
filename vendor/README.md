@@ -5,7 +5,7 @@
 using the [frozen setup](../README.md#frozen-inputs). It includes the
 Desktop assets library and the Lash harness. Its embedded lock must match
 the workspace lock byte for byte. Keep all package frames out of web assets.
-The archive SHA-256 is `bace83728a806b8bccc75f636ba872b4166e2dfb85f1cbaedb43db0535c590ba`.
+The archive SHA-256 is `c0f7f1bbaa1ed18db220d9c271b2612fd8838faa050e4ff1c6e3b50daf095e08`.
 
 ## Codebase
 
@@ -18,9 +18,9 @@ The [Place library](../dev/codebase/lib/hirsel.hdata) pins standalone
 ## Lash
 
 The workspace uses public Lash revision
-`e232f41ea337ae040076b63d9dd9ff91a3ca6885` of `hirsel.ai/lash@2`, version
+`e1615a2d4581709e29eb03272c151d83b2f462a6` of `hirsel.ai/lash@2`, version
 2.0.0. The expected package root is
-`sha256:6c9dd8749b8bf2f5ff170d8d52e5226f4a2957cc8722ea1b8d336da28ecce887`.
+`sha256:598db8c73dde19975165f2baeae7083e380a16376e6cade28bf6fed93e3ee899`.
 The frame must match the canonical export from that revision.
 
 ## Updating

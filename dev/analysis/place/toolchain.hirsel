@@ -36,7 +36,7 @@ fn sha256_hex(content: Bytes) -> String {
 fn toolchain_dir(data: Dir) -> Result[Dir, Exit] waits {
     match std.dir.create_dir(data, "toolchain") {
         Ok(()) | Error(Exists) => (),
-        Error(_) => return Error(Exit(status: 2u8)),
+        Error(NotFound | Denied | Closed | Other(..) | NoSpace) => return Error(Exit(status: 2u8)),
     }
     Ok(std.dir.narrow(data, "toolchain") ?=> |_| Exit(status: 2u8))
 }

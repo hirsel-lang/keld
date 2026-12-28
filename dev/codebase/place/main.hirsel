@@ -20,24 +20,18 @@ fn mint(
     Ok(codebase.auth.share(seed))
 }
 
+// The owner's issuer is tried first. Only its rejection reaches the session issuer.
 pub fn bind(
     grant: codebase.auth.Keys,
     credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    let jwtbind.Verified(
-        caller: take caller,
-        expires_at_ms: expires,
-        claims: _,
-    ) = match jwtbind.verify_public(grant.owner, credential) {
-        Ok(take user) => take user,
-        Error(Rejected) => {
-            let Some(key) = view grant.agents else {
-                return Error(Rejected)
-            }
-            jwtbind.verify_public(key, credential)?
-        },
-        Error(e) => return Error(e),
+    let mut verified = jwtbind.verify_public(grant.owner, credential)
+    if let Error(Rejected) = verified {
+        if let Some(key) = view grant.agents {
+            verified = jwtbind.verify_public(key, credential)
+        }
     }
+    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, claims: _) = (take verified)?
     if !codebase.auth.can_read(caller) {
         return Error(Rejected)
     }

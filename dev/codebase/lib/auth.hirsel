@@ -81,13 +81,13 @@ pub fn can_write(caller: runner.Caller) -> bool {
     match role(caller) {
         Some(Owner) => true,
         Some(Agent) => true,
-        _ => false,
+        None | Some(Reader) => false,
     }
 }
 
 pub fn can_land(caller: runner.Caller) -> bool {
     match role(caller) {
         Some(Owner) => true,
-        _ => false,
+        None | Some(Agent | Reader) => false,
     }
 }

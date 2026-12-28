@@ -52,20 +52,13 @@ fn bind(
     let Verify(verifier, agent) = view g else {
         return Error(Rejected)
     }
-    let jwtbind.Verified(
-        caller: take caller,
-        expires_at_ms: expires,
-        claims: _,
-    ) = match jwtbind.verify_public(verifier, credential) {
-        Ok(take user) => take user,
-        Error(Rejected) => {
-            let Some(key) = view agent else {
-                return Error(Rejected)
-            }
-            jwtbind.verify_public(key, credential)?
-        },
-        Error(e) => return Error(e),
+    let mut verified = jwtbind.verify_public(verifier, credential)
+    if let Error(Rejected) = verified {
+        if let Some(key) = view agent {
+            verified = jwtbind.verify_public(key, credential)
+        }
     }
+    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, claims: _) = (take verified)?
     if !analysis.main.admitted(caller) && !analysis.main.installer(caller) {
         return Error(Rejected)
     }

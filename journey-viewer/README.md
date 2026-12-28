@@ -10,7 +10,6 @@ the Hirsel UI reference renderer without opening a display.
 ```sh
 mkdir -p out
 hirsel build journey-viewer/app --locked --release \
-  --approve sha256:c8aa47ad370626e8358a3116006c9ab62617e83e93390c83f5e8812bfe7e1747 \
   -o out/keld-viewer
 out/keld-viewer < out/receipt.ndjson
 out/keld-viewer png < out/receipt.ndjson > out/journey.png

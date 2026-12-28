@@ -101,19 +101,12 @@ fn inventory(g: Grant, caller: runner.Caller, page: Page) -> Result[Inventory, R
 
 fn observe(apps: places.Places, key: Bytes) -> Result[Description, Refusal] waits {
     let generation = places.generation(apps)
-    match places.inspect(apps, generation, key, None) {
-        Ok(take current) => Ok(Description(generation, current: Some(take current))),
-        Error(Gone) => Ok(Description(generation, current: None)),
-        Error(Full(take limit)) => Error(Registry(Full(take limit))),
-        Error(Conflict) => Error(Registry(Conflict)),
-        Error(Denied) => Error(Registry(Denied)),
-        Error(NoFrontPolicy) => Error(Registry(NoFrontPolicy)),
-        Error(Unavailable) => Error(Registry(Unavailable)),
-        Error(Unpublished) => Error(Registry(Unpublished)),
-        Error(Busy) => Error(Registry(Busy)),
-        Error(InDoubt) => Error(Registry(InDoubt)),
-        Error(RequestTooLarge) => Error(Registry(RequestTooLarge)),
+    let found = places.inspect(apps, generation, key, None)
+    if let Error(Gone) = found {
+        return Ok(Description(generation, current: None))
     }
+    let current = (take found) ?=> Registry
+    Ok(Description(generation, current: Some(take current)))
 }
 
 fn explicit(fates: places.Fates) -> bool {

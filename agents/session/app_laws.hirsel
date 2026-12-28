@@ -225,7 +225,11 @@ fn counter_script(r: lash.Request, revoked: bool) -> Result[(List[lash.Call], St
                         Inline(text),
                     ) if !revoked && text == b"one:1" => return Ok(([], "counted")),
                     Failed(_) if revoked => return Ok(([], "revoked")),
-                    _ => return Error("wrong app result"),
+                    lash.Returned(lash.Inline(..) | lash.Blob(..))
+                        | lash.Failed(..)
+                        | lash.Denied(..)
+                        | lash.InDoubt
+                        | lash.Gone => return Error("wrong app result"),
                 }
             }
         }

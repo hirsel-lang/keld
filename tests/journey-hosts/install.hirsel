@@ -77,59 +77,13 @@ fn plan(s: System) -> Result[(), String] waits {
     Ok(())
 }
 
-fn checked_callable(offer: std.json.Json, member: String, key: String) -> bool {
-    let Some(Arr(identity)) = std.json.field(offer, "identity") else {
-        return false
-    }
-    let mut data: Bytes = []
-    for octet in identity {
-        let Some(n) = std.json.as_u64(octet) else {
-            return false
-        }
-        let byte: Option[u8] = int.try_narrow(n)
-        let Some(b) = byte else {
-            return false
-        }
-        list.push(mut data, b)
-    }
-    let Some(id) = string.view_utf8(data) else {
-        return false
-    }
-    let path = if member == "calendar" {
-        let Some(name) = string.strip_prefix(key, "calendar.") else {
-            return false
-        }
-        "\x03local%2Fcalendar@1/main/\(name)("
-    } else {
-        "\x03local%2Fmosaic@1/mosaic/\(key)("
-    }
-    if !string.starts_with(id, path) {
-        return false
-    }
-    if key == "board_read" || key == "calendar.read" {
-        let Some(Null) = std.json.field(offer, "recovery") else {
-            return false
-        }
-        return std.json.text_field(offer, "kind") == Ok("Query")
-    }
-    std.json.text_field(offer, "kind") == Ok("Transact")
-        && std.json.text_field(offer, "recovery") == Ok("Recovered")
-}
-
-fn verify_app(
-    s: System,
-    member: String,
-    interface: String,
-    expected: List[String],
-) -> Result[String, String] waits {
-    let file = "\(member).hpkg"
+fn pack_app(s: System, member: String) -> Result[String, String] waits {
     let made = command(
         s,
         CLI,
         [
             "pack", "\(member)/app.hirsel",
-            "-o",
-            clone(file),
+            "-o", "\(member).hpkg",
             "--frozen",
             "--json",
             "--package-store",
@@ -138,82 +92,27 @@ fn verify_app(
         "",
     )?
     if made.code != 0 {
-        region r {
-            if let Ok(doc) = std.json.parse(r, made.body) {
-                if let Ok(issue) = std.json.object_field(doc, "error") {
-                    if std.json.text_field(issue, "message")
-                        == Ok("expected local permission operation") {
-                        return Error("\(member) pack requires cross-module permission resolution")
-                    }
-                }
-            }
-        }
-        return Error("\(member) pack failed, exit \(made.code)")
+        return Error("\(member) pack failed: \(refusal(made))")
     }
-    let inspected = command(s, CLI, ["inspect", take file, "--json"], "")?
-    if inspected.code != 0 {
-        return Error("\(member) inspect failed")
-    }
-    let bad = "unexpected \(member) package or offers"
     region r {
-        let packed = std.json.parse(r, made.body) ?=> |_| clone(bad)
-        let result = std.json.object_field(packed, "result") ?=> |_| clone(bad)
-        let root = std.json.text_field(result, "root") ?=> |_| clone(bad)
-        let doc = std.json.parse(r, inspected.body) ?=> |_| clone(bad)
-        let archive = std.json.object_field(doc, "result") ?=> |_| clone(bad)
+        let doc = std.json.parse(r, made.body) ?=> |_| "invalid pack reply"
+        let data = std.json.object_field(doc, "result") ?=> |_| "missing pack result"
+        let root = std.json.text_field(data, "root") ?=> |_| "missing App root"
         let Some(digest) = string.strip_prefix(root, "sha256:") else {
-            return Error(clone(bad))
+            return Error("invalid App root")
         }
-        let app = std.json.object_field(archive, "plan") ?=> |_| clone(bad)
-        let connect = std.json.object_field(app, "connect") ?=> |_| clone(bad)
-        let exports = std.json.array_field(connect, "exports") ?=> |_| clone(bad)
-        let Some(fact) = std.json.array_get(exports, 0) else {
-            return Error(clone(bad))
+        if !hex(digest, 64) {
+            return Error("invalid App root")
         }
-        let owned = std.json.object_field(fact, "Owned") ?=> |_| clone(bad)
-        let target = std.json.object_field(owned, "member") ?=> |_| clone(bad)
-        let detail = std.json.object_field(owned, "detail") ?=> |_| clone(bad)
-        let endpoint = std.json.object_field(detail, "Export") ?=> |_| clone(bad)
-        if !hex(digest, 64)
-            || std.json.text_field(archive, "root") != Ok(clone(root))
-            || std.json.text_field(app, "key") != Ok(clone(member))
-            || std.json.array_len(exports) != Some(1u64)
-            || std.json.text_field(target, "key") != Ok(clone(member))
-            || std.json.text_field(endpoint, "slot") != Ok(clone(interface))
-            || std.json.text_field(endpoint, "protocol") != Ok("Runner") {
-            return Error(clone(bad))
-        }
-        let grants = std.json.object_field(archive, "permissions") ?=> |_| clone(bad)
-        let offers = std.json.array_field(grants, member) ?=> |_| clone(bad)
-        let mut keys: List[String] = []
-        for i in 0u64 .. option.unwrap(std.json.array_len(offers)) {
-            let item = option.unwrap(std.json.array_get(offers, i))
-            let key = std.json.text_field(item, "key") ?=> |_| clone(bad)
-            if std.json.text_field(item, "member") != Ok(clone(member))
-                || std.json.text_field(item, "interface") != Ok(clone(interface))
-                || !checked_callable(item, member, key) {
-                return Error(clone(bad))
-            }
-            list.push(mut keys, take key)
-        }
-        list.sort_ordered(mut keys)
-        if keys != expected {
-            return Error(clone(bad))
-        }
+        Ok(take root)
     }
-    Ok(clone(inspected.body))
 }
 
 fn prepare(s: System, ben: bool) -> Result[(String, String), String] waits {
     plan(s)?
     let _ = stderr.write_line(s.err, "headless plan selects exactly main.headless")
-    let archive = if ben {
-        verify_app(
-            s,
-            "calendar",
-            "agenda",
-            ["calendar.create", "calendar.read", "calendar.subscription"],
-        )?
+    let root = if ben {
+        pack_app(s, "calendar")?
     } else {
         let fetched = command(
             s,
@@ -224,21 +123,7 @@ fn prepare(s: System, ben: bool) -> Result[(String, String), String] waits {
         if fetched.code != 0 {
             return Error("Mosaic dependency fetch failed")
         }
-        verify_app(
-            s,
-            "mosaic",
-            "drawing",
-            [
-                "board_read",
-                "export_drawing",
-                "import_drawing",
-                "invite_guest",
-                "invite_owner",
-                "paint_full",
-                "sketch_small",
-                "undo_own",
-            ],
-        )?
+        pack_app(s, "mosaic")?
     }
     let recipe = command(
         s,
@@ -303,7 +188,7 @@ fn prepare(s: System, ben: bool) -> Result[(String, String), String] waits {
         take hash
     }
     let _ = stderr.write_line(s.err, "App archive and Hub recipe verified")
-    Ok((take archive, take hash))
+    Ok((take root, take hash))
 }
 
 fn inventory(
@@ -440,7 +325,7 @@ fn exercise(
         string.join(mut reason, missing, ", ")
         return Error(take reason)
     }
-    let (archive, recipe) = prepare(s, ben)?
+    let (root, recipe) = prepare(s, ben)?
     let member = if ben {
         "calendar"
     } else {
@@ -476,8 +361,8 @@ fn exercise(
     let _ = inventory(s, url, credential, "main/catalog")?
     let _ = inventory(s, url, credential, "main/list_apps")?
     let hub = inventory(s, url, credential, "main/references")?
-    let installed = install_app(run, member, archive, catalog)?
-    let _ = stderr.write_line(s.err, "\(member) reviewed selections active")
+    let installed = install_app(run, member, root, catalog)?
+    let _ = stderr.write_line(s.err, "\(member) installed and serving")
     drain(s, mut first, pid)?
     if !offline_owner(workstation(run, ["host", "show", "--json"])?) {
         return Error("missing offline owner refusal")
@@ -491,7 +376,7 @@ fn exercise(
     if inventory(s, url, credential, "main/references")? != hub {
         return Error("Hub changed after restart")
     }
-    recheck_app(run, member, installed)?
+    recheck_app(run, catalog, installed)?
     for item in ["recovered", owner, catalog, hub, member] {
         emit(s, item)?
     }

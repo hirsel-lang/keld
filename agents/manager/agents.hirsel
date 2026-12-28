@@ -247,10 +247,10 @@ fn entry_text(e: lash.Entry) -> Option[String] {
                     Ok(take text) => "tool: \(text)",
                     Error(_) => "tool: (binary result)",
                 },
-                Returned(_) => "tool: (large result)",
-                _ => "tool: failed",
+                Returned(lash.Blob(..)) => "tool: (large result)",
+                lash.Failed(..) | lash.Denied(..) | lash.InDoubt | lash.Gone => "tool: failed",
             },
         ),
-        _ => None,
+        lash.System(..) | lash.Note(..) => None,
     }
 }

@@ -1,4 +1,4 @@
-pub type Kind: codec =
+pub type Kind: codec + key =
     Heading
     | Subheading
     | Body
@@ -27,7 +27,7 @@ pub type Part: codec {
     disabled: bool,
 }
 
-pub type GroupKind: codec = Stack | Card | Bubble | Actions | Choices | Diff
+pub type GroupKind: codec + key = Stack | Card | Bubble | Actions | Choices | Diff
 
 pub type Group: codec {
     kind: GroupKind,
@@ -191,11 +191,27 @@ fn entry(t: Theme, part: Part) -> ui_core.vnode.Element[u32] {
                 Some(part.key),
             )
         },
-        _ => {
+        Heading
+            | Subheading
+            | Body
+            | Caption
+            | Code
+            | Status
+            | Alert
+            | Message
+            | Instructions
+            | Button
+            | Primary
+            | Danger
+            | Link
+            | Radio
+            | Disclosure
+            | Ticket => {
             list.push(mut ops, H(108.0))
-            let submit = match part.kind {
-                Message => Some(part.key),
-                _ => None,
+            let submit = if part.kind == Message {
+                Some(part.key)
+            } else {
+                None
             }
             ui_core.vnode.text_area(key, clone(part.value), clone(part.text), ops, focus, submit)
         },
@@ -211,13 +227,11 @@ fn entry(t: Theme, part: Part) -> ui_core.vnode.Element[u32] {
 
 fn control(t: Theme, part: Part, revision: u32) -> ui_core.vnode.Element[u32] {
     let key: u64 = int.widen(part.key)
-    let main = match part.kind {
-        Primary | Danger => true,
-        _ => part.active,
-    }
-    let tone = match part.kind {
-        Danger => t.danger,
-        _ => t.accent,
+    let main = part.kind == Primary || part.kind == Danger || part.active
+    let tone = if part.kind == Danger {
+        t.danger
+    } else {
+        t.accent
     }
     let mut ops: List[
         ui_core.style.StyleOp,
@@ -253,7 +267,19 @@ fn control(t: Theme, part: Part, revision: u32) -> ui_core.vnode.Element[u32] {
         },
         Disclosure => list.push(mut ops, SemExpanded(part.active)),
         Ticket => list.push(mut ops, SemPressed(part.active)),
-        _ => {},
+        Heading
+            | Subheading
+            | Body
+            | Caption
+            | Code
+            | Status
+            | Alert
+            | Input
+            | Message
+            | Instructions
+            | Button
+            | Primary
+            | Danger => {},
     }
     let action = if part.disabled {
         list.push(mut ops, Opacity(0.55))
@@ -316,7 +342,20 @@ fn component(t: Theme, part: Part, revision: u32) -> ui_core.vnode.Element[u32] 
                 Heading => (RoleHeading, 1u32, 25.0f32, t.ink),
                 Subheading => (RoleHeading, 2u32, 18.0f32, t.ink),
                 Alert => (RoleAlert, 0u32, 14.0f32, t.danger),
-                _ => (RoleStatus, 0u32, 14.0f32, t.accent),
+                Body
+                    | Caption
+                    | Code
+                    | Status
+                    | Input
+                    | Message
+                    | Instructions
+                    | Button
+                    | Primary
+                    | Danger
+                    | Link
+                    | Radio
+                    | Disclosure
+                    | Ticket => (RoleStatus, 0u32, 14.0f32, t.accent),
             }
             ui_core.vnode.named(
                 ui_core.vnode.box_v(
@@ -330,7 +369,13 @@ fn component(t: Theme, part: Part, revision: u32) -> ui_core.vnode.Element[u32] 
         Caption => words(part.text, t.regular, 13.0, t.muted),
         Code => words(part.text, t.regular, 14.0, t.ink),
         Input | Message | Instructions => entry(t, part),
-        _ => control(t, part, revision),
+        Button
+            | Primary
+            | Danger
+            | Link
+            | Radio
+            | Disclosure
+            | Ticket => control(t, part, revision),
     }
 }
 
@@ -342,15 +387,22 @@ fn section(t: Theme, g: Group, revision: u32, wide: bool) -> ui_core.vnode.Eleme
             list.push(mut ops, Row)
             list.push(mut ops, Wrap)
             list.push(mut ops, AlignItems(AlignCenter))
-            match g.kind {
-                Choices => list.push(mut ops, SemRole(RoleRadioGroup)),
-                _ => list.push(mut ops, SemRole(RoleGroup)),
-            }
+            list.push(
+                mut ops,
+                SemRole(
+                    if g.kind == Choices {
+                        RoleRadioGroup
+                    } else {
+                        RoleGroup
+                    },
+                ),
+            )
         },
         Card | Bubble | Diff => {
-            let bg = match g.kind {
-                Bubble => t.soft,
-                _ => t.panel,
+            let bg = if g.kind == Bubble {
+                t.soft
+            } else {
+                t.panel
             }
             list.push(mut ops, Bg(bg))
             list.push(mut ops, Pad(14.0))
@@ -363,7 +415,7 @@ fn section(t: Theme, g: Group, revision: u32, wide: bool) -> ui_core.vnode.Eleme
                         list.push(mut ops, Row)
                     }
                 },
-                _ => {},
+                Stack | Card | Bubble | Actions | Choices => {},
             }
         },
         Stack => {},
@@ -378,7 +430,7 @@ fn section(t: Theme, g: Group, revision: u32, wide: bool) -> ui_core.vnode.Eleme
                     list.push(mut children, take v)
                 }
             },
-            _ => list.push(mut children, take v),
+            Stack | Card | Bubble | Actions | Choices => list.push(mut children, take v),
         }
     }
     ui_core.vnode.named(ui_core.vnode.box_v(ops, take children), clone(g.label))
@@ -492,22 +544,17 @@ pub fn step(
     }
     let signals = ui_core.root.drain_signals(mut page.root)
     for take signal in take signals {
-        match take signal {
-            SigAction(key) => {
-                list.push(mut page.changes, Change(key: key, text: None, revision: page.revision))
-            },
-            SigTextChanged(key: k, value: take value, revision: _) => {
-                list.push(
-                    mut page.changes,
-                    Change(key: int.narrow(k), text: Some(take value), revision: page.revision),
-                )
-            },
-            SigEscape => {
-                list.push(mut page.changes, Change(key: 0, text: None, revision: page.revision))
-            },
-            take other => {
-                ui_host_web.protocol.handle_host_signal(mut page.host, take other)
-            },
+        if let SigAction(key) = signal {
+            list.push(mut page.changes, Change(key: key, text: None, revision: page.revision))
+        } else if let SigTextChanged(key: k, value: value, ..) = signal {
+            list.push(
+                mut page.changes,
+                Change(key: int.narrow(k), text: Some(clone(value)), revision: page.revision),
+            )
+        } else if let SigEscape = signal {
+            list.push(mut page.changes, Change(key: 0, text: None, revision: page.revision))
+        } else {
+            ui_host_web.protocol.handle_host_signal(mut page.host, take signal)
         }
     }
     let mut background = ui_core.geom.hex(0xF5F6F1)

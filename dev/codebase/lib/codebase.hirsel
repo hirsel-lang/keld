@@ -221,13 +221,36 @@ fn covered(
 ) -> Result[runner.Answer[Access], Capacity] {
     match added {
         Ok(()) => Ok(runner.Answer(value: Allowed, covers: take selected)),
-        Error(Full(Allocation(c))) => Error(c),
-        Error(_) => fail("codebase: a cover's bounds do not encode"),
+        Error(reason) => {
+            if let Full(Allocation(c)) = reason {
+                Error(c)
+            } else {
+                fail("codebase: a cover's bounds do not encode")
+            }
+        },
     }
 }
 
 fn answer[T](take value: Lookup[T]) -> Result[runner.Answer[Lookup[T]], Capacity] {
     Ok(runner.Answer(value: take value, covers: runner.covers()))
+}
+
+fn looked[T](
+    take row: Result[Option[T], store.Error],
+) -> Result[runner.Answer[Lookup[T]], Capacity] {
+    match take row {
+        Ok(Some(take value)) => answer(Found(take value)),
+        Ok(None) => answer(Absent),
+        Error(reason) => unreadable(reason),
+    }
+}
+
+fn unreadable[T](reason: store.Error) -> Result[runner.Answer[Lookup[T]], Capacity] {
+    if let Full(Allocation(c)) = reason {
+        Error(c)
+    } else {
+        answer(Unreadable)
+    }
 }
 
 fn read_head(
@@ -239,12 +262,7 @@ fn read_head(
     if !auth.can_read(caller) {
         return answer(Denied)
     }
-    match store.fetch(tx, t.heads, target) {
-        Ok(Some(r)) => answer(Found(r)),
-        Ok(None) => answer(Absent),
-        Error(Full(Allocation(c))) => Error(c),
-        Error(_) => answer(Unreadable),
-    }
+    looked(store.fetch(tx, t.heads, target))
 }
 
 fn read_change(
@@ -256,12 +274,7 @@ fn read_change(
     if !auth.can_read(caller) {
         return answer(Denied)
     }
-    match store.fetch(tx, t.changes, name) {
-        Ok(Some(c)) => answer(Found(c)),
-        Ok(None) => answer(Absent),
-        Error(Full(Allocation(c))) => Error(c),
-        Error(_) => answer(Unreadable),
-    }
+    looked(store.fetch(tx, t.changes, name))
 }
 
 fn read_proposal(
@@ -273,12 +286,7 @@ fn read_proposal(
     if !auth.can_read(caller) {
         return answer(Denied)
     }
-    match store.fetch(tx, t.proposals, id) {
-        Ok(Some(p)) => answer(Found(p)),
-        Ok(None) => answer(Absent),
-        Error(Full(Allocation(c))) => Error(c),
-        Error(_) => answer(Unreadable),
-    }
+    looked(store.fetch(tx, t.proposals, id))
 }
 
 fn read_conflict(
@@ -290,12 +298,7 @@ fn read_conflict(
     if !auth.can_read(caller) {
         return answer(Denied)
     }
-    match store.fetch(tx, t.conflicts, id) {
-        Ok(Some(c)) => answer(Found(c)),
-        Ok(None) => answer(Absent),
-        Error(Full(Allocation(c))) => Error(c),
-        Error(_) => answer(Unreadable),
-    }
+    looked(store.fetch(tx, t.conflicts, id))
 }
 
 fn heads_table(t: Tables) -> store.Table[String, Ref] {

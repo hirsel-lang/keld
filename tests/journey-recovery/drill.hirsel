@@ -19,7 +19,7 @@ fn commit_cut[T](
             Ok(take value)
         },
         Aborted(store.Undone(value: take why, ..)) => Error(take why),
-        _ => Error("transaction-not-committed"),
+        Failed(..) | Refused(..) | Stopped(..) => Error("transaction-not-committed"),
     }
 }
 
@@ -161,7 +161,7 @@ fn apply_action(
     let data = store.copy_env(bound)
     let child = match action {
         Select(_) | CheckChild(_) => true,
-        _ => false,
+        Withdraw | CheckSource => false,
     }
     let receiver = DrillReceiver(
         board: clone(data.board),

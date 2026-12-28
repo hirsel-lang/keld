@@ -10,17 +10,17 @@ pub type Owner {
 }
 
 fn pinned(catalog: platform.operator.CatalogStore, ask: platform.operator.Ask) -> Option[Bytes] {
-    match view ask {
-        AppSessionAsk(..)
-            | AppEndAsk(..)
-            | AppPermissionsAsk(..)
-            | AppGuestHandoffAsk(..)
-            | AppGuestReaderAsk(..)
-            | AppGuestQueryAsk(..)
-            | AppGuestIssueAsk(..)
-            | AppGuestDispatchAsk(..)
-            | AppGuestEndAsk(..) => {},
-        _ => return None,
+    let AppSessionAsk(..)
+        | AppEndAsk(..)
+        | AppPermissionsAsk(..)
+        | AppSiteAsk(..)
+        | AppGuestHandoffAsk(..)
+        | AppGuestReaderAsk(..)
+        | AppGuestQueryAsk(..)
+        | AppGuestIssueAsk(..)
+        | AppGuestDispatchAsk(..)
+        | AppGuestEndAsk(..) = view ask else {
+        return None
     }
     let codec: std.codec.Codec[platform.operator.Ask] = std.codec.of()
     let n = result.ok(std.codec.encoded_len(codec, ask))?

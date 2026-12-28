@@ -255,9 +255,10 @@ pub fn recovery(
     err: Stderr,
     vars: Env,
 ) -> Result[(), Exit] waits {
-    let hirsel = match env.get(vars, "HIRSEL") {
-        Ok(Some(path)) => clone(path),
-        _ => "hirsel",
+    let hirsel = if let Ok(Some(path)) = env.get(vars, "HIRSEL") {
+        clone(path)
+    } else {
+        "hirsel"
     }
     let device = Device(root, tasks, clock, random, exec: run, hirsel: take hirsel, out, err)
     let result = match (args.len(argv), args.get(argv, 0)) {
@@ -286,7 +287,11 @@ pub fn recovery(
         (4, Some("adopt-apply")) => adopt_group(device, vars, argv, Apply),
         (3, Some("adopt-read")) => adopt_group(device, vars, argv, Readback),
         (5, Some("home")) => change_home(device, argv),
-        _ => Error(
+        (_, None)
+            | (
+                _,
+                Some(_),
+            ) => Error(
             "usage: recovery guards | sealed STATE | capture STATE GROUP@INCARNATION STOREID RECIPE | restore STATE REPLACEMENT | adopt-plan REPLACEMENT CATALOG | adopt-apply REPLACEMENT CATALOG DIGEST | adopt-read REPLACEMENT CATALOG | home HUB KEY CURRENT TARGET",
         ),
     }

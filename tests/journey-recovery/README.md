@@ -27,8 +27,7 @@ cp -R tests/journey-recovery "$work/tests/"
 cp tests/journey-recovery/recovery.hdata "$work/hirsel.hdata"
 cp tests/journey-recovery/recovery.lock "$work/hirsel.lock"
 cd "$work"
-"$HIRSEL" build . --locked --grant Exec=host -o recovery \
-  --approve sha256:439ab142c8f5bca68d7648dbd674843822043fd9b637b25d10acf3f306852930
+"$HIRSEL" build . --locked --grant Exec=host -o recovery
 ./recovery guards
 ```
 

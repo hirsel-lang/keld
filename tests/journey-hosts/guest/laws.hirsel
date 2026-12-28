@@ -150,73 +150,69 @@ fn reply(
         fail("operator request escaped its Catalog")
     }
     let inner = option.unwrap(platform.operator.decode_ask(body))
-    match inner {
-        AppSessionAsk(
-            until,
-        ) => Some(AppGrantAnswer(platform.operator.AppGrant(
+    if let AppSessionAsk(until) = inner {
+        return Some(AppGrantAnswer(platform.operator.AppGrant(
             issuer: clone(issuer.identity),
             session: [12u8; 16],
             grant: [13u8; 16],
             caller: b"owner",
             until_ms: until,
-        ))),
-        AppPermissionsAsk(tenant, alias, member) => {
-            assert(
-                tenant == page.scope.tenant
-                    && alias == page.scope.alias
-                    && member == page.scope.member,
-            )
-            return Some(AppPermissionsAnswer(Some(take page)))
-        },
-        AppGuestReaderAsk(choice, recipient, until) => {
-            assert(!tape.site && platform.browser.same_selection(choice, selected(page)))
-            assert(recipient.authority == jo().authority && recipient.subject == jo().subject)
-            assert(until == guest.until_ms)
-            tape.approvals += 1
-            Some(AppGuestReaderAnswer(take guest))
-        },
-        AppGuestHandoffAsk(choice, publication, origin, recipient, until) => {
-            assert(tape.site && platform.browser.same_selection(choice, selected(page)))
-            assert(publication == 23 && origin == "https://join.test")
-            assert(recipient.authority == jo().authority && recipient.subject == jo().subject)
-            assert(until == guest.until_ms)
-            tape.approvals += 1
-            Some(AppGuestHandoffAnswer(
-                take guest,
-                "https://drawing.test/hirsel/handoff",
-                [b'1'; 64],
-            ))
-        },
-        AppGuestQueryAsk(handle, args) => {
-            assert(handle == guest && !tape.site)
-            assert(result.unwrap(std.codec.decode(std.codec.of_u64(), args)) == 7)
-            tape.pulls += 1
-            let frame: runner.FrontResult = Answer(Batch(
-                8,
-                Holder,
-                0,
-                [Complete(1, b"event", [], [])],
-                [],
-                [],
-                [],
-                None,
-                None,
-            ))
-            let mut raw: Bytes = [0u8]
-            result.unwrap(std.codec.encode(std.codec.of(), mut raw, frame))
-            Some(AppResultAnswer(take raw))
-        },
-        AppGuestEndAsk(handle) => {
-            assert(handle == guest)
-            tape.closes += 1
-            if tape.closes == 1 {
-                None
-            } else {
-                Some(AppAcceptedAnswer)
-            }
-        },
-        _ => fail("unexpected operator request"),
+        )))
     }
+    if let AppPermissionsAsk(tenant, alias, member) = inner {
+        assert(
+            tenant == page.scope.tenant && alias == page.scope.alias && member == page.scope.member,
+        )
+        return Some(AppPermissionsAnswer(AppServing(take page)))
+    }
+    if let AppGuestReaderAsk(choice, recipient, until) = inner {
+        assert(!tape.site && platform.browser.same_selection(choice, selected(page)))
+        assert(recipient.authority == jo().authority && recipient.subject == jo().subject)
+        assert(until == guest.until_ms)
+        tape.approvals += 1
+        return Some(AppGuestReaderAnswer(take guest))
+    }
+    if let AppGuestHandoffAsk(choice, publication, origin, recipient, until) = inner {
+        assert(tape.site && platform.browser.same_selection(choice, selected(page)))
+        assert(publication == 23 && origin == "https://join.test")
+        assert(recipient.authority == jo().authority && recipient.subject == jo().subject)
+        assert(until == guest.until_ms)
+        tape.approvals += 1
+        return Some(AppGuestHandoffAnswer(
+            take guest,
+            "https://drawing.test/hirsel/handoff",
+            [b'1'; 64],
+        ))
+    }
+    if let AppGuestQueryAsk(handle, args) = inner {
+        assert(handle == guest && !tape.site)
+        assert(result.unwrap(std.codec.decode(std.codec.of_u64(), args)) == 7)
+        tape.pulls += 1
+        let frame: runner.FrontResult = Answer(Batch(
+            8,
+            Holder,
+            0,
+            [Complete(1, b"event", [], [])],
+            [],
+            [],
+            [],
+            None,
+            None,
+        ))
+        let mut raw: Bytes = [0u8]
+        result.unwrap(std.codec.encode(std.codec.of(), mut raw, frame))
+        return Some(AppResultAnswer(take raw))
+    }
+    if let AppGuestEndAsk(handle) = inner {
+        assert(handle == guest)
+        tape.closes += 1
+        return if tape.closes == 1 {
+            None
+        } else {
+            Some(AppAcceptedAnswer)
+        }
+    }
+    fail("unexpected operator request")
 }
 
 fn exercise(

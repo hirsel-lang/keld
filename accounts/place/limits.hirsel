@@ -37,7 +37,7 @@ fn check_change(
         Pause if status.state == Enabled => (),
         Resume if status.state == Paused => (),
         Disconnect => (),
-        _ => return Error(Conflict),
+        Pause | Resume => return Error(Conflict),
     }
     Ok(())
 }
@@ -123,11 +123,11 @@ fn step(mut row: Ledger, action: inference.main.Command) -> Result[(), inference
 
 fn load(d: Dir) -> Result[Ledger, inference.main.Failure] waits {
     let mut raw: Bytes = list.new()
-    match std.file.read_bounded(d, mut raw, FILE, 65536) {
-        Error(ReadError(Io(NotFound))) => return Ok(empty()),
-        Error(_) => return Error(Unavailable("Cannot read the account allowance")),
-        Ok(()) => (),
+    let found = std.file.read_bounded(d, mut raw, FILE, 65536)
+    if let Error(ReadError(Io(NotFound))) = found {
+        return Ok(empty())
     }
+    found ?=> |_| Unavailable("Cannot read the account allowance")
     let codec: std.codec.Codec[Ledger] = std.codec.of()
     let row = std.codec.decode(codec, raw) ?=> |_| Unavailable("The account allowance is damaged")
     if row.status.used != list.len(row.attempts)

@@ -174,7 +174,7 @@ fn refused(e: places.Refused) -> Failure {
         Denied => Unauthorized,
         RequestTooLarge => TooLarge,
         Full(_) => Unavailable("session limit reached"),
-        _ => Unavailable("places unavailable"),
+        Unavailable | Unpublished | Waited(..) | Exposed(..) => Unavailable("places unavailable"),
     }
 }
 
@@ -187,7 +187,16 @@ fn fork_refused(e: places.ForkRefused) -> Failure {
         Denied => Unauthorized,
         NoHistory | CutExpired => Invalid("the version is not a retained cut"),
         Full(_) => Unavailable("session limit reached"),
-        _ => Unavailable("fork unavailable"),
+        Unpublished
+            | Unavailable
+            | Target(..)
+            | Unverified
+            | Damaged
+            | Unsupported
+            | UnheldGeneration
+            | UnheldBinding
+            | SourceStopped
+            | Waited(..) => Unavailable("fork unavailable"),
     }
 }
 
@@ -273,7 +282,22 @@ fn connect_failure(e: runner.client.CallError) -> Failure {
         PeerClosed(_) => Unavailable("session peer closed"),
         ConnectUnavailable(_) => Unavailable("session not ready"),
         Deadline(_) => Unavailable("session connection timed out"),
-        _ => Unavailable("session unreachable"),
+        runner.client.Closed
+            | runner.client.Protocol(..)
+            | runner.client.WindowRefused(..)
+            | runner.client.LocallyUnknown
+            | runner.client.Unsettled(..)
+            | runner.client.Decode(..)
+            | runner.client.CallerChanged
+            | runner.client.SubjectTooLong(..)
+            | runner.client.Backlog(..)
+            | runner.client.LaneCount(..)
+            | runner.client.LaneIndex(..)
+            | runner.client.SubscriptionEnded(..)
+            | runner.client.Tls(..)
+            | runner.client.Behind(..)
+            | runner.client.BookmarkReset
+            | runner.client.SealedOffTls => Unavailable("session unreachable"),
     }
 }
 
@@ -325,7 +349,18 @@ fn open(
             runner.client.Replied(answer: Returned(Error(Conflict | NotAllowed)), ..),
         ) => Error(Taken),
         Ok(runner.client.Replied(answer: Returned(Error(e)), ..)) => Error(lash_refused(e)),
-        _ => Error(InDoubt),
+        Ok(
+            Replied(
+                answer: runner.client.Returned(
+                    Error(lash.TooLarge | lash.Malformed(..) | lash.Storage),
+                )
+                    | runner.client.Failed(..)
+                    | runner.client.Refused(..)
+                    | runner.client.Abandoned,
+                version: _,
+            ),
+        )
+            | Error(..) => Error(InDoubt),
     }
 }
 
@@ -357,7 +392,15 @@ fn relay_at[A: codec, R: codec](
     match take reply {
         Ok(runner.client.Replied(answer: Returned(Ok(take r)), ..)) => Ok(take r),
         Ok(runner.client.Replied(answer: Returned(Error(e)), ..)) => Error(lash_refused(e)),
-        _ => Error(InDoubt),
+        Ok(
+            Replied(
+                answer: runner.client.Failed(..)
+                    | runner.client.Refused(..)
+                    | runner.client.Abandoned,
+                version: _,
+            ),
+        )
+            | Error(..) => Error(InDoubt),
     }
 }
 
@@ -389,12 +432,11 @@ fn make(
     let id = identity(tenant, name)
     let context = lash.SessionContext(system: take system, parent: None)
     let intent = operation(g, tenant, ["name", clone(name)])
-    let ensured = match lash.ensure_session(g.sessions, id, seed, context, Packed, None, intent) {
-        Ok(take e) => take e,
-        Error(Conflict | Gone) => return Error(Taken),
-        Error(e) => return Error(refused(e)),
+    let ensured = lash.ensure_session(g.sessions, id, seed, context, Packed, None, intent)
+    if let Error(Conflict | Gone) = ensured {
+        return Error(Taken)
     }
-    let reach = match take ensured {
+    let reach = match (take ensured) ?=> |e| refused(e) {
         Created(take r) | Exists(take r) => take r,
     }
     let opening = lash.SessionOpening(identity: take id, seed: take seed, context: take context)
@@ -441,20 +483,12 @@ fn branch(
             ?=> |e| fork_refused(e)
         let intent = operation(g, tenant, ["name", clone(name)])
         let seed = seed_for(cred, s.model)?
-        let born = match lash.fork_session(
-            g.sessions,
-            id,
-            seed,
-            parent,
-            source.place,
-            cut,
-            intent,
-        ) {
-            Ok(take b) => take b,
-            Error(Conflict | CutMismatch | Gone) => return Error(Taken),
-            Error(e) => return Error(fork_refused(e)),
+        let born = lash.fork_session(g.sessions, id, seed, parent, source.place, cut, intent)
+        if let Error(Conflict | CutMismatch | Gone) = born {
+            return Error(Taken)
         }
-        let reach = match born.ensured {
+        let forked = (take born) ?=> |e| fork_refused(e)
+        let reach = match forked.ensured {
             Created(r) | Exists(r) => clone(r),
         }
         (take reach, clone(s.model))

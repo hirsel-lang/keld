@@ -213,37 +213,20 @@ fn resolve_admission(
     take answer: Result[places.Published, places.PublishRefused],
     read: scoped fn(places.Intent) -> Result[places.Published, places.PublishRefused] waits,
 ) -> Result[Publication, Refusal] waits {
-    match take answer {
-        Error(InDoubt) | Error(Unavailable) => host_receipt(read(intent)),
-        Error(Uncompiled(take report)) => describe_publication(Error(Uncompiled(take report))),
-        Error(Conflict) => describe_publication(Error(Conflict)),
-        Error(Gone) => describe_publication(Error(Gone)),
-        Error(Red(take rows)) => describe_publication(Error(Red(take rows))),
-        Error(Denied(take reason)) => describe_publication(Error(Denied(take reason))),
-        Error(Invalid(take reason)) => describe_publication(Error(Invalid(take reason))),
-        Error(Full(take limit)) => describe_publication(Error(Full(take limit))),
-        Error(Busy) => describe_publication(Error(Busy)),
-        Ok(take published) => describe_publication(Ok(take published)),
+    if let Error(InDoubt) | Error(Unavailable) = answer {
+        return host_receipt(read(intent))
     }
+    describe_publication(take answer)
 }
 
 // A missing receipt does not prove that the original attempt failed.
 fn host_receipt(
     take answer: Result[places.Published, places.PublishRefused],
 ) -> Result[Publication, Refusal] {
-    match take answer {
-        Error(Gone) => Error(PublicationFailed(InDoubt)),
-        Error(InDoubt) => describe_publication(Error(InDoubt)),
-        Error(Uncompiled(take report)) => describe_publication(Error(Uncompiled(take report))),
-        Error(Conflict) => describe_publication(Error(Conflict)),
-        Error(Red(take rows)) => describe_publication(Error(Red(take rows))),
-        Error(Denied(take reason)) => describe_publication(Error(Denied(take reason))),
-        Error(Invalid(take reason)) => describe_publication(Error(Invalid(take reason))),
-        Error(Full(take limit)) => describe_publication(Error(Full(take limit))),
-        Error(Busy) => describe_publication(Error(Busy)),
-        Error(Unavailable) => describe_publication(Error(Unavailable)),
-        Ok(take published) => describe_publication(Ok(take published)),
+    if let Error(Gone) = answer {
+        return Error(PublicationFailed(InDoubt))
     }
+    describe_publication(take answer)
 }
 
 // The covered Store read cannot consult Places once an attempt is parked

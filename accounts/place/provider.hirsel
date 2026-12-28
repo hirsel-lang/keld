@@ -15,7 +15,9 @@ fn refused(take reason: inference.main.Failure) -> lash.ModelFault {
         Exhausted => Rejected("account allowance exhausted"),
         Duplicate => Rejected("request already reserved"),
         Conflict => Rejected("account changed"),
-        _ => Rejected("account access unavailable"),
+        Unauthorized | Invalid(_) | Unavailable(_) | Disabled => {
+            Rejected("account access unavailable")
+        },
     }
 }
 

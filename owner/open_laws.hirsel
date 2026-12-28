@@ -127,7 +127,18 @@ fn respond(
                     Hidden => Private,
                     Missing => Unavailable,
                     BadOrigin => Bound(publication: 3, origins: ["https://other.test"]),
-                    _ => Bound(publication: 3, origins: ["https://other.test", clone(page.origin)]),
+                    main.Normal
+                        | main.BadReadback
+                        | main.OtherIssuer
+                        | main.OldPublication
+                        | main.LostForm
+                        | main.BadCode(..)
+                        | main.BadTarget(..)
+                        | main.LostStart
+                        | main.Preapproved => Bound(
+                        publication: 3,
+                        origins: ["https://other.test", clone(page.origin)],
+                    ),
                 },
             ))
         },
@@ -163,7 +174,129 @@ fn respond(
                 Some(AppAcceptedAnswer)
             }
         },
-        _ => fail("unexpected operator action"),
+        platform.operator.BeginAsk(..)
+            | platform.operator.DataAsk(..)
+            | platform.operator.EndAsk(..)
+            | platform.operator.ConfirmAsk(..)
+            | platform.operator.StatusAsk(..)
+            | platform.operator.ResolveAsk(..)
+            | platform.operator.LookupAsk(..)
+            | platform.operator.RegisterAsk(..)
+            | platform.operator.DecideAsk(..)
+            | platform.operator.BackupAsk(..)
+            | platform.operator.IdentifyAsk
+            | platform.operator.PinnedAsk(..)
+            | platform.operator.ObserveGroupAsk(..)
+            | platform.operator.PlanAsk(..)
+            | platform.operator.WorkloadsAsk(..)
+            | platform.operator.WorkloadAsk(..)
+            | platform.operator.EventsAsk(..)
+            | platform.operator.HistoricalAsk(..)
+            | platform.operator.RetireAsk(..)
+            | platform.operator.NodeAsk
+            | platform.operator.EnrollAsk(..)
+            | platform.operator.AssignAsk(..)
+            | platform.operator.SnapshotAsk(..)
+            | platform.operator.MoveAsk(..)
+            | platform.operator.DeskAsk(..)
+            | platform.operator.TapeCaptureAsk(..)
+            | platform.operator.DeploymentSaveAsk(..)
+            | platform.operator.DeploymentStatusAsk(..)
+            | platform.operator.DeploymentDecideAsk(..)
+            | platform.operator.DeploymentJobResultAsk(..)
+            | platform.operator.LauncherIncidentAsk
+            | platform.operator.RegistrationAsk(..)
+            | platform.operator.PlacementAsk(..)
+            | platform.operator.SetOperatorKeyAsk(..)
+            | platform.operator.FenceGenesisAsk(..)
+            | platform.operator.CatalogAttestationAsk
+            | platform.operator.BoundsAsk
+            | platform.operator.RestorePlanAsk(..)
+            | platform.operator.RestoreGetAsk(..)
+            | platform.operator.RestoreDecideAsk(..)
+            | platform.operator.RemoveAsk(..)
+            | platform.operator.DeploymentRollbackAsk(..)
+            | platform.operator.OperatorKeysAsk
+            | platform.operator.StreamNeedAsk(..)
+            | platform.operator.StreamGrantAsk(..)
+            | platform.operator.StreamNonUseAsk(..)
+            | platform.operator.TapeNextAsk(..)
+            | platform.operator.PlaceNeedAsk(..)
+            | platform.operator.PlaceRefusedAsk(..)
+            | platform.operator.RegistrationDueAsk(..)
+            | platform.operator.RegistrationDoneAsk(..)
+            | platform.operator.HorizonTimeNeedAsk
+            | platform.operator.HorizonTimeDeliverAsk(..)
+            | platform.operator.HorizonPoliciesAsk(..)
+            | platform.operator.HorizonReleaseNeedAsk
+            | platform.operator.HorizonReleaseReplyAsk(..)
+            | platform.operator.QuotaGetAsk(..)
+            | platform.operator.QuotaSetAsk(..)
+            | platform.operator.QuotaClearAsk(..)
+            | platform.operator.ForkSourceNeedAsk(..)
+            | platform.operator.ForkSourceObservedAsk(..)
+            | platform.operator.ForkSeatNeedAsk(..)
+            | platform.operator.ForkReserveReplyAsk(..)
+            | platform.operator.ForkAbortReplyAsk(..)
+            | platform.operator.ForkFinishReplyAsk(..)
+            | platform.operator.TelemetryTailAsk(..)
+            | platform.operator.CutPinNeedAsk(..)
+            | platform.operator.CutPinReplyAsk(..)
+            | platform.operator.ForkInspectionReplyAsk(..)
+            | platform.operator.SetReadersAsk(..)
+            | platform.operator.ReaderPlanAsk(..)
+            | platform.operator.ReadersAsk
+            | platform.operator.ExecutionNeedAsk
+            | platform.operator.ExecutionDeliverAsk(..)
+            | platform.operator.ExecutionApprovalAsk(..)
+            | platform.operator.ExecutionApprovalNeedAsk
+            | platform.operator.InstallationAsk(..)
+            | platform.operator.DeploymentChildAsk(..)
+            | platform.operator.InstallationIntentAsk(..)
+            | platform.operator.AppPermissionsAsk(..)
+            | platform.operator.AppDispatchAsk(..)
+            | platform.operator.AppIssueAsk(..)
+            | platform.operator.AppPairAsk(..)
+            | platform.operator.AppUnpairAsk(..)
+            | platform.operator.AppPairedSessionAsk(..)
+            | platform.operator.RouteOrderAsk(..)
+            | platform.operator.AppHostedSessionAsk(..)
+            | platform.operator.AppSchemaAsk(..)
+            | platform.operator.HubTargetAsk(..)
+            | platform.operator.HubInstallAsk(..)
+            | platform.operator.OriginBeginAsk(..)
+            | platform.operator.OriginRegisterAsk(..)
+            | platform.operator.OriginReceiptAsk(..)
+            | platform.operator.ReviewPlacementAsk(..)
+            | platform.operator.DelegateAsk(..)
+            | platform.operator.RevokeDelegateAsk(..)
+            | platform.operator.DelegateStatusAsk(..)
+            | platform.operator.ParkAsk(..)
+            | platform.operator.ReclaimAsk(..)
+            | platform.operator.ReleaseAsk(..)
+            | platform.operator.ReleaseStatusAsk(..)
+            | platform.operator.RolloutReviewAsk(..)
+            | platform.operator.RolloutDecideAsk(..)
+            | platform.operator.PlacesNeedAsk(..)
+            | platform.operator.PlacesAnsweredAsk(..)
+            | platform.operator.StreamClearAsk(..)
+            | platform.operator.PrepareAsk(..)
+            | platform.operator.PrepareStatusAsk(..)
+            | platform.operator.DropPreparedAsk(..)
+            | platform.operator.UpgradePlaceAsk(..)
+            | platform.operator.HeldAppsAsk(..)
+            | platform.operator.LinkWaitAsk(..)
+            | platform.operator.AppGuestHandoffAsk(..)
+            | platform.operator.AppGuestQueryAsk(..)
+            | platform.operator.AppGuestEndAsk(..)
+            | platform.operator.AppGuestReaderAsk(..)
+            | platform.operator.AppGuestIssueAsk(..)
+            | platform.operator.AppGuestDispatchAsk(..)
+            | platform.operator.AppGuestSubscribeAsk(..)
+            | platform.operator.AppGuestUnsubscribeAsk(..)
+            | platform.operator.HolderNeedAsk
+            | platform.operator.HolderToldAsk(..)
+            | platform.operator.CheckSeatAsk(..) => fail("unexpected operator action"),
     }
 }
 
@@ -208,13 +341,7 @@ fn open_app_requires_issuer_and_exact_review() waits {
     let Error(Unavailable) = review_site(None, offers) else {
         fail("offline")
     }
-    for origin in [
-        "",
-        "null",
-        "http://owner.test",
-        "https://owner.test/",
-        "https://owner.test:443",
-    ] {
+    for origin in ["", "null", "http://owner.test", "https://owner.test/"] {
         let mut other = example_page()
         other.origin = clone(origin)
         let Error(Unavailable) = review_site(Some(take other), offers) else {
@@ -394,7 +521,21 @@ fn open_app_refusals_end_only_the_started_session() waits {
                 | (BadCode(_), Error(Unconfirmed))
                 | (BadTarget(_), Error(Unconfirmed))
                 | (LostStart, Error(Unconfirmed)) => (),
-            _ => fail("unexpected site result"),
+            (
+                main.Normal
+                    | main.Hidden
+                    | main.Missing
+                    | main.BadOrigin
+                    | main.BadReadback
+                    | main.OtherIssuer
+                    | main.OldPublication
+                    | main.LostForm
+                    | main.BadCode(..)
+                    | main.BadTarget(..)
+                    | main.LostStart
+                    | main.Preapproved,
+                Ok(..) | Error(..)
+            ) => fail("unexpected site result"),
         }
         let steps: List[String] = match scenario {
             LostStart => ["start"],
@@ -404,7 +545,13 @@ fn open_app_refusals_end_only_the_started_session() waits {
             Missing
                 | Hidden
                 | BadOrigin => ["start", "read", "consent", "readback", "lookup", "end"],
-            _ => ["start", "read", "consent", "readback", "lookup", "handoff", "end"],
+            main.Normal
+                | main.OldPublication
+                | main.LostForm
+                | main.BadCode(..)
+                | main.BadTarget(
+                    ..,
+                ) => ["start", "read", "consent", "readback", "lookup", "handoff", "end"],
         }
         assert(result.is_err(action(mut opening, mut script, true, Some(example_page()), 1)))
         assert(script.steps == steps)

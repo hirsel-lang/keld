@@ -49,22 +49,19 @@ pub fn verify(
     k: Keys,
     credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    let verified = match jwtbind.verify_public(k.users, credential) {
-        Ok(take user) => take user,
-        Error(Rejected) => {
-            let named = match jwtbind.verify_public(k.clients, credential) {
-                Ok(take client) => take client,
-                Error(Rejected) => jwtbind.verify_public(k.agents, credential)?,
-                Error(e) => return Error(e),
-            }
-            if !external(named.caller) && !agent(named.caller) {
-                return Error(Rejected)
-            }
-            take named
-        },
-        Error(e) => return Error(e),
+    let mut verified = jwtbind.verify_public(k.users, credential)
+    let mut named = false
+    if let Error(Rejected) = verified {
+        named = true
+        verified = jwtbind.verify_public(k.clients, credential)
+        if let Error(Rejected) = verified {
+            verified = jwtbind.verify_public(k.agents, credential)
+        }
     }
-    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, ..) = take verified
+    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, ..) = (take verified)?
+    if named && !external(caller) && !agent(caller) {
+        return Error(Rejected)
+    }
     Ok(Named(runner.BoundCaller(origin: None, caller: take caller, expires_at_ms: Some(expires))))
 }
 

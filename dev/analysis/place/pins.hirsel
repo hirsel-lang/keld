@@ -21,7 +21,7 @@ fn valid_root(root: String) -> bool {
 fn cache_dir(data: Dir) -> Result[Dir, Exit] waits {
     match std.dir.create_dir(data, "compiler-pins") {
         Ok(()) | Error(Exists) => (),
-        Error(_) => return Error(Exit(status: 2u8)),
+        Error(NotFound | Denied | Closed | Other(..) | NoSpace) => return Error(Exit(status: 2u8)),
     }
     Ok(std.dir.narrow(data, "compiler-pins") ?=> |_| Exit(status: 2u8))
 }

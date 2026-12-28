@@ -50,7 +50,7 @@ fn attached(
 ) -> Result[Option[Access], store.Error] waits {
     match store.get(r, snap, h.repo, run)? {
         Some(a) if a.store == store.snapshot_identity(snap) => Ok(Some(clone(a.access))),
-        _ => Ok(None),
+        None | Some(..) => Ok(None),
     }
 }
 
@@ -367,7 +367,10 @@ fn call[A: codec, R: codec](
     match take replied {
         runner.client.Replied(answer: Returned(Ok(take v)), ..) => Ok(take v),
         runner.client.Replied(answer: Returned(Error(e)), ..) => Error(refused(e)),
-        _ => Error(Unavailable),
+        Replied(
+            answer: runner.client.Failed(..) | runner.client.Refused(..) | runner.client.Abandoned,
+            version: _,
+        ) => Error(Unavailable),
     }
 }
 

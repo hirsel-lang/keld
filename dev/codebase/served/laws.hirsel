@@ -66,7 +66,10 @@ fn call[A: codec, R: codec](
     let reply = runner.client.call(mut client, entry, take input, 5000u32)?
     match take reply {
         runner.client.Replied(answer: Returned(Ok(take value)), ..) => Ok(take value),
-        _ => fail("Codebase refused a valid request"),
+        runner.client.Replied(
+            answer: Returned(Error(_)) | Failed(..) | Refused(..) | Abandoned,
+            ..,
+        ) => fail("Codebase refused a valid request"),
     }
 }
 

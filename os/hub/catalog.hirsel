@@ -28,18 +28,11 @@ fn read_catalog(hub: Hub) -> Result[Catalog, Refusal] waits {
         }
         for child in rows {
             let birth = Some(clone(child.reach.place))
-            let inspected = match places.inspect(hub.apps, generation, child.key, birth) {
-                Ok(take found) => take found,
-                Error(Gone) | Error(Conflict) => return Error(Stale),
-                Error(Full(take limit)) => return Error(Registry(Full(take limit))),
-                Error(Denied) => return Error(Registry(Denied)),
-                Error(NoFrontPolicy) => return Error(Registry(NoFrontPolicy)),
-                Error(Unavailable) => return Error(Registry(Unavailable)),
-                Error(Unpublished) => return Error(Registry(Unpublished)),
-                Error(Busy) => return Error(Registry(Busy)),
-                Error(InDoubt) => return Error(Registry(InDoubt)),
-                Error(RequestTooLarge) => return Error(Registry(RequestTooLarge)),
+            let found = places.inspect(hub.apps, generation, child.key, birth)
+            if let Error(Gone) | Error(Conflict) = found {
+                return Error(Stale)
             }
+            let inspected = (take found) ?=> Registry
             list.push(
                 mut apps,
                 AppRow(

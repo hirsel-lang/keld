@@ -245,7 +245,8 @@ fn run_place(
     match ended {
         Ok(Ok(Stopped(_))) => Ok(()),
         Ok(Error(problem)) => Error(runner.start_text(problem)),
-        _ => Error("Runner did not stop cleanly"),
+        Ok(Ok(runner.Unstarted | runner.Forced(..) | runner.Deposed(..)))
+            | Error(..) => Error("Runner did not stop cleanly"),
     }
 }
 

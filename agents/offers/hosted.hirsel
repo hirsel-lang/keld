@@ -11,7 +11,7 @@ fn outcome(
     match answer {
         Returned(body) => result_json(schema, body),
         Refused(_) => Error(Denied),
-        _ => Error(Uncertain),
+        runner.Failed(..) | runner.Abandoned | runner.InDoubt => Error(Uncertain),
     }
 }
 
@@ -47,21 +47,21 @@ fn issued_call(
     let mut args: Bytes = []
     std.json.wire_bytes(mut args, plan, arguments) ?=> |_| Invalid
     let schema = std.codec.restore_schema(checked.result, []) ?=> |_| Invalid
-    let issued = match platform.hosted.issue(operation, selected, args, exchange) {
-        Ok(take saved) => take saved,
-        Error(Uncertain) => platform.hosted.issue(operation, selected, args, exchange)?,
-        Error(why) => return Error(why),
+    let mut saved = platform.hosted.issue(operation, selected, args, exchange)
+    if let Error(Uncertain) = saved {
+        saved = platform.hosted.issue(operation, selected, args, exchange)
     }
-    let frame = match platform.hosted.dispatch(issued, exchange) {
-        Ok(take reply) => take reply,
-        Error(
-            Uncertain,
-        ) if checked.offer.kind == Transact && checked.offer.recovery == Some(Recovered) => {
-            platform.hosted.dispatch(issued, exchange) ?=> |_| Uncertain
-        },
-        Error(why) => return Error(why),
+    let issued = (take saved)?
+    let mut reply = platform.hosted.dispatch(issued, exchange)
+    if checked.offer.kind == Transact && checked.offer.recovery == Some(Recovered) {
+        if let Error(Uncertain) = reply {
+            reply = platform.hosted.dispatch(issued, exchange)
+            if result.is_err(reply) {
+                return Error(Uncertain)
+            }
+        }
     }
-    returned(schema, frame)
+    returned(schema, (take reply)?)
 }
 
 pub fn invoke(

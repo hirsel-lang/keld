@@ -23,7 +23,28 @@ fn refused(take reason: backend.Error) -> CodebaseError {
         WrongContent(_) => Invalid("digest"),
         Tree(TooLarge(_)) | TooLarge(..) => TooLarge,
         Store(_) | OutOfTime => Store,
-        _ => Invalid("edit"),
+        backend.Failed(..)
+            | backend.Tree(
+                source_tree.tree.At(..)
+                    | source_tree.tree.Overlap(..)
+                    | source_tree.tree.IntoItself(..)
+                    | source_tree.tree.Stale(..)
+                    | source_tree.tree.Taken(..)
+                    | source_tree.tree.WrongSummary(..),
+            )
+            | backend.Directory(..)
+            | backend.NoConflict(..)
+            | backend.InvalidLink(..)
+            | backend.ZeroLimit
+            | backend.Foreign(..)
+            | backend.NotInHistory(..)
+            | backend.ConflictClosed(..)
+            | backend.Unresolved(..)
+            | backend.NoClash(..)
+            | backend.WrongRoot(..)
+            | backend.ReceiptMismatch(..)
+            | backend.KeyReused(..)
+            | backend.Protocol(..) => Invalid("edit"),
     }
 }
 
@@ -54,10 +75,12 @@ fn put_parts(
             || p.index >= part_count(FILE_MAX) {
             return Error(Invalid("part"))
         }
-        match backend.read_blob_size(tx, access, id) {
-            Ok(_) => continue,
-            Error(NoContent(_)) => {},
-            Error(_) => return Error(Store),
+        let held = backend.read_blob_size(tx, access, id)
+        if result.is_ok(held) {
+            continue
+        }
+        let Error(NoContent(_)) = held else {
+            return Error(Store)
         }
         let prior = store.fetch(tx, t.uploads, id) ?=> |_| Store
         let cursor = backend.stage_part(mut tx, t.core, prior, p.index, p.chunk, limits())
@@ -100,9 +123,7 @@ fn read_file(
     }
     match backend.read_blob_size(tx, backend.reads(t.core), id) {
         Ok(size) => answer(Found(FileRec(size))),
-        Error(NoContent(_)) => answer(Absent),
-        Error(Store(Full(Allocation(c)))) => Error(c),
-        Error(_) => answer(Unreadable),
+        Error(reason) => unread(reason),
     }
 }
 
@@ -131,10 +152,18 @@ fn read_part(
     ) {
         Ok(data) if list.is_empty(data) => answer(Absent),
         Ok(data) => answer(Found(data)),
-        Error(NoContent(_)) => answer(Absent),
-        Error(Store(Full(Allocation(c)))) => Error(c),
-        Error(_) => answer(Unreadable),
+        Error(reason) => unread(reason),
     }
+}
+
+fn unread[T](reason: backend.Error) -> Result[runner.Answer[Lookup[T]], Capacity] {
+    if let NoContent(_) = reason {
+        return answer(Absent)
+    }
+    if let Store(inner) = reason {
+        return unreadable(inner)
+    }
+    answer(Unreadable)
 }
 
 fn leaf(path: String, entry: source_tree.directory.Entry) -> Entry {
@@ -180,8 +209,7 @@ fn read_tree(
     let root = match store.fetch(tx, t.roots, page.rev) {
         Ok(Some(root)) => root,
         Ok(None) => return answer(Absent),
-        Error(Full(Allocation(c))) => return Error(c),
-        Error(_) => return answer(Unreadable),
+        Error(reason) => return unreadable(reason),
     }
     let rows = match backend.list_tree_page(
         tx,
@@ -192,8 +220,7 @@ fn read_tree(
         limits(),
     ) {
         Ok(rows) => rows,
-        Error(Store(Full(Allocation(c)))) => return Error(c),
-        Error(_) => return answer(Unreadable),
+        Error(reason) => return unread(reason),
     }
     let mut entries: List[Entry] = []
     let mut room = PAGE_BYTES
@@ -233,18 +260,20 @@ fn edits_for(
                     let data = backend.read_blob_bytes(tx, access, id, limits()) ?=> refused
                     (clone(path), Link(target: take data))
                 } else {
-                    let executable = match kind {
-                        Executable => true,
-                        _ => false,
+                    let executable = if let Executable = kind {
+                        true
+                    } else {
+                        false
                     }
                     (clone(path), File(id, size, executable))
                 }
             },
         }
         let found = backend.read_path(tx, access, root, path, limits()) ?=> refused
-        let old = match found {
-            Some(Leaf(..)) => found,
-            _ => None,
+        let old = if let Some(Leaf(..)) = found {
+            found
+        } else {
+            None
         }
         if let Remove = next {
             if option.is_none(old) {

@@ -227,7 +227,31 @@ fn accounts_reply(
             | Error(LaneIndex(_, _))
             | Error(Tls(_))
             | Error(SealedOffTls) => Error(Rejected("Accounts did not confirm the request")),
-        _ => Error(lash.provider.plan_fault(
+        Ok(
+            Replied(
+                answer: runner.client.Failed(..)
+                    | runner.client.Refused(
+                        runner.Overloaded
+                            | runner.NotAllowed
+                            | runner.RequestMismatch
+                            | runner.HistoryUnavailable
+                            | runner.StreamFuture(..)
+                            | runner.Behind(..)
+                            | runner.RoomMembershipQuota(..),
+                    )
+                    | runner.client.Abandoned,
+                version: _,
+            ),
+        )
+            | Error(
+                runner.client.Protocol(..)
+                    | runner.client.LocallyUnknown
+                    | runner.client.Unsettled(..)
+                    | runner.client.Decode(..)
+                    | runner.client.SubscriptionEnded(..)
+                    | runner.client.Behind(..)
+                    | runner.client.BookmarkReset,
+            ) => Error(lash.provider.plan_fault(
             0u16,
             "accounts",
             "reply_unconfirmed",
@@ -319,7 +343,7 @@ pub fn initialize(
         } else {
             Error(Conflict)
         },
-        _ => {
+        None | Some(..) => {
             let row = About(store: here, made: take made, made_by: take made_by)
             store.put(mut tx, h.about, 0u64, row) ?=> |_| Storage
             Ok(())
@@ -378,7 +402,7 @@ pub fn submit(
         Fresh(take a) => take a,
         Run(run) => match store.fetch(tx, h.repo, run) ?=> |_| Storage {
             Some(a) if a.store == here => clone(a.access),
-            _ => return Error(NotAllowed),
+            None | Some(..) => return Error(NotAllowed),
         },
     }
     if s.model != access.offer.model {
@@ -531,7 +555,7 @@ fn newest(
     }
     match store.fetch(tx, h.repo, s.next_run - 1u64)? {
         Some(take a) if a.store == here => Ok(Some(take a)),
-        _ => Ok(None),
+        None | Some(..) => Ok(None),
     }
 }
 
@@ -557,7 +581,7 @@ pub fn status(mut tx: store.Tx, h: Handles, caller: store.Caller) -> Result[Stat
     }
     let made_by: Option[String] = match store.fetch(tx, h.about, 0u64) ?=> |_| Storage {
         Some(a) if a.store == current.store => clone(a.made_by),
-        _ => None,
+        None | Some(..) => None,
     }
     Ok(Status(
         model: clone(s.model),

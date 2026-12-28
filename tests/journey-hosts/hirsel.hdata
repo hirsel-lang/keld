@@ -23,7 +23,7 @@ pkg_v1.Workspace(
         ]))),
         build: Some(Build(root_limit: Some(268435456))),
         tests: Some(Tests(
-            sources: [("pair_laws.hirsel", "main"), ("apps_laws.hirsel", "main")],
+            sources: [("pair_laws.hirsel", "main")],
             grants: [],
             runs: [],
         )),

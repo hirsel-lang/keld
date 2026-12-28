@@ -17,7 +17,10 @@ fn call[A: codec, R: codec](
     match take reply {
         runner.client.Replied(answer: Returned(Ok(take value)), ..) => Ok(take value),
         runner.client.Replied(answer: Returned(Error(e)), ..) => Error(json(e)?),
-        _ => Error(UNCONFIRMED),
+        runner.client.Replied(
+            answer: Failed(..) | Refused(..) | Abandoned,
+            ..,
+        ) => Error(UNCONFIRMED),
     }
 }
 
@@ -100,7 +103,7 @@ fn needs_upload(row: codebase.Lookup[codebase.FileRec], size: u64) -> Result[boo
     match row {
         Found(record) if record.size == size => Ok(false),
         Absent => Ok(true),
-        _ => Error("could not verify the stored file"),
+        Found(_) | Denied | Unreadable => Error("could not verify the stored file"),
     }
 }
 

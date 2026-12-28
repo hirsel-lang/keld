@@ -9,12 +9,14 @@ has no desktop members.
 
 From a clean deployment checkout, populate the frozen package store as in the
 [installation guide](../README.md#frozen-inputs). Keep `input` and `out` private.
-Use a fresh staging directory, with no existing `out/essentials`. For example,
-with the populated default package store and STAGE outside the checkout:
+Use a fresh staging directory, with no existing `out/essentials`. The SDK command
+writes only inside the workspace, so keep STAGE under the ignored `.hirsel`. For example,
+with the populated default package store and `STAGE=.hirsel/essentials`:
 
 ```sh
 node essentials-ui/build.mjs
-mkdir -p "$STAGE/input/dev" "$STAGE/input/clients" "$STAGE/input/essentials-ui" "$STAGE/out"
+mkdir -p "$STAGE/input/dev" "$STAGE/input/essentials-ui" "$STAGE/out" \
+   "$STAGE/input/clients/agent/sdk" "$STAGE/input/clients/accounts/sdk" "$STAGE/input/clients/codebase/sdk"
 cp -R essentials-ui/host.js essentials-ui/dist "$STAGE/input/essentials-ui/"
 cp -R conversation inbox surface web "$STAGE/input/"
 cp -R dev/bindings "$STAGE/input/dev/"
@@ -61,7 +63,7 @@ hirsel check bundle --frozen
 hirsel build bundle --frozen --output "$STAGE/bundle"
 ```
 
-Choose a fresh staging directory outside the checkout for `STAGE`. Create
+Choose a fresh staging directory under `.hirsel` for `STAGE`. Create
 `input` and `out` there. For example, Loops needs only seven public files.
 
 ```sh
@@ -128,6 +130,7 @@ Accounts needs `input/clients/accounts/sdk/accounts/` and
 From the repository root, an example for Accounts is
 
 ```sh
+mkdir -p "$STAGE/input/clients/accounts/sdk"
 hirsel sdk ts accounts/place --frozen --browser-only --output "$STAGE/input/clients/accounts/sdk/accounts"
 ```
 

@@ -1,936 +1,173 @@
-type AppApprove = scoped fn(Reply, String, String, String) -> Result[String, String] waits
-
-type AppOffer {
-    key: String,
+type Installed {
     member: String,
-    interface: String,
-    identity: Bytes,
-    kind: String,
-    recovery: Option[String],
-    args_fp: u64,
-    result_fp: u64,
-    args_max: u64,
-    reply_max: u64,
-    review: String,
-}
-
-type AppArchiveFacts {
     root: String,
-    declarations: String,
-    archive_digest: String,
-    offers: List[AppOffer],
+    placed: Placed,
+    offers: String,
 }
 
-type AppPlanFacts {
-    catalog: String,
-    revision: String,
-    tenant: String,
-    alias: String,
-    install_id: String,
-    operation: String,
-    request: String,
-    group: String,
-    root: String,
-    declarations: String,
-    offers: List[AppOffer],
-}
-
-type AppReadbackSummary {
-    catalog: String,
-    revision: String,
-    group: String,
-}
-
-fn app_opposite(member: String) -> Result[String, String] {
-    match member {
-        "mosaic" => Ok("calendar"),
-        "calendar" => Ok("mosaic"),
-        _ => Error("unexpected optional App member"),
+fn offered(member: String) -> List[String] {
+    if member == "calendar" {
+        return ["calendar.create", "calendar.read", "calendar.subscription"]
     }
-}
-
-fn app_archive_file(member: String) -> String {
-    "\(member).hpkg"
-}
-
-fn app_plan_file(member: String) -> String {
-    "\(member).review.json"
-}
-
-fn app_lower_kind(kind: String) -> Option[String] {
-    match kind {
-        "Compute" => Some("compute"),
-        "Transact" => Some("transact"),
-        "Query" => Some("query"),
-        "Granted" => Some("granted"),
-        "Room" => Some("room"),
-        "Event" => Some("event"),
-        _ => None,
-    }
-}
-
-fn app_lower_recovery(recovery: String) -> Option[String] {
-    match recovery {
-        "Recovered" => Some("recovered"),
-        "Unrecovered" => Some("unrecovered"),
-        "Participating" => Some("participating"),
-        _ => None,
-    }
-}
-
-fn app_valid_lower_kind(kind: String) -> bool {
-    list.contains(["compute", "transact", "query", "granted", "room", "event"], kind)
-}
-
-fn app_valid_lower_recovery(recovery: String) -> bool {
-    list.contains(["recovered", "unrecovered", "participating"], recovery)
-}
-
-fn app_sha256_hex(value: String) -> Option[String] {
-    let rest = string.strip_prefix(value, "sha256:")?
-    if !hex(rest, 64) {
-        return None
-    }
-    Some(clone(rest))
-}
-
-fn app_decode_hex(value: String, expected_bytes: u64) -> Option[Bytes] {
-    if string.byte_len(value) != expected_bytes * 2 {
-        return None
-    }
-    let raw = result.ok(std.hex.decode_string(value))?
-    if value != std.hex.encode(raw) {
-        return None
-    }
-    Some(take raw)
-}
-
-fn app_decode_u8_array(x: std.json.Json) -> Option[Bytes] {
-    let Arr(items) = x else {
-        return None
-    }
-    let mut out: Bytes = []
-    for item in items {
-        let n = std.json.as_u64(item)?
-        let byte: Option[u8] = int.try_narrow(n)
-        let b = byte?
-        list.push(mut out, b)
-    }
-    if list.is_empty(out) {
-        return None
-    }
-    Some(take out)
-}
-
-fn app_json_unique(x: std.json.Json) -> bool {
-    match x {
-        Obj(ms) => {
-            let idx = std.json.index(ms)
-            if std.json.has_duplicates(idx) {
-                return false
-            }
-            for i in 0u64 .. seq.len(ms) {
-                let Some((_, v)) = std.json.shown(idx, i) else {
-                    return false
-                }
-                if !app_json_unique(v) {
-                    return false
-                }
-            }
-            true
-        },
-        Arr(xs) => {
-            for item in xs {
-                if !app_json_unique(item) {
-                    return false
-                }
-            }
-            true
-        },
-        Null | True | False | Num(..) | Str(..) => true,
-    }
-}
-
-fn app_json_equal(a: std.json.Json, b: std.json.Json) -> bool {
-    match (a, b) {
-        (Null, Null) => true,
-        (True, True) | (False, False) => true,
-        (Str(_), Str(_)) | (Num(_), Num(_)) => {
-            let mut sa = ""
-            std.json.push_json(mut sa, a)
-            let mut sb = ""
-            std.json.push_json(mut sb, b)
-            sa == sb
-        },
-        (Arr(xs), Arr(ys)) => {
-            if seq.len(xs) != seq.len(ys) {
-                return false
-            }
-            for i in 0u64 .. seq.len(xs) {
-                let (Some(x), Some(y)) = (std.json.array_get(a, i), std.json.array_get(b, i)) else {
-                    return false
-                }
-                if !app_json_equal(x, y) {
-                    return false
-                }
-            }
-            true
-        },
-        (Obj(xs), Obj(ys)) => {
-            if seq.len(xs) != seq.len(ys) {
-                return false
-            }
-            let ia = std.json.index(xs)
-            let ib = std.json.index(ys)
-            if std.json.has_duplicates(ia) || std.json.has_duplicates(ib) {
-                return false
-            }
-            for i in 0u64 .. seq.len(xs) {
-                let Some((k, va)) = std.json.shown(ia, i) else {
-                    return false
-                }
-                let Some(vb) = std.json.get(ib, k) else {
-                    return false
-                }
-                if !app_json_equal(va, vb) {
-                    return false
-                }
-            }
-            true
-        },
-        _ => false,
-    }
-}
-
-fn app_parse_offer(item: std.json.Json, member: String, bad: String) -> Result[AppOffer, String] {
-    let key = std.json.text_field(item, "key") ?=> |_| clone(bad)
-    let item_member = std.json.text_field(item, "member") ?=> |_| clone(bad)
-    let interface = std.json.text_field(item, "interface") ?=> |_| clone(bad)
-    let kind = std.json.text_field(item, "kind") ?=> |_| clone(bad)
-    let review = std.json.text_field(item, "review") ?=> |_| clone(bad)
-    let args_fp = std.json.u64_field(item, "args_fp") ?=> |_| clone(bad)
-    let result_fp = std.json.u64_field(item, "result_fp") ?=> |_| clone(bad)
-    let args_max = std.json.u64_field(item, "args_max") ?=> |_| clone(bad)
-    let reply_max = std.json.u64_field(item, "reply_max") ?=> |_| clone(bad)
-    if string.is_empty(key)
-        || item_member != member
-        || string.is_empty(interface)
-        || option.is_none(app_lower_kind(kind)) {
-        return Error(clone(bad))
-    }
-    let Some(id_val) = std.json.field(item, "identity") else {
-        return Error(clone(bad))
-    }
-    let Some(take identity) = app_decode_u8_array(id_val) else {
-        return Error(clone(bad))
-    }
-    let recovery = match std.json.field(item, "recovery") {
-        Some(val) => match val {
-            Null => None,
-            False | True | Num(_) | Str(_) | Arr(_) | Obj(_) => {
-                let Some(text) = std.json.as_text(val) else {
-                    return Error(clone(bad))
-                }
-                if option.is_none(app_lower_recovery(text)) {
-                    return Error(clone(bad))
-                }
-                Some(clone(text))
-            },
-        },
-        None => return Error(clone(bad)),
-    }
-    Ok(AppOffer(
-        key: take key,
-        member: take item_member,
-        interface: take interface,
-        identity: take identity,
-        kind: take kind,
-        recovery: take recovery,
-        args_fp,
-        result_fp,
-        args_max,
-        reply_max,
-        review: take review,
-    ))
-}
-
-fn app_offers_equal(a: AppOffer, b: AppOffer) -> bool {
-    a.key == b.key
-        && a.member == b.member
-        && a.interface == b.interface
-        && a.identity == b.identity
-        && a.kind == b.kind
-        && a.recovery == b.recovery
-        && a.args_fp == b.args_fp
-        && a.result_fp == b.result_fp
-        && a.args_max == b.args_max
-        && a.reply_max == b.reply_max
-        && a.review == b.review
-}
-
-fn app_parse_archive(member: String, archive_json: String) -> Result[AppArchiveFacts, String] {
-    let bad = "invalid \(member) archive inspection"
-    region r {
-        let doc = std.json.parse(r, archive_json) ?=> |_| clone(bad)
-        if !app_json_unique(doc) {
-            return Error(clone(bad))
-        }
-        let archive = std.json.object_field(doc, "result") ?=> |_| clone(bad)
-        let root = std.json.text_field(archive, "root") ?=> |_| clone(bad)
-        let decl = std.json.text_field(archive, "declarations") ?=> |_| clone(bad)
-        let evidence = std.json.text_field(archive, "evidence") ?=> |_| clone(bad)
-        if option.is_none(app_sha256_hex(root)) || !hex(decl, 64) || !hex(evidence, 64) {
-            return Error(clone(bad))
-        }
-        let Some(Null) = std.json.field(archive, "release") else {
-            return Error(clone(bad))
-        }
-        let perms = std.json.object_field(archive, "permissions") ?=> |_| clone(bad)
-        let Obj(perm_entries) = perms else {
-            return Error(clone(bad))
-        }
-        if seq.len(perm_entries) != 1u64 {
-            return Error(clone(bad))
-        }
-        let rows = std.json.array_field(perms, member) ?=> |_| clone(bad)
-        let Some(count) = std.json.array_len(rows) else {
-            return Error(clone(bad))
-        }
-        if count == 0u64 {
-            return Error(clone(bad))
-        }
-        let mut offers: List[AppOffer] = []
-        let mut seen: Map[String, ()] = map.new()
-        for i in 0u64 .. count {
-            let item = option.unwrap(std.json.array_get(rows, i))
-            let offer = app_parse_offer(item, member, bad)?
-            if map.contains(seen, offer.key) {
-                return Error(clone(bad))
-            }
-            map.insert(mut seen, clone(offer.key), ())
-            list.push(mut offers, take offer)
-        }
-        Ok(AppArchiveFacts(
-            root: take root,
-            declarations: "sha256:\(decl)",
-            archive_digest: "sha256:\(evidence)",
-            offers: take offers,
-        ))
-    }
-}
-
-fn app_parse_plan(
-    member: String,
-    plan_file: String,
-    archive: AppArchiveFacts,
-    reply: Reply,
-) -> Result[AppPlanFacts, String] {
-    if reply.code != 0 {
-        return Error("\(member) install plan failed")
-    }
-    let bad = "invalid \(member) install plan"
-    region r {
-        let doc = std.json.parse(r, reply.body) ?=> |_| clone(bad)
-        if !app_json_unique(doc) {
-            return Error(clone(bad))
-        }
-        let outcome = std.json.object_field(doc, "outcome") ?=> |_| clone(bad)
-        let result_obj = std.json.object_field(doc, "result") ?=> |_| clone(bad)
-        let next = std.json.array_field(doc, "next") ?=> |_| clone(bad)
-        if std.json.u64_field(doc, "v") != Ok(2)
-            || std.json.text_field(doc, "command") != Ok("deploy")
-            || std.json.text_field(doc, "contract") != Ok("plan")
-            || std.json.u64_field(doc, "exit") != Ok(0)
-            || std.json.text_field(doc, "exit_class") != Ok("ok")
-            || std.json.text_field(outcome, "kind") != Ok("Planned")
-            || std.json.text_field(outcome, "effect") != Ok("none")
-            || std.json.array_len(next) != Some(1u64) {
-            return Error(clone(bad))
-        }
-        let next_step = option.unwrap(std.json.array_get(next, 0))
-        let next_argv = std.json.array_field(next_step, "argv") ?=> |_| clone(bad)
-        let expected_next: List[String] = ["hirsel", "op", "decide", "@\(plan_file)"]
-        if std.json.array_len(next_argv) != Some(list.len(expected_next)) {
-            return Error(clone(bad))
-        }
-        for i in 0u64 .. list.len(expected_next) {
-            let word = option.unwrap(std.json.array_get(next_argv, i))
-            if std.json.as_text(word) != Some(view expected_next[i]) {
-                return Error(clone(bad))
-            }
-        }
-        let catalog = std.json.text_field(result_obj, "catalog") ?=> |_| clone(bad)
-        let revision = std.json.text_field(result_obj, "revision") ?=> |_| clone(bad)
-        if std.json.text_field(result_obj, "mode") != Ok("local")
-            || !hex(catalog, 32)
-            || !hex(revision, 64) {
-            return Error(clone(bad))
-        }
-        let inst = std.json.object_field(result_obj, "installation") ?=> |_| clone(bad)
-        let tenant = std.json.text_field(inst, "tenant") ?=> |_| clone(bad)
-        let alias = std.json.text_field(inst, "alias") ?=> |_| clone(bad)
-        let install_id = std.json.text_field(inst, "install_id") ?=> |_| clone(bad)
-        let operation = std.json.text_field(inst, "operation") ?=> |_| clone(bad)
-        let root = std.json.text_field(inst, "root") ?=> |_| clone(bad)
-        let declarations = std.json.text_field(inst, "declarations") ?=> |_| clone(bad)
-        if tenant != "default"
-            || alias != member
-            || !hex(install_id, 32)
-            || !hex(operation, 32)
-            || root != archive.root
-            || declarations != archive.declarations {
-            return Error(clone(bad))
-        }
-        let Some(Null) = std.json.field(inst, "release") else {
-            return Error(clone(bad))
-        }
-        let group = "app-\(install_id)-\(member)"
-        let inst_members = std.json.object_field(inst, "members") ?=> |_| clone(bad)
-        let Obj(member_entries) = inst_members else {
-            return Error(clone(bad))
-        }
-        if seq.len(member_entries) != 1u64
-            || std.json.text_field(inst_members, member) != Ok(clone(group)) {
-            return Error(clone(bad))
-        }
-        let inputs = std.json.object_field(inst, "inputs") ?=> |_| clone(bad)
-        let archive_path = std.json.text_field(inputs, "archive") ?=> |_| clone(bad)
-        let archive_digest = std.json.text_field(inputs, "archive_digest") ?=> |_| clone(bad)
-        let settings = std.json.array_field(inputs, "settings") ?=> |_| clone(bad)
-        let recipes = std.json.object_field(inputs, "recipes") ?=> |_| clone(bad)
-        let Obj(recipe_entries) = recipes else {
-            return Error(clone(bad))
-        }
-        if archive_path != "/job/src/\(app_archive_file(member))"
-            || archive_digest != archive.archive_digest
-            || std.json.array_len(settings) != Some(0u64)
-            || seq.len(recipe_entries) != 0u64 {
-            return Error(clone(bad))
-        }
-        let (
-            Some(Null),
-            Some(Null),
-            Some(Null),
-        ) = (
-            std.json.field(inputs, "code_store"),
-            std.json.field(inputs, "package_store"),
-            std.json.field(inputs, "context"),
-        ) else {
-            return Error(clone(bad))
-        }
-        let perms = std.json.array_field(inst, "permissions") ?=> |_| clone(bad)
-        if std.json.array_len(perms) != Some(list.len(archive.offers)) {
-            return Error(clone(bad))
-        }
-        for i in 0u64 .. list.len(archive.offers) {
-            let item = option.unwrap(std.json.array_get(perms, i))
-            let offer = app_parse_offer(item, member, bad)?
-            if !app_offers_equal(offer, archive.offers[i]) {
-                return Error(clone(bad))
-            }
-        }
-        let rows = std.json.array_field(result_obj, "members") ?=> |_| clone(bad)
-        if std.json.array_len(rows) != Some(1u64) {
-            return Error(clone(bad))
-        }
-        let row = option.unwrap(std.json.array_get(rows, 0))
-        let request = std.json.text_field(row, "request") ?=> |_| clone(bad)
-        if std.json.text_field(row, "member") != Ok(clone(group))
-            || std.json.text_field(row, "state") != Ok("planned")
-            || !hex(request, 32)
-            || std.json.text_field(row, "operation") != Ok("host/\(catalog)/\(request)")
-            || std.json.text_field(row, "revision") != Ok(clone(revision)) {
-            return Error(clone(bad))
-        }
-        Ok(AppPlanFacts(
-            catalog: take catalog,
-            revision: take revision,
-            tenant: take tenant,
-            alias: take alias,
-            install_id: take install_id,
-            operation: take operation,
-            request: take request,
-            group: take group,
-            root: take root,
-            declarations: take declarations,
-            offers: clone(archive.offers),
-        ))
-    }
-}
-
-fn list_permissions(member: String) -> List[String] {
     [
-        "call",
-        "--instance",
-        clone(member),
-        "--tenant",
-        "default",
-        "--member",
-        clone(member),
-        "--list",
-        "--json",
+        "board_read",
+        "export_drawing",
+        "import_drawing",
+        "invite_guest",
+        "invite_owner",
+        "paint_full",
+        "sketch_small",
+        "undo_own",
     ]
 }
 
-fn app_check_unknown(run: Run, alias: String) -> Result[(), String] waits {
-    let reply = run(CLI, list_permissions(alias))?
-    let bad = "expected unknown \(alias) installation"
-    if reply.code != 1 {
-        return Error(clone(bad))
-    }
-    region r {
-        let doc = std.json.parse(r, reply.body) ?=> |_| clone(bad)
-        if !app_json_unique(doc) {
-            return Error(clone(bad))
-        }
-        let outcome = std.json.object_field(doc, "outcome") ?=> |_| clone(bad)
-        let err_obj = std.json.object_field(doc, "error") ?=> |_| clone(bad)
-        if std.json.u64_field(doc, "v") != Ok(2)
-            || std.json.text_field(doc, "command") != Ok("call")
-            || std.json.u64_field(doc, "exit") != Ok(1)
-            || std.json.text_field(doc, "exit_class") != Ok("negative")
-            || std.json.text_field(outcome, "kind") != Ok("Refused")
-            || std.json.text_field(outcome, "effect") != Ok("none")
-            || std.json.text_field(err_obj, "code") != Ok("failed")
-            || std.json.text_field(err_obj, "message")
-                != Ok("tenant default has no installation named \(alias) on this host") {
-            return Error(clone(bad))
-        }
-    }
-    Ok(())
-}
-
-fn app_check_decide_held(
-    reply: Reply,
-    request: String,
-    catalog: String,
-    group: String,
-    revision: String,
-) -> Result[(), String] {
-    let bad = "unexpected held install reply"
-    if reply.code != 75 {
-        return Error(clone(bad))
-    }
-    region r {
-        let doc = std.json.parse(r, reply.body) ?=> |_| clone(bad)
-        if !app_json_unique(doc) {
-            return Error(clone(bad))
-        }
-        let outcome = std.json.object_field(doc, "outcome") ?=> |_| clone(bad)
-        let result_obj = std.json.object_field(doc, "result") ?=> |_| clone(bad)
-        let rows = std.json.array_field(result_obj, "members") ?=> |_| clone(bad)
-        if std.json.u64_field(doc, "v") != Ok(2)
-            || std.json.text_field(doc, "command") != Ok("op decide")
-            || std.json.u64_field(doc, "exit") != Ok(75)
-            || std.json.text_field(doc, "exit_class") != Ok("blocked")
-            || std.json.text_field(outcome, "kind") != Ok("AwaitDecision")
-            || std.json.text_field(outcome, "effect") != Ok("none")
-            || std.json.text_field(result_obj, "catalog") != Ok(clone(catalog))
-            || std.json.text_field(result_obj, "revision") != Ok(clone(revision))
-            || std.json.array_len(rows) != Some(1u64) {
-            return Error(clone(bad))
-        }
-        let row = option.unwrap(std.json.array_get(rows, 0))
-        if std.json.text_field(row, "member") != Ok(clone(group))
-            || std.json.text_field(row, "state") != Ok("held")
-            || std.json.text_field(row, "request") != Ok(clone(request))
-            || std.json.text_field(row, "revision") != Ok(clone(revision)) {
-            return Error(clone(bad))
-        }
-    }
-    Ok(())
-}
-
-fn app_check_decide_ok(
-    reply: Reply,
-    catalog: String,
-    group: String,
-    revision: String,
-    expect_unchanged: bool,
-) -> Result[(), String] {
-    let bad = "unexpected install decision result"
-    if reply.code != 0 {
-        return Error(clone(bad))
-    }
-    region r {
-        let doc = std.json.parse(r, reply.body) ?=> |_| clone(bad)
-        if !app_json_unique(doc) {
-            return Error(clone(bad))
-        }
-        let outcome = std.json.object_field(doc, "outcome") ?=> |_| clone(bad)
-        let result_obj = std.json.object_field(doc, "result") ?=> |_| clone(bad)
-        let rows = std.json.array_field(result_obj, "members") ?=> |_| clone(bad)
-        if std.json.u64_field(doc, "v") != Ok(2)
-            || std.json.text_field(doc, "command") != Ok("op decide")
-            || std.json.text_field(doc, "contract") != Ok("submit")
-            || std.json.u64_field(doc, "exit") != Ok(0)
-            || std.json.text_field(doc, "exit_class") != Ok("ok")
-            || std.json.text_field(result_obj, "mode") != Ok("local")
-            || std.json.text_field(result_obj, "catalog") != Ok(clone(catalog))
-            || std.json.text_field(result_obj, "revision") != Ok(clone(revision))
-            || std.json.array_len(rows) != Some(1u64) {
-            return Error(clone(bad))
-        }
-        let row = option.unwrap(std.json.array_get(rows, 0))
-        if std.json.text_field(row, "member") != Ok(clone(group))
-            || std.json.text_field(row, "revision") != Ok(clone(revision)) {
-            return Error(clone(bad))
-        }
-        let kind = std.json.text_field(outcome, "kind") ?=> |_| clone(bad)
-        let effect = std.json.text_field(outcome, "effect") ?=> |_| clone(bad)
-        let state = std.json.text_field(row, "state") ?=> |_| clone(bad)
-        let unchanged = kind == "AlreadyAt" && effect == "none" && state == "unchanged"
-        let installed = kind == "Completed" && effect == "committed" && state == "installed"
-        if expect_unchanged {
-            if !unchanged {
-                return Error(clone(bad))
-            }
-        } else if !installed && !unchanged {
-            return Error(clone(bad))
-        }
-    }
-    Ok(())
-}
-
-fn app_check_ready(run: Run, catalog: String, group: String) -> Result[(), String] waits {
-    let reply = run(CLI, ["status", "--group", clone(group), "--ready", "--json"])?
-    let bad = "installed App group is not ready"
-    if reply.code != 0 {
-        return Error(clone(bad))
-    }
-    region r {
-        let doc = std.json.parse(r, reply.body) ?=> |_| clone(bad)
-        if !app_json_unique(doc) {
-            return Error(clone(bad))
-        }
-        let outcome = std.json.object_field(doc, "outcome") ?=> |_| clone(bad)
-        let target = std.json.object_field(doc, "target") ?=> |_| clone(bad)
-        let result_obj = std.json.object_field(doc, "result") ?=> |_| clone(bad)
-        if std.json.u64_field(doc, "v") != Ok(2)
-            || std.json.text_field(doc, "command") != Ok("status")
-            || std.json.u64_field(doc, "exit") != Ok(0)
-            || std.json.text_field(doc, "exit_class") != Ok("ok")
-            || std.json.text_field(outcome, "kind") != Ok("Observed")
-            || std.json.text_field(outcome, "effect") != Ok("none")
-            || std.json.text_field(target, "kind") != Ok("host")
-            || std.json.text_field(target, "authority") != Ok(clone(catalog))
-            || std.json.text_field(result_obj, "group") != Ok(clone(group))
-            || std.json.text_field(result_obj, "health") != Ok("Serving") {
-            return Error(clone(bad))
-        }
-    }
-    Ok(())
-}
-
-fn app_encode_selection(
-    take scope: platform.operator.AppScope,
-    take key: String,
-    take interface: String,
-    take identity: Bytes,
-) -> Result[String, String] {
-    let mut raw: Bytes = []
-    let selection = platform.operator.AppSelection(
-        scope: take scope,
-        key: take key,
-        interface: take interface,
-        identity: take identity,
-    )
-    std.codec.encode(std.codec.of(), mut raw, selection) ?=> |_| "cannot encode App selection"
-    Ok(std.hex.encode(raw))
-}
-
-fn app_check_readback(
-    member: String,
-    plan: Option[AppPlanFacts],
-    body: String,
-) -> Result[AppReadbackSummary, String] {
-    let bad = "invalid \(member) installation readback"
-    region r {
-        let doc = std.json.parse(r, body) ?=> |_| clone(bad)
-        if !app_json_unique(doc) {
-            return Error(clone(bad))
-        }
-        let outcome = std.json.object_field(doc, "outcome") ?=> |_| clone(bad)
-        let target = std.json.object_field(doc, "target") ?=> |_| clone(bad)
-        let result_obj = std.json.object_field(doc, "result") ?=> |_| clone(bad)
-        let catalog = std.json.text_field(target, "authority") ?=> |_| clone(bad)
-        if std.json.u64_field(doc, "v") != Ok(2)
-            || std.json.text_field(doc, "command") != Ok("call")
-            || std.json.text_field(doc, "contract") != Ok("read")
-            || std.json.u64_field(doc, "exit") != Ok(0)
-            || std.json.text_field(doc, "exit_class") != Ok("ok")
-            || std.json.text_field(outcome, "kind") != Ok("Observed")
-            || std.json.text_field(outcome, "effect") != Ok("none")
-            || std.json.text_field(target, "kind") != Ok("host")
-            || !hex(catalog, 32) {
-            return Error(clone(bad))
-        }
-        let tenant = std.json.text_field(result_obj, "tenant") ?=> |_| clone(bad)
-        let alias = std.json.text_field(result_obj, "alias") ?=> |_| clone(bad)
-        let read_member = std.json.text_field(result_obj, "member") ?=> |_| clone(bad)
-        let group = std.json.text_field(result_obj, "group") ?=> |_| clone(bad)
-        let revision = std.json.text_field(result_obj, "revision") ?=> |_| clone(bad)
-        let install_id = std.json.text_field(result_obj, "install_id") ?=> |_| clone(bad)
-        let operation = std.json.text_field(result_obj, "operation") ?=> |_| clone(bad)
-        let root = std.json.text_field(result_obj, "root") ?=> |_| clone(bad)
-        let declarations = std.json.text_field(result_obj, "declarations") ?=> |_| clone(bad)
-        let decision = std.json.text_field(result_obj, "decision") ?=> |_| clone(bad)
-        let Some(root_hex) = app_sha256_hex(root) else {
-            return Error(clone(bad))
-        }
-        let Some(take install_id_bytes) = app_decode_hex(install_id, 16) else {
-            return Error(clone(bad))
-        }
-        let Some(take revision_bytes) = app_decode_hex(revision, 32) else {
-            return Error(clone(bad))
-        }
-        let Some(take root_bytes) = app_decode_hex(root_hex, 32) else {
-            return Error(clone(bad))
-        }
-        if tenant != "default"
-            || alias != member
-            || read_member != member
-            || group != "app-\(install_id)-\(member)"
-            || !hex(operation, 32)
-            || option.is_none(app_sha256_hex(declarations))
-            || !hex(decision, 64)
-            || std.json.bool_field(result_obj, "settled") != Ok(true) {
-            return Error(clone(bad))
-        }
-        let Some(Null) = std.json.field(result_obj, "release") else {
-            return Error(clone(bad))
-        }
-        let active = std.json.object_field(result_obj, "active") ?=> |_| clone(bad)
-        let birth = std.json.u64_field(active, "birth") ?=> |_| clone(bad)
-        let activation = std.json.u64_field(active, "activation") ?=> |_| clone(bad)
-        let generation = std.json.u64_field(active, "generation") ?=> |_| clone(bad)
-        let offers_hex = std.json.text_field(active, "offers") ?=> |_| clone(bad)
-        let Some(take offers_bytes) = app_decode_hex(offers_hex, 32) else {
-            return Error(clone(bad))
-        }
-        let scope = platform.operator.AppScope(
-            tenant: clone(tenant),
-            alias: clone(alias),
-            install_id: take install_id_bytes,
-            revision: take revision_bytes,
-            root: take root_bytes,
-            release: None,
-            member: clone(read_member),
-            birth,
-            activation,
-            generation,
-            digest: take offers_bytes,
-        )
-        let perms = std.json.array_field(result_obj, "permissions") ?=> |_| clone(bad)
-        let Some(count) = std.json.array_len(perms) else {
-            return Error(clone(bad))
-        }
-        if count == 0u64 {
-            return Error(clone(bad))
-        }
-        if let Some(expected) = view plan {
-            if catalog != expected.catalog
-                || tenant != expected.tenant
-                || alias != expected.alias
-                || group != expected.group
-                || revision != expected.revision
-                || install_id != expected.install_id
-                || operation != expected.operation
-                || root != expected.root
-                || declarations != expected.declarations
-                || count != list.len(expected.offers) {
-                return Error(clone(bad))
-            }
-        }
-        let mut seen_keys: Map[String, ()] = map.new()
-        let mut seen_selections: Map[String, ()] = map.new()
-        for i in 0u64 .. count {
-            let item = option.unwrap(std.json.array_get(perms, i))
-            let key = std.json.text_field(item, "key") ?=> |_| clone(bad)
-            let interface = std.json.text_field(item, "interface") ?=> |_| clone(bad)
-            let identity_hex = std.json.text_field(item, "identity") ?=> |_| clone(bad)
-            let kind = std.json.text_field(item, "kind") ?=> |_| clone(bad)
-            let review = std.json.text_field(item, "review") ?=> |_| clone(bad)
-            let selection = std.json.text_field(item, "selection") ?=> |_| clone(bad)
-            let Ok(take identity_bytes) = std.hex.decode_string(identity_hex) else {
-                return Error(clone(bad))
-            }
-            if string.is_empty(key)
-                || string.is_empty(interface)
-                || list.is_empty(identity_bytes)
-                || identity_hex != std.hex.encode(identity_bytes)
-                || !app_valid_lower_kind(kind)
-                || map.contains(seen_keys, key)
-                || map.contains(seen_selections, selection) {
-                return Error(clone(bad))
-            }
-            let recovery = match std.json.field(item, "recovery") {
-                Some(val) => match val {
-                    Null => None,
-                    False | True | Num(_) | Str(_) | Arr(_) | Obj(_) => {
-                        let Some(text) = std.json.as_text(val) else {
-                            return Error(clone(bad))
-                        }
-                        if !app_valid_lower_recovery(text) {
-                            return Error(clone(bad))
-                        }
-                        Some(clone(text))
-                    },
-                },
-                None => return Error(clone(bad)),
-            }
-            let expected_selection = app_encode_selection(
-                clone(scope),
-                clone(key),
-                clone(interface),
-                take identity_bytes,
-            )?
-            if selection != expected_selection {
-                return Error(clone(bad))
-            }
-            if let Some(expected) = view plan {
-                let want = view expected.offers[i]
-                let want_recovery = match view want.recovery {
-                    Some(r) => app_lower_recovery(r),
-                    None => None,
-                }
-                if key != want.key
-                    || interface != want.interface
-                    || identity_hex != std.hex.encode(want.identity)
-                    || Some(clone(kind)) != app_lower_kind(want.kind)
-                    || recovery != want_recovery
-                    || review != want.review {
-                    return Error(clone(bad))
-                }
-            }
-            map.insert(mut seen_keys, take key, ())
-            map.insert(mut seen_selections, take selection, ())
-        }
-        Ok(AppReadbackSummary(catalog: take catalog, revision: take revision, group: take group))
-    }
-}
-
-fn app_check_same_readback(prior: String, after: String) -> Result[(), String] {
-    let bad = "installation readback changed after restart"
-    region r {
-        let a = std.json.parse(r, prior) ?=> |_| clone(bad)
-        let b = std.json.parse(r, after) ?=> |_| clone(bad)
-        let ta = std.json.object_field(a, "target") ?=> |_| clone(bad)
-        let tb = std.json.object_field(b, "target") ?=> |_| clone(bad)
-        let ra = std.json.object_field(a, "result") ?=> |_| clone(bad)
-        let rb = std.json.object_field(b, "result") ?=> |_| clone(bad)
-        if !app_json_equal(ta, tb) || !app_json_equal(ra, rb) {
-            return Error(clone(bad))
-        }
-    }
-    Ok(())
-}
-
-fn install_app_with(
-    run: Run,
-    member: String,
-    archive_json: String,
-    catalog: String,
-    approve: AppApprove,
-) -> Result[String, String] waits {
-    let other = app_opposite(member)?
-    let archive = app_parse_archive(member, archive_json)?
-    let plan_file = app_plan_file(member)
-    let planned = run(
+fn offers(run: Run, member: String) -> Result[Reply, String] waits {
+    run(
         CLI,
         [
-            "deploy",
-            app_archive_file(member),
-            "--as",
+            "call",
+            "--instance",
             clone(member),
-            "--plan-out",
-            clone(plan_file),
+            "--tenant",
+            "default",
+            "--member",
+            clone(member),
+            "--list",
             "--json",
         ],
-    )?
-    let plan = app_parse_plan(member, plan_file, archive, planned)?
-    if plan.catalog != catalog {
-        return Error("App plan belongs to a different Catalog")
+    )
+}
+
+fn absent(run: Run, installed: String) -> Result[(), String] waits {
+    let member = if installed == "mosaic" {
+        "calendar"
+    } else {
+        "mosaic"
     }
-    app_check_unknown(run, member)?
-    app_check_unknown(run, other)?
-    let mut stages: List[String] = []
-    let mut completed = false
-    for _ in 0u64 .. 5u64 {
-        let submitted = run(CLI, ["op", "decide", "@\(plan_file)", "--json"])?
-        if submitted.code == 0 {
-            app_check_decide_ok(submitted, plan.catalog, plan.group, plan.revision, false)?
-            completed = true
-            break
+    let reply = offers(run, member)?
+    region r {
+        let doc = std.json.parse(r, reply.body) ?=> |_| "invalid absent App reply"
+        if reply.code != 1
+            || text_at(doc, "/error/message")
+                != Some("tenant default has no installation named \(member) on this host") {
+            return Error("cannot confirm that \(member) is absent")
         }
-        app_check_decide_held(submitted, plan.request, plan.catalog, plan.group, plan.revision)?
-        let stage = approve(submitted, clone(plan.group), clone(plan.revision), "2")?
-        if string.is_empty(stage) || list.contains(stages, stage) {
-            return Error("repeated or invalid \(member) approval stage")
+    }
+    Ok(())
+}
+
+fn serving(run: Run, group: String) -> Result[(), String] waits {
+    let reply = run(CLI, ["status", "--group", clone(group), "--ready", "--json"])?
+    region r {
+        let doc = std.json.parse(r, reply.body) ?=> |_| "invalid App status"
+        if reply.code != 0 || text_at(doc, "/result/health") != Some("Serving") {
+            return Error("App is not ready: \(refusal(reply))")
         }
-        list.push(mut stages, take stage)
     }
-    if !completed {
-        return Error("\(member) install did not settle")
+    Ok(())
+}
+
+fn readback(
+    run: Run,
+    catalog: String,
+    member: String,
+    root: String,
+    placed: Placed,
+) -> Result[String, String] waits {
+    let reply = offers(run, member)?
+    if reply.code != 0 {
+        return Error("\(member) readback failed: \(refusal(reply))")
     }
-    let again = run(CLI, ["op", "decide", "@\(plan_file)", "--json"])?
-    app_check_decide_ok(again, plan.catalog, plan.group, plan.revision, true)?
-    app_check_ready(run, plan.catalog, plan.group)?
-    let read = run(CLI, list_permissions(member))?
-    if read.code != 0 {
-        return Error("\(member) install readback failed")
+    let bad = "unexpected \(member) readback"
+    region r {
+        let doc = std.json.parse(r, reply.body) ?=> |_| clone(bad)
+        let target = std.json.object_field(doc, "target") ?=> |_| clone(bad)
+        let data = std.json.object_field(doc, "result") ?=> |_| clone(bad)
+        let rows = std.json.array_field(data, "permissions") ?=> |_| clone(bad)
+        if std.json.text_field(target, "authority") != Ok(clone(catalog))
+            || std.json.text_field(data, "alias") != Ok(clone(member))
+            || std.json.text_field(data, "member") != Ok(clone(member))
+            || std.json.text_field(data, "group") != Ok(clone(placed.group))
+            || std.json.text_field(data, "revision") != Ok(clone(placed.revision))
+            || std.json.text_field(data, "root") != Ok(clone(root))
+            || std.json.bool_field(data, "settled") != Ok(true) {
+            return Error(clone(bad))
+        }
+        let mut keys: List[String] = []
+        for i in 0u64 .. option.unwrap_or(std.json.array_len(rows), 0u64) {
+            let row = option.unwrap(std.json.array_get(rows, i))
+            let key = std.json.text_field(row, "key") ?=> |_| clone(bad)
+            let reads = key == "board_read" || key == "calendar.read"
+            let kind = if reads {
+                "query"
+            } else {
+                "transact"
+            }
+            let recovered = std.json.text_field(row, "recovery") == Ok("recovered")
+            if std.json.text_field(row, "kind") != Ok(clone(kind)) || recovered == reads {
+                return Error("\(member) offers \(key) with the wrong kind or recovery")
+            }
+            list.push(mut keys, take key)
+        }
+        list.sort_ordered(mut keys)
+        if keys != offered(member) {
+            return Error("\(member) offers the wrong operations")
+        }
     }
-    let _ = app_check_readback(member, Some(plan), read.body)?
-    app_check_unknown(run, other)?
-    let Reply(body: take saved_body, ..) = take read
-    Ok(take saved_body)
+    Ok(clone(reply.body))
+}
+
+fn redeploy(
+    run: Run,
+    catalog: String,
+    member: String,
+    root: String,
+) -> Result[Placed, String] waits {
+    deploy(
+        run,
+        member,
+        catalog,
+        [
+            "\(member).hpkg",
+            "--as",
+            clone(member),
+            "--root",
+            clone(root),
+            "--package-store",
+            ".hirsel/keld-store",
+        ],
+    )
 }
 
 fn install_app(
     run: Run,
     member: String,
-    archive_json: String,
+    root: String,
     catalog: String,
-) -> Result[String, String] waits {
-    install_app_with(
-        run,
-        member,
-        archive_json,
-        catalog,
-        scoped fn(
-            reply: Reply,
-            group: String,
-            revision: String,
-            place: String,
-        ) -> Result[String, String] waits {
-            approve_member(run, reply, group, revision, place)
-        },
-    )
+) -> Result[Installed, String] waits {
+    absent(run, member)?
+    let placed = redeploy(run, catalog, member, root)?
+    if !placed.changed {
+        return Error("\(member) was already installed on a fresh host")
+    }
+    serving(run, placed.group)?
+    let offers = readback(run, catalog, member, root, placed)?
+    absent(run, member)?
+    Ok(Installed(member: clone(member), root: clone(root), placed, offers))
 }
 
-fn recheck_app(run: Run, member: String, prior: String) -> Result[(), String] waits {
-    let other = app_opposite(member)?
-    let saved = app_check_readback(member, None, prior)?
-    let owner = scoped fn(path: String, words: List[String]) -> Result[Reply, String] waits {
-        if path != CLI {
-            return Error("unexpected owner command")
-        }
+fn recheck_app(run: Run, catalog: String, app: Installed) -> Result[(), String] waits {
+    let owner = scoped fn(_: String, words: List[String]) -> Result[Reply, String] waits {
         workstation(run, words)
     }
-    app_check_ready(owner, saved.catalog, saved.group)?
-    let read = owner(CLI, list_permissions(member))?
-    if read.code != 0 {
-        return Error("\(member) post-restart readback failed")
+    serving(owner, app.placed.group)?
+    if readback(owner, catalog, app.member, app.root, app.placed)? != app.offers {
+        return Error("\(app.member) changed after restart")
     }
-    let after = app_check_readback(member, None, read.body)?
-    if after.catalog != saved.catalog
-        || after.revision != saved.revision
-        || after.group != saved.group {
-        return Error("\(member) installation identity changed after restart")
+    absent(owner, app.member)?
+    let again = redeploy(run, catalog, app.member, app.root)?
+    if again.changed || again.revision != app.placed.revision {
+        return Error("repeating the \(app.member) deployment changed it")
     }
-    app_check_same_readback(prior, read.body)?
-    app_check_unknown(owner, other)?
-    let again = run(CLI, ["op", "decide", "@\(app_plan_file(member))", "--json"])?
-    app_check_decide_ok(again, saved.catalog, saved.group, saved.revision, true)?
     Ok(())
 }

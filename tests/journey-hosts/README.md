@@ -10,7 +10,6 @@ export HIRSEL="$HOME/.cache/hirsel/self-host/hirsel"
 export HIRSEL_CACHE_DIR="$HOME/.cache/hirsel"
 mkdir -p out
 (cd tests/journey-hosts && "$HIRSEL" build . --grant Exec=host \
-  --approve sha256:1df977a605e64c1adcea589b2f31faff64f4ced54deb750e6e75be68e46ebfdf \
   -o "$OLDPWD/out/journey-hosts")
 export KELD_HOSTS="$PWD/out/journey-hosts"
 export KELD_REVISION="$(git rev-parse HEAD)"

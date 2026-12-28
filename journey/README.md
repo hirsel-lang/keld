@@ -11,8 +11,7 @@ npm ci
 npm ci --prefix tests/journey-browser
 export HIRSEL="$HOME/.cache/hirsel/self-host/hirsel"
 mkdir -p out
-(cd journey && "$HIRSEL" build . --locked --grant Exec=host \
-  --approve sha256:89f0580ce917c7d4bcf5016d76f71db490e10866ca4f0afd48a0c797dbbca957 -o "$OLDPWD/out/keld-journey")
+(cd journey && "$HIRSEL" build . --locked --grant Exec=host -o "$OLDPWD/out/keld-journey")
 ```
 
 For live scenes, build the [two-host adapter](../tests/journey-hosts/README.md). It
@@ -22,7 +21,6 @@ production installs, saved profiles or provider accounts belong in this run.
 
 ```sh
 (cd tests/journey-hosts && "$HIRSEL" build . --grant Exec=host \
-  --approve sha256:1df977a605e64c1adcea589b2f31faff64f4ced54deb750e6e75be68e46ebfdf \
   -o "$OLDPWD/out/journey-hosts")
 export KELD_HOSTS="$PWD/out/journey-hosts"
 out/keld-journey run 42 > out/receipt.ndjson

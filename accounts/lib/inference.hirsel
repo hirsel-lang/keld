@@ -184,21 +184,25 @@ fn run(
     }
     let result = channel.receive(result_rx)
     drop(take live)
-    match take result {
-        Ok(Error(StreamDropped(_)))
-            | Error(
-                _,
-            ) => Error(lash.provider.plan_fault(
-            0u16,
-            "accounts",
-            "reply_unconfirmed",
-            "",
-            "",
-            OutcomeUnknown,
-            Unresolved,
-        )),
-        Ok(take response) => take response,
+    if let Ok(Error(StreamDropped(_))) = result {
+        return Error(unconfirmed())
     }
+    match take result {
+        Ok(take response) => take response,
+        Error(_) => Error(unconfirmed()),
+    }
+}
+
+fn unconfirmed() -> lash.ModelFault {
+    lash.provider.plan_fault(
+        0u16,
+        "accounts",
+        "reply_unconfirmed",
+        "",
+        "",
+        OutcomeUnknown,
+        Unresolved,
+    )
 }
 
 pub fn generate(

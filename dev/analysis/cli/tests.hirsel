@@ -52,7 +52,7 @@ fn fixture(
 fn covered(member: analysis.MemberResult) -> bool {
     match member.coverage {
         Complete => true,
-        _ => false,
+        analysis.Partial(..) | analysis.UnavailableMember(..) => false,
     }
 }
 
@@ -213,7 +213,16 @@ fn independent_reviews(_source: Dir, _packages: Dir, toolchain: Dir) waits {
     let original = match engine.open(c, reviewed) {
         Ok(take snapshot) => take snapshot,
         Error(Unavailable(reason)) => fail("analysis unavailable: \(reason)"),
-        Error(_) => fail("analysis refused the reviewed workspace"),
+        Error(
+            analysis.Invalid(..)
+                | analysis.Cancelled
+                | analysis.Evicted
+                | analysis.Busy
+                | analysis.Limited(..)
+                | analysis.Unsupported(..)
+                | analysis.Minimum(..)
+                | analysis.Internal(..),
+        ) => fail("analysis refused the reviewed workspace"),
     }
     let references: analysis.Question = References("entry_point")
     let before = result.unwrap(engine.ask(original, references, 100))

@@ -192,7 +192,7 @@ pub fn visit(
                     Ok(ReadBack)
                 },
                 Error(Forbidden) => Ok(Rejected),
-                _ => Error("read-failed"),
+                Error(Invalid(..) | Missing(..) | Stale | Store) => Error("read-failed"),
             }
         },
         Stroke => {
@@ -205,7 +205,8 @@ pub fn visit(
             match sketch_small(mut tx, t, who, take paint) {
                 Ok(Applied(_)) => Ok(Painted),
                 Error(Forbidden) => Ok(Rejected),
-                _ => Error("stroke-failed"),
+                Ok(Clashed(..))
+                    | Error(Invalid(..) | Missing(..) | Stale | Store) => Error("stroke-failed"),
             }
         },
     }

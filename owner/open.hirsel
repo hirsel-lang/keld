@@ -117,7 +117,11 @@ fn current_page(page: OwnerPage, current: Option[OwnerPage]) -> bool {
 fn open_error(take why: platform.browser.Error) -> OpenFailure {
     match why {
         Uncertain => Unconfirmed,
-        _ => Refused,
+        platform.browser.Invalid
+            | platform.browser.SessionClosed
+            | platform.browser.Expired
+            | platform.browser.OriginMismatch
+            | platform.browser.Refused(..) => Refused,
     }
 }
 
@@ -194,7 +198,7 @@ fn end_site(
     let mut session = take handle
     match platform.browser.end(mut session, exchange) {
         CloseConfirmed => Ended,
-        _ => EndUncertain,
+        platform.browser.CloseRefused(..) | platform.browser.CloseUncertain => EndUncertain,
     }
 }
 
@@ -220,7 +224,13 @@ fn approve_site(
             opening.state = StartUncertain
             return Error(Unconfirmed)
         },
-        Error(_) => return Error(Refused),
+        Error(
+            platform.browser.Invalid
+                | platform.browser.SessionClosed
+                | platform.browser.Expired
+                | platform.browser.OriginMismatch
+                | platform.browser.Refused(..),
+        ) => return Error(Refused),
         Ok(take value) => take value,
     }
     let response = prepare_site(
@@ -257,7 +267,12 @@ fn site_event(
     if let TimeAdvanced(now) = event {
         let expired = match view opening.state {
             Presented(session) => platform.browser.session_expired(session, now),
-            _ => false,
+            main.Reviewing
+                | main.Cancelled
+                | main.EndUncertain
+                | main.Ended
+                | main.Expired
+                | main.StartUncertain => false,
         }
         if expired {
             opening.state = Expired
@@ -269,8 +284,18 @@ fn site_event(
         Presented(take session) => {
             opening.state = end_site(take session, exchange)
         },
-        take other => {
-            opening.state = take other
+        Cancelled => (),
+        EndUncertain => {
+            opening.state = EndUncertain
+        },
+        Ended => {
+            opening.state = Ended
+        },
+        Expired => {
+            opening.state = Expired
+        },
+        StartUncertain => {
+            opening.state = StartUncertain
         },
     }
 }
