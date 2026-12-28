@@ -53,6 +53,9 @@ fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Regis
     runner.granted(mut reg, code.describe(install), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(upgrade), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(remove), 524288u64, runner.DEFAULT_STEPS)?
+    runner.granted(mut reg, code.describe(site), 524288u64, runner.DEFAULT_STEPS)?
+    runner.granted(mut reg, code.describe(open_site), 524288u64, runner.DEFAULT_STEPS)?
+    runner.granted(mut reg, code.describe(close_site), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(provision), PROVISION_BYTES, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(service), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(retire_service), 524288u64, runner.DEFAULT_STEPS)?
@@ -113,6 +116,9 @@ fn plan(services: List[u32]) -> FrozenBytes {
     allow(mut entries, code.describe(install))
     allow(mut entries, code.describe(upgrade))
     allow(mut entries, code.describe(remove))
+    allow(mut entries, code.describe(site))
+    allow(mut entries, code.describe(open_site))
+    allow(mut entries, code.describe(close_site))
     allow(mut entries, code.describe(provision))
     allow(mut entries, code.describe(service))
     allow(mut entries, code.describe(retire_service))
@@ -137,6 +143,10 @@ fn plan(services: List[u32]) -> FrozenBytes {
                 "ensure",
                 "upgrade",
                 "remove",
+                "endpoint",
+                "expose",
+                "control",
+                "end",
                 "begin_assets",
                 "begin_packages",
                 "need",

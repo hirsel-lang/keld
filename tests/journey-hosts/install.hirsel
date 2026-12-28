@@ -42,6 +42,12 @@ fn plan(s: System) -> Result[(), String] waits {
             "--json",
             "--package-store",
             ".hirsel/keld-store",
+            "--set",
+            "deploy.origin.hub=hub.keld.test",
+            "--set",
+            "deploy.origin.home=home.keld.test",
+            "--set",
+            "deploy.suffix.apps=*.apps.keld.test",
         ],
         "",
     )?
@@ -176,6 +182,12 @@ fn prepare(s: System, ben: bool) -> Result[(String, String), String] waits {
                 "--code-store",
                 ".hirsel/code",
                 "--recipe", "hub=\(hash)",
+                "--set",
+                "deploy.origin.hub=hub.keld.test",
+                "--set",
+                "deploy.origin.home=home.keld.test",
+                "--set",
+                "deploy.suffix.apps=*.apps.keld.test",
             ],
             "",
         )?
@@ -189,6 +201,25 @@ fn prepare(s: System, ben: bool) -> Result[(String, String), String] waits {
     }
     let _ = stderr.write_line(s.err, "App archive and Hub recipe verified")
     Ok((take root, take hash))
+}
+
+fn variants(reply: std.json.Json) -> String {
+    let mut path = ""
+    let mut names = ""
+    for _ in 0u64 .. 6u64 {
+        let Some(name) = text_at(reply, "\(path)/tag") else {
+            break
+        }
+        if !string.is_empty(names) {
+            string.push(mut names, "/")
+        }
+        string.push(mut names, name)
+        string.push(mut path, "/value")
+    }
+    if let Some(detail) = text_at(reply, path) {
+        string.push(mut names, ": \(detail)")
+    }
+    names
 }
 
 fn inventory(
@@ -216,7 +247,7 @@ fn inventory(
         let data = std.json.object_field(inner, "value") ?=> |_| clone(bad)
         if std.json.text_field(outer, "tag") != Ok("Returned")
             || std.json.text_field(inner, "tag") != Ok("Ok") {
-            return Error("Hub read refused")
+            return Error("Hub refused \(entry): \(variants(outer))")
         }
         if entry == "main/references" {
             let rows = std.json.array_field(data, "rows") ?=> |_| clone(bad)

@@ -5,7 +5,7 @@ pub fn compose() -> app.App {
         "keld",
         [
             app.host(hub, app.Process),
-            http.publish(http.site("hub.keld.test", hub)),
+            http.publish(http.origin_site(app.origin("hub"), hub)),
             app.memory(hub, 1073741824u64),
             app.create(hub, apps, 8u64),
             app.manage(
@@ -31,7 +31,8 @@ pub fn compose() -> app.App {
                 ["Dir(\".\")", "ReadOnlyDir(\"web\")", "Clock", "Random", "Tasks", "Stderr"],
             ),
             app.asset_bytes(apps, 16777216u64),
-            http.publish(http.site("*.apps.keld.test", apps)),
+            http.publish(http.suffix_site(app.suffix("apps"), apps)),
+            app.surface(apps, "web", app.Assets, "/", [app.Slot(app.origin("home"))], true),
         ],
     )
 }

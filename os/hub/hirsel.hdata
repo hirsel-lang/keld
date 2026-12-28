@@ -10,6 +10,7 @@ pkg_v1.Package(
         ("lifecycle.hirsel", "main"),
         ("recovery.hirsel", "main"),
         ("catalog.hirsel", "main"),
+        ("site.hirsel", "main"),
         ("publication.hirsel", "main"),
     ],
     dependencies: [

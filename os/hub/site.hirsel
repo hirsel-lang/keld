@@ -1,0 +1,125 @@
+// Every App definition with an open `apps` class declares this one surface.
+// Reads and writes never pass through it. The page's gateway makes them on the
+// owner's operator connection.
+const SITE: String = "web"
+
+const SITE_PATH: String = "/"
+
+type SiteRef: codec + send {
+    key: Bytes,
+    expected: places.PlaceKey
+}
+
+type OpenSite: codec + send {
+    key: Bytes,
+    expected: places.PlaceKey,
+    origins: List[String]
+}
+
+type CloseSite: codec + send {
+    key: Bytes,
+    expected: places.PlaceKey,
+    publication: u64,
+    operation: u64
+}
+
+fn issued(
+    p: places.Places,
+    key: Bytes,
+    expected: places.PlaceKey,
+) -> Result[String, Refusal] waits {
+    let generation = places.generation(p)
+    let mut after: Option[Bytes] = None
+    loop {
+        let rows = places.list(p, generation, after, 64u32) ?=> Registry
+        if list.len(rows) == 0u64 {
+            return Error(Registry(Gone))
+        }
+        for child in rows {
+            if child.key == key {
+                if child.reach.place != expected {
+                    return Error(Stale)
+                }
+                return Ok(clone(child.reach.base))
+            }
+        }
+        after = Some(clone(rows[list.len(rows) - 1u64].key))
+    }
+}
+
+// The issued base is `https://AUTHORITY/hirsel`, with a port on a development host.
+fn authority(base: String) -> Option[String] {
+    let start = string.find(base, 0u64, "://")? + 3u64
+    let rest = string.slice(base, start, string.byte_len(base))
+    let end = option.unwrap_or(string.find(rest, 0u64, "/"), string.byte_len(rest))
+    let host = string.slice(rest, 0u64, end)
+    let port = option.unwrap_or(string.find(host, 0u64, ":"), string.byte_len(host))
+    Some(string.from(string.slice(host, 0u64, port)))
+}
+
+fn show_site(
+    g: Grant,
+    caller: runner.Caller,
+    input: SiteRef,
+) -> Result[places.Endpoint, Refusal] waits {
+    let apps = applications(g, caller)?
+    let _ = issued(apps, input.key, input.expected)?
+    Ok(places.endpoint(apps, places.generation(apps), input.expected) ?=> Registry)
+}
+
+// Opening an open site answers the same publication. An upgrade leaves the old
+// publication admitting nobody, so its owner opens the site again.
+fn publish_site(
+    g: Grant,
+    caller: runner.Caller,
+    input: OpenSite,
+) -> Result[places.Endpoint, Refusal] waits {
+    let apps = applications(g, caller)?
+    let base = issued(apps, input.key, input.expected)?
+    let host = authority(base) ?=> |_| Invalid
+    let _ = places.expose(
+        apps,
+        places.generation(apps),
+        input.expected,
+        BrowserAssets(take host, string.from(SITE), string.from(SITE_PATH), clone(input.origins)),
+        Declared(Subscribe),
+    )
+        ?=> Registry
+    show_site(g, caller, SiteRef(key: clone(input.key), expected: clone(input.expected)))
+}
+
+fn withdraw_site(
+    g: Grant,
+    caller: runner.Caller,
+    input: CloseSite,
+) -> Result[places.EndStatus, Refusal] waits {
+    let apps = applications(g, caller)?
+    let _ = issued(apps, input.key, input.expected)?
+    let generation = places.generation(apps)
+    let route = places.control(apps, generation, input.expected, input.publication) ?=> Registry
+    Ok(places.end(route, [], input.operation) ?=> Registry)
+}
+
+fn site(
+    g: Grant,
+    caller: runner.Caller,
+    take input: SiteRef,
+) -> Result[Result[places.Endpoint, Refusal], Capacity] waits {
+    Ok(show_site(g, caller, input))
+}
+
+fn open_site(
+    g: Grant,
+    caller: runner.Caller,
+    take input: OpenSite,
+) -> Result[Result[places.Endpoint, Refusal], Capacity] waits {
+    Ok(publish_site(g, caller, input))
+}
+
+fn close_site(
+    g: Grant,
+    caller: runner.Caller,
+    take input: CloseSite,
+) -> Result[Result[places.EndStatus, Refusal], Capacity] waits {
+    Ok(withdraw_site(g, caller, input))
+}
