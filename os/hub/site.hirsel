@@ -5,12 +5,12 @@ const SITE: String = "web"
 
 const SITE_PATH: String = "/"
 
-type SiteRef: codec + send {
+pub type SiteRef: codec + send {
     key: Bytes,
     expected: places.PlaceKey
 }
 
-type OpenSite: codec + send {
+pub type OpenSite: codec + send {
     key: Bytes,
     expected: places.PlaceKey,
     origins: List[String]

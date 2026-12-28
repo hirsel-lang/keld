@@ -38,8 +38,7 @@ hirsel test --all accounts/place --frozen --grant Clock --grant Random --grant T
 hirsel test --all agents/manager --frozen --grant Clock --grant Random --grant Net --sim --seeds 8 -j 2 \
   --filter each_sign_in_reaches --filter only_current_exact_permissions \
   --filter only_pinned_apps
-cd mosaic
-hirsel test --all place --frozen --grant Clock --grant Random --grant Tasks --sim --seeds 8 -j 2 \
+hirsel test --all mosaic/place --frozen --grant Clock --grant Random --grant Tasks --sim --seeds 8 -j 2 \
   --filter strokes_are_guarded --filter two_stale_artists \
   --filter invitations_through_first_use --filter stroke_receipts
 ```
@@ -216,8 +215,7 @@ hirsel test --all dev/analysis/cli --frozen --exact local/analysis_cli@1/main/in
 hirsel test --all dev/codebase/served --frozen --grant Clock --grant Random --grant Tasks --grant Net --grant Telemetry
 hirsel test --all agents/session --frozen --exact local/agent_session@1/agent/test_codebase_tool_round
 hirsel test --all agents/session --frozen --exact local/agent_session@1/agent/app_permissions_round
-cd mosaic
-hirsel test --all place --frozen --grant Clock --grant Random --grant Tasks
+hirsel test --all mosaic/place --frozen --grant Clock --grant Random --grant Tasks
 ```
 
 On a disposable project with the editable `improve-discovery` change, the

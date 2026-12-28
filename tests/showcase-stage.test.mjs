@@ -82,14 +82,14 @@ test("only one matching tool result can precede exhaustion or a final answer", (
 
 test("a truncated report, another package or unrelated diagnostics cannot explain a broken edit", () => {
   const member = (directory, identity) => ({directory, identity, coverage: "Complete", dropped: "0", diagnostics: []});
-  const issuer = "d".repeat(64);
+  const names = new Map([["ws", ""], ["ws/mosaic/place", "keld.hirsel.ai/mosaic@1"], ["ws/os/invitations", "keld.hirsel.ai/invitations@1"]]);
   const good = {include_tests: true, compiler_id: "kit", target: "test", revision: "b".repeat(64),
-    members: [member("ws", ""), member("ws/place", "keld.hirsel.ai/mosaic@1"), member("@" + issuer, "keld.hirsel.ai/invitations@1")]};
-  const check = (row, broken) => checkAnalysis(JSON.stringify({Ok: [row]}), broken, issuer);
+    members: [...names].map(row => member(...row))};
+  const check = (row, broken) => checkAnalysis(JSON.stringify({Ok: [row]}), broken, names);
   assert.equal(check(good, false).snapshot, good.revision);
   assert.throws(() => check(good, 12));
   assert.throws(() => check({...good, members: good.members.slice(0, 2)}, false));
-  for (const patch of [{identity: "other/issuer@1"}, {directory: "@" + "a".repeat(64)}, {coverage: "Partial"}]) {
+  for (const patch of [{identity: "other/issuer@1"}, {directory: "ws/invitations"}, {coverage: "Partial"}]) {
     const wrong = structuredClone(good);
     Object.assign(wrong.members[2], patch);
     assert.throws(() => check(wrong, false));
@@ -100,12 +100,12 @@ test("a truncated report, another package or unrelated diagnostics cannot explai
     assert.throws(() => check(row, false));
   }
   const dirty = structuredClone(good);
-  const diagnostic = {rule: "LANG-11", at: {file: "ws/place/mosaic.hirsel", line: "12"}, message: "expected String"};
+  const diagnostic = {rule: "LANG-11", at: {file: "ws/mosaic/place/mosaic.hirsel", line: "12"}, message: "expected String"};
   dirty.members[1].diagnostics.push(diagnostic);
   assert.throws(() => check(dirty, false));
   assert.equal(check(dirty, 12).compiler, "kit");
   assert.throws(() => check(dirty, 13));
-  diagnostic.at.file = "ws/place/agent.hirsel";
+  diagnostic.at.file = "ws/mosaic/place/agent.hirsel";
   assert.throws(() => check(dirty, 12));
 });
 
@@ -113,7 +113,7 @@ test("readback covers the entire tree and the exact installed Mosaic source", as
   const content = path => readFile(new URL("../" + path, import.meta.url), "utf8");
   const entry = async (path, text) => ({path, file: await sha256(Buffer.from(text)), size: Buffer.byteLength(text), kind: "file"});
   const text = await content(source);
-  const lock = await entry("mosaic/hirsel.lock", await content("mosaic/hirsel.lock"));
+  const lock = await entry("hirsel.lock", await content("hirsel.lock"));
   const before = {text, entries: [lock, await entry(source, text)]};
   const fixed = text.replace('Invalid("request id")', 'Invalid("A stroke needs a request id.")');
   const after = {text: fixed, entries: [lock, await entry(source, fixed)]};

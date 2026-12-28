@@ -1,0 +1,109 @@
+const REVIEW_MAX: u64 = 67108864u64
+
+type Loaded {
+    path: String,
+    content: Bytes,
+}
+
+type Blob {
+    digest: Bytes,
+    content: Bytes,
+}
+
+type Root {
+    name: String,
+    files: List[Loaded],
+}
+
+// The exact input `hirsel inspect ARCHIVE --member KEY --json` reports. The host
+// refuses a tree or asset set that differs from the installed review.
+type Review {
+    package: String,
+    grants: List[String],
+    files: List[places.TreeFile],
+    roots: List[Root],
+}
+
+type Cursor {
+    raw: Bytes,
+    at: u64,
+}
+
+fn word(mut c: Cursor) -> Result[u64, String] {
+    if list.len(c.raw) - c.at < 8 {
+        return Error("truncated publication payload")
+    }
+    let n: u64 = list.word_le(c.raw, c.at)
+    c.at += 8
+    Ok(n)
+}
+
+fn field(mut c: Cursor) -> Result[Bytes, String] {
+    let n = word(mut c)?
+    if list.len(c.raw) - c.at < n {
+        return Error("truncated publication payload")
+    }
+    let data = clone(list.slice(c.raw, c.at, c.at + n))
+    c.at += n
+    Ok(take data)
+}
+
+fn name_field(mut c: Cursor) -> Result[String, String] {
+    Ok(string.from_utf8(field(mut c)?) ?=> |_| "invalid publication payload")
+}
+
+fn unhex(value: String) -> Result[Bytes, String] {
+    Ok(std.hex.decode_string(value) ?=> |_| "invalid hex in the publication review")
+}
+
+fn review(dir: Dir, path: String) -> Result[Review, String] waits {
+    let mut raw: Bytes = list.new()
+    std.file.read_bounded(dir, mut raw, path, REVIEW_MAX) ?=> |_| "unreadable or oversized review"
+    let body = string.from_utf8(take raw) ?=> |_| "the review is not JSON"
+    region r {
+        let doc = std.json.parse(r, body) ?=> |_| "the review is not JSON"
+        let result = std.json.object_field(doc, "result") ?=> |_| "the review has no result"
+        let input = std.json.object_field(result, "publication_input")
+            ?=> |_| "the review names no published member"
+        let payload = std.json.text_field(input, "payload") ?=> |_| "the review has no payload"
+        let mut c = Cursor(raw: unhex(payload)?, at: 0u64)
+        let package = name_field(mut c)?
+        let mut grants: List[String] = list.new()
+        for _ in 0u64 .. word(mut c)? {
+            list.push(mut grants, name_field(mut c)?)
+        }
+        let mut files: List[places.TreeFile] = list.new()
+        for _ in 0u64 .. word(mut c)? {
+            let path = name_field(mut c)?
+            list.push(mut files, places.TreeFile(path: take path, content: field(mut c)?))
+        }
+        if c.at != list.len(c.raw) {
+            return Error("trailing publication payload")
+        }
+        let assets = std.json.object_field(input, "assets") ?=> |_| "the review has no assets"
+        let std.json.Obj(rows) = assets else {
+            return Error("invalid assets in the review")
+        }
+        let mut roots: List[Root] = list.new()
+        for row in rows {
+            let std.json.Obj(entries) = row.value else {
+                return Error("invalid assets in the review")
+            }
+            let mut held: List[Loaded] = list.new()
+            for entry in entries {
+                let content = std.json.as_text(entry.value) ?=> |_| "invalid asset in the review"
+                list.push(
+                    mut held,
+                    Loaded(path: string.from(text.as_string(entry.key)), content: unhex(content)?),
+                )
+            }
+            list.push(mut roots, Root(name: string.from(text.as_string(row.key)), files: take held))
+        }
+        Ok(Review(package: take package, grants: take grants, files: take files, roots: take roots))
+    }
+}
+
+fn sha(content: Bytes) -> Bytes {
+    let digest = std.sha256.hash(content)
+    clone(bytebuf.view_inline(digest, 0, 32))
+}

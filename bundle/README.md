@@ -1,8 +1,8 @@
 # Essentials
 
-The default [Hirsel App](../app.hirsel) hosts Conversation, Inbox and Surface.
+The [Essentials App](../essentials.hirsel) hosts Conversation, Inbox and Surface.
 The native bundle command prepares their public assets in one atomic operation.
-Each Place receives only its own `web` directory. The [headless App](../headless.hirsel)
+Each Place receives only its own `web` directory. The [Keld App](../app.hirsel)
 has no desktop members.
 
 ## Assemble the default preset
@@ -36,14 +36,14 @@ alongside the live Hub inventory. Its initial `hub: null` indicates that
 no inventory has been read. The sites use separate HTTPS hosts under
 `keld.test`. Use the actual issued browser origins for connection profiles.
 
-`hirsel inspect app.hirsel --frozen --json` checks the composition. Hosting and
+`hirsel inspect essentials.hirsel --frozen --json` checks the composition. Hosting and
 activation still require operator approval. To exercise the assembled views
 without a service, pass the inspection output to the [browser test](../tests/essentials.browser.mjs).
 It checks the selected members and the owner, path, length and digest of each asset.
 It then follows the links on desktop and phone using synthetic services.
 
 ```sh
-hirsel inspect app.hirsel --frozen --json > "$STAGE/app.json"
+hirsel inspect essentials.hirsel --frozen --json > "$STAGE/app.json"
 node tests/essentials.browser.mjs out/essentials "$STAGE/app.json"
 ```
 

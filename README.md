@@ -16,17 +16,18 @@ Accounts, Mosaic and Loops also have separate bundles. The Hub, Agents,
 Accounts and Analysis services retain their own grants. Home, Mosaic, invitations,
 Essentials and the [journey viewer](journey-viewer/README.md) use Hirsel UI. Browser adapters
 and automation use JavaScript. The [root workspace](hirsel.hdata) owns Desktop
-and those services. [Mosaic](mosaic/place/SHARING.md) and [Calendar](calendar/app.hirsel) are optional
-examples with independent workspaces. The [installation test](tests/journey-hosts/README.md)
-adds them separately to disposable homes. Neither ships with Essentials.
-The Hub creates Mosaic from its Place package and [web bundle](bundle/README.md#mosaic).
+and those services. [Mosaic](mosaic/place/SHARING.md) ships in the Keld archive as
+a reviewed app that the Hub creates from its Place package and
+[web bundle](bundle/README.md#mosaic). [Calendar](calendar/app.hirsel) is a separate
+archive with its own workspace. The [installation test](tests/journey-hosts/README.md)
+installs both on disposable hosts.
 Owners and guests draw through a [board port](mosaic/web/README.md) backed by
 host permission offers. Agents use those same offers through their own grants.
 
 | Task | Native entry point |
 | --- | --- |
-| Review the Hub without pinned services | [Headless App](headless.hirsel) |
-| Review the Hub with Agents, Accounts and Analysis | [Composed App](app.hirsel) |
+| Install Keld on a Hirsel host | [Keld App](app.hirsel), [installer](os/API.md#install-keld) |
+| Review the Hub with Agents, Accounts and Analysis | [Essentials App](essentials.hirsel) |
 | Read inventory, publish or recover a change | [Hub operations](os/API.md) |
 | Issue verifier keys, credentials and connection files | [Owner](owner/README.md) |
 | Manage an agent and its tools | [Agents](agents/API.md), [external MCP](docs/agent-mcp.md), [app permissions](docs/app-tools.md) |
@@ -64,11 +65,6 @@ Use the shared Hirsel kit with its matching libraries, worker and runtime.
 For the [two-host journey](docs/showcase.md), use the same kit revision on
 both hosts. Record that revision alongside the Keld commit.
 
-Mosaic needs Runner’s live grant binding (`2d0f5f3ea2c`) and guest recovery
-(`1736e36f1f6`). See [Check the created App](mosaic/place/SHARING.md#check-the-created-app)
-for the offline package and recipe commands. Serving the headless Hub through
-`hirsel dev` needs entry selection (`5d44079b39d`).
-
 The [vendor archive](vendor/README.md) contains the pinned Lash revision,
 Desktop assets and dependencies selected by the workspace lock.
 
@@ -81,12 +77,12 @@ connection is required.
 ```sh
 STORE=.hirsel/keld-store
 hirsel vendor import . --archive vendor/keld.hpkg-set --package-store "$STORE"
-hirsel fetch mosaic/place --locked --package-store "$STORE"
-hirsel check mosaic/place --frozen --package-store "$STORE"
-hirsel inspect headless.hirsel --frozen --package-store "$STORE" --json
+
+# After staging the Mosaic web files under input/mosaic/web
+hirsel inspect app.hirsel --frozen --package-store "$STORE" --json
 
 # After assembling the Essentials assets under out/essentials
-hirsel inspect app.hirsel --frozen --package-store "$STORE" --json
+hirsel inspect essentials.hirsel --frozen --package-store "$STORE" --json
 ```
 
 Examples elsewhere assume the populated default store. Add
@@ -106,30 +102,32 @@ Keep the two host secrets `agents_manager_key` and `agents_session_seed` in
 host custody. Review the intended browser origins and the session seed before
 provisioning. Never commit deployment pins or secrets.
 
-The full App uses the offline Accounts entry. It has no provider network or
+The Essentials App uses the offline Accounts entry. It has no provider network or
 secret grant. This build cannot sign in to ChatGPT or run a live model.
-The headless App selects a separate checked Hub entry that can create only
-the `apps` configuration. A successful inspection still lists unresolved
+The Keld App selects the Hub's default entry, which can create only the
+`apps` configuration. Essentials selects the entry that also holds service grants. A successful inspection still lists unresolved
 recipes and effective grants. Review the exact source and grants before
 preparing any installation.
 
-For the full App, build immutable recipes with the same compiler, package
+For the Essentials App, build immutable recipes with the same compiler, package
 store and code store. Set CODE to a relative path beneath the
 checkout, such as the ignored `.hirsel/code`.
 
 ```sh
+hirsel build os/hub --entry main.essentials --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
 hirsel build agents/manager --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
 hirsel build agents/session --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
 hirsel build accounts/place --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
 hirsel build dev/analysis/place --emit recipe --frozen --compile-timeout 30m --code-store "$CODE" --package-store "$STORE"
 ```
 
-Review the hosted release with the four hashes, each under its member name.
+Review the hosted release with the five hashes, each under its member name.
 Use the same package and code stores so the planner can verify the recipes.
 An offline plan starts no services.
 
 ```sh
-hirsel deploy app.hirsel --plan --offline --package-store "$STORE" --code-store "$CODE" \
+hirsel deploy essentials.hirsel --plan --offline --package-store "$STORE" --code-store "$CODE" \
+  --recipe "hub=$HUB" \
   --recipe "agents=$AGENTS" --recipe "sessions=$SESSIONS" \
   --recipe "accounts=$ACCOUNTS" --recipe "compilers=$COMPILERS"
 ```

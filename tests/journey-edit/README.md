@@ -21,11 +21,10 @@ line with these fields, substituting the actual roots.
 Give each root its installed assets, generated SDK, bindings and authorized
 same-origin `session.json`. Every connection uses the issuer and exact
 browser origin for that installation. Start with an empty Inbox. The same
-synthetic project must serve the complete Mosaic workspace under `mosaic/`
-on `main`, including its lock, test sources and `place/invitations.hpkg`.
-Supply the compiler and standalone Codebase to the agent session. Deposit
-the canonical invitations package content in Analysis under its locked root.
-The driver checks all three coverage rows against the saved lock. The
+synthetic project must serve the complete Keld workspace on `main`, including
+its lock and test sources. Supply the compiler and standalone Codebase to the
+agent session. Deposit every package the lock pins in Analysis under its
+locked root. The driver checks every coverage row against the saved lock. The
 change and agent names for the seed must be unused.
 
 | Root | Required profile |
@@ -147,6 +146,6 @@ exit 0 after rereading the saved plan, repeating it unchanged and comparing
 the receipt with another serving inspection. The host still has to read
 the board, reconcile the stroke and supply the journey's board evidence.
 
-The headless preset alone cannot supply these installed services. Missing
+The Keld App alone cannot supply these installed services. Missing
 service slots, authentication, frozen test and preview publication or
 board readback keep the corresponding journey step unavailable.

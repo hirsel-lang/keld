@@ -5,7 +5,7 @@
 using the [frozen setup](../README.md#frozen-inputs). It includes the
 Desktop assets library and the Lash harness. Its embedded lock must match
 the workspace lock byte for byte. Keep all package frames out of web assets.
-The archive SHA-256 is `c0f7f1bbaa1ed18db220d9c271b2612fd8838faa050e4ff1c6e3b50daf095e08`.
+The archive SHA-256 is `e0be3a844cc2eda629623b13fca671fa3087942304d5828444bd057bbcb13825`.
 
 ## Codebase
 
@@ -29,7 +29,7 @@ Start with the previous lock and import its matching archive before
 changing dependencies. Use the reviewed Hirsel toolchain and canonical
 frames for any new packages. For Lash, pack the reviewed harness revision
 with Hirsel and update its root in the workspace manifest. Check dependency
-and license changes. Refresh both workspaces and the test selection with
+and license changes. Refresh the workspace lock and the test selection with
 the same toolchain, then export at the workspace root.
 
 Locking and vendoring look in the store for the libraries that Hirsel itself
@@ -37,7 +37,6 @@ ships. Copy the toolchain's `core-packages/vendor` frames into it first.
 
 ```sh
 hirsel lock . --offline --package-store "$STORE"
-hirsel lock mosaic --offline --package-store "$STORE"
 hirsel check --workspace --offline --package-store "$STORE"
 hirsel vendor . --archive vendor/keld.hpkg-set --package-store "$STORE"
 ```

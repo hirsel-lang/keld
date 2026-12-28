@@ -15,7 +15,7 @@ uses the issuer's invitation Store.
   with a ten-second deadline. A lost or multipart reply is unconfirmed.
 * Use the authenticated owner's session issuer and the reviewed installation
   ID. Keep the **complete** approved `AppSelection` for each entry.
-  For Calendar, issue and redeem through [invitations](../../../os/invitations/).
+  For Calendar, issue and redeem through [invitations](../invitations/).
   Derive the claimant with `invitations.guest` from the recipient authority
   and subject authenticated by the issuer. Never take that pair from the QR.
 * After durable acceptance, call `retain(receipt, choice)` once. On reconnect
@@ -34,7 +34,7 @@ uses the issuer's invitation Store.
   QR data and caches. Front's cookie opens assets only.
 * Use `Reader` for a direct hosted Query such as `calendar.read`. Ben must
   first establish ownership and enable `Approval.caller.subject` through
-  [Calendar's subscription operation](../../../calendar/README.md).
+  [Calendar's subscription operation](../../calendar/README.md).
   Authenticate Jo anew for each `pull(grant, db, tables, clock, recipient,
   args, exchange)`. Encode Calendar's cursor as a Hirsel `u64`. Decode its
   one returned value before advancing. No caller, key or offer travels in
@@ -75,32 +75,13 @@ publication, authenticated form delivery and the receiver's invitation exchange.
 
 ## Focused check
 
-Use a shared kit containing Hirsel `1736e36f1f6f`. From a Keld snapshot on the
-selected build host, stage the same packed invitation dependency as Mosaic
-in a scratch workspace. The locked fetch admits that archive before the
-frozen test.
-
 ```sh
-(
-  set -eu
-  export HIRSEL="$HOME/.cache/hirsel/self-host/hirsel"
-  export HIRSEL_CACHE_DIR="$HOME/.cache/hirsel" HIRSEL_MAX_JOBS=8
-  mkdir -p "$HOME/.cache/hirsel-scratch"
-  work="$(mktemp -d "$HOME/.cache/hirsel-scratch/keld-guest.XXXXXXXX")"
-  trap 'rm -r -- "$work"' EXIT
-  mkdir -p "$work/guest/.hirsel"
-  cp tests/journey-hosts/guest/* "$work/guest/"
-  cp mosaic/place/invitations.hpkg "$work/guest/.hirsel/"
-  cd "$work"
-  "$HIRSEL" fetch guest --locked
-  "$HIRSEL" test guest --frozen --grant Tasks --test-timeout 300 --all \
-    --exact local/journey_guest@1/guest/recover_guest_stroke
-)
+hirsel test os/guest --frozen --package-store "$STORE" --grant Tasks --test-timeout 300 --all
 ```
 
 The stroke law decodes pinned requests and scripts operator replies for 16
 and 17 cells, lost replies, mismatched streams, unresolved outcomes, a
 second claimant and withdrawal. It tests the client protocol. A live
 Mosaic commit, browser redemption and enrollment require installed hosts.
-Use `local/journey_guest@1/guest/issuer_approved_delivery` for the separate
+Use `keld.hirsel.ai/guest@1/guest/issuer_approved_delivery` for the separate
 scratch Store, reader and form check.

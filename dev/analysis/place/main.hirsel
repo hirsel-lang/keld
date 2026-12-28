@@ -237,6 +237,7 @@ fn config(
     take origin: std.http_origin.OriginPolicy,
 ) -> Result[runner.HostedBase[analysis.main.Grant, ()], Exit] {
     let mut wire = runner.wire_defaults(1048576u64, take origin)
+    wire.budget = 2097152u64
     wire.n_granted = 10485760u64
     wire.n_pool = 134217728u64
     Ok(runner.HostedBase(

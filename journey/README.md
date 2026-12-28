@@ -46,10 +46,10 @@ run only when named individually.
 If the live install or join is unavailable, runs reaching Join still invoke
 `out/keld-journey probe` internally. It uses the real issuer Store law with
 simulated power cuts. Run that selector alone without a browser or host pair
-from `os/invitations` with the following command.
+with the following command.
 
 ```sh
-"$HIRSEL" test --all . --exact keld.hirsel.ai/invitations@1/invitations/independent_redemptions_under_power_cuts \
+"$HIRSEL" test --all os/invitations --exact keld.hirsel.ai/invitations@1/invitations/independent_redemptions_under_power_cuts \
   --grant Tasks --locked -j 4 --test-timeout 300 --json
 ```
 

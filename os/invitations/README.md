@@ -1,11 +1,7 @@
 # Issuer contract
 
-Pack the independent workspace offline with `hirsel pack os/invitations -o invitations.hpkg`.
-Mosaic pins that checked archive in its own workspace. Refresh it from this
-source after package changes and update the dependency root and lock in
-both Mosaic and the [guest consumer](../../tests/journey-hosts/guest/README.md).
-Run `hirsel fetch place` from Mosaic once to populate the package store before
-a frozen build. No registry or network publication is involved.
+Mosaic and the [guest consumer](../guest/README.md)
+use this library from the same workspace.
 
 1. Authenticate the owner. Read the current `platform.operator.AppPermissions`
    from this installation. The issuer identity comes from

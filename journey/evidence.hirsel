@@ -103,9 +103,7 @@ fn provenance(d: Driver, seed: u64) -> Result[(), String] waits {
     let hosts = lock_id(d, "tests/journey-hosts/hirsel.lock")
     let lock = lock_id(d, "journey/hirsel.lock")
     let root = lock_id(d, "hirsel.lock")
-    let mosaic = lock_id(d, "mosaic/hirsel.lock")
     let calendar = lock_id(d, "calendar/hirsel.lock")
-    let invitations = lock_id(d, "os/invitations/hirsel.lock")
     let compiler = if let Some(dir) = string.strip_suffix(d.hirsel, "/hirsel") {
         lookup(d, "head", ["-1", "\(dir)/revision"], 40)
     } else {
@@ -113,7 +111,7 @@ fn provenance(d: Driver, seed: u64) -> Result[(), String] waits {
     }
     stdout.write_line(
         d
-            .out, "{\"scene\":\"driver\",\"event\":\"inputs\",\"seed\":\(seed),\"revision\":\"\(revision)\",\"kit_revision\":\"\(compiler)\",\"kit_sha256\":\"\(kit)\",\"artifact_sha256\":\"\(artifact)\",\"adapter_sha256\":\"\(adapter)\",\"locks\":{\"hosts\":\"\(hosts)\",\"journey\":\"\(lock)\",\"root\":\"\(root)\",\"mosaic\":\"\(mosaic)\",\"calendar\":\"\(calendar)\",\"invitations\":\"\(invitations)\"}}",
+            .out, "{\"scene\":\"driver\",\"event\":\"inputs\",\"seed\":\(seed),\"revision\":\"\(revision)\",\"kit_revision\":\"\(compiler)\",\"kit_sha256\":\"\(kit)\",\"artifact_sha256\":\"\(artifact)\",\"adapter_sha256\":\"\(adapter)\",\"locks\":{\"hosts\":\"\(hosts)\",\"journey\":\"\(lock)\",\"root\":\"\(root)\",\"calendar\":\"\(calendar)\"}}",
     )
         ?=> |_| "cannot write provenance"
     Ok(())
@@ -192,7 +190,7 @@ fn probe(d: Driver, seed: u64) -> Result[bool, String] waits {
         [
             "test",
             "--all",
-            ".",
+            "os/invitations",
             "--exact",
             LAW,
             "--grant",
@@ -204,7 +202,7 @@ fn probe(d: Driver, seed: u64) -> Result[bool, String] waits {
             "300",
             "--json",
         ],
-        "os/invitations",
+        ".",
     )
     let (result, code, rss, rule) = match response {
         Ok(reply) => (verdict(reply), "\(reply.code)", reply.rss, diagnostic(reply)),

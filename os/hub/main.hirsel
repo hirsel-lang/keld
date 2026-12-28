@@ -80,15 +80,14 @@ fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Regis
     )?
     runner.covered_read(mut reg, code.describe(saved_upgrade), 1048576u64, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut reg, code.describe(publish), 16777216u64, runner.DEFAULT_STEPS)?
-    runner.granted_attempt(mut reg, code.describe(admit), 33554432u64, runner.DEFAULT_STEPS)?
+    runner.granted_attempt(mut reg, code.describe(admit), 6291456u64, runner.DEFAULT_STEPS)?
     runner.covered_read(mut reg, code.describe(publication), 4194304u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(publication_status), 4194304u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(begin_assets), 4194304u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(begin_packages), 4194304u64, runner.DEFAULT_STEPS)?
+    // The Runner sizes operation room for the largest entry and 4 KiB of its argument. A queued
+    // `admit` also holds its whole request, up to one frame, so this entry carries that margin.
+    runner.granted(mut reg, code.describe(begin_assets), 8388608u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(need), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(put), 4194304u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(finish_assets), 524288u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(finish_packages), 524288u64, runner.DEFAULT_STEPS)?
     Ok(())
 }
 
@@ -99,11 +98,11 @@ fn allow[A: codec, R: codec](
     result.unwrap(runner.triggers.allow(mut entries, result.unwrap(runner.triggers.granted(entry))))
 }
 
-fn headless_startup() -> FrozenBytes {
+fn startup() -> FrozenBytes {
     plan(list.new())
 }
 
-fn startup() -> FrozenBytes {
+fn essentials_startup() -> FrozenBytes {
     plan(service_slots())
 }
 
@@ -122,13 +121,10 @@ fn plan(services: List[u32]) -> FrozenBytes {
     allow(mut entries, code.describe(provision))
     allow(mut entries, code.describe(service))
     allow(mut entries, code.describe(retire_service))
-    allow(mut entries, code.describe(publication_status))
     allow(mut entries, code.describe(begin_assets))
-    allow(mut entries, code.describe(begin_packages))
     allow(mut entries, code.describe(need))
     allow(mut entries, code.describe(put))
     allow(mut entries, code.describe(finish_assets))
-    allow(mut entries, code.describe(finish_packages))
     let mut plan = runner.empty_startup(16777216u64, 4u64, Some(8388608u64))
     plan
         .needs = [
@@ -148,13 +144,10 @@ fn plan(services: List[u32]) -> FrozenBytes {
                 "control",
                 "end",
                 "begin_assets",
-                "begin_packages",
                 "need",
                 "put",
                 "finish_assets",
-                "finish_packages",
                 "publish",
-                "publication",
             ],
         ),
     ]

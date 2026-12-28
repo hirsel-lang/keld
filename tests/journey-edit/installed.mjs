@@ -55,9 +55,9 @@ export async function inspect(page, app, service, query) {
         let lock;
         if (query.workspace) {
           for (const e of entries) {
-            if (e.path !== source && /^mosaic\/(hirsel\.(hdata|lock)|place\/.*\.(hirsel|hdata|hpkg))$/.test(e.path)) {
+            if (e.path !== source && /^(hirsel\.(hdata|lock)|mosaic\/place\/.*\.(hirsel|hdata))$/.test(e.path)) {
               const content = await client.file(e.file);
-              if (e.path === "mosaic/hirsel.lock") lock = new TextDecoder("utf-8", {fatal:true}).decode(content);
+              if (e.path === "hirsel.lock") lock = new TextDecoder("utf-8", {fatal:true}).decode(content);
               if (e.kind !== "file" || content.length !== e.size) throw Error("invalid Mosaic workspace");
             }
           }

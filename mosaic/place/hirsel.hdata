@@ -18,11 +18,10 @@ pkg_v1.Package(
         ("platform", Toolchain(package: "platform", major: 1, authority: [])),
         (
             "invitations",
-            Published(
+            Path(
                 package: "keld.hirsel.ai/invitations",
                 major: 1,
-                root: "sha256:e34465d136afaa3c0b66703e28142328139feb6e74b9c109e479084640305692",
-                locator: Archive("invitations.hpkg"),
+                path: "../../os/invitations",
                 authority: [],
             ),
         ),

@@ -1,0 +1,378 @@
+const CALL_MS: u32 = 120000u32
+
+const BUILD_TRIES: u64 = 1200u64
+
+const PUBLISH_TRIES: u64 = 20u64
+
+const BUSY_TRIES: u64 = 120u64
+
+const PAUSE_NS: u64 = 500000000u64
+
+const CHUNK: u64 = 65536u64
+
+const AGAIN: String = "unconfirmed; run the same command again"
+
+type Session {
+    client: runner.client.Client,
+    clock: Clock,
+}
+
+type Reader = runner.client.CoveredReader[
+    hub.main.Receipt,
+    Result[Option[hub.main.Publication], hub.main.Refusal],
+]
+
+fn json[T: codec](value: T) -> Result[String, String] {
+    let format: std.json.Format[T] = std.json.typed() ?=> |_| "unsupported output"
+    let mut line = string.new()
+    std.json.push_typed(mut line, format, value) ?=> |_| "invalid output"
+    Ok(take line)
+}
+
+fn answered[R](
+    take reply: Result[runner.client.Replied[R], runner.client.CallError],
+) -> Result[R, String] {
+    match (take reply) ?=> |_| clone(AGAIN) {
+        runner.client.Replied(answer: Returned(take value), ..) => Ok(take value),
+        runner.client.Replied(
+            answer: Refused(why),
+            ..,
+        ) => Error("the Hub refused the call: \(json(why)?)"),
+        runner.client.Replied(answer: Failed(..) | Abandoned, ..) => Error(AGAIN),
+    }
+}
+
+fn call[A: codec, R: codec, E: codec](
+    mut s: Session,
+    step: String,
+    entry: runner.client.Callee[A, Result[R, E]],
+    take arg: A,
+) -> Result[R, String] waits {
+    match answered(runner.client.call(mut s.client, entry, take arg, CALL_MS))? {
+        Ok(take value) => Ok(take value),
+        Error(why) => Error("\(step): \(json(why)?)"),
+    }
+}
+
+fn operation(parts: List[Bytes], attempt: u64) -> Inline[u8, 16] {
+    let mut raw: Bytes = b"keld/install/1\n"
+    list.put_word_le(mut raw, attempt)
+    for part in parts {
+        list.put_word_le(mut raw, list.len(part))
+        list.append(mut raw, part)
+    }
+    let digest = std.sha256.hash(raw)
+    let mut id: Inline[u8, 16] = [0u8; 16]
+    for i in 0u64 .. 16 {
+        id[i] = digest[i]
+    }
+    id
+}
+
+fn encoded[T: codec](value: T) -> Result[Bytes, String] {
+    let codec: std.codec.Codec[T] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    std.codec.encode(codec, mut raw, value) ?=> |_| "the request does not encode"
+    Ok(take raw)
+}
+
+fn send(mut s: Session, upload: places.Upload, blobs: List[Blob]) -> Result[(), String] waits {
+    let mut cursor = 0u64
+    loop {
+        let page = call(
+            mut s,
+            "upload",
+            hub.main.need_entry(),
+            hub.main.Need(upload: clone(upload), cursor),
+        )?
+        for digest in page.digests {
+            let mut found = false
+            for blob in blobs {
+                if blob.digest == digest {
+                    found = true
+                    let size = list.len(blob.content)
+                    let mut at = 0u64
+                    loop {
+                        let end = std.order.min(size, at + CHUNK)
+                        let _: () = call(
+                            mut s,
+                            "upload",
+                            hub.main.put_entry(),
+                            hub.main.Put(
+                                upload: clone(upload),
+                                digest: clone(digest),
+                                offset: at,
+                                chunk: clone(list.slice(blob.content, at, end)),
+                            ),
+                        )?
+                        at = end
+                        if at == size {
+                            break
+                        }
+                    }
+                    break
+                }
+            }
+            if !found {
+                return Error("the Hub asked for a file outside this upload")
+            }
+        }
+        let Some(next) = page.next else {
+            return Ok(())
+        }
+        if list.is_empty(page.digests) || next != cursor + list.len(page.digests) {
+            return Error("the Hub skipped part of the upload")
+        }
+        cursor = next
+    }
+}
+
+fn send_assets(mut s: Session, roots: List[Root]) -> Result[places.AssetSet, String] waits {
+    let mut names: List[String] = list.new()
+    let mut rows: List[hub.main.File] = list.new()
+    let mut blobs: List[Blob] = list.new()
+    for root in roots {
+        list.push(mut names, clone(root.name))
+        for file in root.files {
+            let digest = sha(file.content)
+            list.push(
+                mut rows,
+                hub.main.File(
+                    path: "\(root.name)/\(file.path)",
+                    digest: clone(digest),
+                    len: list.len(file.content),
+                ),
+            )
+            list.push(mut blobs, Blob(digest: take digest, content: clone(file.content)))
+        }
+    }
+    let upload = call(
+        mut s,
+        "assets",
+        hub.main.begin_assets_entry(),
+        hub.main.Assets(roots: take names, files: take rows),
+    )?
+    send(mut s, upload, blobs)?
+    call(mut s, "assets", hub.main.finish_assets_entry(), hub.main.Finish(upload: take upload))
+}
+
+fn busy(why: hub.main.Refusal) -> bool {
+    if let Busy | Registry(Busy) = why {
+        true
+    } else {
+        false
+    }
+}
+
+fn uncertain(why: hub.main.Refusal) -> bool {
+    if let InDoubt | PublicationFailed(InDoubt | Unavailable | Busy) = why {
+        true
+    } else {
+        false
+    }
+}
+
+fn publish(
+    mut s: Session,
+    mut reader: Reader,
+    take tree: places.Tree,
+    revision: Bytes,
+    generation: u64,
+    attempt: u64,
+) -> Result[hub.main.Publication, String] waits {
+    let id = operation([b"publish", encoded(tree)?, clone(revision)], attempt)
+    let intent = places.Intent(generation, operation: id)
+    let build = hub.main.Build(
+        intent: clone(intent),
+        tree: take tree,
+        installed: Some(clone(revision)),
+    )
+    for tried in 0u64 .. PUBLISH_TRIES {
+        submit(mut s, build)?
+        match built(mut s, mut reader, intent)? {
+            Ok(take done) => return Ok(take done),
+            Error(why) => if tried + 1 == PUBLISH_TRIES || !uncertain(why) {
+                return Error("build: \(json(why)?)")
+            },
+        }
+        std.clock.sleep_ns(s.clock, PAUSE_NS)
+    }
+    Error(AGAIN)
+}
+
+fn submit(mut s: Session, build: hub.main.Build) -> Result[(), String] waits {
+    for tried in 0u64 .. BUSY_TRIES {
+        let reply = answered(runner.client.call(
+            mut s.client,
+            hub.main.publish_entry(),
+            clone(build),
+            CALL_MS,
+        ))?
+        let Error(why) = view reply else {
+            return Ok(())
+        }
+        if tried + 1 == BUSY_TRIES || !busy(why) {
+            return Error("publish: \(json(why)?)")
+        }
+        std.clock.sleep_ns(s.clock, PAUSE_NS)
+    }
+    Error(AGAIN)
+}
+
+fn built(
+    mut s: Session,
+    mut reader: Reader,
+    intent: places.Intent,
+) -> Result[Result[hub.main.Publication, hub.main.Refusal], String] waits {
+    for _ in 0u64 .. BUILD_TRIES {
+        let row = hub.main.Receipt(intent: clone(intent))
+        match answered(runner.client.read_covered(mut reader, take row, CALL_MS))? {
+            Ok(Some(take done)) => return Ok(Ok(take done)),
+            Ok(None) => std.clock.sleep_ns(s.clock, PAUSE_NS),
+            Error(take why) => return Ok(Error(take why)),
+        }
+    }
+    Error("the build is still running; run the same command again")
+}
+
+fn describe(mut s: Session, key: Bytes) -> Result[hub.main.Description, String] waits {
+    call(mut s, "describe", hub.main.describe_entry(), hub.main.Lookup(key: clone(key)))
+}
+
+fn current(take seen: hub.main.Description) -> Result[places.Inspection, String] {
+    let hub.main.Description(current: take found, ..) = take seen
+    Ok((take found) ?=> |_| "the application was removed during this command")
+}
+
+fn place(
+    mut s: Session,
+    req: Request,
+    template: places.Template,
+    seed: Bytes,
+) -> Result[places.Inspection, String] waits {
+    let seen = describe(mut s, req.key)?
+    let Some(live) = view seen.current else {
+        let id = operation(
+            [b"install", clone(req.key), encoded(template)?, clone(seed)],
+            req.attempt,
+        )
+        let _ = call(
+            mut s,
+            "install",
+            hub.main.install_entry(),
+            hub.main.Install(
+                key: clone(req.key),
+                template: clone(template),
+                seed: clone(seed),
+                intent: places.Intent(generation: seen.generation, operation: id),
+            ),
+        )?
+        return current(describe(mut s, req.key)?)
+    }
+    if live.template == Some(clone(template)) {
+        return Ok(clone(live))
+    }
+    let Some(serving) = view live.template else {
+        return Error("the application under this key has no published template")
+    }
+    let Some(held) = req.held else {
+        return Error(
+            "a different release is installed; choose --held cancel or --held release for its held calls",
+        )
+    }
+    let plan = call(
+        mut s,
+        "plan upgrade",
+        hub.main.plan_upgrade_entry(),
+        hub.main.UpgradePlan(
+            key: clone(req.key),
+            current: clone(serving),
+            template: clone(template),
+            fates: places.Fates(all: Some(held), entries: []),
+        ),
+    )?
+    let moved = call(mut s, "upgrade", hub.main.upgrade_entry(), take plan)?
+    Ok(clone(moved.serving))
+}
+
+fn open_site(
+    mut s: Session,
+    req: Request,
+    birth: places.PlaceKey,
+) -> Result[Option[String], String] waits {
+    if list.is_empty(req.origins) {
+        return Ok(None)
+    }
+    let ask = hub.main.OpenSite(
+        key: clone(req.key),
+        expected: clone(birth),
+        origins: clone(req.origins),
+    )
+    for _ in 0u64 .. BUSY_TRIES {
+        let reply = answered(runner.client.call(
+            mut s.client,
+            hub.main.open_site_entry(),
+            clone(ask),
+            CALL_MS,
+        ))?
+        match reply {
+            Ok(Bound(origin, _, _, _)) => return Ok(Some(clone(origin))),
+            Ok(Private | Unavailable) => {},
+            Error(why) => if !busy(why) {
+                return Error("open site: \(json(why)?)")
+            },
+        }
+        std.clock.sleep_ns(s.clock, PAUSE_NS)
+    }
+    Error("the site is not open yet; run the same command again")
+}
+
+fn apply(
+    mut s: Session,
+    mut reader: Reader,
+    dir: Dir,
+    req: Request,
+) -> Result[String, String] waits {
+    let Review(package, grants, files, roots) = review(dir, req.review)?
+    let mut seed: Bytes = list.new()
+    if let Some(path) = view req.seed {
+        std.file.read_bounded(dir, mut seed, path, CHUNK) ?=> |_| "unreadable or oversized seed"
+    }
+    let generation = describe(mut s, req.key)?.generation
+    let assets = if list.is_empty(roots) {
+        None
+    } else {
+        Some(send_assets(mut s, roots)?)
+    }
+    let tree = places.Tree(package, grants, files, assets: take assets)
+    let release = publish(mut s, mut reader, take tree, req.revision, generation, req.attempt)?
+    let live = place(mut s, req, release.template, seed)?
+    let site = open_site(mut s, req, live.place)?
+    let template = json(release.template)?
+    let mut line = string.new()
+    std.json.write(
+        mut line,
+        false,
+        scoped fn(w, mut root) {
+            std.json.object(
+                w,
+                mut root,
+                0,
+                scoped fn(w, mut out, mut items) {
+                    std.json.field_string(w, mut out, mut items, "key", std.hex.encode(req.key))
+                    std.json.field_string(
+                        w,
+                        mut out,
+                        mut items,
+                        "place",
+                        places.key_text(live.place),
+                    )
+                    std.json.field_string(w, mut out, mut items, "activation", "\(live.activation)")
+                    let _ = std.json.field_raw(w, mut out, mut items, "template", template)
+                    std.json.field_opt_string(w, mut out, mut items, "origin", site)
+                },
+            )
+        },
+    )
+    Ok(take line)
+}

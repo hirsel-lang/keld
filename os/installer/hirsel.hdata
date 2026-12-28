@@ -1,0 +1,50 @@
+pkg_v1.Package(
+    name: "local/installer",
+    version: "1.0.0",
+    min_hirsel: "0.6.0",
+    charge: ChargeV1,
+    sources: [
+        ("main.hirsel", "main"),
+        ("options.hirsel", "main"),
+        ("review.hirsel", "main"),
+        ("install.hirsel", "main"),
+    ],
+    dependencies: [
+        (
+            "hub",
+            Path(
+                package: "local/hub",
+                major: 1,
+                path: "../hub",
+                authority: [
+                    Dir,
+                    Net,
+                    Clock,
+                    Random,
+                    Stderr,
+                    Tasks,
+                    Args,
+                    Secret,
+                    Places,
+                    Telemetry,
+                ],
+            ),
+        ),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+    ],
+    program: Some(Program(
+        grants: Some([
+            Dir("."),
+            Args,
+            Stdin,
+            Stdout,
+            Stderr,
+            Tasks,
+            Clock,
+            Random,
+            Net(Connect(cidr: "127.0.0.1/32", first_port: 1, last_port: 65535)),
+        ]),
+    )),
+    build: Some(Build(root_limit: Some(805306368))),
+)

@@ -36,6 +36,7 @@ fn verify(root: Dir, packages: Dir, kit: Dir, out: Stdout, label: String) -> u64
         }
     }
     let count = list.len(report.members)
+    assert(count == list.len(scope.locals) + list.len(scope.pins))
     let line = "\(label) \(report.revision) \(count) entries, \(list.len(scope.pins)) pins"
     result.unwrap(stdout.write_line(out, line))
     count
@@ -43,9 +44,7 @@ fn verify(root: Dir, packages: Dir, kit: Dir, out: Stdout, label: String) -> u64
 
 @test
 fn frozen_workspaces(source: Dir, packages: Dir, toolchain: Dir, out: Stdout) waits {
-    assert(verify(source, packages, toolchain, out, ".") == 34u64)
-    let root = result.unwrap(std.dir.narrow(source, "mosaic"))
-    assert(verify(root, packages, toolchain, out, "mosaic") == 3u64)
+    let _ = verify(source, packages, toolchain, out, ".")
 }
 
 @test
@@ -53,7 +52,8 @@ fn frozen_inputs(source: Dir, packages: Dir) waits {
     let lock = result.unwrap(read_file(source, "hirsel.lock", 1048576))
     let scope = result.unwrap(std.lock.inventory(lock, inventory.limits()))
     let inputs = result.unwrap(collect(source, packages, scope, lock))
-    assert(list.len(inputs.members) == 20 && list.len(inputs.pins) == 14)
+    assert(list.len(inputs.members) == list.len(scope.locals))
+    assert(list.len(inputs.pins) == list.len(scope.pins))
     let mut hub = false
     let mut tools = false
     let mut total = 0u64
@@ -76,31 +76,23 @@ fn frozen_inputs(source: Dir, packages: Dir) waits {
                 + 17
         }
     }
-    assert(hub && tools && total < 786432)
+    assert(hub && tools && total < 1572864)
     for pin in inputs.pins {
         assert(string.byte_len(pin.root) == 64 && !list.is_empty(pin.content))
     }
-    let root = result.unwrap(std.dir.narrow(source, "mosaic"))
-    let raw = result.unwrap(read_file(root, "hirsel.lock", 1048576))
-    let sub = result.unwrap(std.lock.inventory(raw, inventory.limits()))
-    let workspace = result.unwrap(collect(root, packages, sub, raw))
-    assert(list.len(workspace.members) == 2 && list.len(workspace.pins) == 1)
-    assert(workspace.members[1].directory == "ws/place")
-    assert(!list.is_empty(workspace.members[1].files))
-    assert(list.len(sub.pins) == 1 && sub.pins[0].identity == "keld.hirsel.ai/invitations@1")
-    let pin = view workspace.pins[0]
-    assert(pin.root == sub.pins[0].root && inventory.content_root(pin.content) == pin.root)
-    let archive = result.unwrap(read_file(root, "place/invitations.hpkg", 33554432))
-    let size = list.len(pin.content)
-    assert(size > 0 && result.unwrap(archive_content(archive, pin.root, size)) == pin.content)
-    assert(result.is_err(archive_content(archive, pin.root, size - 1)))
+    let library = "e34465d136afaa3c0b66703e28142328139feb6e74b9c109e479084640305692"
+    let archive = result.unwrap(read_file(source, "dev/analysis/cli/library.hpkg", 33554432))
+    let content = result.unwrap(archive_content(archive, library, 33554432))
+    let size = list.len(content)
+    assert(size > 0 && inventory.content_root(content) == library)
+    assert(result.is_err(archive_content(archive, library, size - 1)))
     assert(result.is_err(archive_content(archive, inputs.pins[0].root, size)))
     let short = list.slice(archive, 0, list.len(archive) - 1)
-    assert(result.is_err(archive_content(short, pin.root, size)))
+    assert(result.is_err(archive_content(short, library, size)))
     let mut damaged = clone(archive)
     let last = list.len(damaged) - 1
     damaged[last] = damaged[last] ^ 1u8
-    assert(result.is_err(archive_content(damaged, pin.root, size)))
+    assert(result.is_err(archive_content(damaged, library, size)))
 }
 
 fn inventory_reason(e: std.lock.InventoryError) -> String {

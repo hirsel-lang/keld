@@ -60,7 +60,8 @@ test("the Keld lock links its own libraries directly and imports the Lash closur
   assert.deepEqual(keld.dirs, [
     "accounts/lib", "accounts/place", "agents/manager", "agents/offers", "agents/session", "bundle",
     "dev/analysis/cli", "dev/analysis/engine", "dev/analysis/lib", "dev/analysis/place", "dev/analysis/reader",
-    "dev/codebase/cli", "dev/codebase/lib", "dev/codebase/place", "dev/codebase/served", "dev/desktop/place", "os/hub", "owner", "tests/site"
+    "dev/codebase/cli", "dev/codebase/lib", "dev/codebase/place", "dev/codebase/served", "dev/desktop/place",
+    "mosaic/place", "os/guest", "os/hub", "os/installer", "os/invitations", "owner", "tests/site"
   ]);
   // Every library a manifest pins, and Lash's own libraries, but none that the toolchain supplies.
   const pinned = [];
@@ -77,15 +78,38 @@ test("the Keld lock links its own libraries directly and imports the Lash closur
 });
 
 const invitations = "keld.hirsel.ai/invitations@1";
-const {roots: mosaicRoots, names: mosaicNames} = inspectLock(await locked("mosaic"));
-const [issuer] = mosaicRoots;
+const issuer = "e34465d136afaa3c0b66703e28142328139feb6e74b9c109e479084640305692";
+const nested = bytes(`// hirsel.lock: written by hirsel; do not edit.
+pkg_v1.Lock(
+    packages: [
+        ("${invitations}", LockRow(
+            kind: Published(
+                version: "1.0.0",
+                root: "sha256:${issuer}",
+                source: Archive("place/library.hpkg"),
+            ),
+            edges: ["std@1"],
+        )),
+        ("keld.hirsel.ai/mosaic@1", LockRow(
+            kind: Member(
+                version: "1.0.0",
+                dir: "place",
+            ),
+            edges: ["${invitations}", "std@1"],
+        )),
+        ("std@1", LockRow(
+            kind: Toolchain,
+            edges: [],
+        )),
+    ],
+)
+`);
 
 test("a lock's layout survives formatting and rejects malformed graph edges", async () => {
-  const lock = (await locked("mosaic")).toString();
+  const lock = new TextDecoder().decode(nested);
   const reformatted = lock.replace(/^ +/gm, "");
   assert.notEqual(reformatted, lock);
-  assert.equal(mosaicRoots.length, 1);
-  assert.equal(mosaicNames.get("@" + issuer), invitations);
+  assert.equal(inspectLock(nested).names.get("@" + issuer), invitations);
   assert.deepEqual(layout(bytes(reformatted)), {dirs: ["place"], roots: [issuer]});
   const bad = lock.replace('edges: ["std@1"]', 'edges: ["missing@1"]');
   assert.notEqual(bad, lock);
@@ -119,7 +143,7 @@ test("one-based Unicode scalar locations map to the original bytes", () => {
 
 async function fixture() {
   const data = new Map([
-    ["mosaic/hirsel.lock", await locked("mosaic")],
+    ["mosaic/hirsel.lock", nested],
     ["mosaic/hirsel.hdata", bytes("workspace")],
     ["mosaic/place/hirsel.hdata", bytes("package")],
     ["mosaic/place/main.hirsel", bytes("fn π😀()")],
@@ -176,7 +200,7 @@ test("saved workspace check preserves inputs and maps diagnostics and safe fixes
 
 test("a stopped check never reads the next workspace or returns a partial verdict", async () => {
   const {client, data} = await fixture();
-  data.set("other/hirsel.lock", await locked("mosaic"));
+  data.set("other/hirsel.lock", nested);
   const progress = [], controller = new AbortController();
   const options = {signal: controller.signal, progress: status => progress.push(status)};
   let calls = 0;
@@ -235,7 +259,7 @@ test("a worker refusal retains every declared agent entry and the successful sib
 
 test("input refusal after reading the lock cannot silently erase a member", async () => {
   const {client, data} = await fixture();
-  data.set("mosaic/place/main.hirsel", new Uint8Array(786433));
+  data.set("mosaic/place/main.hirsel", new Uint8Array(1572865));
   let attempts = 0;
   const report = await checkRevision(client, {async call() { attempts++; }}, "saved");
   assert.equal(attempts, 0);
@@ -342,7 +366,7 @@ test("a failed Keld workspace leaves both sibling inventories complete", async (
   const lock = await locked(".");
   const {names, roots} = inspectLock(lock);
   data.set("hirsel.lock", lock);
-  data.set("other/hirsel.lock", await locked("mosaic"));
+  data.set("other/hirsel.lock", nested);
   const compiler = {async call(method, request) {
     if (request.roots.length === roots.length) throw new Error("Compiler limit reached (wall).");
     assert.deepEqual(request.roots, [issuer]);
@@ -358,7 +382,7 @@ test("a failed Keld workspace leaves both sibling inventories complete", async (
 test("a draft check applies unsaved puts and deletions over the saved snapshot and maps ranges onto the edited bytes", async () => {
   const {client, data} = await fixture();
   data.set("mosaic/place/old.hirsel", bytes("fn old()"));
-  data.set("other/hirsel.lock", await locked("mosaic"));
+  data.set("other/hirsel.lock", nested);
   const edited = bytes("// 😀\nfn x()");
   const added = bytes("fn new()");
   const requests = [];
@@ -432,7 +456,7 @@ test("a draft the saved inventory cannot answer is refused before the compiler s
     [[put("mosaic/place/main.hirsel", {bytes: "fn x()"})], /bytes/],
     [[put("mosaic/place/../x.hirsel")], /Invalid draft path/],
     [[put("mosaic/place/a\\b.hirsel")], /Invalid draft path/],
-    [[put("mosaic/place/x.hirsel", {bytes: new Uint8Array(786433)})], /call limit/],
+    [[put("mosaic/place/x.hirsel", {bytes: new Uint8Array(1572865)})], /call limit/],
     [[put("mosaic/place/main.hirsel"), put("mosaic/place/main.hirsel")], /twice/],
     [[put("mosaic/notes.md"), put("mosaic/private.key")], /no Hirsel source/],
     [[], /no Hirsel source/],

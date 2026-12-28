@@ -5,6 +5,49 @@ pub fn main(
     tasks: Tasks,
     args: Args,
     apps: places.Places,
+) -> Result[(), Exit] waits {
+    let _ = apps
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        clock,
+        code.describe(place),
+        code.describe(schema),
+        code.describe(startup),
+        code.describe(serve),
+    )? else {
+        return Ok(())
+    }
+    runner.store_hosted(setup(dir, clock, random, tasks, args)?, args)
+}
+
+fn serve(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    apps: places.Places,
+    entry: places.ServingEntry,
+) -> Result[(), Exit] waits {
+    let services: List[Service] = list.new()
+    runner.serve_checked(
+        entry,
+        args,
+        setup(dir, clock, random, tasks, args)?,
+        code.describe(provide),
+        inputs(args, clock, apps, take services)?,
+        None,
+    )
+}
+
+pub fn essentials(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    apps: places.Places,
     agents: places.Places,
     sessions: places.Places,
     compilers: places.Places,
@@ -21,8 +64,8 @@ pub fn main(
         clock,
         code.describe(place),
         code.describe(schema),
-        code.describe(startup),
-        code.describe(serve),
+        code.describe(essentials_startup),
+        code.describe(serve_essentials),
     )? else {
         return Ok(())
     }
@@ -33,7 +76,7 @@ fn service_slots() -> List[u32] {
     [6u32, 8u32, 9u32]
 }
 
-fn serve(
+fn serve_essentials(
     dir: Dir,
     clock: Clock,
     random: Random,
@@ -56,49 +99,6 @@ fn serve(
         Service(name: "compiler", pool: compilers),
         Service(name: "accounts", pool: accounts),
     ]
-    runner.serve_checked(
-        entry,
-        args,
-        setup(dir, clock, random, tasks, args)?,
-        code.describe(provide),
-        inputs(args, clock, apps, take services)?,
-        None,
-    )
-}
-
-pub fn headless(
-    dir: Dir,
-    clock: Clock,
-    random: Random,
-    tasks: Tasks,
-    args: Args,
-    apps: places.Places,
-) -> Result[(), Exit] waits {
-    let _ = apps
-    let Some(
-        _,
-    ) = runner.launch_factory(
-        clock,
-        code.describe(place),
-        code.describe(schema),
-        code.describe(headless_startup),
-        code.describe(serve_headless),
-    )? else {
-        return Ok(())
-    }
-    runner.store_hosted(setup(dir, clock, random, tasks, args)?, args)
-}
-
-fn serve_headless(
-    dir: Dir,
-    clock: Clock,
-    random: Random,
-    tasks: Tasks,
-    args: Args,
-    apps: places.Places,
-    entry: places.ServingEntry,
-) -> Result[(), Exit] waits {
-    let services: List[Service] = list.new()
     runner.serve_checked(
         entry,
         args,

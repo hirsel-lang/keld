@@ -8,7 +8,7 @@ Creating, reading and removing agents work with a disconnected account. A model
 request needs a reviewed allowance in [Accounts](../accounts/README.md).
 
 [manager](manager/main.hirsel) creates each agent's own Place, a right given by the
-[composition](../app.hirsel), and passes messages between agents. Each agent runs the
+[composition](../essentials.hirsel), and passes messages between agents. Each agent runs the
 [session program](session/main.hirsel). Use a fresh deployment and Store for this
 session schema and manager seed.
 

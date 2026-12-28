@@ -146,10 +146,7 @@ export async function drive(browser, spec, report, reviewFrozen) {
   const before = await read({rev: base.rev, workspace: true});
   assert.deepEqual(before.head, base);
   assert.equal(before.text.split('Invalid("request id")').length, 2);
-  const {roots, names} = inspectLock(Buffer.from(before.lock));
-  assert.equal(roots.length, 1);
-  assert.equal(names.get("@" + roots[0]), "keld.hirsel.ai/invitations@1");
-  assert.ok(before.entries.some(e => e.path === "mosaic/place/invitations.hpkg" && e.kind === "file"));
+  const {names} = inspectLock(Buffer.from(before.lock));
   const modify = value => before.text.replace('Invalid("request id")', "Invalid(" + value + ")");
   const bad = modify("42u64");
   const brokenLine = bad.slice(0, bad.indexOf("Invalid(42u64)")).split("\n").length;
@@ -215,7 +212,7 @@ export async function drive(browser, spec, report, reviewFrozen) {
     return tip;
   };
   const analyze = async (tip, broken = false) => checkAnalysis(
-    await send("workspace_query", {rev: tip.rev, workspace: "mosaic", operation: "diagnostics"}), broken, roots[0]);
+    await send("workspace_query", {rev: tip.rev, workspace: ".", operation: "diagnostics"}), broken, names);
   const propose = async (tip, count) => {
     const result = await send("propose", {change, expected: refText(tip)});
     const {head, change: row, proposals} = await state();

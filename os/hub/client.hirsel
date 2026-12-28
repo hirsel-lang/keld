@@ -1,0 +1,69 @@
+// Typed entries for an owner's client. The serving Hub registers the same functions.
+pub fn entry_keys() -> Result[List[Bytes], runner.StartError] {
+    runner.client.entry_keys(code.describe(register))
+}
+
+pub fn describe_entry() -> runner.client.Callee[Lookup, Result[Description, Refusal]] {
+    runner.client.granted_entry(code.describe(describe))
+}
+
+pub fn install_entry() -> runner.client.Callee[Install, Result[places.Ensured, Refusal]] {
+    runner.client.granted_entry(code.describe(install))
+}
+
+pub fn plan_upgrade_entry() -> runner.client.Callee[UpgradePlan, Result[Upgrade, Refusal]] {
+    runner.client.granted_entry(code.describe(plan_upgrade))
+}
+
+pub fn upgrade_entry() -> runner.client.Callee[Upgrade, Result[UpgradeReceipt, Refusal]] {
+    runner.client.granted_entry(code.describe(upgrade))
+}
+
+pub fn open_site_entry() -> runner.client.Callee[OpenSite, Result[places.Endpoint, Refusal]] {
+    runner.client.granted_entry(code.describe(open_site))
+}
+
+pub fn begin_assets_entry() -> runner.client.Callee[
+    Assets,
+    Result[places.Upload, places.PublishRefused],
+] {
+    runner.client.granted_entry(code.describe(begin_assets))
+}
+
+pub fn need_entry() -> runner.client.Callee[Need, Result[Needed, places.PublishRefused]] {
+    runner.client.granted_entry(code.describe(need))
+}
+
+pub fn put_entry() -> runner.client.Callee[Put, Result[(), places.PublishRefused]] {
+    runner.client.granted_entry(code.describe(put))
+}
+
+pub fn finish_assets_entry() -> runner.client.Callee[
+    Finish,
+    Result[places.AssetSet, places.PublishRefused],
+] {
+    runner.client.granted_entry(code.describe(finish_assets))
+}
+
+pub fn publish_entry() -> runner.client.Callee[Build, Result[(), Refusal]] {
+    runner.client.transact_entry(code.describe(publish))
+}
+
+// A covered read is its own serial session, apart from the client that writes.
+pub fn publication_reader(
+    tasks: Tasks,
+    budget: runner.client.WorkerBudget,
+    take destination: runner.wire_client.Destination,
+    take source: runner.credential.Credential,
+) -> Result[
+    runner.client.CoveredReader[Receipt, Result[Option[Publication], Refusal]],
+    runner.client.CallError,
+] {
+    runner.client.covered_reader(
+        tasks,
+        budget,
+        take destination,
+        take source,
+        code.describe(publication),
+    )
+}

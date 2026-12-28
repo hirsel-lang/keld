@@ -3,7 +3,7 @@ type Workspace: codec + send {
     roots: List[String],
 }
 
-const SOURCE_BYTES: u64 = 786432u64
+const SOURCE_BYTES: u64 = 1572864u64
 
 const ENTRY_LIMIT: u64 = 4096u64
 

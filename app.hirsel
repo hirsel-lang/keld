@@ -1,74 +1,43 @@
 pub fn compose() -> app.App {
     let hub = app.place("hub", "os/hub")
-    let conversation = app.place("conversation", "dev/desktop/place")
-    let inbox = app.place("inbox", "dev/desktop/place")
-    let surface = app.place("surface", "dev/desktop/place")
     let apps = app.configuration("apps")
-    let agents = app.place("agents", "agents/manager")
-    let sessions = app.place("sessions", "agents/session")
-    let compilers = app.place("compilers", "dev/analysis/place")
-    let accounts = app.place("accounts", "accounts/place")
+    let mosaic = app.place("mosaic", "mosaic/place")
     app.new(
-        "dev",
+        "keld",
         [
-            app.host(conversation, app.Process),
-            http.publish(http.site("conversation.keld.test", conversation)),
-            app.place_assets(conversation, "web", "out/essentials/conversation/web"),
-            app.host(inbox, app.Process),
-            http.publish(http.site("inbox.keld.test", inbox)),
-            app.place_assets(inbox, "web", "out/essentials/inbox/web"),
-            app.host(surface, app.Process),
-            http.publish(http.site("surface.keld.test", surface)),
-            app.place_assets(surface, "web", "out/essentials/surface/web"),
             app.host(hub, app.Process),
-            http.publish(http.site("hub.keld.test", hub)),
-            app.memory(hub, 1073741824u64),
+            http.publish(http.origin_site(app.origin("hub"), hub)),
+            app.memory(hub, 1610612736u64),
             app.create(hub, apps, 8u64),
-            app.manage(hub, apps, operations()),
+            app.manage(
+                hub,
+                apps,
+                [
+                    app.List,
+                    app.Remove,
+                    app.Upgrade,
+                    app.Grant,
+                    app.End,
+                    app.Status,
+                    app.Control,
+                    app.Link,
+                    app.Refer,
+                ],
+            ),
             app.publish(hub, apps, 16u64),
+            app.local(mosaic),
+            app.expose(app.endpoint(mosaic, "drawing", app.Runner)),
+            app.place_assets(mosaic, "web", "input/mosaic/web"),
+            app.publication(apps, mosaic),
             app.rooms(apps, [app.Packed]),
             app.memory(apps, 805306368u64),
             app.grants(
                 apps,
-                ["Dir(\".\")", "ReadOnlyDir(\"web\")", "Clock", "Random", "Tasks", "Stderr"],
+                ["Dir(\".\")", "ReadOnlyDir(\"web\")", "Clock", "Random", "Tasks", "Args"],
             ),
             app.asset_bytes(apps, 16777216u64),
-            http.publish(http.site("*.apps.keld.test", apps)),
-            service(hub, agents, 1073741824u64),
-            http.publish(http.site("*.agents.keld.test", agents)),
-            service(hub, compilers, 4294967296u64),
-            http.publish(http.site("*.compilers.keld.test", compilers)),
-            service(hub, accounts, 805306368u64),
-            http.publish(http.site("*.accounts.keld.test", accounts)),
-            app.create(agents, sessions, 4096u64),
-            app.manage(agents, sessions, [app.List, app.Fork, app.Remove]),
-            app.rooms(sessions, [app.Packed]),
-            app.memory(sessions, 536870912u64),
+            http.publish(http.suffix_site(app.suffix("apps"), apps)),
+            app.surface(apps, "web", app.Assets, "/", [app.Slot(app.origin("home"))], true),
         ],
     )
-}
-
-// One pinned service the Hub starts on demand, in its own process.
-fn service(hub: app.PlaceRef, configuration: app.PlaceRef, memory: u64) -> app.Decl {
-    app
-        .group([
-        app.create(hub, configuration, 1u64),
-        app.manage(hub, configuration, operations()),
-        app.rooms(configuration, [app.Process]),
-        app.memory(configuration, memory),
-    ])
-}
-
-fn operations() -> List[app.Right] {
-    [
-        app.List,
-        app.Remove,
-        app.Upgrade,
-        app.Grant,
-        app.End,
-        app.Status,
-        app.Control,
-        app.Link,
-        app.Refer,
-    ]
 }

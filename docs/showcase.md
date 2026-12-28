@@ -17,7 +17,7 @@ The [host adapter](../tests/journey-hosts/README.md) runs Install on two
 disposable Fleet founders. Each must install its own optional App, pair an
 owner and preserve its selections across Host restart. A pass requires a
 receipt from both machines. Join still needs a live browser handoff.
-The [guest adapter](../tests/journey-hosts/guest/README.md),
+The [guest adapter](../os/guest/README.md),
 [stroke checks](../tests/journey-strokes/README.md) and edit driver have
 separate exercises. They do not establish a continuous run on the same board.
 

@@ -1,4 +1,4 @@
-# Headless Hub
+# Hub
 
 Use the running Hub's own Place Wire address. Choose the address yourself.
 Use `wss://` remotely and reserve `ws://` for trusted loopback listeners. Keep
@@ -16,7 +16,7 @@ with the public document in `HUB_PUBLIC_JWKS`, append
 Use only a trusted installer to set these arguments. They may be visible to
 other processes. Never put a signing key or credential in them.
 
-Both headless and full Hub read the same argument on every serving start.
+Both Hub entries read the same argument on every serving start.
 A missing or repeated flag, missing value, malformed JWKS or empty key set
 refuses serving with exit status 2. To change the pin, update the host
 arguments and restart the Hub. The same build can serve separate installations.
@@ -25,6 +25,42 @@ Neither a browser nor a guest invitation can set the verifier.
 Only issuer `keld` (issuer number 2), audience `hub`, subject `admin` binds.
 Expiry is required, at most an hour ahead, with zero clock skew allowance.
 The [owner program](../owner) issues a 15-minute credential with `hex hub admin`.
+
+## Install Keld
+
+The [App definition](../app.hirsel) packs the Hub and its reviewed apps into
+one archive. Stage the [Mosaic web bundle](../bundle/README.md#mosaic) under
+`input/mosaic/web` first. The host builds the Hub from the archive.
+
+```sh
+hirsel pack app.hirsel --frozen --package-store "$STORE" --output keld.hpkg --json
+hirsel deploy keld.hpkg --as keld --root "$ROOT" --node 1 --package-store "$STORE" \
+  --set deploy.listen=127.0.0.1:18481 --set deploy.origin.hub=hub.example.com \
+  --set deploy.origin.home=home.example.com --set 'deploy.suffix.apps=*.apps.example.com' \
+  --set "deploy.arguments=[\"--admin-jwks\",$JWKS_JSON]" --yes --json
+```
+
+`ROOT` is `result.root` from packing and `JWKS_JSON` is the owner's JWKS as one
+JSON string. Keep `result.revision` from the deployment. Update Keld by
+deploying another archive under the same name.
+
+## Install an app
+
+The host grants people access only to an app published from the exact bytes
+reviewed inside the installed Keld revision. Read those bytes from the archive
+and give them to the [installer](installer/main.hirsel) with that revision.
+
+```sh
+hirsel inspect keld.hpkg --member mosaic --offline --json > review.json
+hirsel build os/installer --frozen --package-store "$STORE" --output keld-install
+./keld-install ws://127.0.0.1:18481/hirsel mosaic --review review.json \
+  --revision "$REVISION" --origin https://home.example.com < token
+```
+
+It reads the owner credential from standard input, sends the web files,
+publishes, installs or upgrades and opens the site. It prints one JSON receipt
+and is safe to repeat. An upgrade that finds held work needs
+`--held cancel` or `--held release`.
 
 ## Call the Hub
 
@@ -167,8 +203,9 @@ consent, activation change, rebirth and an unaffected sibling.
 ## Publication recovery
 
 Use `main/publish` for the owner's `apps` configuration. Signed release
-attachments require separate review. Stage any required packages and assets
-first. Keep the exact ordered tree and a **fresh intent** in private state
+attachments require separate review. Stage any web files first. Every
+dependency must come with the installed Keld release or be a source member of
+the published tree. Keep the exact ordered tree and a **fresh intent** in private state
 before sending. Save the Hub address with them. Set `INTENT` to that intent
 and `TREE` to the reviewed JSON record with these fields.
 
@@ -204,44 +241,28 @@ intent on the same Hub. Repeat that read while the answer is
 `Ok(None)`. `Ok(Some(...))` contains the admitted `template`, `describe` bytes
 and checked `pins`. `PublicationFailed` retains the Places reason.
 
-The publication worker checks the same host receipt once if it gets `InDoubt`
-or `Unavailable` from Places. An uncertain result can persist in the Hub even
-after the host has finished. For `InDoubt` (including a nested one), a parked
-attempt or `PublicationFailed(Unavailable)`, read the host receipt directly.
+An uncertain answer never needs a new intent. Repeat the identical
+`main/publish` when `main/publication` returns `InDoubt`, `Stopped`, or
+`PublicationFailed` with `InDoubt`, `Unavailable`, `Busy` or `Full`. The host
+resumes the build it holds or returns the answer it already recorded.
+`Stopped` names the time or memory limit the Hub's own attempt reached. Every
+other refusal is final for that intent.
 
-```bash
-"${hub[@]}" main/publication_status --intent "$INTENT"
-```
+An exact repeat of a committed request succeeds again. A changed tree under
+that intent returns `Conflict`. Another intent during a pending build returns
+`Busy`. Later builds leave earlier receipts readable while Runner retains
+their outcomes.
 
-This administrator read returns `Ok(Publication)` directly on success. It only
-looks up the original intent for this Hub's `apps`. It cannot
-compare trees, change the Hub outcome, release a parked trigger or start a
-build. Never use it to override a conflict or to validate a reused intent.
-A missing host receipt yields `PublicationFailed(InDoubt)`. If the read is
-uncertain or unavailable, keep the intent and retry only the read. A changed
-Hub activation can deny access. Never start a fresh build to recover a reply.
+### Stage assets
 
-An exact repeat of a committed request succeeds again. A changed tree or
-finished handle under that intent returns `Conflict`. Another intent
-during a pending build returns `Busy`. Later builds leave earlier receipts
-readable while Runner retains their outcomes.
-
-### Stage dependencies and assets
-
-Use `hirsel vendor "$WORKSPACE" --output .pins --package-store "$STORE"` on a
-private frozen copy to obtain the canonical library entries. Use each two-level
-store path's combined hex root and the entry's byte length. Keep store entries
-out of the source tree submitted to the Hub. Include only reviewed files from
-the frozen workspace and selected release roots. Exclude secrets, links,
-tool state and unrelated files.
+Stage only reviewed files. Exclude secrets, links, tool state and unrelated
+files.
 
 | Operation | Arguments | Success |
 | --- | --- | --- |
-| begin_packages | roots, sorted records of root (32 bytes) and len | Upload |
 | begin_assets | sorted unique roots such as `["web"]`, files sorted by path with path, digest (32-byte SHA-256) and len | Upload |
 | need | upload, cursor starting at 0 | digests and next (Option) |
 | put | upload, digest, offset, chunk | unit |
-| finish_packages | upload | unit |
 | finish_assets | upload | AssetSet |
 
 For each upload, send only requested digests in order. Reject unknown or
@@ -257,8 +278,7 @@ hirsel mcp --url "$HUB_URL" --credential-env HUB_JWT_HEX \
 
 Follow `next` only if it advances by the number of digests on that page.
 Finish on `None`. Staging alone grants no installation authority. These calls
-accept prepared records and bytes. They do not walk a local workspace or
-automatically transfer a vendor store.
+accept prepared records and bytes. They do not walk a local workspace.
 
 ## Install, upgrade and remove
 
@@ -369,10 +389,10 @@ services retain the Hub's 1,024-byte limit.
 "${hub[@]}" main/retire_service --name "$NAME" --expected "$SERVICE_BIRTH" --intent "$RETIRE_INTENT"
 ```
 
-The [App definition](../headless.hirsel) permits eight live applications and
+The [App definition](../app.hirsel) permits eight live applications and
 sixteen templates. Applications are packed into a shared process, each with up
 to 768 MiB. Retired data is retained. Applications can request their own
-directory, clock, randomness, tasks, stderr and the read-only directory `web`.
+directory, clock, randomness, tasks and the read-only directory `web`.
 No provider, network or manager binding passes to an application. Each asset generation allows up to 16 MiB under `web`.
 
 The operator names the hosted origins at launch. Every plan that contacts a
@@ -394,17 +414,18 @@ application.
 
 A Fleet host creates no Place until its administrator approves the Hub's
 namespace. Until then every Hub read or change of `apps` answers
-`Registry(Denied)`. After the first Hub deployment, on the founder, read the
-terms and repeat the command with the printed digest:
+`Registry(Denied)`. Set `HUB_GROUP` to `result.members[0].member` from the first
+deployment. On the founder, read the terms and repeat the command with the
+printed digest:
 
 ```sh
-hirsel fleet places-approve --group hub --tenant-limit 8 \
+hirsel fleet places-approve --group "$HUB_GROUP" --tenant-limit 8 \
   --operation-limit 4096 --sponsor owner --steward owner --json
-hirsel fleet places-approve --group hub --tenant-limit 8 \
+hirsel fleet places-approve --group "$HUB_GROUP" --tenant-limit 8 \
   --operation-limit 4096 --sponsor owner --steward owner --json --approve "$DIGEST"
 ```
 
-Expect rooms `packed` and limit `8`, the headless App's reviewed classes. The
+Expect rooms `packed` and limit `8`, the App's reviewed classes. The
 operation limit counts every creation and removal for the namespace's life.
 `hirsel fleet places-limit` changes it later. A single host set up with
 `hirsel up` outside a Fleet needs no approval.
@@ -436,7 +457,7 @@ the same key ID and checks both directions of the Wire binding.
 ```bash
 hirsel test --all os/hub --exact local/hub@1/main/scoped_admin --frozen \
   --package-store "$STORE" --grant Clock --grant Random --grant Tasks --grant Fs
-hirsel test --all os/hub --exact local/hub@1/main/headless_recovery --frozen \
+hirsel test --all os/hub --exact local/hub@1/main/hub_recovery --frozen \
   --package-store "$STORE" --grant Clock --grant Random --grant Tasks --grant Fs
 ```
 

@@ -9,32 +9,32 @@ type Inventory: codec + send {
     services: List[String]
 }
 
-type Lookup: codec + send {
+pub type Lookup: codec + send {
     key: Bytes
 }
 
 // `generation` goes into the Intent of the next change. A key without a live
 // application has no `current`.
-type Description: codec + send {
+pub type Description: codec + send {
     generation: u64,
     current: Option[places.Inspection]
 }
 
-type Install: codec + send {
+pub type Install: codec + send {
     key: Bytes,
     template: places.Template,
     seed: Bytes,
     intent: places.Intent
 }
 
-type UpgradePlan: codec + send {
+pub type UpgradePlan: codec + send {
     key: Bytes,
     current: places.Template,
     template: places.Template,
     fates: places.Fates
 }
 
-type Upgrade: codec + send {
+pub type Upgrade: codec + send {
     key: Bytes,
     expected: places.PlaceKey,
     activation: u64,
@@ -49,7 +49,7 @@ type Remove: codec + send {
     intent: places.Intent
 }
 
-type Refusal: codec + send =
+pub type Refusal: codec + send =
     Denied
     | Invalid
     | Stale
@@ -60,6 +60,7 @@ type Refusal: codec + send =
     | Conflict
     | Storage
     | Busy
+    | Stopped(String)
 
 type Hub: send {
     apps: places.Places,
@@ -200,7 +201,7 @@ fn create(
     )
 }
 
-type UpgradeReceipt: codec + send {
+pub type UpgradeReceipt: codec + send {
     receipt: places.Moved,
     serving: places.Inspection
 }

@@ -1,65 +1,59 @@
-type Pin: codec + send {
+pub type Pin: codec + send {
     id: String,
     root: Bytes,
     usage: places.PinUse
 }
 
-type Publication: codec + send {
+pub type Publication: codec + send {
     template: places.Template,
     describe: Bytes,
     pins: List[Pin]
 }
 
-type File: codec + send {
+pub type File: codec + send {
     path: String,
     digest: Bytes,
     len: u64
 }
 
-type Assets: codec + send {
+pub type Assets: codec + send {
     roots: List[String],
     files: List[File]
 }
 
-type Package: codec + send {
-    root: Bytes,
-    len: u64
-}
-
-type Packages: codec + send {
-    roots: List[Package]
-}
-
-type Need: codec + send {
+pub type Need: codec + send {
     upload: places.Upload,
     cursor: u64
 }
 
-type Needed: codec + send {
+pub type Needed: codec + send {
     digests: List[Bytes],
     next: Option[u64]
 }
 
-type Put: codec + send {
+pub type Put: codec + send {
     upload: places.Upload,
     digest: Bytes,
     offset: u64,
     chunk: Bytes
 }
 
-type Finish: codec + send {
+pub type Finish: codec + send {
     upload: places.Upload
 }
 
-type Receipt: codec + send {
+pub type Receipt: codec + send {
     intent: places.Intent
 }
 
 // The caller knows the intent before sending. The trigger retains the exact
 // ordered tree, including the finished asset handle, across process restarts.
-type Build: codec + send {
+// `installed` is the revision of the Keld installation whose review names this
+// tree. Only such a release can hold permissions. Without one the class is open.
+pub type Build: codec + send {
     intent: places.Intent,
-    tree: places.Tree
+    tree: places.Tree,
+    installed: Option[Bytes]
 }
 
 type Reservation: codec + send {
@@ -103,6 +97,51 @@ fn publication_entries() -> runner.triggers.Entries {
     take entries
 }
 
+type Progress = Building | Parked | Stopping | Ended(Result[Publication, Refusal])
+
+fn progress(tx: store.Tx, h: Handles, trigger: runner.triggers.Id) -> Result[Progress, Refusal] {
+    let stopped = match runner.triggers.fetch_outcome(tx, h.attempts, trigger) ?=> |_| Storage {
+        Some(Returned(raw)) => {
+            let codec: std.codec.Codec[Result[Publication, Refusal]] = std.codec.of()
+            let answer = std.codec.decode(codec, raw) ?=> |_| Storage
+            return Ok(Ended(take answer))
+        },
+        None => {
+            let Some(
+                p,
+            ) = runner.triggers.fetch_pending(tx, h.attempts, trigger) ?=> |_| Storage else {
+                return Ok(Ended(Error(InDoubt)))
+            }
+            if runner.triggers.cancelling(p) {
+                return Ok(Stopping)
+            }
+            if option.is_some(runner.triggers.parked_by(p)) {
+                return Ok(Parked)
+            }
+            return Ok(Building)
+        },
+        Some(OutOfBytes(asked, room)) => "needed \(asked) bytes of memory and had \(room)",
+        Some(OutOfTime(steps)) => "ran out of time after \(steps) steps",
+        Some(ReplyMax(size, limit)) => "the answer took \(size) bytes of \(limit)",
+        Some(BusinessError(_)) => "the attempt failed",
+        Some(Raised(code)) => "the attempt raised \(code)",
+        Some(Gone) => "the attempt was dropped",
+        Some(Cancelled) => "the attempt was cancelled",
+        Some(Cap) => "the attempt limit was reached",
+    }
+    Ok(Ended(Error(Stopped(take stopped))))
+}
+
+// These answers leave the host free to continue the same intent. It resumes a
+// build it holds and repeats an answer it already recorded.
+fn resumable(why: Refusal) -> bool {
+    if let InDoubt | Stopped(_) | PublicationFailed(InDoubt | Unavailable | Busy | Full(_)) = why {
+        true
+    } else {
+        false
+    }
+}
+
 fn publish(
     mut tx: store.Tx,
     h: Handles,
@@ -114,17 +153,25 @@ fn publish(
     }
     let key = receipt_key(build.intent)?
     let mut raw: Bytes = list.new()
-    let codec: std.codec.Codec[places.Tree] = std.codec.of()
-    std.codec.encode(codec, mut raw, build.tree) ?=> |_| Invalid
+    let codec: std.codec.Codec[Build] = std.codec.of()
+    std.codec.encode(codec, mut raw, build) ?=> |_| Invalid
     let digest = std.sha256.hash(raw)
     if let Some(old) = store.fetch(tx, h.requests, key) ?=> |_| Storage {
         if old.digest != digest {
             return Error(Conflict)
         }
-        return Ok(())
+        match progress(tx, h, old.trigger)? {
+            Building | Ended(Ok(_)) => return Ok(()),
+            Ended(Error(why)) => if !resumable(why) {
+                return Ok(())
+            },
+            Stopping => {},
+            Parked => runner.triggers.request_cancel(mut tx, h.attempts, old.trigger)
+                ?=> |_| Storage,
+        }
     }
     if let Some(last) = store.fetch(tx, h.latest, 0u64) ?=> |_| Storage {
-        if option.is_some(runner.triggers.fetch_pending(tx, h.attempts, last) ?=> |_| Storage) {
+        if let Building = progress(tx, h, last)? {
             return Error(Busy)
         }
     }
@@ -155,31 +202,10 @@ fn publication(
     let Some(row) = store.fetch(tx, h.requests, receipt_key(input.intent)?) ?=> |_| Storage else {
         return Error(InDoubt)
     }
-    match runner.triggers.fetch_outcome(tx, h.attempts, row.trigger) ?=> |_| Storage {
-        Some(Returned(raw)) => {
-            let codec: std.codec.Codec[Result[Publication, Refusal]] = std.codec.of()
-            let answer = std.codec.decode(codec, raw) ?=> |_| Storage
-            Ok(Some((take answer)?))
-        },
-        Some(BusinessError(_))
-            | Some(Raised(_))
-            | Some(OutOfTime(_))
-            | Some(OutOfBytes(_, _))
-            | Some(Gone)
-            | Some(Cancelled)
-            | Some(Cap)
-            | Some(ReplyMax(_, _)) => Error(InDoubt),
-        None => {
-            let Some(
-                p,
-            ) = runner.triggers.fetch_pending(tx, h.attempts, row.trigger) ?=> |_| Storage else {
-                return Error(InDoubt)
-            }
-            if runner.triggers.cancelling(p) || option.is_some(runner.triggers.parked_by(p)) {
-                return Error(InDoubt)
-            }
-            Ok(None)
-        },
+    match progress(tx, h, row.trigger)? {
+        Building => Ok(None),
+        Parked | Stopping => Error(InDoubt),
+        Ended(take answer) => Ok(Some((take answer)?)),
     }
 }
 
@@ -193,53 +219,13 @@ fn admit(
         return Ok(Error(Denied))
     }
     if let Error(_) = runner.trigger_boundary(ctx) {
-        return Ok(Error(InDoubt))
+        return Ok(Error(Stopped("the attempt lost its place before it reached the host")))
     }
-    // This is the owner's open class. Installed releases require separate review.
-    let answer = places.publish(apps, build.tree, None, build.intent)
-    Ok(resolve_admission(
-        build.intent,
-        take answer,
-        scoped fn(intent: places.Intent) -> Result[places.Published, places.PublishRefused] waits {
-            places.publication(apps, intent)
-        },
-    ))
-}
-
-// Runner can report Unavailable when the relay loses the host reply. Only
-// consult the receipt. Submitting the tree again could start another build.
-fn resolve_admission(
-    intent: places.Intent,
-    take answer: Result[places.Published, places.PublishRefused],
-    read: scoped fn(places.Intent) -> Result[places.Published, places.PublishRefused] waits,
-) -> Result[Publication, Refusal] waits {
-    if let Error(InDoubt) | Error(Unavailable) = answer {
-        return host_receipt(read(intent))
+    let guard: places.PublicationGuard = match view build.installed {
+        Some(revision) => Installed(clone(revision)),
+        None => None,
     }
-    describe_publication(take answer)
-}
-
-// A missing receipt does not prove that the original attempt failed.
-fn host_receipt(
-    take answer: Result[places.Published, places.PublishRefused],
-) -> Result[Publication, Refusal] {
-    if let Error(Gone) = answer {
-        return Error(PublicationFailed(InDoubt))
-    }
-    describe_publication(take answer)
-}
-
-// The covered Store read cannot consult Places once an attempt is parked
-// or has recorded an uncertain result. This entry only reads the host receipt.
-fn publication_status(
-    g: Grant,
-    caller: runner.Caller,
-    take input: Receipt,
-) -> Result[Result[Publication, Refusal], Capacity] waits {
-    let Ok(apps) = applications(g, caller) else {
-        return Ok(Error(Denied))
-    }
-    Ok(host_receipt(places.publication(apps, input.intent)))
+    Ok(describe_publication(places.publish(apps, build.tree, guard, build.intent)))
 }
 
 fn describe_publication(
@@ -286,24 +272,6 @@ fn begin_assets(
     ))
 }
 
-fn begin_packages(
-    g: Grant,
-    caller: runner.Caller,
-    take input: Packages,
-) -> Result[Result[places.Upload, places.PublishRefused], Capacity] waits {
-    let Ok(apps) = applications(g, caller) else {
-        return Ok(Error(Denied("administrator required")))
-    }
-    let mut roots: List[places.PackageRoot] = list.new()
-    for package in input.roots {
-        let Some(root) = (inline.from_bytes(package.root) : Option[Inline[u8, 32]]) else {
-            return Ok(Error(Invalid("expected a 32-byte package root")))
-        }
-        list.push(mut roots, places.PackageRoot(root, len: package.len))
-    }
-    Ok(places.begin_packages(apps, places.generation(apps), roots))
-}
-
 fn need(
     g: Grant,
     caller: runner.Caller,
@@ -347,15 +315,4 @@ fn finish_assets(
         return Ok(Error(Denied("administrator required")))
     }
     Ok(places.finish_assets(apps, input.upload))
-}
-
-fn finish_packages(
-    g: Grant,
-    caller: runner.Caller,
-    take input: Finish,
-) -> Result[Result[(), places.PublishRefused], Capacity] waits {
-    let Ok(apps) = applications(g, caller) else {
-        return Ok(Error(Denied("administrator required")))
-    }
-    Ok(places.finish_packages(apps, input.upload))
 }

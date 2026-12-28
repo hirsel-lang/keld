@@ -77,8 +77,7 @@ hirsel build mosaic/place --emit recipe --frozen --package-store "$STORE" --code
 
 The offline package archive identifies the source closure in `result.head.root`.
 The recipe identifies executable code. Stage the [web bundle](../../bundle/README.md#mosaic)
-as `web` and publish the Mosaic workspace with package `place` through the
-[Hub](../../os/API.md#publication-recovery). Use the manifest grants in order,
-`Dir(".")`, `ReadOnlyDir("web")`, `Clock`, `Random` and `Tasks`.
-Obtain the live selections from the installed member. Packing alone gives no
-caller access.
+under `input/mosaic/web`, pack Keld and [install the app](../../os/API.md#install-an-app)
+from that archive. The host accepts caller access only for the exact publication
+inside the installed Keld revision. Obtain the live selections from the
+installed member.

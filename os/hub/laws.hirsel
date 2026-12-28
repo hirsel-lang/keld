@@ -85,11 +85,6 @@ fn scoped_admin(clock: Clock, random: Random) waits {
     let Ok(Error(Denied)) = catalog(g, valid.caller, ()) else {
         fail("a verifier alone exposed the catalog")
     }
-    let Ok(
-        Error(Denied),
-    ) = publication_status(g, valid.caller, Receipt(intent: sample_intent([1u8; 16]))) else {
-        fail("a verifier alone exposed a host receipt")
-    }
     let plan = UpgradePlan(
         key: b"app",
         current: sample_template(b"old"),
@@ -206,39 +201,6 @@ fn upgrade_intent_binds_the_reviewed_change() {
 }
 
 @test
-fn lost_publication_reply_reads_only_the_original_receipt() waits {
-    let intent = sample_intent([1u8; 16])
-    let mut reads: List[Bytes] = list.new()
-    let mut read = scoped fn(
-        asked: places.Intent,
-    ) -> Result[places.Published, places.PublishRefused] waits {
-        list.push(mut reads, encoded(asked))
-        Ok(places.Published(
-            template: sample_template(b"published"),
-            describe: b"checked",
-            pins: [places.PinRow(id: "lib", root: std.sha256.hash(b"lib"), usage: SuppliedPure)],
-        ))
-    }
-    let recovered = result.unwrap(resolve_admission(intent, Error(Unavailable), read))
-    assert(recovered.template == sample_template(b"published") && recovered.describe == b"checked")
-    assert(list.len(recovered.pins) == 1u64 && recovered.pins[0u64].id == "lib")
-    assert(list.len(recovered.pins[0u64].root) == 32u64)
-    let other = result.unwrap(resolve_admission(intent, Error(InDoubt), read))
-    assert(encoded(other) == encoded(recovered))
-    let Error(PublicationFailed(Conflict)) = resolve_admission(intent, Error(Conflict), read) else {
-        fail("looked up a conflicting submission")
-    }
-    assert(reads == [encoded(intent), encoded(intent)])
-    let Error(PublicationFailed(InDoubt)) = host_receipt(Error(Gone)) else {
-        fail("missing host receipt")
-    }
-    let Error(PublicationFailed(Red(rows))) = host_receipt(Error(Red(["gate"]))) else {
-        fail("lost the host refusal")
-    }
-    assert(rows == ["gate"])
-}
-
-@test
 fn publication_worker_is_trigger_only() {
     let codec: std.codec.Codec[runner.StartupPlan] = std.codec.of()
     let Fixed(plan) = result.unwrap(std.codec.decode(codec, bytebuf.as_bytes(startup()))) else {
@@ -265,24 +227,17 @@ fn publication_worker_is_trigger_only() {
     assert(bind_fact.slots == [1u32])
     let mut display = false
     let mut planning = false
-    let mut readback = false
     for row in wire.group.entries {
         let entry = view row.meta
         assert(entry.path != attempts.group.entries[0u64].meta.path)
         if runner.triggers.names_path(code.identity(code.describe(catalog)), entry.path) {
             display = entry.granted
         }
-        if runner.triggers.names_path(
-            code.identity(code.describe(publication_status)),
-            entry.path,
-        ) {
-            readback = entry.granted
-        }
         if runner.triggers.names_path(code.identity(code.describe(plan_upgrade)), entry.path) {
             planning = entry.granted
         }
     }
-    assert(display && planning && readback)
+    assert(display && planning)
     for need in plan.needs {
         assert(need.slot != 7u32)
     }
@@ -294,6 +249,13 @@ fn sample_handle(data: Bytes) -> places.AssetSet {
     result.unwrap(std.codec.encode(std.codec.of_bytes(), mut raw, data))
     let codec: std.codec.Codec[places.AssetSet] = std.codec.of()
     result.unwrap(std.codec.decode(codec, raw))
+}
+
+fn encoded_answer(take answer: Result[Publication, Refusal]) -> Bytes {
+    let codec: std.codec.Codec[Result[Publication, Refusal]] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut raw, answer))
+    take raw
 }
 
 fn reservation_phase(
@@ -312,6 +274,7 @@ fn reservation_phase(
             files: [places.TreeFile(path: "hirsel.lock", content: b"reviewed lock")],
             assets: Some(sample_handle(b"finished")),
         ),
+        installed: Some(clone(bytebuf.view_inline([5u8; 32], 0, 32))),
     )
     let Error(Denied) = publish(mut tx, h, reader, clone(request)) else {
         fail("reader wrote")
@@ -344,7 +307,7 @@ fn reservation_phase(
         let next = clone(request.intent)
         let fresh = option.unwrap(result.unwrap(store.fetch(tx, h.requests, receipt_key(next)?)))
         assert(fresh.trigger != held.trigger)
-        let admitted = host_receipt(Ok(places.Published(
+        let admitted = describe_publication(Ok(places.Published(
             template: sample_template(b"admitted"),
             describe: b"checked",
             pins: [places.PinRow(id: "lib", root: std.sha256.hash(b"lib"), usage: SuppliedPure)],
@@ -358,9 +321,7 @@ fn reservation_phase(
                 .unwrap(runner.triggers.start(mut tx, h.attempts, pending, b"test-image")) else {
                 fail("second publication held")
             }
-            let mut raw: Bytes = list.new()
-            let reply: std.codec.Codec[Result[Publication, Refusal]] = std.codec.of()
-            result.unwrap(std.codec.encode(reply, mut raw, Ok(take admitted)))
+            let raw = encoded_answer(Ok(take admitted))
             result.unwrap(runner.triggers.finish(mut tx, h.attempts, attempt, Returned(take raw)))
             return Ok(held.trigger)
         }
@@ -370,7 +331,7 @@ fn reservation_phase(
         assert(encoded(found) == encoded(admitted))
         request.intent = sample_intent([3u8; 16])
         let last = clone(request.intent)
-        publish(mut tx, h, owner, take request)?
+        publish(mut tx, h, owner, clone(request))?
         let parked = option.unwrap(result.unwrap(store.fetch(tx, h.requests, receipt_key(last)?)))
         let pending = option
             .unwrap(result.unwrap(runner.triggers.fetch_pending(tx, h.attempts, parked.trigger)))
@@ -380,9 +341,40 @@ fn reservation_phase(
             fail("third publication held")
         }
         result.unwrap(runner.triggers.park_doubt(mut tx, h.attempts, attempt, 0u64, 1u64))
-        let Error(InDoubt) = publication(tx, h, owner, Receipt(intent: take last)) else {
+        let Error(InDoubt) = publication(tx, h, owner, Receipt(intent: clone(last))) else {
             fail("parked work shown as pending")
         }
+        let mut seen: List[runner.triggers.Id] = [parked.trigger]
+        for outcome in [
+            runner.triggers.OutOfBytes(9u64, 8u64),
+            runner.triggers.Returned(encoded_answer(Error(PublicationFailed(Unavailable)))),
+            runner.triggers.Returned(encoded_answer(Error(PublicationFailed(Red(["gate"]))))),
+        ] {
+            publish(mut tx, h, owner, clone(request))?
+            let row = option.unwrap(result.unwrap(store.fetch(tx, h.requests, receipt_key(last)?)))
+            assert(!list.contains(seen, row.trigger))
+            list.push(mut seen, row.trigger)
+            assert(option.is_none(publication(tx, h, owner, Receipt(intent: clone(last)))?))
+            let again = option
+                .unwrap(result.unwrap(runner.triggers.fetch_pending(tx, h.attempts, row.trigger)))
+            assert(runner.triggers.argument(again) == runner.triggers.argument(pending))
+            let Body(
+                run,
+            ) = result
+                .unwrap(runner.triggers.start(mut tx, h.attempts, again, b"test-image")) else {
+                fail("resumed publication held")
+            }
+            result.unwrap(runner.triggers.finish(mut tx, h.attempts, run, clone(outcome)))
+        }
+        publish(mut tx, h, owner, take request)?
+        let kept = option.unwrap(result.unwrap(store.fetch(tx, h.requests, receipt_key(last)?)))
+        assert(list.contains(seen, kept.trigger))
+        let Error(
+            PublicationFailed(Red(gates)),
+        ) = publication(tx, h, owner, Receipt(intent: take last)) else {
+            fail("lost the host refusal")
+        }
+        assert(gates == ["gate"])
         let Error(
             PublicationFailed(Conflict),
         ) = publication(tx, h, owner, Receipt(intent: clone(id))) else {
@@ -406,6 +398,11 @@ fn reservation_phase(
     let Error(Conflict) = publish(mut tx, h, owner, clone(request)) else {
         fail("changed source")
     }
+    request.tree.files[0u64].content = b"reviewed lock"
+    request.installed = None
+    let Error(Conflict) = publish(mut tx, h, owner, clone(request)) else {
+        fail("dropped installation")
+    }
     request.intent = sample_intent([2u8; 16])
     let Error(Busy) = publish(mut tx, h, owner, take request) else {
         fail("overlapping build")
@@ -417,9 +414,7 @@ fn reservation_phase(
         ) = result.unwrap(runner.triggers.start(mut tx, h.attempts, pending, b"test-image")) else {
             fail("publication held")
         }
-        let mut raw: Bytes = list.new()
-        let reply: std.codec.Codec[Result[Publication, Refusal]] = std.codec.of()
-        result.unwrap(std.codec.encode(reply, mut raw, Error(PublicationFailed(Conflict))))
+        let raw = encoded_answer(Error(PublicationFailed(Conflict)))
         result.unwrap(runner.triggers.finish(mut tx, h.attempts, attempt, Returned(take raw)))
     }
     Ok(held.trigger)
@@ -472,21 +467,21 @@ fn publication_survives_reopen(
 }
 
 @test
-fn only_the_full_hub_gets_service_classes() {
+fn only_essentials_gets_service_classes() {
     let codec: std.codec.Codec[runner.StartupPlan] = std.codec.of()
-    let Fixed(full) = result.unwrap(std.codec.decode(codec, bytebuf.as_bytes(startup()))) else {
-        fail("missing full Hub plan")
-    }
     let Fixed(
-        base,
-    ) = result.unwrap(std.codec.decode(codec, bytebuf.as_bytes(headless_startup()))) else {
-        fail("missing headless Hub plan")
+        full,
+    ) = result.unwrap(std.codec.decode(codec, bytebuf.as_bytes(essentials_startup()))) else {
+        fail("missing Essentials Hub plan")
+    }
+    let Fixed(base) = result.unwrap(std.codec.decode(codec, bytebuf.as_bytes(startup()))) else {
+        fail("missing Hub plan")
     }
     let Some(full_calls) = view full.calls else {
         fail("missing service caller")
     }
     let Some(base_calls) = view base.calls else {
-        fail("missing headless caller")
+        fail("missing Hub caller")
     }
     assert(base_calls.mint.slots == [5u32])
     assert(full_calls.mint.slots == [5u32, 6u32, 8u32, 9u32])
@@ -775,6 +770,7 @@ fn recovery_phase(
                 | Error(Registry(_))
                 | Error(Move(_))
                 | Error(PublicationFailed(_))
+                | Error(Stopped(_))
                 | Error(Storage)
                 | Error(Busy)
                 | Ok(_) => fail("repair changed more than the route"),
@@ -868,7 +864,7 @@ fn lost_home_reply(saved: Upgrade) waits {
 }
 
 @test
-fn headless_recovery(
+fn hub_recovery(
     parent: Dir,
     clock: Clock,
     random: Random,
