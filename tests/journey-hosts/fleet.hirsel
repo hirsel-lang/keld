@@ -77,8 +77,56 @@ fn deploy(
     placed(reply, member, catalog)
 }
 
+fn approval(reply: Reply, group: String, field: String) -> Result[String, String] {
+    if reply.code != 0 {
+        return Error("Fleet did not approve the Hub's Places: \(refusal(reply))")
+    }
+    region r {
+        let bad = "unexpected Fleet Places approval"
+        let doc = std.json.parse(r, reply.body) ?=> |_| clone(bad)
+        let terms = std.json.object_field(doc, "result") ?=> |_| clone(bad)
+        if std.json.text_field(terms, "group") != Ok(clone(group))
+            || std.json.text_field(terms, "tenant") != Ok("default")
+            || std.json.text_field(terms, "rooms") != Ok("packed")
+            || std.json.text_field(terms, "limit") != Ok("8") {
+            return Error("Fleet Places terms differ from the reviewed Hub")
+        }
+        let value = std.json.text_field(terms, field) ?=> |_| clone(bad)
+        Ok(clone(value))
+    }
+}
+
+fn approve_places(run: Run, group: String) -> Result[(), String] waits {
+    let mut args: List[
+        String,
+    ] = [
+        "fleet",
+        "places-approve",
+        "--group",
+        clone(group),
+        "--tenant-limit",
+        "8",
+        "--operation-limit",
+        "4096",
+        "--sponsor",
+        "owner",
+        "--steward",
+        "owner",
+        "--json",
+    ]
+    let digest = approval(run(CLI, args)?, group, "digest")?
+    list.push(mut args, "--approve")
+    list.push(mut args, clone(digest))
+    let mut reply = run(CLI, args)?
+    if reply.code == 74 || reply.code == 75 {
+        reply = run(CLI, args)?
+    }
+    let _ = approval(reply, group, "namespace")?
+    Ok(())
+}
+
 fn deploy_hub(run: Run, catalog: String, recipe: String, jwks: String) -> Result[(), String] waits {
-    let _ = deploy(
+    let hub = deploy(
         run,
         "hub",
         catalog,
@@ -102,6 +150,7 @@ fn deploy_hub(run: Run, catalog: String, recipe: String, jwks: String) -> Result
             "--set", "deploy.arguments=[\"--admin-jwks\",\(std.json.quote(jwks))]",
         ],
     )?
+    approve_places(run, hub.group)?
     hub_ready(run, catalog)
 }
 

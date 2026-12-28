@@ -375,10 +375,57 @@ to 768 MiB. Retired data is retained. Applications can request their own
 directory, clock, randomness, tasks, stderr and the read-only directory `web`.
 No provider, network or manager binding passes to an application. Each asset generation allows up to 16 MiB under `web`.
 
-The hosted wildcard is `*.apps.keld.test`. Keep the issued `reach.base` path
-including `/hirsel` and change only the scheme from HTTP(S) to WS(S) for
-Place Wire. A new incarnation needs a new origin. Never derive it from a
-display name or send a Hub credential to an application.
+The operator names the hosted origins at launch. Every plan that contacts a
+host needs all three:
+
+```sh
+--set deploy.origin.hub=hub.example.com
+--set deploy.origin.home=home.example.com
+--set 'deploy.suffix.apps=*.apps.example.com'
+```
+
+`home` is the only origin that may frame or hand off to an application site.
+Keep the issued `reach.base` path including `/hirsel` and change only the
+scheme from HTTP(S) to WS(S) for Place Wire. A new incarnation needs a new
+origin. Never derive it from a display name or send a Hub credential to an
+application.
+
+## Allow the Hub to create applications
+
+A Fleet host creates no Place until its administrator approves the Hub's
+namespace. Until then every Hub read or change of `apps` answers
+`Registry(Denied)`. After the first Hub deployment, on the founder, read the
+terms and repeat the command with the printed digest:
+
+```sh
+hirsel fleet places-approve --group hub --tenant-limit 8 \
+  --operation-limit 4096 --sponsor owner --steward owner --json
+hirsel fleet places-approve --group hub --tenant-limit 8 \
+  --operation-limit 4096 --sponsor owner --steward owner --json --approve "$DIGEST"
+```
+
+Expect rooms `packed` and limit `8`, the headless App's reviewed classes. The
+operation limit counts every creation and removal for the namespace's life.
+`hirsel fleet places-limit` changes it later. A single host set up with
+`hirsel up` outside a Fleet needs no approval.
+
+## Open an application's site
+
+An installed application with a published `web` generation has no public site
+until the Hub opens one. All three entries name the exact birth:
+
+| Entry | Input | Answer |
+| --- | --- | --- |
+| `main/site` | `key`, `expected` | The current endpoint: private, unavailable or bound |
+| `main/open_site` | `key`, `expected`, `origins` | The bound origin, publication and activation |
+| `main/close_site` | `key`, `expected`, `publication`, `operation` | The endpoint after closing |
+
+`origins` is a nonempty subset of the origins the App declares, here the
+operator's `home`. Repeating an identical `open_site` returns the same
+publication. Repeat it after an upgrade, which ends the old publication, and
+retry `Busy` until that end completes. The site serves the read-only `web`
+files. It serves no Place Wire: owners, guests and agents call an application
+through the host's permission offers.
 
 ## Check without a running Hub
 
