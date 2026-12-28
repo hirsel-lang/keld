@@ -1,5 +1,26 @@
 import {catalog, unavailableReason} from "./catalog.js";
-import {kindOf} from "./canvas/model.js";
+
+const NAMED = [
+  ["inbox", /^inbox$/],
+  ["surface", /^surface$/],
+  ["conversation", /^(?:agent|agents|lash|conversation)$/],
+  ["accounts", /^(?:account|accounts|identity|identities)$/],
+  ["loops", /^(?:loop|loops)$/],
+  ["mosaic", /^mosaic$/],
+];
+
+function words(text) {
+  return String(text ?? "").normalize("NFKC").toLowerCase()
+    .replace(/([a-z])([0-9])|([0-9])([a-z])/g, "$1$3 $2$4").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+// An operator icon wins. Otherwise the first named family with a matching word.
+function kindOf(row) {
+  if (typeof row.icon === "string" && NAMED.some(([kind]) => kind === row.icon)) return row.icon;
+  const tokens = words(row.name);
+  for (const [kind, pattern] of NAMED) if (tokens.some(token => pattern.test(token))) return kind;
+  return row.type === "Services" ? "service" : row.type === "Installed" ? "app" : "link";
+}
 
 const string = value => typeof value === "string" ? value : "";
 

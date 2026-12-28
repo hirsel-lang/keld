@@ -23,8 +23,7 @@ const app = await mountHirselApp({
       case "Fetch": refresh(); break;
       case "Clipboard": copyLink(...action.values); break;
       case "Navigate":
-        if (action.value === "./canvas/") location.assign(action.value);
-        else window.open(action.value, "_blank", "noopener,noreferrer");
+        window.open(action.value, "_blank", "noopener,noreferrer");
         break;
     }
   },

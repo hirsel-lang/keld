@@ -466,9 +466,7 @@ fn entry(home: Home, p: Palette, i: u64) -> ui_core.vnode.Element[Msg] {
     } else {
         "·"
     }
-    let glyph = if row.icon == "dev" {
-        ">_"
-    } else if row.icon == "service" {
+    let glyph = if row.icon == "service" {
         "::"
     } else {
         clone(letter)
@@ -581,28 +579,22 @@ fn render(home: Home) -> ui_core.vnode.Element[Msg] {
     }
     list.push(
         mut content,
-        ui_core.vnode.row(
-            [AlignItems(AlignCenter), JustifyContent(JustifyBetween)],
-            [
-                ui_core.vnode.named(
-                    ui_core.vnode.box_v(
-                        [SemRole(RoleHeading), SemLevel(1)],
-                        [
-                            heading(
-                                p,
-                                "Applications",
-                                if p.narrow {
-                                    26.0
-                                } else {
-                                    40.0
-                                },
-                            ),
-                        ],
+        ui_core.vnode.named(
+            ui_core.vnode.box_v(
+                [SemRole(RoleHeading), SemLevel(1)],
+                [
+                    heading(
+                        p,
+                        "Applications",
+                        if p.narrow {
+                            26.0
+                        } else {
+                            40.0
+                        },
                     ),
-                    "Applications",
-                ),
-                link(p, 6, "Canvas", Canvas),
-            ],
+                ],
+            ),
+            "Applications",
         ),
     )
     list.push(

@@ -170,8 +170,7 @@ exercise UI behavior without an installed Hub.
 The [two-host adapter](tests/journey-hosts/README.md) probes installation.
 It still needs owner pairing and live App installation to complete Install. Automatic
 host setup, local workspace upload, Home catalog refresh and personal session
-renewal require host integration. [Home](home) and [Canvas](home/canvas)
-consume a display catalog. Never distribute a Hub credential to them.
+renewal require host integration. [Home](home) consumes a display catalog. Never distribute a Hub credential to them.
 Dev works directly on verified Codebase bytes without a filesystem checkout.
 Compiler diagnostics include test sources. Keld still needs to demonstrate a
 build and test of the frozen proposal through the installed service. A successful recipe

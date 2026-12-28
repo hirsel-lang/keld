@@ -8,7 +8,7 @@ store populated. Keep installed tests separate from tests using local doubles.
 | --- | --- | --- | --- |
 | Codebase | Two owners approve against one head, an identical save supersedes a proposal, a replay changes the predecessor | [Store restart](../dev/codebase/lib/laws.hirsel), [all six transaction orders](../dev/codebase/lib/race.hirsel), [review UI](../dev/web/test/dom.test.js) | [Lean](lean/Codebase.lean), [TLA+](tla/Codebase.tla) |
 | Dev | A late check follows a new proposal or counts a missing member as complete | [Frozen inputs and eviction](../tests/analysis.test.mjs), [editor races](../dev/web/test/dom.test.js), [Chromium](../tests/conversation-ui-browser.mjs) | [Native compiler tests](../dev/analysis/cli/tests.hirsel) require a matching worker |
-| Installed sites | A catalog issues a handoff, or an approval survives a changed selection | [Home](../tests/home.browser.mjs), [Canvas](../tests/canvas.browser.mjs), [owner lifecycle](../owner/open_laws.hirsel) | Typed browser client with a synthetic operator and owner page |
+| Installed sites | A catalog issues a handoff, or an approval survives a changed selection | [Home](../tests/home.browser.mjs), [owner lifecycle](../owner/open_laws.hirsel) | Typed browser client with a synthetic operator and owner page |
 | Hub | Publication reply disappears or an upgrade leaves a stale observation | [Receipt readback, saved upgrade and reopen](../os/hub/laws.hirsel) | [Lean](lean/Hub.lean) |
 | Accounts | A delayed edit clears usage, a duplicate claim spends twice, or renewal bypasses a disconnect | [Ledger](../accounts/place/tests.hirsel), [generation](../accounts/place/generation_tests.hirsel), [synthetic renewal](../accounts/place/renewal_tests.hirsel), [reconnect](../tests/accounts-ui.test.mjs) | [TLA+ allowance model](tla/Allowance.tla) |
 | Agents | An agent credential reaches another agent, or a link silently selects a different proposal | [Manager](../agents/manager/tests.hirsel), [author](../agents/session/author.hirsel), [Conversation and optional Dev](../tests/conversation-ui-browser.mjs) | Compare exact issuer, agent name, revision, generation and proposal in the relevant test |
@@ -79,7 +79,6 @@ hirsel inspect app.hirsel --frozen --json > "$shots/app.json"
 node tests/essentials.browser.mjs out/essentials "$shots/app.json"
 node tests/accounts-ui-browser.mjs "$shots/accounts"
 node tests/home.browser.mjs "$shots/home"
-node tests/canvas.browser.mjs "$shots/canvas"
 ```
 
 The browser tests use synthetic services. Essentials follows the actual
@@ -91,7 +90,7 @@ The synthetic wire records both compiler requests and verifies zero writes.
 The mounted Dev tests
 also exercise approval, lost replies, stale checks and competing writers.
 The Accounts scenes exercise saved usage, reconnect and uncertain edits.
-Home and Canvas keep installed rows inspection-only. These checks cover
+Home keeps installed rows inspection-only. These checks cover
 display behavior. [Authenticated site opening](../os/API.md#installed-sites)
 requires its own installed proof.
 

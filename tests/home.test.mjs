@@ -5,17 +5,26 @@ import {inventory as display} from "../home/inventory.js";
 import {catalog, matching} from "../home/catalog.js";
 
 const home = new URL("https://home.example.test/");
-const dev = {name: "Keld Dev", view: "https://dev.example.test/", description: "Inspect saved changes", access: "Read only"};
+const surface = {name: "Surface", view: "https://surface.example.test/", description: "Inspect saved changes", access: "Read only"};
 const reach = {place: {text: "p1"}, base: "https://p1.apps.example.test:8443/hirsel"};
 const app = {key: "436166c3a9", activation: "18446744073709551615", reach};
 const local = {place: {text: "p2"}, base: "http://p2.localhost:31250/hirsel"};
 const hub = {apps: [app], services: [{name:"agent", reach:{tag:"Some",value:local}}, {name:"compiler", reach:{tag:"None"}}]};
 
+test("Home recognizes app families and uses only known catalog icons", () => {
+  const links = ["Agent Pool 3", "Loops2", "ACCOUNTS — sign-in", "🙂 mosaic", "loophole", "Notes"]
+    .map((name, i) => ({name, view: `https://app${i}.example.test/`}));
+  links[4].icon = "../../secret";
+  links[5].icon = "surface";
+  assert.deepEqual(display({hub, links}, home).rows.map(r => r.icon),
+    ["app", "conversation", "service", "conversation", "loops", "accounts", "mosaic", "link", "surface"]);
+});
+
 test("Home keeps every activation digit and never infers a site from a service address", () => {
-  const rows = catalog({hub, links: [dev]}, home);
+  const rows = catalog({hub, links: [surface]}, home);
   assert.equal(rows[0].name, "Café");
   assert.equal(rows[0].view, null);
-  const claimed = {...app, view: dev.view, reach: {...reach, view: dev.view}};
+  const claimed = {...app, view: surface.view, reach: {...reach, view: surface.view}};
   assert.equal(catalog({hub: {...hub, apps: [claimed]}, links: []}, home)[0].view, null);
   assert.equal(rows[0].activation, app.activation);
   assert.equal(rows[0].birth, reach.place.text);
@@ -24,10 +33,10 @@ test("Home keeps every activation digit and never infers a site from a service a
   assert.equal(rows[1].view, null);
   assert.equal(rows[2].view, null);
   assert.equal(rows[2].birth, undefined);
-  assert.equal(rows[3].view, dev.view);
+  assert.equal(rows[3].view, surface.view);
   assert.deepEqual(matching(rows, "Installed", "p1 café"), [rows[0]]);
   assert.deepEqual(matching(rows, "Services", "31250"), [rows[1]]);
-  assert.deepEqual(matching(rows, "Linked", "changes dev"), [rows[3]]);
+  assert.deepEqual(matching(rows, "Linked", "changes surface"), [rows[3]]);
   assert.deepEqual(matching(rows, "All", "  "), rows);
   assert.deepEqual(matching(rows, "Services", ""), rows.slice(1, 3));
   assert.deepEqual(matching(rows, "Linked", "p1"), []);
@@ -39,13 +48,13 @@ test("a signed-in display catalog cannot publish an owner handoff as a launch li
   const data = {
     session: {label: "Signed in", name: "Owner", method: "Fixture"},
     hub: {...hub, apps: [{...app, view: target, handoff: {target, code: marker}}]},
-    links: [dev],
+    links: [surface],
   };
   const rows = catalog(data, home);
   assert.equal(rows[0].view, null);
   assert.ok(!JSON.stringify(rows).includes(marker));
-  assert.deepEqual(rows.filter(item => item.view).map(item => item.view), [dev.view]);
-  assert.throws(() => catalog({...data, links: [{...dev, view: target}]}, home));
+  assert.deepEqual(rows.filter(item => item.view).map(item => item.view), [surface.view]);
+  assert.throws(() => catalog({...data, links: [{...surface, view: target}]}, home));
 });
 
 test("Binary keys stay inspectable and local Home also requires an explicit site", () => {
@@ -63,10 +72,10 @@ test("Home rejects ambiguous inventory, unexpected origins and unusable addresse
     assert.throws(() => catalog({hub:{apps:[{...app,reach:{...reach,base}}], services:[]}, links:[]}, home));
   }
   for (const view of ["javascript:void(0)", home.href, "http://p2.localhost:31250/",
-    "https://p2.localhost./", "https://user@dev.example.test/", "https://dev.example.test/?a=1"]) {
-    assert.throws(() => catalog({hub:null, links:[{...dev,view}]}, home));
+    "https://p2.localhost./", "https://user@surface.example.test/", "https://surface.example.test/?a=1"]) {
+    assert.throws(() => catalog({hub:null, links:[{...surface,view}]}, home));
   }
-  assert.throws(() => catalog({hub, links:[dev, dev]}, home));
+  assert.throws(() => catalog({hub, links:[surface, surface]}, home));
   assert.throws(() => catalog({hub:{...hub,apps:[app,app]}, links:[]}, home));
   assert.throws(() => catalog({hub:{...hub,apps:[{...app,activation:123}]}, links:[]}, home));
   assert.throws(() => catalog({hub:{apps:[],services:""}, links:[]}, home));
@@ -124,7 +133,7 @@ test("Historical activation replies cannot stand in for the current serving obse
 test("Home passes only display fields into the UI, including on partial or failed reads", () => {
   const marker = "ignored-owner-fixture";
   const accounts = {name: "Accounts", icon: "accounts", view: "https://accounts.example.test/"};
-  const source = inventory(dev, accounts, board({owner: {...owner, token: marker}, export: drawing}));
+  const source = inventory(surface, accounts, board({owner: {...owner, token: marker}, export: drawing}));
   source.session.credential = marker;
   source.hub = {...hub, apps: [{...app, handoff: {code: marker}}]};
   const shown = display(source, home);
@@ -137,7 +146,7 @@ test("Home passes only display fields into the UI, including on partial or faile
   assert.match(shown.rows[2].reason, /not been provisioned/);
   assert.deepEqual(shown.rows.at(-1).choices.map(c => c.href), [board().destination.editView, owner.review, drawing.view]);
   assert.equal(shown.rows.at(-1).choices.at(-1).key, drawing.key);
-  assert.deepEqual(display({hub: null, links: [dev]}, home).rows.map(r => r.url), [dev.view]);
+  assert.deepEqual(display({hub: null, links: [surface]}, home).rows.map(r => r.url), [surface.view]);
   assert.deepEqual(display(null, home), {
     available: false, online: false, label: "", principal: "", method: "", accounts: "", rows: [],
   });

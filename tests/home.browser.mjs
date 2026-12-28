@@ -17,7 +17,7 @@ const five = [
   {name: "Agents", icon: "conversation", view: "https://agents.example.test/", access: "Personal",
     description: "Name an agent, give it instructions and write a draft."},
   {name: "Accounts", icon: "accounts", view: "https://accounts.example.test/", access: "View only"},
-  {name: "Keld Dev", icon: "dev", view: "https://dev.example.test/", access: "Read only"},
+  {name: "Surface", icon: "surface", view: "https://surface.example.test/", access: "Read only"},
   {name: "Loops", icon: "loops", view: "https://loops.example.test/", access: "Saved in this browser"},
   {name: "Mosaic", icon: "mosaic", view: "https://mosaic.example.test/", access: "Shared board"},
 ];
@@ -106,7 +106,7 @@ async function open(width, height, colorScheme, reducedMotion = "no-preference")
   return {context, page};
 }
 
-async function press(page, target, navigating = false) {
+async function press(page, target) {
   await target.waitFor();
   const touch = await page.evaluate(() => navigator.maxTouchPoints > 0);
   const {width, height} = page.viewportSize();
@@ -118,7 +118,7 @@ async function press(page, target, navigating = false) {
     if (y >= 0 && y < height && (y >= 57 || await target.evaluate(n => !n.closest('[role="list"]')))) {
       if (touch) await page.touchscreen.tap(x, y);
       else await page.mouse.click(x, y);
-      if (!navigating) await painted(page);
+      await painted(page);
       return;
     }
     await page.mouse.move(width / 2, height / 2);
@@ -369,9 +369,6 @@ try {
     await fits(page, "error-390");
     await refresh(page, inventory());
     await role(page, "status", "No apps installed on this Hub.").waitFor();
-    await press(page, link(page, "Canvas"), true);
-    await page.waitForURL(origin + "/canvas/");
-    await button(page, "Zoom in").waitFor();
     await context.close();
   }
   assert.deepEqual(faults, []);

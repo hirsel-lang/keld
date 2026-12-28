@@ -19,7 +19,7 @@ async function openFromHome(profile) {
   const click = target => press({page: home, name: "owner"}, target);
   const links = [];
   const assets = new Set([
-    "index.html", "home.css", "home.js", "catalog.js", "inventory.js", "canvas/model.js", "mark.svg",
+    "index.html", "home.css", "home.js", "catalog.js", "inventory.js", "mark.svg",
     "fonts/archivo-black-latin.ttf", "fonts/Geist-Regular.ttf",
     "sdk/index.js", "sdk/codec.js", "sdk/compute.wasm",
     "web/host.js", "web/outcome.js", "web/a11y_dom.js", "web/frame_trace.js", "web/notify.js",

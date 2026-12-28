@@ -50,7 +50,6 @@ type Panel {
 type Msg: plain =
     Session
     | Refresh
-    | Canvas
     | Accounts
     | First
     | Category(u64)
@@ -308,9 +307,6 @@ fn activate(mut home: Home, msg: Msg) {
         Refresh => {
             home.checking = true
             home.outgoing = Fetch
-        },
-        Canvas => {
-            home.outgoing = Navigate("./canvas/")
         },
         Accounts => {
             home.outgoing = Navigate(clone(home.inventory.accounts))

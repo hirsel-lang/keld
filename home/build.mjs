@@ -16,7 +16,7 @@ try {
   await cp(join(source, "ui"), join(build, "ui"), {recursive: true});
   run("sdk", "ts", "ui", "--target", "wasm32-unknown-unknown", "--locked", "-o", "sdk");
   run("assets", "export", "ui", "--from", "ui_host_web", "--output", "assets");
-  for (const file of ["index.html", "mark.svg", "home.css", "home.js", "catalog.js", "inventory.js", "fonts", "canvas"]) {
+  for (const file of ["index.html", "mark.svg", "home.css", "home.js", "catalog.js", "inventory.js", "fonts"]) {
     await cp(join(source, file), join(stage, file), {recursive: true});
   }
   for (const file of ["index.js", "codec.js", "compute.wasm"]) {
