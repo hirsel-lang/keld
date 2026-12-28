@@ -157,7 +157,7 @@ fn deploy_hub(run: Run, catalog: String, recipe: String, jwks: String) -> Result
 fn hub_ready(run: Run, catalog: String) -> Result[(), String] waits {
     let ready = run(CLI, ["status", "--group", "hub", "--ready", "--context", "local", "--json"])?
     if !observed(ready, "status", catalog, None) {
-        return Error("host cannot confirm the Hub")
+        return Error("host cannot confirm the Hub: \(refusal(ready))")
     }
     Ok(())
 }
