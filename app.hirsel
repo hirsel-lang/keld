@@ -1,34 +1,20 @@
-pub fn compose() -> app.App {
-    let hub = app.place("hub", "os/hub")
+pub fn compose() -> List[app.Decl] {
+    let hub = app.program("hub", "os/hub")
     let apps = app.configuration("apps")
-    app.new(
-        "keld",
-        [
-            app.host(hub, app.Process),
-            http.publish(http.origin_site(app.origin("hub"), hub)),
-            app.place_assets(hub, "web", "out/pages"),
-            app.memory(hub, 1610612736u64),
-            app.create(hub, apps, 8u64),
-            app.manage(hub, apps, operations()),
-            app.publish(hub, apps, 16u64),
-            app.rooms(apps, [app.Packed]),
-            app.memory(apps, 1610612736u64),
-            app.grants(apps, ["Dir(\".\")", "Clock", "Random", "Tasks", "Args", "Stderr"]),
-            http.publish(http.suffix_site(app.suffix("apps"), apps)),
-            app.surface(apps, "keys", app.Wire, "/hirsel", [app.Slot(app.origin("hub"))], true),
-        ],
-    )
-}
-
-// One pinned service the Hub starts on demand, in its own process.
-fn service(hub: app.PlaceRef, configuration: app.PlaceRef, memory: u64) -> app.Decl {
-    app
-        .group([
-        app.create(hub, configuration, 1u64),
-        app.manage(hub, configuration, operations()),
-        app.rooms(configuration, [app.Process]),
-        app.memory(configuration, memory),
-    ])
+    [
+        app.host(hub),
+        http.publish(http.origin_site(app.origin("hub"), hub)),
+        app.assets(hub, "web", "out/pages"),
+        app.memory(hub, 1610612736u64),
+        app.create(hub, apps, 8u64),
+        app.manage(hub, apps, operations()),
+        app.publish(hub, apps, 16u64),
+        app.rooms(apps, [app.Packed]),
+        app.memory(apps, 1610612736u64),
+        app.grants(apps, ["Dir(\".\")", "Clock", "Random", "Tasks", "Args", "Stderr"]),
+        http.publish(http.suffix_site(app.suffix("apps"), apps)),
+        app.surface(apps, "keys", app.Wire, "/hirsel", [app.Slot(app.origin("hub"))], true),
+    ]
 }
 
 fn operations() -> List[app.Right] {
