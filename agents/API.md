@@ -55,8 +55,8 @@ its own address up to date, so copy it to share a link to the open agent.
 
 The development host issues a loopback origin for each Place. The manager
 accepts a direct loopback connection only for the exact `<birth>.localhost`
-address its `sessions` grant returned. It keeps the HTTP authority for Front
-routing. Other addresses go through Runner's checked Place route.
+address its `sessions` grant returned. Other addresses go through Runner's
+checked Place route.
 
 ### Agents working together
 

@@ -246,31 +246,7 @@ fn operation(g: Manager, tenant: Bytes, parts: List[String]) -> places.Intent {
     places.Intent(generation: places.generation(g.sessions), operation: id)
 }
 
-// dev issues each session its own <birth>.localhost origin. Only use this
-// shortcut for the exact Reach our own `sessions` grant returned. Connect
-// to loopback while preserving the original authority for Front routing.
-fn local_front(birth: String, base: String) -> Option[std.websocket.Endpoint] {
-    let Some(rest) = string.strip_prefix(base, "http://") else {
-        return None
-    }
-    let Ok(take peer) = std.websocket.endpoint("ws://\(rest)") else {
-        return None
-    }
-    if peer.port == 0u16 || base != "http://\(birth).localhost:\(peer.port:d)/hirsel" {
-        return None
-    }
-    Some(take peer)
-}
-
 fn session_route(g: Manager, reach: places.Reach) -> runner.wire_client.Route {
-    if let Some(take peer) = local_front(places.key_text(reach.place), reach.base) {
-        return Tcp(
-            g.net,
-            std.net.localhost(peer.port),
-            clone(string.as_bytes(peer.authority)),
-            clone(peer.target),
-        )
-    }
     runner.wire_client.place_route(g.sessions, g.net, reach, System, PublicWeb1, places.wire)
 }
 
@@ -1047,9 +1023,9 @@ fn bind(
     auth.verify(keys, credential)
 }
 
-const BIND_BYTES: u64 = 3 * jwtbind.BIND_BYTES
+const BIND_BYTES: u64 = 3 * runner.jwtbind.BIND_BYTES
 
-const BIND_STEPS: u64 = 3 * jwtbind.BIND_STEPS
+const BIND_STEPS: u64 = 3 * runner.jwtbind.BIND_STEPS
 
 fn startup() -> FrozenBytes {
     let mut closed = runner.empty_startup(1048576u64, 8u64, Some(1048576u64))
@@ -1143,9 +1119,9 @@ fn provide(
             runner.wire(code.describe(bind), BIND_BYTES, BIND_STEPS),
             runner.LiveMint(
                 seed: Verify(auth.Keys(
-                    users: jwtbind.public_grant(users),
-                    clients: jwtbind.public_grant(clients),
-                    agents: jwtbind.public_grant(sessions),
+                    users: runner.jwtbind.public_grant(users),
+                    clients: runner.jwtbind.public_grant(clients),
+                    agents: runner.jwtbind.public_grant(sessions),
                 )),
                 mint: code.describe(mint),
             ),
@@ -1183,6 +1159,7 @@ fn hosted(
         random,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
         idle: None,
+        errors: None,
     ))
 }
 

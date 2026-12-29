@@ -273,6 +273,8 @@ fn retire(g: Grant, caller: runner.Caller, input: Remove) -> Result[(), Refusal]
 
 fn list_apps(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: Listing,
 ) -> Result[Result[Inventory, Refusal], Capacity] waits {
@@ -281,6 +283,8 @@ fn list_apps(
 
 fn describe(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: Lookup,
 ) -> Result[Result[Description, Refusal], Capacity] waits {
@@ -292,6 +296,8 @@ fn describe(
 
 fn plan_upgrade(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: UpgradePlan,
 ) -> Result[Result[Upgrade, Refusal], Capacity] waits {
@@ -300,6 +306,8 @@ fn plan_upgrade(
 
 fn install(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: Install,
 ) -> Result[Result[places.Ensured, Refusal], Capacity] waits {
@@ -308,6 +316,8 @@ fn install(
 
 fn upgrade(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: Upgrade,
 ) -> Result[Result[UpgradeReceipt, Refusal], Capacity] waits {
@@ -316,6 +326,8 @@ fn upgrade(
 
 fn remove(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: Remove,
 ) -> Result[Result[(), Refusal], Capacity] waits {

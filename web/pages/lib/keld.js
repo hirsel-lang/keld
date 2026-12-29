@@ -24,7 +24,7 @@ function remember(key) {
 // `mosaic/paint` reads as `paint`.
 export const entryName = path => path.slice(path.lastIndexOf("/") + 1);
 const text = bytes => new TextDecoder().decode(bytes);
-const socket = (host, path) => (location.protocol === "https:" ? "wss://" : "ws://") + host + path;
+const socket = url => url.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
 
 export class Keld {
   constructor(key, hub, {name, rights}, connecting = connect) {
@@ -46,8 +46,8 @@ export class Keld {
   }
 
   async open(app) {
-    const {host, path, describe} = await this.hub.call("open_app", encoder.encode(app));
-    return this.connecting(socket(host + (location.port && ":" + location.port), path), describe, this.key, true);
+    const {origin, describe} = await this.hub.call("open_app", encoder.encode(app));
+    return this.connecting(socket(new URL("/hirsel", origin).href), describe, this.key, true);
   }
 
   // Apps and services this key could use now.
@@ -87,7 +87,7 @@ async function enter(key) {
   const response = await fetch(new URL("../sdk/hub.bin", import.meta.url));
   if (!response.ok) throw new Error("The Hub's description is missing.");
   const describe = new Uint8Array(await response.arrayBuffer());
-  const hub = await connect(socket(location.host, PATH), describe, key);
+  const hub = await connect(socket(new URL(PATH, location.origin).href), describe, key);
   try { return new Keld(key, hub, await hub.call("mine")); }
   catch (error) {
     await hub.close();

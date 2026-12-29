@@ -110,13 +110,13 @@ fn codebase_bind(
     grant: codebase.auth.Keys,
     credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    let mut verified = jwtbind.verify_public(grant.owner, credential)
+    let mut verified = runner.jwtbind.verify_public(grant.owner, credential)
     if let Error(Rejected) = verified {
         if let Some(key) = view grant.agents {
-            verified = jwtbind.verify_public(key, credential)
+            verified = runner.jwtbind.verify_public(key, credential)
         }
     }
-    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, claims: _) = (take verified)?
+    let runner.jwtbind.Verified(caller: take caller, expires_at_ms: expires, claims: _) = (take verified)?
     if !codebase.auth.can_read(caller) {
         return Error(Rejected)
     }
@@ -132,15 +132,15 @@ fn codebase_place(
     owner_keys: String,
     session_keys: String,
 ) -> Result[runner.fixture.Fixture, String] waits {
-    let mut issuer = jwtbind.issuer_defaults(
+    let mut issuer = runner.jwtbind.issuer_defaults(
         codebase.auth.ISSUER_URL,
         codebase.auth.AUDIENCE,
         codebase.auth.ISSUER,
         std.jwt.allow(EdDsa),
     )
     issuer.leeway_s = 0u64
-    let owner = jwtbind.static_verifier(take issuer, owner_keys, clock) ?=> |_| "codebase verifier"
-    let mut sessions = jwtbind.issuer_defaults(
+    let owner = runner.jwtbind.static_verifier(take issuer, owner_keys, clock) ?=> |_| "codebase verifier"
+    let mut sessions = runner.jwtbind.issuer_defaults(
         "keld-agents",
         codebase.auth.AUDIENCE,
         3u8,
@@ -148,7 +148,7 @@ fn codebase_place(
     )
     sessions.leeway_s = 0u64
     sessions.max_life_s = 120u64
-    let agents = jwtbind.static_verifier(take sessions, session_keys, clock)
+    let agents = runner.jwtbind.static_verifier(take sessions, session_keys, clock)
         ?=> |_| "session verifier"
     let setup: runner.PlaceSetup[
         codebase.auth.Keys,
@@ -187,8 +187,8 @@ fn codebase_place(
         claim: None,
         bind: Some(runner.Mint(
             seed: codebase.auth.Keys(
-                owner: jwtbind.public_grant(owner),
-                agents: Some(jwtbind.public_grant(agents)),
+                owner: runner.jwtbind.public_grant(owner),
+                agents: Some(runner.jwtbind.public_grant(agents)),
             ),
             mint: codebase_mint,
             mint_bytes: 65536u64,
@@ -197,8 +197,8 @@ fn codebase_place(
     )
     let wire = runner.wire(
         code.describe(codebase_bind),
-        2u64 * jwtbind.BIND_BYTES,
-        2u64 * jwtbind.BIND_STEPS,
+        2u64 * runner.jwtbind.BIND_BYTES,
+        2u64 * runner.jwtbind.BIND_STEPS,
     )
     let config = runner.place_config(take setup, Some(wire), Some(take grants), None)
         ?=> |_| "codebase config"

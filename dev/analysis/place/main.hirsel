@@ -52,13 +52,13 @@ fn bind(
     let Verify(verifier, agent) = view g else {
         return Error(Rejected)
     }
-    let mut verified = jwtbind.verify_public(verifier, credential)
+    let mut verified = runner.jwtbind.verify_public(verifier, credential)
     if let Error(Rejected) = verified {
         if let Some(key) = view agent {
-            verified = jwtbind.verify_public(key, credential)
+            verified = runner.jwtbind.verify_public(key, credential)
         }
     }
-    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, claims: _) = (take verified)?
+    let runner.jwtbind.Verified(caller: take caller, expires_at_ms: expires, claims: _) = (take verified)?
     if !analysis.main.admitted(caller) && !analysis.main.installer(caller) {
         return Error(Rejected)
     }
@@ -135,10 +135,10 @@ fn mint(seed: analysis.main.Grant, _h: (), _input: ()) -> Result[analysis.main.G
     match view seed {
         Verify(verifier, other) => {
             let session = match view other {
-                Some(key) => Some(jwtbind.share_public(key)),
+                Some(key) => Some(runner.jwtbind.share_public(key)),
                 None => None,
             }
-            Ok(Verify(jwtbind.share_public(verifier), take session))
+            Ok(Verify(runner.jwtbind.share_public(verifier), take session))
         },
         Query(inbox) => Ok(Query(channel.sender(inbox))),
     }
@@ -177,8 +177,8 @@ fn startup() -> FrozenBytes {
         .wire = Some(runner.WirePlan(
         mode: DeadlineWire(
             clone(code.identity(code.describe(bind))),
-            2u64 * jwtbind.BIND_BYTES,
-            2u64 * jwtbind.BIND_STEPS,
+            2u64 * runner.jwtbind.BIND_BYTES,
+            2u64 * runner.jwtbind.BIND_STEPS,
             runner.MintFact(
                 identity: clone(code.identity(code.describe(mint))),
                 mint_bytes: 65536u64,
@@ -205,8 +205,8 @@ fn startup() -> FrozenBytes {
 }
 
 type Inputs: send {
-    owner: jwtbind.PublicGrant,
-    agents: Option[jwtbind.PublicGrant],
+    owner: runner.jwtbind.PublicGrant,
+    agents: Option[runner.jwtbind.PublicGrant],
     queries: Sender[analysis.main.Work],
 }
 
@@ -217,7 +217,7 @@ fn provide(
     let Inputs(owner: take owner, agents: take agents, queries: take queries) = take inputs
     Ok(runner.StartupLive(
         wire: Some(LiveBound(
-            runner.wire(code.describe(bind), 2u64 * jwtbind.BIND_BYTES, 2u64 * jwtbind.BIND_STEPS),
+            runner.wire(code.describe(bind), 2u64 * runner.jwtbind.BIND_BYTES, 2u64 * runner.jwtbind.BIND_STEPS),
             runner.LiveMint(seed: Verify(take owner, take agents), mint: code.describe(mint)),
         )),
         http: None,
@@ -253,6 +253,7 @@ fn config(
         random,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
         idle: None,
+        errors: None,
     ))
 }
 
@@ -290,14 +291,14 @@ fn serve(
     browser: places.Seed,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
-    let mut issuer = jwtbind.issuer_defaults("keld", "compiler", 2u8, std.jwt.allow(EdDsa))
+    let mut issuer = runner.jwtbind.issuer_defaults("keld", "compiler", 2u8, std.jwt.allow(EdDsa))
     issuer.leeway_s = 0u64
-    let verifier = jwtbind.static_verifier(take issuer, trust.ISSUER_JWKS, clock)
+    let verifier = runner.jwtbind.static_verifier(take issuer, trust.ISSUER_JWKS, clock)
         ?=> |_| Exit(status: 2u8)
-    let agents: Option[jwtbind.PublicGrant] = if trust.SESSION_JWKS == "" {
+    let agents: Option[runner.jwtbind.PublicGrant] = if trust.SESSION_JWKS == "" {
         None
     } else {
-        let mut policy = jwtbind.issuer_defaults(
+        let mut policy = runner.jwtbind.issuer_defaults(
             "keld-agents",
             "compiler",
             3u8,
@@ -305,9 +306,9 @@ fn serve(
         )
         policy.max_life_s = 120
         policy.leeway_s = 0
-        let v = jwtbind.static_verifier(take policy, trust.SESSION_JWKS, clock)
+        let v = runner.jwtbind.static_verifier(take policy, trust.SESSION_JWKS, clock)
             ?=> |_| Exit(status: 2u8)
-        Some(jwtbind.public_grant(v))
+        Some(runner.jwtbind.public_grant(v))
     }
     let base = config(data, clock, random, tasks, args, trust.browser_origin(browser)?)?
     let pins = cache_dir(data)?
@@ -327,7 +328,7 @@ fn serve(
         args,
         take base,
         code.describe(provide),
-        Inputs(owner: jwtbind.public_grant(verifier), agents: take agents, queries: take send),
+        Inputs(owner: runner.jwtbind.public_grant(verifier), agents: take agents, queries: take send),
         None,
     )
     let _ = task.join(take engine)

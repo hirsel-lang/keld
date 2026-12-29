@@ -288,14 +288,12 @@ type Repo {
     tasks: Tasks
 }
 
-// Dev installs Codebase on a loopback birth origin. Dial loopback directly
-// and preserve the original HTTP authority so Front can select that birth.
-// No DNS grant, private host override or shared browser origin is required.
+// Codebase publishes its own origin. Route through that origin directly.
 fn codebase_endpoint(url: String) -> Option[std.websocket.Endpoint] {
     let Ok(take peer) = std.websocket.endpoint(url) else {
         return None
     }
-    if peer.secure || peer.target != "/hirsel" {
+    if peer.target != "/hirsel" {
         return None
     }
     if peer.host == "127.0.0.1"
@@ -324,15 +322,9 @@ fn dial(g: Grants, url: String, token: Bytes, keys: List[Bytes]) -> Result[Repo,
     let Some(link) = view g.link else {
         return Error(Unavailable)
     }
-    let Some(peer) = codebase_endpoint(url) else {
-        return Error(Refused("the attached service is outside this installation"))
-    }
-    let route: runner.wire_client.Route = Tcp(
-        link.net,
-        std.net.localhost(peer.port),
-        clone(string.as_bytes(peer.authority)),
-        clone(peer.target),
-    )
+    let end = At(g.clock, std.clock.deadline_after_ms(host.mono_ns(g.clock), REPO_MS))
+    let route = runner.wire_client.route(link.net, url, System, PublicWeb1, end)
+        ?=> |_| Refused("the attached service did not publish a usable origin")
     let source = runner.credential.fixed(clone(token))
     let socket = runner.wire_defaults(SOCKET_BYTES, std.http_origin.native_origin()).socket
     let client = runner.client.open(

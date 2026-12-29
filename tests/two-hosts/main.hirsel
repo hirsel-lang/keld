@@ -1,4 +1,4 @@
-const CHECKS: String = "join restart update move drain fork restore lost-reply removed-key"
+const CHECKS: String = "join restart update move drain fork restore lost-reply"
 
 const PICK: String = "/workspace/code/hirsel-briefs/tools/pick-box"
 
@@ -256,7 +256,7 @@ fn report(
 fn run(s: System, vars: Env, check: String, seed: u64) -> Result[bool, String] waits {
     let mut choices: List[
         String,
-    ] = ["join", "lost-reply", "removed-key", "fork", "restore", "restart", "update"]
+    ] = ["join", "lost-reply", "fork", "restore", "restart", "update"]
     if check != "all" {
         if !list.contains(choices, check) && check != "move" && check != "drain" {
             return Error("expected all or one of \(CHECKS)")
@@ -296,7 +296,6 @@ fn session(s: System, vars: Env, choices: List[String], seed: u64) -> Result[boo
     let mut book = Book(
         visitor: clone(visitor),
         hub: "127.0.0.1:\(port + 7)",
-        edge: "127.0.0.1:\(port)",
         seed,
         edition: 1,
         lines: [],

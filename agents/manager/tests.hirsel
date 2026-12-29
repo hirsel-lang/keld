@@ -1,23 +1,4 @@
 @test
-fn local_front_keeps_the_issued_birth_and_authority() {
-    let Some(peer) = local_front("child", "http://child.localhost:31248/hirsel") else {
-        fail("missing loopback child")
-    }
-    assert(peer.port == 31248u16)
-    assert(peer.authority == "child.localhost:31248")
-    assert(peer.target == "/hirsel")
-    for base in [
-        "http://other.localhost:31248/hirsel",
-        "http://child.localhost.example:31248/hirsel",
-        "https://child.localhost:31248/hirsel",
-        "http://child.localhost:31248/other",
-        "http://child.localhost:31248/hirsel?x",
-        "http://127.0.0.1:31248/place/child/hirsel",
-    ] {
-        assert(option.is_none(local_front("child", base)))
-    }
-}
-
 fn test_signer(random: Random) -> (String, std.jwt.Signer) {
     let mut public: Bytes = list.with_capacity(32u64)
     let key = result.unwrap(secret.sign_key(Ed25519, random, "sign(ed25519)", mut public))
@@ -54,9 +35,9 @@ fn each_sign_in_reaches_only_its_own_entries(clock: Clock, random: Random) waits
     let clients = result.unwrap(auth.verifier(keys, clock, Client))
     let sessions_key = result.unwrap(auth.verifier(session_keys, clock, Agent))
     let g: Grants = Verify(auth.Keys(
-        users: jwtbind.public_grant(users),
-        clients: jwtbind.public_grant(clients),
-        agents: jwtbind.public_grant(sessions_key),
+        users: runner.jwtbind.public_grant(users),
+        clients: runner.jwtbind.public_grant(clients),
+        agents: runner.jwtbind.public_grant(sessions_key),
     ))
     let end = host.wall_ms(clock) / 1000 + 60
     for bad in [

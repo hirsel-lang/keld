@@ -68,6 +68,8 @@ fn read_catalog(hub: Hub) -> Result[Catalog, Refusal] waits {
 
 fn catalog(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take _input: (),
 ) -> Result[Result[Catalog, Refusal], Capacity] waits {

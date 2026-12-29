@@ -53,13 +53,6 @@ fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Regis
     runner.granted(mut reg, code.describe(service), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(retire_service), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(open_app), 4194304u64, runner.DEFAULT_STEPS)?
-    runner.place_entry(
-        mut reg,
-        SURFACE,
-        code.describe(admit_key),
-        1048576u64,
-        runner.DEFAULT_STEPS,
-    )?
     runner.transact_recovered(mut reg, code.describe(give), 1048576u64, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut reg, code.describe(take_back), 1048576u64, runner.DEFAULT_STEPS)?
     runner.covered_read(mut reg, code.describe(keys), 1048576u64, runner.DEFAULT_STEPS)?
@@ -98,7 +91,7 @@ fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Regis
 
 fn allow[A: codec, R: codec](
     mut entries: runner.triggers.Entries,
-    entry: StaticFn[fn(Grant, runner.Caller, take A) -> Result[R, Capacity] waits],
+    entry: StaticFn[fn(Grant, store.Reader, store.Snapshot, runner.Caller, take A) -> Result[R, Capacity] waits],
 ) {
     result.unwrap(runner.triggers.allow(mut entries, result.unwrap(runner.triggers.granted(entry))))
 }
@@ -187,12 +180,6 @@ fn startup() -> FrozenBytes {
             slots: clone(slots),
         ),
     ))
-    let mut fronts = runner.triggers.empty_entries()
-    result
-        .unwrap(runner.triggers.allow(
-        mut fronts,
-        result.unwrap(runner.triggers.place_entry(code.describe(admit_key))),
-    ))
     plan
         .http = Some(runner.HttpFact(
         identities: [clone(code.identity(code.describe(open_desk)))],
@@ -208,10 +195,7 @@ fn startup() -> FrozenBytes {
             mint_steps: runner.DEFAULT_STEPS,
             slots: take slots,
         ),
-        hub: Some(runner.GroupFact(
-            entries: runner.triggers.entry_facts(take fronts),
-            slots: list.new(),
-        )),
+        hub: None,
     ))
     plan
         .triggers = Some(runner.TriggerPlan(
@@ -288,6 +272,7 @@ fn setup(
         random,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
         idle: None,
+        errors: None,
     ))
 }
 
@@ -364,9 +349,6 @@ fn start(
         first: take owner,
         clock,
         apps,
-        seats: map.new(),
-        admitted: map.new(),
-        swept_ms: 0u64,
     )
     let mut http = desk_http(web, errors, take desk)
     runner.installed_worker(mut http, take policy, attend, DESK_BYTES)

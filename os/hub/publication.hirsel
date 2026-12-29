@@ -78,6 +78,7 @@ fn progress(tx: store.Tx, h: Handles, trigger: runner.triggers.Id) -> Result[Pro
             }
             return Ok(Building)
         },
+        Some(ArgumentLimit(_, _, _)) => "the argument exceeded its limit",
         Some(OutOfBytes(asked, room)) => "needed \(asked) bytes of memory and had \(room)",
         Some(OutOfTime(steps)) => "ran out of time after \(steps) steps",
         Some(ReplyMax(size, limit)) => "the answer took \(size) bytes of \(limit)",
@@ -173,6 +174,8 @@ fn publication(
 
 fn admit(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     ctx: runner.TriggerContext,
     _caller: runner.Caller,
     take build: Build,

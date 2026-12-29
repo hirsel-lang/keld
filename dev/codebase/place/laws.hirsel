@@ -25,7 +25,7 @@ fn only_named_roles_bind(clock: Clock, random: Random) {
     }
     let (keys, signer) = test_keys(random)
     let g = codebase.auth.Keys(
-        owner: jwtbind.public_grant(result.unwrap(verifier(keys, clock))),
+        owner: runner.jwtbind.public_grant(result.unwrap(verifier(keys, clock))),
         agents: None,
     )
     let now = host.wall_ms(clock) / 1000u64

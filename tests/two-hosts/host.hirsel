@@ -204,14 +204,9 @@ fn grant(s: System, url: String, owner: String, request: String) -> Result[(), S
     let mut words: List[
         String,
     ] = ["call", "--url", clone(url), "--credential-env", "KELD_CREDENTIAL", "--"]
-    if request == "remove" {
-        for word in ["main/take_back", "--arg", "friend"] {
-            list.push(mut words, clone(word))
-        }
-    } else {
-        let Some((name, hash)) = string.split_once(request, " ") else {
-            return Error("invalid key change")
-        }
+    let Some((name, hash)) = string.split_once(request, " ") else {
+        return Error("invalid key change")
+    }
         let rights =
             "{\"tag\":\"Only\",\"value\":[{\"app\":\"6775657374626f6f6b\",\"entries\":[\"main/add\",\"main/read\"]}]}"
         for word in [
@@ -225,7 +220,6 @@ fn grant(s: System, url: String, owner: String, request: String) -> Result[(), S
         ] {
             list.push(mut words, clone(word))
         }
-    }
     let reply = command(s, H, words, std.hex.encode(string.as_bytes(owner)))?
     if reply.code != 0 {
         return Error("Hub key change exited \(reply.code)")
@@ -234,12 +228,6 @@ fn grant(s: System, url: String, owner: String, request: String) -> Result[(), S
         let doc = std.json.parse(r, reply.body) ?=> |_| "invalid key change reply"
         if text_at(doc, "/tag") != Some("Returned") || text_at(doc, "/value/tag") != Some("Ok") {
             return Error("Hub refused key change")
-        }
-        if request == "remove" {
-            let inner = std.json.object_field(doc, "value") ?=> |_| "missing answer"
-            if std.json.bool_field(inner, "value") != Ok(true) {
-                return Error("key was already absent")
-            }
         }
     }
     Ok(())

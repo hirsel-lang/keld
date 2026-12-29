@@ -154,7 +154,7 @@ fn the_served_place_binds_roles_and_lands_through_the_owner(
 ) -> Result[(), runner.client.CallError] waits {
     let (keys, signer) = test_keys(random)
     let verifier = result.unwrap(place.main.verifier(keys, clock))
-    let wire = runner.wire(code.describe(place.main.bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS)
+    let wire = runner.wire(code.describe(place.main.bind), runner.jwtbind.BIND_BYTES, runner.jwtbind.BIND_STEPS)
     let Ok(
         config,
     ) = runner.place_config(

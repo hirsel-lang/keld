@@ -1,5 +1,5 @@
 pkg_v1.Workspace(
-    apps: [("app.hirsel", "keld")],
+    apps: [("app.hirsel", "keld"), ("guestbook/app.hirsel", "guestbook")],
     members: [
         "os/hub",
         "os/installer",
@@ -13,6 +13,7 @@ pkg_v1.Workspace(
         "dev/analysis/cli",
         "accounts/lib",
         "accounts/place",
+        "guestbook/place",
         "dev/codebase/lib",
         "dev/codebase/place",
         "dev/codebase/served",
@@ -37,7 +38,7 @@ pkg_v1.Workspace(
         ),
         (
             "codebase",
-            Path(package: "hirsel.ai/codebase", major: 1, path: "dev/codebase/lib", authority: []),
+            Path(package: "local/keld_codebase", major: 1, path: "dev/codebase/lib", authority: []),
         ),
         (
             "lash",

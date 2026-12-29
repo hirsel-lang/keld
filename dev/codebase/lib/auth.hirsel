@@ -7,16 +7,16 @@ pub const ISSUER_URL: String = "keld"
 pub const AUDIENCE: String = "codebase"
 
 pub type Keys: send {
-    owner: jwtbind.PublicGrant,
-    agents: Option[jwtbind.PublicGrant],
+    owner: runner.jwtbind.PublicGrant,
+    agents: Option[runner.jwtbind.PublicGrant],
 }
 
 pub fn share(keys: Keys) -> Keys {
     let agents = match view keys.agents {
         None => None,
-        Some(a) => Some(jwtbind.share_public(a)),
+        Some(a) => Some(runner.jwtbind.share_public(a)),
     }
-    Keys(owner: jwtbind.share_public(keys.owner), agents: take agents)
+    Keys(owner: runner.jwtbind.share_public(keys.owner), agents: take agents)
 }
 
 pub type Role: codec + send = Owner | Agent | Reader

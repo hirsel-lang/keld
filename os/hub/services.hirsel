@@ -83,6 +83,8 @@ fn stop_service(
 
 fn provision(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: Provision,
 ) -> Result[Result[places.Ensured, Refusal], Capacity] waits {
@@ -91,6 +93,8 @@ fn provision(
 
 fn service(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: ServiceName,
 ) -> Result[Result[ServiceState, Refusal], Capacity] waits {
@@ -102,6 +106,8 @@ fn service(
 
 fn retire_service(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: RetireService,
 ) -> Result[Result[(), Refusal], Capacity] waits {

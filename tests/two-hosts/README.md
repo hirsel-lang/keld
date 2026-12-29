@@ -39,7 +39,6 @@ come from fresh randomness. A failure or blocker exits nonzero. Read
 | `fork` | Check the default tenant quota and inspect the deployed Hub. Without a fork operation the check reports blocked. Neither isolation nor quota enforcement is proved by reading limits. |
 | `restore` | Stop A, back up the guestbook, restore into empty state on A and adopt on a clean host. Compare its served rows to the rows before backup. |
 | `lost-reply` | Discard an add's Wire answer before decoding it. Check the commit independently, resend the same ID and require the original position and exactly one copy. |
-| `removed-key` | Revoke a key while B follows the book. Its session must end within 15 seconds, another login must be refused and another key must still read. |
 
 The program checks that the two boot IDs differ and verifies the kit revision
 and executable digest. It sends the tracked working files and this program to

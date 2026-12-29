@@ -233,7 +233,6 @@ fn run_place(
     )
     let plan = store.planned(Directory, 18446744073709551615u64, config.sizes) ?=> |_| "store plan"
     let allowance = (runner.operate_bytes(config) ?=> |_| "operate bytes")
-        + (runner.front_bytes(config) ?=> |_| "front bytes")
         + 2 * 1048576u64
         + store.planned_bytes(plan)
     let (stop_to, stop_from): (Sender[()], Receiver[()]) = channel.new(1u64)

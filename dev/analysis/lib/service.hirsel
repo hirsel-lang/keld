@@ -1,6 +1,6 @@
 // The installed service and clients use the same typed operations and identities.
 pub type Grant: send =
-    Verify(jwtbind.PublicGrant, Option[jwtbind.PublicGrant])
+    Verify(runner.jwtbind.PublicGrant, Option[runner.jwtbind.PublicGrant])
     | Query(Sender[Work])
 
 pub type Work: send =

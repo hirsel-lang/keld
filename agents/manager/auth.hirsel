@@ -14,13 +14,13 @@ pub fn verifier(
     keys: String,
     clock: Clock,
     kind: Kind,
-) -> Result[jwtbind.PublicVerifier, jwtbind.ConfigError] {
+) -> Result[runner.jwtbind.PublicVerifier, runner.jwtbind.ConfigError] {
     let (take issued_by, take audience, id, life) = match kind {
         User => ("keld", "agent", ISSUER, 3600u64),
         Client => ("keld", "agent-mcp", MCP, 900u64),
         Agent => ("keld-agents", "agents", AGENT, 120u64),
     }
-    let mut issuer = jwtbind.issuer_defaults(
+    let mut issuer = runner.jwtbind.issuer_defaults(
         take issued_by,
         take audience,
         id,
@@ -28,20 +28,20 @@ pub fn verifier(
     )
     issuer.max_life_s = life
     issuer.leeway_s = 0u64
-    jwtbind.static_verifier(take issuer, keys, clock)
+    runner.jwtbind.static_verifier(take issuer, keys, clock)
 }
 
 pub type Keys: send {
-    users: jwtbind.PublicGrant,
-    clients: jwtbind.PublicGrant,
-    agents: jwtbind.PublicGrant
+    users: runner.jwtbind.PublicGrant,
+    clients: runner.jwtbind.PublicGrant,
+    agents: runner.jwtbind.PublicGrant
 }
 
 pub fn share(k: Keys) -> Keys {
     Keys(
-        users: jwtbind.share_public(k.users),
-        clients: jwtbind.share_public(k.clients),
-        agents: jwtbind.share_public(k.agents),
+        users: runner.jwtbind.share_public(k.users),
+        clients: runner.jwtbind.share_public(k.clients),
+        agents: runner.jwtbind.share_public(k.agents),
     )
 }
 
@@ -49,16 +49,16 @@ pub fn verify(
     k: Keys,
     credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    let mut verified = jwtbind.verify_public(k.users, credential)
+    let mut verified = runner.jwtbind.verify_public(k.users, credential)
     let mut named = false
     if let Error(Rejected) = verified {
         named = true
-        verified = jwtbind.verify_public(k.clients, credential)
+        verified = runner.jwtbind.verify_public(k.clients, credential)
         if let Error(Rejected) = verified {
-            verified = jwtbind.verify_public(k.agents, credential)
+            verified = runner.jwtbind.verify_public(k.agents, credential)
         }
     }
-    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, ..) = (take verified)?
+    let runner.jwtbind.Verified(caller: take caller, expires_at_ms: expires, ..) = (take verified)?
     if named && !external(caller) && !agent(caller) {
         return Error(Rejected)
     }

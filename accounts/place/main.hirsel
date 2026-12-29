@@ -7,16 +7,16 @@ fn verify(
     let Verify(operator, session) = view g else {
         return Error(Rejected)
     }
-    let mut verified = jwtbind.verify_public(operator, credential)
+    let mut verified = runner.jwtbind.verify_public(operator, credential)
     let by_session = if let Error(Rejected) = verified {
         true
     } else {
         false
     }
     if by_session {
-        verified = jwtbind.verify_public(session, credential)
+        verified = runner.jwtbind.verify_public(session, credential)
     }
-    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, ..) = (take verified)?
+    let runner.jwtbind.Verified(caller: take caller, expires_at_ms: expires, ..) = (take verified)?
     let admitted = if by_session {
         inference.main.session_subject(caller.subject, b"agent:")
     } else {
@@ -60,15 +60,15 @@ fn share(seed: inference.main.Grant, _h: (), _input: ()) -> Result[inference.mai
         Verify(
             operator,
             agent,
-        ) => Ok(Verify(jwtbind.share_public(operator), jwtbind.share_public(agent))),
+        ) => Ok(Verify(runner.jwtbind.share_public(operator), runner.jwtbind.share_public(agent))),
         Inspect(queue) => Ok(Inspect(channel.sender(queue))),
         Serve(queue, calls) => Ok(Serve(channel.sender(queue), channel.sender(calls))),
     }
 }
 
-const BIND_BYTES: u64 = 2u64 * jwtbind.BIND_BYTES
+const BIND_BYTES: u64 = 2u64 * runner.jwtbind.BIND_BYTES
 
-const BIND_STEPS: u64 = 2u64 * jwtbind.BIND_STEPS
+const BIND_STEPS: u64 = 2u64 * runner.jwtbind.BIND_STEPS
 
 fn mint_fact(take slots: List[u32]) -> runner.MintFact {
     runner.MintFact(
@@ -214,6 +214,7 @@ fn config(
         random,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
         idle: None,
+        errors: None,
     ))
 }
 
@@ -249,13 +250,13 @@ fn verifier(
     name: String,
     id: u8,
     keys: String,
-) -> Result[jwtbind.PublicVerifier, Exit] {
-    let mut issuer = jwtbind.issuer_defaults(clone(name), "accounts", id, std.jwt.allow(EdDsa))
+) -> Result[runner.jwtbind.PublicVerifier, Exit] {
+    let mut issuer = runner.jwtbind.issuer_defaults(clone(name), "accounts", id, std.jwt.allow(EdDsa))
     issuer.leeway_s = 0u64
     if id == 3u8 {
         issuer.max_life_s = 120u64
     }
-    Ok(jwtbind.static_verifier(take issuer, keys, clock) ?=> |_| Exit(status: 2u8))
+    Ok(runner.jwtbind.static_verifier(take issuer, keys, clock) ?=> |_| Exit(status: 2u8))
 }
 
 fn serve(
@@ -399,8 +400,8 @@ fn provide(
     let owner = verifier(clock, "keld", 2u8, trust.ISSUER_JWKS)?
     let session = verifier(clock, "keld-agents", 3u8, trust.SESSION_JWKS)?
     let keys: inference.main.Grant = Verify(
-        jwtbind.public_grant(owner),
-        jwtbind.public_grant(session),
+        runner.jwtbind.public_grant(owner),
+        runner.jwtbind.public_grant(session),
     )
     Ok(runner.StartupLive(
         wire: Some(LiveBound(

@@ -290,11 +290,9 @@ installation configuration, credential environment variable or automatic upgrade
 to owner. Keep private deployment files outside the granted directory.
 
 The URL must use `ws`, a local authority (`127.0.0.1`, `localhost`,
-`*.localhost` or a created Place under the Hub's `*.apps.<operator suffix>`)
-and the exact path `/hirsel`.
-The client connects directly to
-127.0.0.1 with the supplied HTTP authority so Front can select the project.
-It uses the library's typed Runner entries for all calls and queries.
+`*.localhost` or a Place origin) and the exact path `/hirsel`.
+The client connects directly to the Place origin and uses the library's typed
+Runner entries for all calls and queries.
 
 ```text
 codebase digest SNAPSHOT

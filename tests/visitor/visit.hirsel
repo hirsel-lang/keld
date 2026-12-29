@@ -7,7 +7,6 @@ type Reach {
     random: Random,
     hub: Addr,
     hub_name: String,
-    edge: Addr,
     token: Bytes
 }
 
@@ -88,80 +87,52 @@ fn find_app(r: Reach, app: Bytes) -> Result[hub.main.Opened, String] waits {
 }
 
 type Visit {
-    line: runner.wire_client.Managed,
-    names: List[Bytes]
+    client: runner.client.Client,
+    tasks: Tasks
 }
 
-fn entry_name(identity: Bytes) -> Option[String] {
-    let text = string.view_utf8(list.slice(identity, 1u64, list.len(identity)))?
-    let from = string.find(text, 0u64, "/")? + 1u64
-    Some(clone(string.slice(text, from, string.find(text, from, "(")?)))
-}
-
-fn visit(r: Reach, app: hub.main.Opened, entry: String) -> Result[Visit, String] waits {
-    let about = runner.decode_description(app.describe) ?=> |_| "unreadable app description"
-    let mut entries: List[runner.FrontExport] = []
-    let mut names: List[Bytes] = []
-    for row in runner.front_exports(about.exported) {
-        if entry_name(row.identity) == Some(clone(entry)) {
-            list.push(mut names, clone(row.identity))
-            list.push(mut entries, clone(row))
-        }
-    }
-    if list.is_empty(entries) {
-        return Error("the app has no \(entry)")
-    }
+fn visit(r: Reach, app: hub.main.Opened) -> Result[Visit, String] waits {
+    let keys = guestbook.main.client_keys() ?=> |_| "the app has no usable entries"
     let end = std.clock.deadline_after_ms(host.mono_ns(r.clock), 10000u64)
-    let socket = host.connect(r.net, r.edge, At(r.clock, end)) ?=> |_| "no app answered"
-    let (take input, take output) = net.split(take socket)
-    let line = runner.wire_client.open_managed(
-        take input,
-        take output,
-        app.host,
-        app.path,
-        app.origin,
-        false,
-        Some(Clear(clone(r.token))),
+    let route = runner.wire_client.route(r.net, app.origin, System, PublicWeb1, At(r.clock, end))
+        ?=> |_| "no app answered"
+    let source = runner.credential.fixed(clone(r.token))
+    let socket = runner.wire_defaults(1048576u64, std.http_origin.native_origin()).socket
+    let client = runner.client.open(
+        r.tasks,
+        runner.client.client_cost(source),
+        take route,
+        1u32,
         r.clock,
         r.random,
-        about,
-        take entries,
+        keys,
+        socket,
+        take source,
+        None,
+        10000u64,
     )
         ?=> |_| "the app refused this key"
-    Ok(Visit(line: take line, names: take names))
+    Ok(Visit(client: take client, tasks: r.tasks))
 }
 
-fn request[A: codec](mut v: Visit, arg: A) -> Result[runner.Frame, String] waits {
-    let codec: std.codec.Codec[A] = std.codec.of()
-    let mut raw: Bytes = []
-    std.codec.encode(codec, mut raw, arg) ?=> |_| "unsendable argument"
-    let reply = runner.wire_client.managed_request(mut v.line, 0u32, take raw, WITHIN_MS)
-        ?=> |why| match why {
-            Configuration => "this key may not make that call",
-            Allocation(..)
-                | Network(..)
-                | Http(..)
-                | Protocol(..)
-                | Eof
-                | Busy => "the connection ended before the answer",
-        }
-    Ok(take reply)
+fn call[A: codec, R: codec](
+    mut v: Visit,
+    e: runner.client.Callee[A, Result[R, String]],
+    take arg: A,
+) -> Result[R, String] waits {
+    let reply = runner.client.call(mut v.client, e, take arg, WITHIN_MS)
+        ?=> |_| "the connection ended before the answer"
+    match take reply {
+        runner.client.Replied(answer: Returned(Ok(take value)), ..) => Ok(take value),
+        Replied(answer: Returned(Error(_)) | Failed(..) | Refused(..) | Abandoned, ..) => {
+            Error("the app refused this call")
+        },
+    }
 }
 
-fn ask[A: codec, R: codec](mut v: Visit, arg: A) -> Result[R, String] waits {
-    let reply = request(mut v, arg)?
-    let Batch(_, _, _, take groups, _, take local, _, _, _) = take reply else {
-        return Error("the app refused this call")
-    }
-    let answers: std.codec.Codec[Result[R, String]] = std.codec.of()
-    if let Some(done) = list.first(local) {
-        let Returned(value) = view done.outcome else {
-            return Error("the app refused this call")
-        }
-        return std.codec.decode(answers, value) ?=> |_| "unreadable answer"
-    }
-    let Some(Complete(_, value, _, _)) = list.first(groups) else {
-        return Error("the app sent no answer")
-    }
-    std.codec.decode(answers, value) ?=> |_| "unreadable answer"
+fn read(mut v: Visit, after: u64) -> Result[guestbook.main.Page, String] waits {
+    let seen = runner.client.fence(mut v.client, guestbook.main.read_entry(), after, v.tasks, int.widen(WITHIN_MS))
+        ?=> |_| "the connection ended before the answer"
+    let runner.client.Seen(value: take value, ..) = take seen
+    Ok(value ?=> |_| "the app refused this call")
 }

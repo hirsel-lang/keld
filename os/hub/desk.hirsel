@@ -4,7 +4,6 @@ type Ask: send =
     ByHash(Bytes, Sender[Option[Key]])
     | ByName(Bytes, Sender[Option[Key]])
     | Released(places.Template, Sender[Option[Bytes]])
-    | Enter(runner.FrontConsult, Sender[runner.WireDecision])
 
 type Mail: send = Question(Ask) | Attended(Sender[Ask])
 
@@ -15,39 +14,13 @@ type Door: send {
     listed: Option[store.Table[Bytes, Key]]
 }
 
-type Seat: send {
-    hash: Bytes,
-    app: Bytes,
-    reach: Reach,
-    publication: u64,
-    until_ms: u64,
-    instance: u64,
-    permitted: List[runner.FrontExport]
-}
-
-// Each key has its own admission to a publication, so ending it closes the
-// connections of that key and no other.
-type Admitted: send {
-    row: Key,
-    birth: places.PlaceKey,
-    changes: bool,
-    instance: u64
-}
-
 type Desk: send {
     mail: Sender[Mail],
     inbox: Option[Receiver[Ask]],
     first: Bytes,
     clock: Clock,
-    apps: places.Places,
-    seats: Map[u64, Seat],
-    admitted: Map[(u64, Bytes), Admitted],
-    swept_ms: u64
+    apps: places.Places
 }
-
-const SURFACE: String = "keys"
-
-const SURFACE_PATH: String = "/hirsel"
 
 const DESK_MS: u64 = 5000u64
 
@@ -75,9 +48,6 @@ fn open_desk(seed: Desk) -> Desk {
         first: clone(seed.first),
         clock: seed.clock,
         apps: seed.apps,
-        seats: map.new(),
-        admitted: map.new(),
-        swept_ms: 0u64,
     )
 }
 
@@ -126,6 +96,8 @@ fn person(door: Door, caller: runner.Caller) -> Option[Key] waits {
 
 fn bind(
     grant: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.WatchedCaller], runner.BindRefusal] waits {
     let Door(door) = view grant else {
@@ -186,7 +158,6 @@ fn attend(mut desk: Desk, stop: runner.WorkerStop, tx: runner.LocalTx) -> runner
         desk.inbox = Some(take own)
         return Again(0u64)
     }
-    sweep(mut desk, tx)
     let end = std.clock.deadline_after_ms(host.mono_ns(desk.clock), SWEEP_MS)
     let next = channel.receive_until(inbox, At(desk.clock, end))
     desk.inbox = Some(take inbox)
@@ -205,55 +176,10 @@ fn attend(mut desk: Desk, stop: runner.WorkerStop, tx: runner.LocalTx) -> runner
         Ok(Released(template, to)) => {
             let _ = channel.send(to, described(tx, template))
         },
-        Ok(Enter(take ask, to)) => {
-            let _ = channel.send(to, decide(mut desk, tx, take ask))
-        },
         Error(Empty) => {},
         Error(Closed) => return Finished,
     }
     Again(0u64)
-}
-
-// The host asks about an open connection again only after minutes. A key that
-// was taken back or changed must lose its connections now.
-fn sweep(mut desk: Desk, tx: runner.LocalTx) waits {
-    let now = host.mono_ns(desk.clock) / 1000000u64
-    if map.is_empty(desk.admitted) || now - desk.swept_ms < SWEEP_MS {
-        return
-    }
-    desk.swept_ms = now
-    let entry = runner.client.unrecovered_entry(code.describe(listed))
-    let Ok(Returned(Ok(rows))) = runner.local.call(tx, entry, (), DESK_CALL_MS) else {
-        return
-    }
-    for (publication, held) in withdrawn(desk.admitted, rows) {
-        if ended(desk.apps, publication, held) {
-            let _ = map.remove(mut desk.admitted, (publication, clone(held.row.hash)))
-            leave_seats(mut desk, held.instance)
-        }
-    }
-}
-
-fn withdrawn(admitted: Map[(u64, Bytes), Admitted], rows: List[Key]) -> List[(u64, Admitted)] {
-    let mut out: List[(u64, Admitted)] = list.new()
-    for ((publication, _), held) in admitted {
-        if !list.contains(rows, held.row) {
-            list.push(mut out, (publication, clone(held)))
-        }
-    }
-    take out
-}
-
-// A publication that was replaced has already lost its connections.
-fn ended(apps: places.Places, publication: u64, held: Admitted) -> bool waits {
-    let found = places.control(apps, places.generation(apps), held.birth, publication)
-    if let Error(Gone) = view found {
-        return true
-    }
-    let Ok(route) = view found else {
-        return false
-    }
-    result.is_ok(places.end(route, [held.instance], held.instance))
 }
 
 fn hashed(tx: runner.LocalTx, hash: Bytes) -> Option[Option[Key]] waits {
@@ -274,207 +200,7 @@ fn described(tx: runner.LocalTx, template: places.Template) -> Option[Bytes] wai
     None
 }
 
-fn decide(
-    mut desk: Desk,
-    tx: runner.LocalTx,
-    take ask: runner.FrontConsult,
-) -> runner.WireDecision waits {
-    let runner.FrontConsult(challenge: take challenge, credential: take credential) = take ask
-    let hash = match credential {
-        Some(raw) => Some(digest(presented(raw))),
-        None => match map.get(desk.seats, challenge.peer.connection) {
-            Some(seat) => Some(clone(seat.hash)),
-            None => None,
-        },
-    }
-    let row = match hash {
-        Some(given) => option.unwrap_or(hashed(tx, given), None),
-        None => None,
-    }
-    let seat = match row {
-        Some(known) => seated(mut desk, tx, challenge, known),
-        None => None,
-    }
-    match (row, seat) {
-        (
-            Some(known),
-            Some(held),
-        ) => runner.WireDecision(
-            instance: held.instance,
-            caller: holder(known),
-            rights: permission(changes(held.permitted)),
-            expires_ms: challenge.deadline_ms,
-            permitted: clone(held.permitted),
-            challenge: take challenge,
-        ),
-        (None, None | Some(..)) | (Some(..), None) => refused(take challenge),
-    }
-}
-
-fn refused(take challenge: runner.WireChallenge) -> runner.WireDecision {
-    runner.WireDecision(
-        instance: 0u64,
-        caller: desk_caller(),
-        rights: Subscribe,
-        expires_ms: 0u64,
-        permitted: list.new(),
-        challenge: take challenge,
-    )
-}
-
-fn changes(entries: List[runner.FrontExport]) -> bool {
-    for entry in entries {
-        if entry.kind == Transact {
-            return true
-        }
-    }
-    false
-}
-
-fn permission(changes: bool) -> places.Permission {
-    if changes {
-        Calls(true)
-    } else {
-        Subscribe
-    }
-}
-
-fn seated(
-    mut desk: Desk,
-    tx: runner.LocalTx,
-    challenge: runner.WireChallenge,
-    row: Key,
-) -> Option[Seat] waits {
-    let connection = challenge.peer.connection
-    if let Some(take earlier) = map.remove(mut desk.seats, connection) {
-        let mut held = take earlier
-        if held.hash == row.hash
-            && held.publication == challenge.publication
-            && reach(row, held.app) == Some(clone(held.reach)) {
-            held.until_ms = challenge.deadline_ms
-            map.insert(mut desk.seats, connection, clone(held))
-            return Some(take held)
-        }
-    }
-    let child = birth_named(desk.apps, challenge.peer.birth)?
-    let opens = reach(row, child.key)?
-    let raw = described(tx, child.template?)?
-    let Ok(about) = runner.decode_description(raw) else {
-        return None
-    }
-    let mut permitted: List[runner.FrontExport] = list.new()
-    for entry in runner.front_exports(about.exported) {
-        if (entry.kind == Query || entry.kind == Transact) && permits(opens, entry.identity) {
-            list.push(mut permitted, clone(entry))
-        }
-    }
-    if list.is_empty(permitted) {
-        return None
-    }
-    let instance = admitted(
-        mut desk,
-        child.reach.place,
-        challenge.publication,
-        row,
-        changes(permitted),
-    )?
-    leave_seats(mut desk, 0u64)
-    let seat = Seat(
-        hash: clone(row.hash),
-        app: clone(child.key),
-        reach: take opens,
-        publication: challenge.publication,
-        until_ms: challenge.deadline_ms,
-        instance,
-        permitted: take permitted,
-    )
-    map.insert(mut desk.seats, connection, clone(seat))
-    Some(take seat)
-}
-
-fn birth_named(apps: places.Places, birth: String) -> Option[places.Child] waits {
-    let generation = places.generation(apps)
-    let mut after: Option[Bytes] = None
-    loop {
-        let Ok(rows) = places.list(apps, generation, after, 64u32) else {
-            return None
-        }
-        if list.is_empty(rows) {
-            return None
-        }
-        for child in rows {
-            if places.key_text(child.reach.place) == birth {
-                return Some(clone(child))
-            }
-        }
-        after = Some(clone(rows[list.len(rows) - 1u64].key))
-    }
-}
-
-fn admitted(
-    mut desk: Desk,
-    birth: places.PlaceKey,
-    publication: u64,
-    row: Key,
-    changes: bool,
-) -> Option[u64] waits {
-    let at = (publication, clone(row.hash))
-    if let Some(known) = map.get(desk.admitted, at) {
-        if known.row == row && known.changes == changes {
-            return Some(known.instance)
-        }
-        let earlier = clone(known)
-        if !ended(desk.apps, publication, earlier) {
-            return None
-        }
-        leave_seats(mut desk, earlier.instance)
-        let _ = map.remove(mut desk.admitted, at)
-    }
-    let Ok(
-        route,
-    ) = places.control(desk.apps, places.generation(desk.apps), birth, publication) else {
-        return None
-    }
-    let Ok(instance) = places.grant(route, permission(changes)) else {
-        return None
-    }
-    let held = Admitted(row: clone(row), birth: clone(birth), changes, instance)
-    map.insert(mut desk.admitted, take at, take held)
-    Some(instance)
-}
-
-fn leave_seats(mut desk: Desk, instance: u64) {
-    let now = host.wall_ms(desk.clock)
-    let mut gone: List[u64] = list.new()
-    for (connection, seat) in desk.seats {
-        if seat.until_ms < now || seat.instance == instance {
-            list.push(mut gone, connection)
-        }
-    }
-    for connection in gone {
-        let _ = map.remove(mut desk.seats, connection)
-    }
-}
-
-fn admit_key(
-    g: Grant,
-    _host: places.PlaceKey,
-    take ask: runner.FrontConsult,
-) -> Result[runner.WireDecision, Capacity] waits {
-    let challenge = clone(ask.challenge)
-    let Operate(hub) = view g else {
-        return Ok(refused(take challenge))
-    }
-    let (
-        take to,
-        reply,
-    ): (Sender[runner.WireDecision], Receiver[runner.WireDecision]) = channel.new(1u64)
-    Ok(option.unwrap_or(answer(hub.door, Enter(take ask, take to), reply), refused(take challenge)))
-}
-
 pub type Opened: codec + send {
-    host: String,
-    path: String,
     origin: String,
     describe: Bytes
 }
@@ -482,6 +208,8 @@ pub type Opened: codec + send {
 // The holder of a key asks where an app it may use is, then connects there itself.
 fn open_app(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take app: Bytes,
 ) -> Result[Result[Opened, Refusal], Capacity] waits {
@@ -500,24 +228,16 @@ fn opened(g: Grant, caller: runner.Caller, app: Bytes) -> Result[Opened, Refusal
     let found = answer(hub.door, Released(take template, take to), reply) ?=> |_| Busy
     let describe = (take found) ?=> |_| Stale
     let base = issued(hub.apps, app, current.place)?
-    let at = authority(base) ?=> |_| Invalid
+    let origin = own_origin(base) ?=> |_| Invalid
     let _ = places.expose(
         hub.apps,
         places.generation(hub.apps),
         current.place,
-        WireOnly(
-            clone(at),
-            string.from(SURFACE),
-            string.from(SURFACE_PATH),
-            [string.from(hub.address)],
-        ),
-        ByHub(string.from(SURFACE)),
-    )
-        ?=> Registry
+        HttpAndWire,
+        true,
+    ) ?=> Registry
     Ok(Opened(
-        host: take at,
-        path: string.from(SURFACE_PATH),
-        origin: string.from(hub.address),
+        origin: take origin,
         describe: take describe,
     ))
 }
@@ -640,12 +360,11 @@ fn issued(
     }
 }
 
-// The issued base is `https://AUTHORITY/hirsel`, with a port on a development host.
-fn authority(base: String) -> Option[String] {
-    let start = string.find(base, 0u64, "://")? + 3u64
-    let rest = string.slice(base, start, string.byte_len(base))
-    let end = option.unwrap_or(string.find(rest, 0u64, "/"), string.byte_len(rest))
-    let host = string.slice(rest, 0u64, end)
-    let port = option.unwrap_or(string.find(host, 0u64, ":"), string.byte_len(host))
-    Some(string.from(string.slice(host, 0u64, port)))
+// `Reach.base` names the Place Wire. The published origin is its origin root.
+fn own_origin(base: String) -> Option[String] {
+    let suffix = "/hirsel"
+    if !string.ends_with(base, suffix) {
+        return None
+    }
+    Some(clone(string.slice(base, 0u64, string.byte_len(base) - string.byte_len(suffix))))
 }

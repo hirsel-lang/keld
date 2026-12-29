@@ -1,7 +1,7 @@
 const CREDENTIAL_MAX_LIFE_S: u64 = 3600u64
 
-pub fn verifier(keys: String, clock: Clock) -> Result[jwtbind.PublicVerifier, jwtbind.ConfigError] {
-    let mut issuer = jwtbind.issuer_defaults(
+pub fn verifier(keys: String, clock: Clock) -> Result[runner.jwtbind.PublicVerifier, runner.jwtbind.ConfigError] {
+    let mut issuer = runner.jwtbind.issuer_defaults(
         codebase.auth.ISSUER_URL,
         codebase.auth.AUDIENCE,
         codebase.auth.ISSUER,
@@ -9,7 +9,7 @@ pub fn verifier(keys: String, clock: Clock) -> Result[jwtbind.PublicVerifier, jw
     )
     issuer.max_life_s = CREDENTIAL_MAX_LIFE_S
     issuer.leeway_s = 0u64
-    jwtbind.static_verifier(take issuer, keys, clock)
+    runner.jwtbind.static_verifier(take issuer, keys, clock)
 }
 
 fn mint(
@@ -25,13 +25,13 @@ pub fn bind(
     grant: codebase.auth.Keys,
     credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    let mut verified = jwtbind.verify_public(grant.owner, credential)
+    let mut verified = runner.jwtbind.verify_public(grant.owner, credential)
     if let Error(Rejected) = verified {
         if let Some(key) = view grant.agents {
-            verified = jwtbind.verify_public(key, credential)
+            verified = runner.jwtbind.verify_public(key, credential)
         }
     }
-    let jwtbind.Verified(caller: take caller, expires_at_ms: expires, claims: _) = (take verified)?
+    let runner.jwtbind.Verified(caller: take caller, expires_at_ms: expires, claims: _) = (take verified)?
     if !codebase.auth.can_read(caller) {
         return Error(Rejected)
     }
@@ -39,11 +39,11 @@ pub fn bind(
 }
 
 pub fn grants(
-    verifier: jwtbind.PublicVerifier,
-    take agents: Option[jwtbind.PublicGrant],
+    verifier: runner.jwtbind.PublicVerifier,
+    take agents: Option[runner.jwtbind.PublicGrant],
 ) -> runner.Grants[codebase.auth.Keys, codebase.Tables, codebase.auth.Keys] {
     let for_bind = runner.Mint(
-        seed: codebase.auth.Keys(owner: jwtbind.public_grant(verifier), agents: take agents),
+        seed: codebase.auth.Keys(owner: runner.jwtbind.public_grant(verifier), agents: take agents),
         mint: mint,
         mint_bytes: 65536u64,
         mint_steps: runner.DEFAULT_STEPS,
@@ -51,7 +51,7 @@ pub fn grants(
     runner.Grants(attempt: None, call: None, claim: None, bind: Some(take for_bind))
 }
 
-// Leave room for the durable Store and Front as well as the eight wire sessions.
+// Leave room for the durable Store and the eight wire sessions.
 pub fn session(take origin: std.http_origin.OriginPolicy) -> Result[runner.WireConfig, Exit] {
     Ok(runner.wire_for_root(805306368u64, 8u64, 1048576u64, take origin) ?=> |_| Exit(status: 3u8))
 }
@@ -71,8 +71,8 @@ fn startup() -> FrozenBytes {
         .wire = Some(runner.WirePlan(
         mode: DeadlineWire(
             clone(code.identity(code.describe(bind))),
-            2u64 * jwtbind.BIND_BYTES,
-            2u64 * jwtbind.BIND_STEPS,
+            2u64 * runner.jwtbind.BIND_BYTES,
+            2u64 * runner.jwtbind.BIND_STEPS,
             runner.MintFact(
                 identity: clone(code.identity(code.describe(mint))),
                 mint_bytes: 65536u64,
@@ -91,10 +91,10 @@ fn provide(
 ) -> Result[runner.StartupLive[codebase.auth.Keys, codebase.Tables, codebase.auth.Keys, ()], Exit] {
     let refused = Exit(status: 2u8)
     let verifier = verifier(trust.ISSUER_JWKS, clock) ?=> |_| refused
-    let agents: Option[jwtbind.PublicGrant] = if trust.SESSION_JWKS == "" {
+    let agents: Option[runner.jwtbind.PublicGrant] = if trust.SESSION_JWKS == "" {
         None
     } else {
-        let mut policy = jwtbind.issuer_defaults(
+        let mut policy = runner.jwtbind.issuer_defaults(
             "keld-agents",
             codebase.auth.AUDIENCE,
             3u8,
@@ -102,15 +102,15 @@ fn provide(
         )
         policy.leeway_s = 0
         policy.max_life_s = 120
-        let v = jwtbind.static_verifier(take policy, trust.SESSION_JWKS, clock) ?=> |_| refused
-        Some(jwtbind.public_grant(v))
+        let v = runner.jwtbind.static_verifier(take policy, trust.SESSION_JWKS, clock) ?=> |_| refused
+        Some(runner.jwtbind.public_grant(v))
     }
     Ok(runner.StartupLive(
         wire: Some(LiveBound(
-            runner.wire(code.describe(bind), 2u64 * jwtbind.BIND_BYTES, 2u64 * jwtbind.BIND_STEPS),
+            runner.wire(code.describe(bind), 2u64 * runner.jwtbind.BIND_BYTES, 2u64 * runner.jwtbind.BIND_STEPS),
             runner.LiveMint(
                 seed: codebase.auth.Keys(
-                    owner: jwtbind.public_grant(verifier),
+                    owner: runner.jwtbind.public_grant(verifier),
                     agents: take agents,
                 ),
                 mint: code.describe(mint),
@@ -145,6 +145,7 @@ fn hosted(
         random,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
         idle: None,
+        errors: None,
     ))
 }
 

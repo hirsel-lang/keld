@@ -250,15 +250,50 @@ fn register(mut r: runner.Registry[(), Agenda]) -> Result[(), runner.RegisterErr
     runner.query_as(mut r, code.describe(read), runner.slots(), 262144u64, runner.DEFAULT_STEPS)
 }
 
+const BIND_BYTES: u64 = 4096u64
+const BIND_STEPS: u64 = runner.DEFAULT_STEPS
+
+fn bind(credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
+    let mut raw = clone(credential)
+    if std.list.starts_with(raw, b"Bearer ") {
+        raw = clone(list.slice(raw, 7u64, list.len(raw)))
+    }
+    if list.is_empty(raw) {
+        return Error(Rejected)
+    }
+    let digest = std.sha256.hash(raw)
+    Ok(Named(runner.BoundCaller(
+        origin: None,
+        caller: store.Caller(issuer: 5u8, subject: clone(bytebuf.view_inline(digest, 0, 32))),
+        expires_at_ms: None,
+    )))
+}
+
 fn startup() -> FrozenBytes {
-    runner.freeze_startup(Fixed(runner.empty_startup(16777216u64, 2u64, Some(8388608u64))))
+    let mut plan = runner.empty_startup(16777216u64, 2u64, Some(8388608u64))
+    plan.wire = Some(runner.WirePlan(
+        mode: runner.PlainWire(
+            clone(code.identity(code.describe(bind))),
+            BIND_BYTES,
+            BIND_STEPS,
+        ),
+        group: runner.GroupFact(entries: list.new(), slots: list.new()),
+    ))
+    runner.freeze_startup(Fixed(take plan))
 }
 
 fn provide(
-    plan: runner.Closed,
+    _plan: runner.Closed,
     take unit: (),
 ) -> Result[runner.StartupLive[(), Agenda, (), ()], Exit] {
-    runner.empty_live(plan, take unit)
+    Ok(runner.StartupLive(
+        wire: Some(runner.LivePlain(runner.wire_plain(code.describe(bind), BIND_BYTES, BIND_STEPS))),
+        http: None,
+        triggers: None,
+        members: None,
+        claim: None,
+        call: None,
+    ))
 }
 
 fn setup(
@@ -281,6 +316,7 @@ fn setup(
         random: random,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
         idle: None,
+        errors: None,
     ))
 }
 

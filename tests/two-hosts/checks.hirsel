@@ -1,7 +1,6 @@
 type Book {
     visitor: String,
     hub: String,
-    edge: String,
     seed: u64,
     edition: u64,
     lines: List[String]
@@ -18,7 +17,6 @@ fn visit(s: System, book: Book, key: String, args: List[String]) -> Result[Child
         clone(book.visitor),
         clone(book.hub),
         clone(book.hub),
-        clone(book.edge),
     ]
     for arg in args {
         list.push(mut words, clone(arg))
@@ -139,27 +137,6 @@ fn give(s: System, mut remote: Child, name: String) -> Result[String, String] wa
     Ok(take key)
 }
 
-fn remove(s: System, mut remote: Child, book: Book, key: String) -> Result[String, String] waits {
-    let other = give(s, mut remote, "other")?
-    read_book(s, book, other)?
-    let mut watcher = visit(s, book, key, ["follow", "0"])?
-    page(book, line(mut watcher, deadline(s, 10))?)?
-    let start = host.mono_ns(s.clock)
-    let end = deadline(s, 15)
-    ask(s, mut remote, "remove")?
-    let why = line(mut watcher, end) ?=> |_| "open connection did not end within 15 seconds"
-    if why != "the connection ended before the answer" || status(mut watcher, end)? != 1 {
-        return Error("no closure of the open connection")
-    }
-    let ms = (host.mono_ns(s.clock) - start) / 1000000u64
-    let fresh = answered(collect(s, visit(s, book, key, ["read", "0"])?, 4096))?
-    if fresh.code != 1 || string.trim(fresh.body) != "the Hub refused this key" {
-        return Error("new connection lacked an explicit key refusal")
-    }
-    read_book(s, book, other)?
-    Ok("open connection ended in \(ms)ms, reconnect refused, other key reads")
-}
-
 fn exercise(
     s: System,
     mut remote: Child,
@@ -204,7 +181,6 @@ fn exercise(
             add(s, mut book, key, "retry", true)?
             Ok("committed before retry, exactly one line after retry")
         },
-        "removed-key" => remove(s, mut remote, book, key),
         "move" | "drain" => {
             send(mut remote, string.as_bytes("\(name)\n"), deadline(s, 5))?
             let place = answer(s, mut remote)?
@@ -217,7 +193,6 @@ fn exercise(
                 return Error("drain incomplete")
             }
             book.hub = "127.0.0.1:\(port + 1)"
-            book.edge = "127.0.0.1:\(port + 5)"
             read_book(s, book, key)?
             Ok("node 1 drained, same key and lines on node 2")
         },

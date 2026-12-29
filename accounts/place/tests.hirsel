@@ -280,8 +280,8 @@ fn session_issuer_cannot_manage_the_account(clock: Clock, random: Random) {
     let owner = result.unwrap(verifier(clock, "keld", 2u8, a))
     let delegate = result.unwrap(verifier(clock, "keld-agents", 3u8, b))
     let g: inference.main.Grant = Verify(
-        jwtbind.public_grant(owner),
-        jwtbind.public_grant(delegate),
+        runner.jwtbind.public_grant(owner),
+        runner.jwtbind.public_grant(delegate),
     )
     let end = host.wall_ms(clock) / 1000 + 60
     let writer = "agent:0011223344556677889900112233445566778899"

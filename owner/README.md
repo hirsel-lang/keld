@@ -125,7 +125,7 @@ A lost close reply leaves termination uncertain. The test sends no form.
 The [installed flow](../os/API.md#installed-sites) still needs a trusted
 issuer to authenticate the action, prevent cross-site requests, keep the
 grant server-side and deliver the response only to the initiating page.
-The client checks session expiry. Front enforces the code's own lifetime
+The client checks session expiry. The Place enforces the code's own lifetime
 and single use.
 
 ## Verification

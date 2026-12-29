@@ -87,7 +87,7 @@ pub type Call: send {
 }
 
 pub type Grant: send =
-    Verify(jwtbind.PublicGrant, jwtbind.PublicGrant)
+    Verify(runner.jwtbind.PublicGrant, runner.jwtbind.PublicGrant)
     | Inspect(Sender[Work])
     | Serve(Sender[Work], Sender[Call])
 
