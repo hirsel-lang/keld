@@ -163,16 +163,8 @@ fn withdraw(
     let end = deadline(s, 15)
     ask(s, mut remote, "remove \(name)")?
     let why = line(mut watcher, end) ?=> |_| "open connection did not end within 15 seconds"
-    if !list.contains(
-        [
-            "the connection ended before the answer",
-            "this key may not make that call",
-            "the app refused this key",
-        ],
-        why,
-    )
-        || status(mut watcher, end)? != 1 {
-        return Error("no closure of the open connection")
+    if why != "binding revoked and saved credential refused" || status(mut watcher, end)? != 1 {
+        return Error("expected a revoked binding and a refusal of the saved credential")
     }
     Ok((host.mono_ns(s.clock) - start) / 1000000u64)
 }

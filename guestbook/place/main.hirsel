@@ -1,7 +1,7 @@
 // The two-host check's update raises this number and nothing else.
 const EDITION: u64 = 1
 
-const PAGE: u64 = 64
+pub const PAGE: u64 = 64
 
 type Line: codec + readable + send {
     author: Bytes,

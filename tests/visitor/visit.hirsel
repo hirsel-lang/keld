@@ -160,3 +160,64 @@ fn read(mut v: Visit, after: u64) -> Result[guestbook.main.Page, String] waits {
             },
     )
 }
+
+fn follow(r: Reach, app: hub.main.Opened, out: Stdout, start: u64) -> Result[String, String] waits {
+    let Error("the app refused this key") = direct(r, app.origin, b"unissued") else {
+        return Error("the app did not reject an unissued credential")
+    }
+    let mut v = visit(r, app)?
+    let mut after = start
+    loop {
+        let sub = runner.client.subscribe(
+            mut v.client,
+            guestbook.main.read_entry(),
+            after,
+            int.widen(WITHIN_MS),
+        )
+            ?=> |_| "cannot open the guestbook subscription"
+        let Ok(Some(take first)) = runner.client.current(v.client, sub, 0u64) else {
+            return Error("missing the opening page")
+        }
+        let mut seen = take first
+        loop {
+            let runner.client.Seen(version, value: take value, ..) = take seen
+            let mut page = value ?=> |_| "the app refused the subscription"
+            let size = list.len(page.lines)
+            let end = page.from + size
+            if end > after {
+                if page.from < after {
+                    page.lines = clone(list.slice(page.lines, after - page.from, size))
+                    page.from = after
+                }
+                stdout.write_line(out, json(page)?) ?=> |_| "cannot write"
+                after = end
+            }
+            if size == guestbook.main.PAGE {
+                runner.client.unsubscribe(mut v.client, sub)
+                break
+            }
+            loop {
+                match runner.client.changed(mut v.client, sub, version, int.widen(WITHIN_MS)) {
+                    Ok(take next) => {
+                        seen = take next
+                        break
+                    },
+                    Error(why) => {
+                        if let Deadline(_) = why {
+                            continue
+                        }
+                        let BindingRevoked = why else {
+                            return Error("the subscription ended without a revocation")
+                        }
+                        let Visit(client: take client, ..) = take v
+                        runner.client.close(take client)
+                        let Error("the app refused this key") = visit(r, app) else {
+                            return Error("the app did not reject the withdrawn credential")
+                        }
+                        return Error("binding revoked and saved credential refused")
+                    },
+                }
+            }
+        }
+    }
+}

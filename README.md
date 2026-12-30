@@ -60,6 +60,7 @@ package's tests declare, and one that lacks a grant names it.
 
 ```sh
 hirsel test --all os/access --frozen --grant Tasks
+hirsel test --all guestbook/place --frozen --grant Fs --grant Clock --grant Random --grant Telemetry --grant Tasks --grant Net
 hirsel test --all calendar/place --frozen --grant Tasks
 hirsel test --all os/hub --frozen --grant Clock --grant Random --grant Tasks --grant Fs
 hirsel test --all agents/manager --frozen --grant Clock --grant Random --grant Net

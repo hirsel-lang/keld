@@ -14,4 +14,18 @@ pkg_v1.Package(
     program: Some(Program(grants: Some([Dir("."), Clock, Random, Tasks, Args, Seed]))),
     build: Some(Build(root_limit: Some(805306368))),
     place: Some(Place(n_place: Some(16777216))),
+    tests: Some(Tests(
+        sources: [("laws.hirsel", "main")],
+        root_limit: Some(805306368),
+        grants: [
+            Dir("."),
+            Clock,
+            Random,
+            Telemetry,
+            Tasks,
+            Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)),
+            Net(Connect(cidr: "127.0.0.1/32", first_port: 1, last_port: 65535)),
+        ],
+        runs: [],
+    )),
 )

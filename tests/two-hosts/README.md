@@ -16,8 +16,8 @@ mkdir -p out
 (cd tests/two-hosts && "$HIRSEL" build . --frozen --grant Exec=host -o "$OLDPWD/out/keld-two-hosts")
 ```
 
-Use `sharing` for the focused run of `join`, `rights` and `update` on a single
-disposable installation. Set `KELD_HOSTS` to one unreserved pool hostname with
+Use `sharing` for the focused run of `join`, `rights`, `lost-reply`, `restart` and `update`
+on a single disposable installation. Set `KELD_HOSTS` to one unreserved pool hostname with
 that kit, or leave it unset to select the first matching server from `pick-box 4`.
 
 ```bash
@@ -32,7 +32,7 @@ come from fresh randomness. A failure or unavailable check exits nonzero. Read
 | Check | What the check verifies |
 | --- | --- |
 | `join` | B presents a key to the Hub on A, connects directly to the guestbook, adds a line and sees its name and text. |
-| `rights` | A read-only key cannot add lines. The owner limits the writer to the newest line. The writer cannot lift that limit. The Place refuses an unissued credential. With two readers connected, withdrawing one key ends its session. The Place refuses its saved credential on a direct reconnect and the Hub refuses a new sign-in. The second reader still receives the next line. |
+| `rights` | A read-only key cannot add lines. The owner limits the writer to the newest line. The writer cannot lift that limit. The Place refuses an unissued credential. With two live subscriptions, withdrawing one key ends only its session with Wire close code 4402. The Place refuses its saved credential on a direct reconnect and the Hub refuses a new sign-in. The second subscription still receives the next line. |
 | `restart` | A stops and starts its host process. The same key still reads every line. |
 | `update` | The installer publishes edition 2 from a new archive. The receipt must name the same Place. B must see edition 2 with all the old lines. |
 | `move` | Drain node 1 to trigger relocation, then reopen it. Confirm the guestbook on node 2 and read every line with the original key. |

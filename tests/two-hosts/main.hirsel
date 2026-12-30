@@ -259,7 +259,7 @@ fn run(s: System, vars: Env, check: String, seed: u64) -> Result[bool, String] w
         String,
     ] = ["join", "rights", "lost-reply", "fork", "restore", "restart", "update"]
     if check == "sharing" {
-        choices = ["join", "rights", "update"]
+        choices = ["join", "rights", "lost-reply", "restart", "update"]
     } else if check != "all" {
         if !list.contains(choices, check) && check != "move" && check != "drain" {
             return Error("expected all or one of \(CHECKS)")

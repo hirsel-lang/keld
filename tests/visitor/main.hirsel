@@ -63,27 +63,8 @@ fn run(
             json(page)
         },
         ("follow", 5u64) => {
-            let mut after = int.parse_uint(words[4], 10) ?=> |_| "AFTER is a number"
-            let Error("the app refused this key") = direct(r, app.origin, b"unissued") else {
-                return Error("the app did not reject an unissued credential")
-            }
-            let mut v = visit(r, app)?
-            loop {
-                let page = match read(mut v, after) {
-                    Ok(take seen) => take seen,
-                    Error(take why) => {
-                        let Error("the app refused this key") = visit(r, app) else {
-                            return Error("the app did not reject the withdrawn credential")
-                        }
-                        return Error(take why)
-                    },
-                }
-                after = page.from + list.len(page.lines)
-                if !list.is_empty(page.lines) {
-                    stdout.write_line(out, json(page)?) ?=> |_| "cannot write"
-                }
-                std.clock.sleep_ns(clock, 250000000u64)
-            }
+            let after = int.parse_uint(words[4], 10) ?=> |_| "AFTER is a number"
+            follow(r, app, out, after)
         },
         ("limit", 6u64) => {
             let newest = if words[5] == "none" {
