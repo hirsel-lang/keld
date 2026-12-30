@@ -84,6 +84,24 @@ function touchScroll(canvas, signal) {
   canvas.addEventListener("pointercancel", end, {signal});
 }
 
+export async function renderer(name) {
+  const asset = path => new URL("../" + path, import.meta.url).href;
+  const [{mountHirselApp}, {unwrapOutcome}, {load}, {digest}] = await Promise.all([
+    import("../ui/host/web/host.js"), import("../ui/host/web/outcome.js"),
+    import("../ui/" + name + "/index.js"), import("../ui/" + name + "/artifact.js"),
+  ]);
+  return {
+    unwrapOutcome,
+    mount: options => mountHirselApp({
+      ...options,
+      sdkModule: {load: source => load(source, {digest})},
+      wasmUrl: asset("ui/" + name + "/compute.wasm"),
+      shaderBaseUrl: asset("ui/host/web/shaders"),
+      fonts: ["Geist-Regular.ttf", "Geist-SemiBold.ttf"].map(name => asset("fonts/" + name)),
+    }),
+  };
+}
+
 export function browser(root, title) {
   const life = new AbortController();
   const {signal} = life;
@@ -105,7 +123,6 @@ export function browser(root, title) {
   notice.style.cssText = "position:fixed;left:20px;bottom:20px;right:20px";
   touchScroll(canvas, signal);
   const mode = matchMedia("(prefers-color-scheme: dark)");
-  const asset = path => new URL("../" + path, import.meta.url).href;
   let latest, runtime, update, links = new Map();
   const controller = controls(title, (screen, handlers) => {
     latest = screen;
@@ -121,15 +138,11 @@ export function browser(root, title) {
     console.error(err);
   };
   async function start() {
-    const [{mountHirselApp}, {unwrapOutcome}, sdkModule] = await Promise.all([
-      import("../ui/host/web/host.js"), import("../ui/host/web/outcome.js"), import("../ui/page/index.js"),
-    ]);
+    const {mount, unwrapOutcome} = await renderer("page");
     if (signal.aborted) return;
     let limits, sent;
-    runtime = await mountHirselApp({
-      canvas, a11yRoot, imeInput, sdkModule, wasmUrl:asset("ui/page/compute.wasm"),
-      shaderBaseUrl:asset("ui/host/web/shaders"),
-      fonts:["Geist-Regular.ttf", "Geist-SemiBold.ttf"].map(name => asset("fonts/" + name)),
+    runtime = await mount({
+      canvas, a11yRoot, imeInput,
       setup(web, opts) {
         limits = opts;
         sent = latest;

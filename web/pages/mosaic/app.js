@@ -1,3 +1,4 @@
+import {renderer} from "../lib/ui.js";
 import {COLOURS, Session, earliest, line, region, rewind} from "./model.js";
 
 const DEVICE_BYTES = 32;
@@ -56,8 +57,6 @@ async function opened(session) {
   }
 }
 
-const asset = path => new URL("../" + path, import.meta.url).href;
-
 export async function mount(root, {home, open}) {
   const doc = root.ownerDocument;
   const device = deviceLabel(remembered("device", "") || guessDevice(doc.defaultView.navigator)) || "Device";
@@ -101,9 +100,7 @@ export async function mount(root, {home, open}) {
 }
 
 async function showBoard(root, session, home) {
-  const [compute, {mountHirselApp}, {unwrapOutcome}] = await Promise.all([
-    import("../ui/mosaic/index.js"), import("../ui/host/web/host.js"), import("../ui/host/web/outcome.js"),
-  ]);
+  const {mount, unwrapOutcome} = await renderer("mosaic");
   const doc = root.ownerDocument;
   const win = doc.defaultView;
   const canvas = doc.createElement("canvas");
@@ -232,11 +229,8 @@ async function showBoard(root, session, home) {
     }
   }
 
-  app = await mountHirselApp({
-    canvas, a11yRoot, imeInput, sdkModule: compute,
-    wasmUrl: asset("ui/mosaic/compute.wasm"),
-    shaderBaseUrl: asset("ui/host/web/shaders"),
-    fonts: ["Geist-Regular.ttf", "Geist-SemiBold.ttf"].map(name => asset("fonts/" + name)),
+  app = await mount({
+    canvas, a11yRoot, imeInput,
     setup(web, given) {
       limits = given;
       return web.sync(snapshot(), prefs, limits);

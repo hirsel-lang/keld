@@ -21,7 +21,7 @@ async function view(name) {
   const built = join(stage, "sdk-" + name);
   await hirsel(ui, "sdk", "ts", name, "--locked", "--target", "wasm32-unknown-unknown", "--output", relative(ui, built));
   await mkdir(join(stage, "pages/ui", name), {recursive: true});
-  for (const file of ["index.js", "codec.js", "compute.wasm"]) {
+  for (const file of ["index.js", "codec.js", "artifact.js", "compute.wasm"]) {
     await rename(join(built, file), join(stage, "pages/ui", name, file));
   }
 }
