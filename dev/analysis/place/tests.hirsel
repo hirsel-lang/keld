@@ -50,6 +50,10 @@ fn staged_contents_are_verified_before_use(data: Dir) waits {
     }
     let end = analysis.main.Chunk(root: clone(root), offset: 65536, total: 65541, part: b"\x00tail")
     assert(result.unwrap(accept_part(d, end)))
+    let mut walk = std.dir.walk(d, None)
+    while let Some(file) = result.unwrap(std.dir.next(mut walk)) {
+        assert(file.name == root)
+    }
     assert(!result.unwrap(accept_part(d, chunk)))
     let Error(Invalid(_)) = accept_part(d, damaged) else {
         fail("bad replacement")

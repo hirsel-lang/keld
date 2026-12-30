@@ -26,23 +26,35 @@ fn cache_dir(data: Dir) -> Result[Dir, Exit] waits {
     Ok(std.dir.narrow(data, "compiler-pins") ?=> |_| Exit(status: 2u8))
 }
 
-fn accept_part(d: Dir, item: analysis.main.Chunk) -> Result[bool, analysis.Failure] waits {
-    if !valid_root(item.root)
-        || item.total > ENTRY_LIMIT
-        || item.offset >= item.total
-        || item.offset % CHUNK != 0
-        || list.len(item.part) != order.min(CHUNK, item.total - item.offset) {
-        return Error(Invalid("Invalid immutable package chunk."))
-    }
-    let pending = "receiving-\(item.root)"
-    let mode: OpenMode = if item.offset == 0 {
+fn valid_chunk(offset: u64, total: u64, part: Bytes) -> bool {
+    offset < total && offset % CHUNK == 0 && list.len(part) == order.min(CHUNK, total - offset)
+}
+
+fn write_chunk(
+    d: Dir,
+    pending: String,
+    offset: u64,
+    part: Bytes,
+) -> Result[(), analysis.Failure] waits {
+    let mode: OpenMode = if offset == 0 {
         Write
     } else {
         ReadWrite
     }
     let mut f = std.file.open(d, pending, mode) ?=> |_| Unavailable("Cannot open upload.")
-    std.file.write_at(mut f, item.offset, item.part) ?=> |_| Unavailable("Cannot write upload.")
+    std.file.write_at(mut f, offset, part) ?=> |_| Unavailable("Cannot write upload.")
     std.file.close(take f) ?=> |_| Unavailable("Cannot finish upload.")
+    Ok(())
+}
+
+fn accept_part(d: Dir, item: analysis.main.Chunk) -> Result[bool, analysis.Failure] waits {
+    if !valid_root(item.root)
+        || item.total > ENTRY_LIMIT
+        || !valid_chunk(item.offset, item.total, item.part) {
+        return Error(Invalid("Invalid immutable package chunk."))
+    }
+    let pending = "receiving-\(item.root)"
+    write_chunk(d, pending, item.offset, item.part)?
     if item.offset + list.len(item.part) < item.total {
         return Ok(false)
     }
@@ -53,7 +65,7 @@ fn accept_part(d: Dir, item: analysis.main.Chunk) -> Result[bool, analysis.Failu
         return Error(Invalid("The uploaded content does not match the reviewed root."))
     }
     std.file.replace(d, item.root, content) ?=> |_| Unavailable("Cannot seal package.")
-    let _ = std.file.remove(d, pending)
+    std.file.remove(d, pending) ?=> |_| Unavailable("Package sealed but cannot remove upload.")
     Ok(true)
 }
 
