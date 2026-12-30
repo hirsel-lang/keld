@@ -1,4 +1,4 @@
-import {entryName, page, pages} from "./lib/keld.js";
+import {page, pages} from "./lib/keld.js";
 import {actions, browser, button, caption, card, field, heading, link, stack, text} from "./lib/ui.js";
 import {encoder} from "./lib/wire.js";
 
@@ -11,7 +11,7 @@ const count = (n, one) => n + " " + (n === 1 ? one : one.replace(/y$/, "ie") + "
 
 function rightsText(rights) {
   if (rights.tag === "Everything") return "Opens everything";
-  return rights.value.map(({app, entries}) => title(new TextDecoder().decode(app)) + ": " + entries.map(entryName).join(", ")).join("\n");
+  return rights.value.map(({app, entries}) => title(new TextDecoder().decode(app)) + ": " + entries.join(", ")).join("\n");
 }
 
 export async function mount(root, keld, {ui = browser(root, "Home")} = {}) {
@@ -26,16 +26,22 @@ export async function mount(root, keld, {ui = browser(root, "Home")} = {}) {
       name === "codebase" && link("Open Inbox", pages.inbox));
   }
 
+  function nameError(name) {
+    return name === keld.name ? "You’re using this key. Choose another name so you can stay signed in." : "";
+  }
+
   function maker() {
     if (!making) return actions(button("New key…", start, {kind: "Primary", disabled: busy}));
     const {name, everything, choices} = making;
     const chosen = [...choices.values()].some(set => set.size);
     const clean = name.trim();
-    const ready = clean && (everything || chosen) && !busy;
+    const problem = nameError(clean);
+    const ready = clean && !problem && (everything || chosen) && !busy;
     return card("New key",
       text("New key", "Subheading"),
       field("Key name", name, value => { making.name = value; draw(); }, {text: "Who or what it is for", disabled: busy}),
-      keys.some(key => key.name === clean) && text(clean + " already has a key. This replaces it.", "Alert"),
+      problem ? text(problem, "Alert")
+        : keys.some(key => key.name === clean) && text(clean + " already has a key. This replaces it.", "Alert"),
       button("Everything", () => { making.everything = true; draw(); }, {kind: "Radio", active: everything, disabled: busy}),
       button("Only some entries", () => { making.everything = false; draw(); }, {kind: "Radio", active: !everything, disabled: busy}),
       ...everything ? [text("Opens every app and lets its holder manage Keld and its keys.", "Alert")]
@@ -44,8 +50,9 @@ export async function mount(root, keld, {ui = browser(root, "Home")} = {}) {
             {kind: "Disclosure", id: "app:" + app, active: making.open === app, disabled: busy}),
           ...making.open !== app ? [] : making.entries.get(app)?.map(entry => {
             const on = choices.get(app)?.has(entry);
-            return button((on ? "✓ " : "+ ") + entryName(entry), () => toggle(app, entry),
-              {name: (on ? "Remove " : "Add ") + entryName(entry), id: "entry:" + app + entry, active: on, disabled: busy});
+            const label = entry.startsWith(app + "/") ? entry.slice(app.length + 1) : entry;
+            return button((on ? "✓ " : "+ ") + label, () => toggle(app, entry),
+              {name: (on ? "Remove " : "Add ") + label, id: ["entry", app, entry], active: on, disabled: busy});
           }) ?? [caption("Reading its entries…")],
         ]),
       button("Cancel", () => { making = null; draw(); }, {disabled: busy}),
@@ -117,7 +124,8 @@ export async function mount(root, keld, {ui = browser(root, "Home")} = {}) {
     if (!form.open || form.entries.has(app)) return;
     try { form.entries.set(app, await keld.entries(app)); }
     catch {
-      if (form.open === app) form.open = null;
+      if (form !== making || form.open !== app) return;
+      form.open = null;
       alert = title(app) + " entries could not be read. Try again.";
     }
     draw();
@@ -132,6 +140,7 @@ export async function mount(root, keld, {ui = browser(root, "Home")} = {}) {
 
   const create = () => act(async () => {
     const {everything, choices} = making, name = making.name.trim();
+    if (nameError(name)) return;
     const only = [...choices].filter(([, set]) => set.size)
       .map(([app, set]) => ({app: encoder.encode(app), entries: [...set].sort()}));
     const key = await keld.give(name, everything ? {tag: "Everything"} : {tag: "Only", value: only});

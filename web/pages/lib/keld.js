@@ -21,8 +21,6 @@ function remember(key) {
   } catch { /* the key then lasts until the page closes */ }
 }
 
-// `mosaic/paint` reads as `paint`.
-export const entryName = path => path.slice(path.lastIndexOf("/") + 1);
 const text = bytes => new TextDecoder().decode(bytes);
 const socket = url => url.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
 

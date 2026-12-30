@@ -46,7 +46,7 @@ try {
   step = "read the reviewed Mosaic entries";
   await activate(mine, "Mosaic");
   await activate(mine, "Add board");
-  assert.equal(await control(mine, "Add synchronize").count(), 0);
+  assert.equal(await control(mine, /^(Add |Remove )(access\/)?synchronize$/).count(), 0);
   await activate(mine, "Add sketch");
   step = "make a limited key";
   await activate(mine, "Make key");

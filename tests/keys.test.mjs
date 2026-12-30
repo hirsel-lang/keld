@@ -63,3 +63,40 @@ test("reviewing permissions never publishes or opens an app, including on failur
   assert.ok(ui.find("Make key").disabled);
   home.unmount();
 });
+
+test("Home cannot replace the key in use and distinguishes entries with a shared name", async t => {
+  globalThis.location = new URL("https://hub.example.com/");
+  t.after(() => { delete globalThis.location; });
+  const ui = probe("Home");
+  const calls = [];
+  const keld = {
+    name: "owner", owner: true,
+    apps: async () => [{name: "mosaic"}],
+    entries: async () => ["mosaic/board", "admin/board"],
+    hub: {call: async () => [
+      {name: "owner", rights: {tag: "Everything"}},
+      {name: "guest", rights: {tag: "Only", value: [{app: bytes("mosaic"), entries: ["admin/board"]}]}},
+    ]},
+    give: async (...args) => { calls.push(args); return "example"; },
+  };
+  const home = await mount(null, keld, {ui});
+  assert.match(ui.all(), /Mosaic: admin\/board/);
+  ui.press("New key…");
+  ui.press("Everything");
+  ui.find("Key name").edit(" owner ");
+  assert.match(ui.all(), /Choose another name/);
+  assert.ok(ui.find("Make key").disabled);
+  ui.find("Make key").click();
+  assert.deepEqual(calls, []);
+  ui.find("Key name").edit("guest");
+  assert.match(ui.all(), /guest already has a key/);
+  ui.press("Only some entries");
+  ui.press("Mosaic");
+  await settle();
+  ui.press("Add admin/board");
+  assert.ok(ui.find("Add board"));
+  ui.press("Make key");
+  await settle();
+  assert.deepEqual(calls, [["guest", {tag: "Only", value: [{app: bytes("mosaic"), entries: ["admin/board"]}]}]]);
+  home.unmount();
+});
