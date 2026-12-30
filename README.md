@@ -49,6 +49,18 @@ Examples elsewhere assume the default package store. Add
 `--package-store "$STORE"` before any program argument separator when using
 another one.
 
+## Share a board
+
+In Home, choose **New key**, give it a name and select **Only some entries**.
+Expand **Mosaic**. Choose `board` to let someone watch. Add `sketch` to let
+them change up to 16 tiles per stroke, or `paint` for larger strokes. Give
+`history` and `undo` separately. Make the key, copy it while it is visible,
+and send it with your Hub address.
+
+Choose **Take back** beside a name to cut off its access. To replace the
+key you signed in with, first make another key with **Everything**, sign
+in with it and then take back the old key.
+
 ## Checks
 
 The [two-host check](tests/two-hosts/README.md) installs the

@@ -8,7 +8,7 @@ store populated. Keep installed tests separate from tests using local doubles.
 | --- | --- | --- | --- |
 | Codebase | Two owners approve against one head, an identical save supersedes a proposal, a replay changes the predecessor | [Store restart](../dev/codebase/lib/laws.hirsel), [all six transaction orders](../dev/codebase/lib/race.hirsel), [review UI](../tests/surface.test.mjs) | [Lean](lean/Codebase.lean), [TLA+](tla/Codebase.tla) |
 | Analysis | A retry follows a different revision or counts a missing member as complete | [Native compiler tests](../dev/analysis/cli/tests.hirsel) with a matching worker | |
-| Keys and pages | A limited key opens more than it lists, or a key that was taken back keeps its open page | [Hub laws](../os/hub/laws.hirsel), [Place key checks](../os/access/laws.hirsel), [live browser run](../tests/keld.live.mjs) | Two signed-in browsers on an installed Keld |
+| Keys and pages | A limited key opens more than it lists, or a key that was taken back keeps its open page | [Hub laws](../os/hub/laws.hirsel), [Place key checks](../os/access/laws.hirsel), [live browser run](../tests/keld.live.mjs) | Owner, sketcher and reader in separate Chromium contexts |
 | Guestbook | A withdrawn key sees a later write, another reader loses its subscription, or a retry duplicates a write | [Wire subscriptions](../guestbook/place/laws.hirsel), [two-host check](../tests/two-hosts/README.md) | Direct visitor and disposable hosts |
 | Hub | Publication reply disappears or an upgrade leaves a stale observation | [Receipt readback, saved upgrade and reopen](../os/hub/laws.hirsel) | [Lean](lean/Hub.lean) |
 | Accounts | A delayed edit clears usage, a duplicate claim spends twice, or renewal bypasses a disconnect | [Ledger](../accounts/place/tests.hirsel), [generation](../accounts/place/generation_tests.hirsel), [synthetic renewal](../accounts/place/renewal_tests.hirsel), [reconnect](../tests/accounts-ui.test.mjs) | [TLA+ allowance model](tla/Allowance.tla) |
@@ -77,6 +77,7 @@ npm ci
 npm test
 shots=$(mktemp -d)
 node web/build.mjs .hirsel/keld-store
+(cd web/ui && hirsel test --all mosaic --locked --grant Fs --exact local/mosaic_ui@0/web/board_points_and_personal_views)
 node tests/conversation-ui-browser.mjs "$shots/conversation"
 node tests/accounts-ui-browser.mjs "$shots/accounts"
 node --test tests/loops-browser.mjs
@@ -87,7 +88,11 @@ cover stale approvals and lost replies.
 
 ## Installed acceptance
 
-With Keld and Mosaic installed, check keys and pages in two real browsers:
+Run this check on a disposable Keld with Mosaic installed. It creates a
+sketch key and a read-only key, changes a tile, and verifies that the owner
+and reader see the change. It takes back the two keys separately and checks
+that each affected page goes offline. The changed tile remains on the board.
+An interrupted run can also leave test keys in the Hub.
 
 ```sh
 node tests/keld.live.mjs https://hub.example.com < owner.key
