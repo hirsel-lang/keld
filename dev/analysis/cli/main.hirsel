@@ -19,7 +19,7 @@ fn read(input: Stdin) -> Result[List[analysis.Question], Exit] waits {
 
 fn analyze(
     mut clean: bool,
-    source: Dir,
+    root: Dir,
     packages: Dir,
     kit: Dir,
     questions: List[analysis.Question],
@@ -27,11 +27,11 @@ fn analyze(
     if list.is_empty(questions) || list.len(questions) > 16 {
         return Error(Invalid("Supply one to sixteen questions."))
     }
-    let raw = read_file(source, "hirsel.lock", 1048576) ?=> |why| Invalid(clone(why))
-    let scope = std.lock.inventory(raw, inventory.limits())
+    let raw = read_file(root, "hirsel.lock", 1048576) ?=> |why| Invalid(clone(why))
+    let scope = source.lock_inventory.inventory(raw, inventory.limits())
         ?=> |_| Invalid("Invalid workspace lock.")
-    let inputs = collect(source, packages, scope, raw) ?=> |why| Invalid(clone(why))
-    let snapshot = open_frozen(source, kit, inputs, raw)?
+    let inputs = collect(root, packages, scope, raw) ?=> |why| Invalid(clone(why))
+    let snapshot = open_frozen(root, kit, inputs, raw)?
     let mut answers: List[analysis.Answer] = list.new()
     for q in questions {
         let report = engine.ask(snapshot, q, 2000)?
@@ -40,7 +40,8 @@ fn analyze(
             || string.byte_len(report.revision) != 64
             || report.compiler_id == ""
             || report.target == ""
-            || result.is_err(std.lock.require_coverage(scope, "ws", [], Some(view rows))) {
+            || result
+                .is_err(source.lock_inventory.require_coverage(scope, "ws", [], Some(view rows))) {
             clean = false
         }
         for row in report.members {

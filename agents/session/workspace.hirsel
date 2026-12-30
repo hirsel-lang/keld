@@ -23,7 +23,8 @@ fn inventory(raw: Bytes) -> Result[Workspace, lash.Fault] {
         validation_steps: 16777216,
         validation_bytes: 4194304,
     )
-    let scope = std.lock.inventory(raw, limits) ?=> |_| Refused("invalid workspace lock")
+    let scope = source.lock_inventory.inventory(raw, limits)
+        ?=> |_| Refused("invalid workspace lock")
     if list.len(scope.locals) > 65 || list.len(scope.pins) > 128 {
         return Error(TooLarge)
     }
@@ -43,7 +44,7 @@ fn inventory(raw: Bytes) -> Result[Workspace, lash.Fault] {
     Ok(Workspace(dirs: take dirs, roots: take roots))
 }
 
-type QueryArgs: codec + send {
+type QueryArgs: codec + buildable + send {
     rev: String,
     workspace: String,
     operation: String,

@@ -14,21 +14,25 @@ this one list.
 | `Everything` | The Hub's own operations and every entry of every app |
 | `Only([{app, entries}])` | The listed entries of the listed apps, such as `main/read` |
 
-The Hub decides which entries a key reaches. The app decides anything finer.
-It sees the name of the calling key and can answer that key with last week's
-rows only, for example.
+The Hub records full entry paths. Each app checks the path in the transaction
+or query that uses the data. A successful check gives the app the key's name
+for its own rules. A guestbook owner can limit a particular name to the
+newest line. Reissuing a key under the same name preserves those app rules.
+`access/synchronize` accepts only the Hub controller, even for an owner.
 
 Make the first key before installing Keld and keep it private. Only its hash
 goes to the host.
 
 ```sh
-(umask 077; head -c 24 /dev/urandom | base64 | tr -d '\n=+/' > owner.key)
+(umask 077; head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '\n' > owner.key)
 OWNER_HASH=$(sha256sum < owner.key | cut -d' ' -f1)
 ```
 
-The Hub adds that hash as the key `owner` with `Everything` rights when it
-starts. A missing, repeated or malformed `--owner-key` refuses serving with exit
-status 2. To replace a lost owner key, change the host argument and restart.
+On an empty Store the Hub installs that hash as `owner` with `Everything`
+rights. A missing, repeated or malformed `--owner-key` stops startup with exit
+status 2. Changing it on restart does not replace an existing key. Give a
+second trusted key `Everything` before retiring the first. The Hub refuses
+to remove or demote the last owner.
 
 To let somebody in, make another key the same way and give it rights.
 Send them the key and your address. Nothing else is needed.
@@ -40,18 +44,35 @@ Send them the key and your address. Nothing else is needed.
 "${hub[@]}" main/take_back --name ana
 ```
 
-Giving a name that exists replaces its hash and rights. A key that is changed
-or taken back loses its open connections within about a second.
+Giving a name that exists replaces its hash and rights. The Hub watches
+each active key and sends changes to the published apps. The Hub checks
+for changes every second. If delivery fails, the last list is usable for
+at most 30 seconds from its issue time. An expired list refuses new sign-ins
+and refuses the next input or delivery on an existing connection. An idle
+connection can remain open until then. A healthy Hub renews every ten seconds.
+Changing one key leaves the others connected.
 
-Any key can ask what it opens and then open it:
+Any key can ask what it opens and then open it.
 
 | Entry | Input | Answer |
 | --- | --- | --- |
 | `main/mine` | none | The key's name and rights |
-| `main/open_app` | the app's key | `host`, `path`, `origin` and `describe` for a direct Wire connection |
+| `main/open_app` | the app's key | `origin`, `describe` and `credential` for a direct Wire connection |
 
-The holder connects to that address with the same key. The app admits only the
-entries the key opens.
+Send the Hub key only to the Hub. On the first open the Hub publishes a
+Wire endpoint, then sends the Place its current list over a private Wire
+link. The holder uses the returned credential at `wss://APP_HOST/hirsel`
+on the returned origin. This credential is specific to the Place's birth.
+A replacement under the same name needs a fresh exchange. An upgrade
+preserves the published origin. If a read loses its connection at the
+switch, reconnect and retry the read once.
+
+The [MCP example](../docs/agent-mcp.md) performs the exchange. Each app
+receives only its own access rules and hashed credentials. The Hub stores
+a random root once and uses it to issue controller and visitor credentials.
+The seed contains the app's controller hash, the
+Hub page origin and any installer input. The Place checks that controller
+before accepting an update and refuses an older list after a newer one.
 
 ## Install Keld
 
@@ -71,13 +92,13 @@ the Hub or an installed app from a browser. Repeat the command to update Keld.
 
 ## Install an app
 
-Each app is its own folder. Pack it there, read its review from the archive and
-give that to the [installer](installer/main.hirsel) with an `Everything` key on
-standard input.
+From the workspace root, pack the app's composition, inspect the named
+member and give that review to the [installer](installer/main.hirsel).
+Supply an `Everything` key on standard input.
 
 ```sh
-(cd mosaic && hirsel pack app.hirsel -o mosaic.hpkg --frozen)
-hirsel inspect mosaic/mosaic.hpkg --member mosaic --offline --json > review.json
+hirsel pack mosaic/app.hirsel --frozen --package-store "$STORE" -o mosaic.hpkg
+hirsel inspect mosaic.hpkg --member mosaic --offline --json > review.json
 hirsel build os/installer --frozen --package-store "$STORE" --output keld-install
 ./keld-install ws://127.0.0.1:18481/hirsel mosaic --review review.json < owner.key
 ```
@@ -91,9 +112,11 @@ An app answers keys and serves no files. A page for it lives under
 app without a page is still reachable by key.
 
 The [App definition](../app.hirsel) permits eight live apps and sixteen
-templates. Apps are packed into a shared process, each with up to 1.5 GiB, and
-can request their own directory, clock, randomness and tasks. No provider or
-network passes to an app. Retired data is retained.
+templates. Packed apps share a 1.5 GiB ceiling on each host. Each app
+can request its own directory, clock, randomness, tasks, arguments and
+installation seed. The Hub has DNS, TLS and TCP port 443 access because
+Hirsel checks the issued origin even on a private link. Apps receive no
+network access or provider credentials. Retired data is retained.
 
 ## Call the Hub
 
@@ -119,7 +142,7 @@ row's hex `key`. Rows are in key order.
 ### Naming a change
 
 Every Places change carries an `intent`, `{"generation":N,"operation":"…"}`. Copy
-`generation` from `list_apps`, `describe` or `service` and choose 16 fresh
+`generation` from `list_apps` or `describe` and choose 16 fresh
 random bytes (32 hex digits) for `operation`. Save the whole request before
 sending it. Repeating it unchanged is safe after a lost reply or a restart and
 answers with the original result. The same operation with other arguments
@@ -140,7 +163,7 @@ Hub enforces the key's rights.
 hirsel mcp --url "$HUB_URL" --credential-env KEY_HEX --allow main/catalog
 ```
 
-`main/catalog` lists apps and pinned services in one read. The Hub inspects
+`main/catalog` lists installed apps. The Hub inspects
 each listed birth as itself, so one that was replaced or removed meanwhile makes
 the read `Stale`. A failure returns no partial catalog.
 
@@ -268,31 +291,6 @@ any Places it created running.
 "${hub[@]}" main/describe --key "$KEY"
 ```
 
-## Pinned services and limits
-
-The [App definition](../app.hirsel) has no pinned services yet. In a composition with them,
-use only names listed by `catalog`. Each has one `primary` key. Only the Hub
-owner can provision it. A retry with the same seed returns the existing birth.
-A different seed conflicts. Confirm the issued birth, origin and browser
-binding against the local receipt before reuse. Only the agent manager
-receives a scoped session grant.
-
-Set `SERVICE_SEED_HEX` to the hex encoding of the complete service seed.
-For `agent` use the UTF-8 [manager configuration](../docs/app-tools.md#installation-input)
-including the checked pins. Measure the JSON bytes before hex encoding.
-The host enforces `host.places.seed_bytes` up to 65,536 bytes. A
-`Registry(Full(SeedBytes(n)))` refusal leaves the service unchanged. Keep
-each selected permission page and its Describe intact. The other pinned
-services retain the Hub's 1,024-byte limit.
-
-```bash
-"${hub[@]}" main/service --name "$NAME"
-"${hub[@]}" main/provision --name "$NAME" --seed "$SERVICE_SEED_HEX" --intent "$INTENT"
-"${hub[@]}" main/service --name "$NAME"
-# For retirement only, copy the service's observed reach.place into SERVICE_BIRTH.
-"${hub[@]}" main/retire_service --name "$NAME" --expected "$SERVICE_BIRTH" --intent "$RETIRE_INTENT"
-```
-
 ## Allow the Hub to create applications
 
 A Fleet host creates no Place until its administrator approves the Hub's
@@ -317,5 +315,5 @@ operation limit counts every creation and removal for the namespace's life.
 
 ```bash
 hirsel test --all os/hub --frozen --package-store "$STORE" \
-  --grant Clock --grant Random --grant Tasks --grant Dir=.
+  --grant Clock --grant Random --grant Tasks --grant Fs
 ```

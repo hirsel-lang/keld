@@ -1,6 +1,7 @@
 # Codebase Place API
 
-Codebase runs as an optional Hirsel Place under the Hub's `apps` class.
+Codebase runs as a standalone Place with project credentials. A Keld Hub key
+cannot open it.
 [Standalone Codebase](https://github.com/hirsel-lang/codebase/tree/7ba984bfa252b17e4be1ed7557c76b81280a24da/core)
 owns content, immutable editions, changes, guarded writes, proposals, conflicts
 and landing. The Place authenticates callers and enforces project access and
@@ -15,13 +16,13 @@ The repository workspace has four members under `dev/codebase`.
 
 | Member | Package | Role |
 |---|---|---|
-| `lib/` | `hirsel.ai/codebase@1` | Runner entries, project access and subscriptions over the pinned `hirsel.ai/codebase@0` library. |
+| `lib/` | `keld.hirsel.ai/codebase@1` | Runner entries, project access and subscriptions over the pinned `hirsel.ai/codebase@0` library. |
 | `place/` | `local/codebase_place` | The published Place: hosted serving, bind, verifier and `trust.hirsel`. Its laws need only `Clock` and `Random`. |
 | `served/` | `local/codebase_served` | Loopback transport laws on a temporary disk Store (needs `Net` and `Fs`). Never published. |
 | `cli/` | `local/codebase_cli` | Native client for snapshots and guarded operations. Its offline laws need only a scratch directory. |
 
-Select `dev/codebase/place` for publication. The Hub's gate admits it because its tests take no
-`Net`; the transport laws live only in `served/`.
+Select `dev/codebase/place` for publication. Its tests use no network grants.
+The loopback transport laws live in `served/`.
 
 ## Objects
 
@@ -72,7 +73,7 @@ The empty tree is
 
 The public tree digest covers this flat listing. A proposal's `root` is the
 native directory digest and `edition` identifies the exact saved version.
-The browser binding's `proposal(id)` reads both. Equal content can recur in
+The `proposal(id)` query reads both. Equal content can recur in
 different editions, each requiring its own review.
 
 ## Credentials
@@ -108,7 +109,7 @@ The [Codebase CLI](#native-codebase-cli) reads a compact JWT on private standard
 Native clients (MCP, `hirsel call`, the Lash agent) send no `Origin` and are
 admitted. A browser is admitted only from an exact origin listed in
 `trusted_origins()` in `place/trust.hirsel`, which the operator sets with the key set to
-the Dev UI's own origin. The checked-in list is empty: no browser origin.
+the client's exact origin. The checked-in list permits native callers only.
 
 ## Writes
 
@@ -360,5 +361,5 @@ batches can already be visible.
   its registered read bound from Place room while open. It reserves 1 MiB for the
   covered tables and point lookups, and 16 MiB for `read_tree` to traverse
   directories. The covered tables list at most 1 MiB of rows.
-- The Hub allows `jwtbind`. An installation still needs a deployment-specific
-  public key set and the precise browser origin for that project.
+- Each deployment needs a project-specific public key set. Browser clients
+  also need their exact origin in the service's allowlist.

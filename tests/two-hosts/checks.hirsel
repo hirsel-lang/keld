@@ -1,6 +1,7 @@
 type Book {
     visitor: String,
     hub: String,
+    edge: String,
     seed: u64,
     edition: u64,
     lines: List[String]
@@ -16,7 +17,8 @@ fn visit(s: System, book: Book, key: String, args: List[String]) -> Result[Child
         "visit",
         clone(book.visitor),
         clone(book.hub),
-        clone(book.hub),
+        "hub.keld.test",
+        clone(book.edge),
     ]
     for arg in args {
         list.push(mut words, clone(arg))
@@ -27,28 +29,28 @@ fn visit(s: System, book: Book, key: String, args: List[String]) -> Result[Child
     Ok(take child)
 }
 
-type Line: codec {
+type Line: codec + buildable {
     author: Bytes,
     text: String
 }
 
-type Page: codec {
+type Page: codec + buildable {
     edition: u64,
     from: u64,
     lines: List[Line]
 }
 
-fn page(book: Book, body: String) -> Result[(), String] {
+fn page(book: Book, body: String, from: u64) -> Result[(), String] {
     let format: std.json.Format[Page] = std.json.typed() ?=> |_| "cannot describe guestbook page"
     let page = std.json.from_string(format, body, 1048576u64) ?=> |_| "invalid guestbook page"
     if page.edition != book.edition {
         return Error("unexpected edition")
     }
-    if page.from != 0 || list.len(page.lines) != list.len(book.lines) {
+    if page.from != from || list.len(page.lines) + from != list.len(book.lines) {
         return Error("missing or duplicate lines")
     }
-    for i in 0u64 .. list.len(book.lines) {
-        if page.lines[i].text != book.lines[i] || page.lines[i].author != b"friend" {
+    for i in 0u64 .. list.len(page.lines) {
+        if page.lines[i].text != book.lines[from + i] || page.lines[i].author != b"friend" {
             return Error("wrong line or author at \(i)")
         }
     }
@@ -95,7 +97,7 @@ fn visitor_result(reply: Reply, verb: String) -> Result[(), String] {
 fn read_book(s: System, book: Book, key: String) -> Result[(), String] waits {
     let reply = answered(collect(s, visit(s, book, key, ["read", "0"])?, 65536))?
     visitor_result(reply, "read")?
-    page(book, reply.body)?
+    page(book, reply.body, 0)?
     log(s, "read \(list.len(book.lines)) lines in edition \(book.edition)")
 }
 
@@ -137,6 +139,75 @@ fn give(s: System, mut remote: Child, name: String) -> Result[String, String] wa
     Ok(take key)
 }
 
+fn refused(s: System, book: Book, key: String, args: List[String]) -> Result[(), String] waits {
+    let reply = answered(collect(s, visit(s, book, key, args)?, 4096))?
+    if reply.code != 1 || string.trim(reply.body) != "this key may not make that call" {
+        return Error("expected an entry refusal for \(args[0]), got exit \(reply.code)")
+    }
+    Ok(())
+}
+
+fn follow(s: System, book: Book, key: String) -> Result[Child, String] waits {
+    let mut watcher = visit(s, book, key, ["follow", "0"])?
+    page(book, line(mut watcher, deadline(s, 15))?, 0)?
+    Ok(take watcher)
+}
+
+fn withdraw(
+    s: System,
+    mut remote: Child,
+    mut watcher: Child,
+    name: String,
+) -> Result[u64, String] waits {
+    let start = host.mono_ns(s.clock)
+    let end = deadline(s, 15)
+    ask(s, mut remote, "remove \(name)")?
+    let why = line(mut watcher, end) ?=> |_| "open connection did not end within 15 seconds"
+    if !list.contains(
+        [
+            "the connection ended before the answer",
+            "this key may not make that call",
+            "the app refused this key",
+        ],
+        why,
+    )
+        || status(mut watcher, end)? != 1 {
+        return Error("no closure of the open connection")
+    }
+    Ok((host.mono_ns(s.clock) - start) / 1000000u64)
+}
+
+fn rights(
+    s: System,
+    mut remote: Child,
+    mut book: Book,
+    key: String,
+) -> Result[String, String] waits {
+    add(s, mut book, key, "newest", false)?
+    let other = give(s, mut remote, "other")?
+    refused(s, book, other, ["add", random_text(s, 16), "read only"])?
+    ask(s, mut remote, "limit")?
+    refused(s, book, key, ["limit", "friend", "none"])?
+    let reply = answered(collect(s, visit(s, book, key, ["read", "0"])?, 65536))?
+    visitor_result(reply, "limited read")?
+    page(book, reply.body, list.len(book.lines) - 1)?
+    read_book(s, book, other)?
+    ask(s, mut remote, "clear")?
+    let mut retiring = follow(s, book, key)?
+    let mut reader = follow(s, book, other)?
+    let ms = withdraw(s, mut remote, mut retiring, "friend")?
+    let fresh = answered(collect(s, visit(s, book, key, ["read", "0"])?, 4096))?
+    if fresh.code != 1 || string.trim(fresh.body) != "the Hub refused this key" {
+        return Error("new connection lacked an explicit key refusal")
+    }
+    let next = give(s, mut remote, "friend")?
+    let after = list.len(book.lines)
+    add(s, mut book, next, "still-reading", false)?
+    page(book, line(mut reader, deadline(s, 15))?, after)?
+    let _ = withdraw(s, mut remote, mut reader, "other")?
+    Ok("denied add and limit, newest line only, withdrew in \(ms)ms, second reader continued")
+}
+
 fn exercise(
     s: System,
     mut remote: Child,
@@ -150,6 +221,7 @@ fn exercise(
     add(s, mut book, key, name, false)?
     match name {
         "join" => Ok("guest added and read its line"),
+        "rights" => rights(s, mut remote, mut book, key),
         "restart" => {
             ask(s, mut remote, "restart")?
             read_book(s, book, key)?
@@ -158,24 +230,21 @@ fn exercise(
         "update" => {
             ask(s, mut remote, "update")?
             book.edition = 2
-            let end = host.mono_ns(s.clock) + 10000000000u64
-            loop {
-                match read_book(s, book, key) {
-                    Ok(()) => return Ok("edition 2 serves the same lines"),
-                    Error(
-                        "visitor read failed, open_app registry busy",
-                    ) if host.mono_ns(s.clock) < end => {
-                        log(s, "waiting for exposure after upgrade")?
-                        std.clock.sleep_ns(s.clock, 250000000u64)
-                    },
-                    Error(why) => {
-                        if string.starts_with(why, "visitor read failed, open_app registry ") {
-                            return Error("blocked same Place upgraded, \(why)")
-                        }
-                        return Error(clone(why))
-                    },
-                }
+            match read_book(s, book, key) {
+                Error(
+                    "visitor read failed, open_app registry busy"
+                        | "visitor read failed, open_app registry unavailable"
+                        | "visitor read failed, no app answered"
+                        | "visitor read failed, the connection ended before the answer",
+                ) => {
+                    log(s, "retrying read after upgrade")?
+                    std.clock.sleep_ns(s.clock, 1000000000u64)
+                    read_book(s, book, key)?
+                },
+                Error(why) => return Error(clone(why)),
+                Ok(()) => {},
             }
+            Ok("edition 2 serves the same lines")
         },
         "lost-reply" => {
             add(s, mut book, key, "retry", true)?
@@ -193,6 +262,7 @@ fn exercise(
                 return Error("drain incomplete")
             }
             book.hub = "127.0.0.1:\(port + 1)"
+            book.edge = "127.0.0.1:\(port + 5)"
             read_book(s, book, key)?
             Ok("node 1 drained, same key and lines on node 2")
         },

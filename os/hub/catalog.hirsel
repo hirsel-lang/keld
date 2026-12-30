@@ -1,18 +1,12 @@
-// Deliberately omit the generation and service keys from the display model.
+// Deliberately omit the generation from the display model.
 type AppRow: codec + send {
     key: Bytes,
     reach: places.Reach,
     activation: String
 }
 
-type ServiceRow: codec + send {
-    name: String,
-    reach: Option[places.Reach]
-}
-
 type Catalog: codec + send {
-    apps: List[AppRow],
-    services: List[ServiceRow]
+    apps: List[AppRow]
 }
 
 // Each listed birth is inspected as itself. One that was replaced or removed
@@ -47,25 +41,6 @@ fn rows_of(from: places.Places) -> Result[List[AppRow], Refusal] waits {
     Ok(take apps)
 }
 
-fn read_catalog(hub: Hub) -> Result[Catalog, Refusal] waits {
-    let mut services: List[ServiceRow] = list.new()
-    for s in hub.services {
-        let state = service_state(s.pool)
-        // An App that leaves a service out gives the Hub no right to its pool.
-        if let Error(Registry(places.Denied)) = view state {
-            list.push(mut services, ServiceRow(name: clone(s.name), reach: None))
-            continue
-        }
-        let found = (take state)?
-        let reach = match view found.child {
-            Some(child) => Some(clone(child.reach)),
-            None => None,
-        }
-        list.push(mut services, ServiceRow(name: clone(s.name), reach: take reach))
-    }
-    Ok(Catalog(apps: rows_of(hub.apps)?, services: take services))
-}
-
 fn catalog(
     g: Grant,
     _reader: store.Reader,
@@ -76,5 +51,10 @@ fn catalog(
     let Some(hub) = operator(g, caller) else {
         return Ok(Error(Denied))
     }
-    Ok(read_catalog(hub))
+    Ok(
+        match rows_of(hub.apps) {
+            Ok(take rows) => Ok(Catalog(apps: take rows)),
+            Error(take why) => Error(take why),
+        },
+    )
 }

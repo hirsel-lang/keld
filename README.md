@@ -12,15 +12,14 @@ The app behind an entry decides anything finer.
 
 The [App definition](app.hirsel) is the Hub and the apps it creates. Its pages
 are one static site under [web/pages](web/pages), built with Hirsel UI. A page
-signs in with a key and has no other access. Every app is its own
-folder with its own `app.hirsel`, workspace and lock, and is packed and
-installed separately.
+signs in with a Hub key and exchanges it for a credential specific to one
+installed Place. Each app has its own `app.hirsel` and installs separately.
+The apps share the workspace lock and [access library](os/access) with the Hub.
 
 ## Not yet in the App
 
-These services work in their own packages but still use separate signed
-credentials instead of keys. They join the App once they take keys, and their
-pages show nothing until then.
+These services run separately and use signed credentials. Installing Keld
+alone does not connect their pages or give a Keld key access to them.
 
 | Service | Where |
 | --- | --- |
@@ -60,13 +59,15 @@ lists simulations and browser checks. A test run must approve every grant its
 package's tests declare, and one that lacks a grant names it.
 
 ```sh
+hirsel test --all os/access --frozen --grant Tasks
+hirsel test --all calendar/place --frozen --grant Tasks
 hirsel test --all os/hub --frozen --grant Clock --grant Random --grant Tasks --grant Fs
 hirsel test --all agents/manager --frozen --grant Clock --grant Random --grant Net
 hirsel test --all accounts/place --frozen --grant Clock --grant Random --grant Tasks --grant Fs
 hirsel test --all dev/codebase/lib --frozen --grant Clock --grant Random --grant Tasks --grant Fs
 hirsel test --all dev/codebase/cli --frozen --grant Fs
 hirsel test --all owner --frozen
-(cd mosaic && hirsel test --all place --frozen --grant Clock --grant Random --grant Tasks)
+hirsel test --all mosaic/place --frozen --grant Clock --grant Random --grant Tasks
 npm ci && npm test
 ```
 
@@ -79,8 +80,13 @@ needs the registered Compiler worker, checked images and read-only input grants.
 - A change to any page redeploys the Hub, because the Hub serves the pages.
 - Every page has all the access of the key you sign in with. The browser keeps
   that key until you sign out.
-- An app can change data only through entries registered with
-  `transact_unrecovered`. Hirsel does not yet carry the other kind to an installed app,
-  so an app that needs safe retries numbers its own requests, as Mosaic does.
+- Each app checks the key's allowed entries locally. The Hub checks for key
+  changes once a second and refreshes the app's list every ten seconds.
+  If contact is lost, the list expires 30 seconds after the last refresh.
+  A disconnected app then refuses visitors until it receives a fresh list.
+- A [recovered transaction](os/API.md#naming-a-change) can replay its answer
+  for the same caller and request. For an unrecovered write, keep the app's
+  request ID and check the result before retrying. Mosaic deduplicates stroke
+  requests and the guestbook deduplicates line IDs.
 - The host needs a public address or a direct connection. Keld does not cross
   home routers by itself.

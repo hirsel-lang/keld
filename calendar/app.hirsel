@@ -1,4 +1,16 @@
 pub fn compose() -> List[app.Decl] {
-    let calendar = app.program("calendar", "place")
-    [app.host(calendar), app.expose(app.endpoint(calendar, "agenda", app.Runner))]
+    let hub = app.program("hub", "os/hub")
+    let apps = app.configuration("apps")
+    let calendar = app.program("calendar", "calendar/place")
+    [
+        app.local(calendar),
+        app.expose(app.endpoint(calendar, "calendar", app.Runner)),
+        app.host(hub),
+        app.create(hub, apps, 1u64),
+        app.publish(hub, apps, 1u64),
+        app.publication(apps, calendar),
+        app.rooms(apps, [app.Packed]),
+        app.memory(apps, 1610612736u64),
+        app.grants(apps, ["Dir(\".\")", "Clock", "Random", "Tasks", "Args", "Seed"]),
+    ]
 }

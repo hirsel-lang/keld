@@ -5,7 +5,10 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [("main.hirsel", "main"), ("trust.hirsel", "trust")],
     dependencies: [
-        ("codebase", Path(package: "local/keld_codebase", major: 1, path: "../lib", authority: [])),
+        (
+            "codebase",
+            Path(package: "keld.hirsel.ai/codebase", major: 1, path: "../lib", authority: []),
+        ),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Toolchain(package: "store", major: 1, authority: [])),
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),

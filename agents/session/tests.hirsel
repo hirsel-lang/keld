@@ -16,8 +16,7 @@ fn script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
             prompt = clone(s)
         }
     }
-    if prompt
-        == "Test overrides without a default and exclusion of private connection files. Check and propose the change." {
+    if prompt == AUTHOR_PROMPT {
         return author_script(r)
     }
     if prompt == "count" || prompt == "revoke" {
@@ -116,7 +115,11 @@ fn codebase_bind(
             verified = runner.jwtbind.verify_public(key, credential)
         }
     }
-    let runner.jwtbind.Verified(caller: take caller, expires_at_ms: expires, claims: _) = (take verified)?
+    let runner.jwtbind.Verified(
+        caller: take caller,
+        expires_at_ms: expires,
+        claims: _,
+    ) = (take verified)?
     if !codebase.auth.can_read(caller) {
         return Error(Rejected)
     }
@@ -139,15 +142,16 @@ fn codebase_place(
         std.jwt.allow(EdDsa),
     )
     issuer.leeway_s = 0u64
-    let owner = runner.jwtbind.static_verifier(take issuer, owner_keys, clock) ?=> |_| "codebase verifier"
+    let owner = runner.jwtbind.static_verifier(take issuer, owner_keys, clock)
+        ?=> |_| "codebase verifier"
     let mut sessions = runner.jwtbind.issuer_defaults(
         "keld-agents",
         codebase.auth.AUDIENCE,
-        3u8,
+        codebase.auth.SESSION_ISSUER,
         std.jwt.allow(EdDsa),
     )
     sessions.leeway_s = 0u64
-    sessions.max_life_s = 120u64
+    sessions.max_life_s = Some(120u64)
     let agents = runner.jwtbind.static_verifier(take sessions, session_keys, clock)
         ?=> |_| "session verifier"
     let setup: runner.PlaceSetup[
@@ -324,7 +328,9 @@ fn looked[A: codec, R: codec](
     let runner.client.Seen(value: take value, ..) = take seen
     match take value {
         Found(take v) => Ok(take v),
-        codebase.Absent | codebase.Denied | codebase.Unreadable => Error(clone(what)),
+        codebase.Absent => Error("\(what) is absent"),
+        codebase.Denied => Error("\(what) was denied"),
+        codebase.Unreadable => Error("\(what) was unreadable"),
     }
 }
 
@@ -363,10 +369,11 @@ fn test_codebase_tool_round(
     for bad in [
         "ws://dev.localhost.remote/hirsel",
         "wss://openrouter.ai/hirsel",
+        "wss://project.localhost/hirsel",
         "ws://127.0.0.1/x",
         "ws://user@localhost/hirsel",
     ] {
-        assert(option.is_none(codebase_endpoint(bad)))
+        assert(option.is_none(service_endpoint(bad)))
     }
 
     let child = lash.place_session(seed) ?=> |_| "session seed"
@@ -515,6 +522,60 @@ fn test_codebase_tool_round(
     }
     run_place(dir, clock, random, tasks, net, telemetry, child, secret.share(session_key))?
 
+    let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options())
+        ?=> |_| "reopen"
+    let h = store.bind_declaration(mut db, Open, schema) ?=> |_| "reopen schema"
+    let snap = store.snapshot(db)
+    let r = store.reader(db) ?=> |_| "reader"
+    let plan = store.get(r, snap, h.tables.plan, 0u64) ?=> |_| "plan row"
+    let run = store.get(r, snap, h.harness.runs, 0u64) ?=> |_| "run row"
+    let Some(done) = run else {
+        return Error("no run row")
+    }
+    match view done.phase {
+        Finished(Answered) => (),
+        Finished(Stopped(why)) => {
+            let reason = author_stop(r, snap, h.harness, first.run, done.round)
+            return Error("scripted turn stopped in round \(done.round): \(why), \(reason)")
+        },
+        Finished(OutOfRounds) => return Error("scripted turn exceeded its round limit"),
+        Finished(Cancelled) => return Error("scripted turn was cancelled"),
+        Preparing => return Error("scripted turn stopped while preparing"),
+        Summarizing => return Error("scripted turn stopped while summarizing"),
+        AwaitingModel(
+            _,
+        ) => return Error("scripted turn waiting for the model at round \(done.round)"),
+        AnswerReady(..) => return Error("scripted turn's answer pending at round \(done.round)"),
+        AwaitingRound(..) => return Error("scripted turn waiting for tools at round \(done.round)"),
+    }
+    let next = store.get(r, snap, h.harness.runs, 1u64) ?=> |_| "second run row"
+    let here = attached(r, snap, h, first.run) ?=> |_| "attached row"
+    let later = attached(r, snap, h, first.run + 2u64) ?=> |_| "later run row"
+    let row = store.get(r, snap, h.repo, 0u64) ?=> |_| "repo row"
+    let _ = take snap
+    let _ = take r
+    let read = store.run(
+        mut db,
+        None,
+        (store.copy_env(h), store.copy_env(reader)),
+        fn(mut tx: store.Tx, env: (Handles, store.Caller)) -> Result[String, lash.Refused] {
+            let page = transcript(tx, env.0, env.1, Window(from: 0u64, limit: 64u64))?
+            let mut answered = string.new()
+            for (_, e) in page.entries {
+                if let Assistant(a) = e {
+                    answered = clone(a.text)
+                }
+            }
+            Ok(take answered)
+        },
+    )
+        ?=> |_| "transcript read"
+    let Committed(opened) = take read else {
+        return Error("the transcript read was refused")
+    }
+    let answered = clone(opened.value)
+    store.close(take db) ?=> |_| "close after read"
+    std.dir.remove_all(parent, name) ?=> |_| "remove directory"
     let change = looked(mut owner, tasks, codebase.read_change_entry(), "c1", "the agent's change")?
     let Proposed(proposal) = change.state else {
         return Error("the agent's change was not proposed")
@@ -560,41 +621,6 @@ fn test_codebase_tool_round(
         return Error("the codebase did not stop")
     }
 
-    let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options())
-        ?=> |_| "reopen"
-    let h = store.bind_declaration(mut db, Open, schema) ?=> |_| "reopen schema"
-    let snap = store.snapshot(db)
-    let r = store.reader(db) ?=> |_| "reader"
-    let plan = store.get(r, snap, h.tables.plan, 0u64) ?=> |_| "plan row"
-    let run = store.get(r, snap, h.harness.runs, 0u64) ?=> |_| "run row"
-    let next = store.get(r, snap, h.harness.runs, 1u64) ?=> |_| "second run row"
-    let here = attached(r, snap, h, first.run) ?=> |_| "attached row"
-    let later = attached(r, snap, h, first.run + 2u64) ?=> |_| "later run row"
-    let row = store.get(r, snap, h.repo, 0u64) ?=> |_| "repo row"
-    let _ = take snap
-    let _ = take r
-    let read = store.run(
-        mut db,
-        None,
-        (store.copy_env(h), store.copy_env(reader)),
-        fn(mut tx: store.Tx, env: (Handles, store.Caller)) -> Result[String, lash.Refused] {
-            let page = transcript(tx, env.0, env.1, Window(from: 0u64, limit: 64u64))?
-            let mut answered = string.new()
-            for (_, e) in page.entries {
-                if let Assistant(a) = e {
-                    answered = clone(a.text)
-                }
-            }
-            Ok(take answered)
-        },
-    )
-        ?=> |_| "transcript read"
-    let Committed(opened) = take read else {
-        return Error("the transcript read was refused")
-    }
-    let answered = clone(opened.value)
-    store.close(take db) ?=> |_| "close after read"
-    std.dir.remove_all(parent, name) ?=> |_| "remove directory"
     let Some(_) = here else {
         return Error("no access for the run in the Store it was granted in")
     }
@@ -702,12 +728,6 @@ fn test_codebase_tool_round(
     }
     if shown != "done read the tree;active write the change;" {
         return Error("the stored plan is not the plan the model sent")
-    }
-    let Some(finished) = run else {
-        return Error("no run row")
-    }
-    let Finished(Answered) = clone(finished.phase) else {
-        return Error("the run did not finish answered")
     }
     if answered != "done: proposal \(proposal)" {
         return Error("the final answer is not the model's")

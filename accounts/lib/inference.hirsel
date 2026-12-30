@@ -1,5 +1,9 @@
 // Only Accounts has a provider key. A browser credential can inspect or
 // administer consent. Only a pinned session can spend an allowance.
+pub const ISSUER: u8 = 6u8
+
+pub const SESSION_ISSUER: u8 = 3u8
+
 pub const PROVIDER: String = "openrouter.ai"
 
 pub const DEFAULT_MODEL: String = "deepseek/deepseek-v4.1-flash-1214"
@@ -91,7 +95,17 @@ pub type Grant: send =
     | Inspect(Sender[Work])
     | Serve(Sender[Work], Sender[Call])
 
-fn ask(g: Grant, take action: Command) -> Result[Status, Failure] waits {
+// Inspect and edit share the same authorization on Wire and in local calls.
+// Only the provider worker may reserve a request.
+pub fn ask(g: Grant, caller: runner.Caller, take action: Command) -> Result[Status, Failure] waits {
+    if caller.issuer != ISSUER {
+        return Error(Unauthorized)
+    }
+    match view action {
+        Read if caller.subject == b"viewer" || caller.subject == b"owner" => (),
+        Edit(_) if caller.subject == b"owner" => (),
+        Read | Edit(_) | Probe(..) | Claim(..) => return Error(Unauthorized),
+    }
     let queue = match view g {
         Serve(sender, _) => channel.sender(sender),
         Inspect(sender) => {
@@ -122,27 +136,25 @@ pub fn command(queue: Sender[Work], take action: Command) -> Result[Status, Fail
 
 pub fn status(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take _input: (),
 ) -> Result[Result[Status, Failure], Capacity] waits {
-    if caller.issuer != 2u8 || (caller.subject != b"owner" && caller.subject != b"viewer") {
-        return Ok(Error(Unauthorized))
-    }
-    Ok(ask(g, Read))
+    Ok(ask(g, caller, Read))
 }
 
 pub fn configure(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take change: Change,
 ) -> Result[Result[Status, Failure], Capacity] waits {
-    if caller.issuer != 2u8 || caller.subject != b"owner" {
-        return Ok(Error(Unauthorized))
-    }
-    Ok(ask(g, Edit(take change)))
+    Ok(ask(g, caller, Edit(take change)))
 }
 
-fn run(
+pub fn run(
     g: Grant,
     caller: runner.Caller,
     take input: Generation,
@@ -150,7 +162,7 @@ fn run(
     let Serve(_, calls) = view g else {
         return Error(Rejected("no provider grant"))
     }
-    if caller.issuer != 3u8
+    if caller.issuer != SESSION_ISSUER
         || !session_subject(caller.subject, b"agent:")
         || input.request.warm
         || list.is_empty(input.request.key) {
@@ -207,6 +219,8 @@ fn unconfirmed() -> lash.ModelFault {
 
 pub fn generate(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: Generation,
 ) -> Result[Result[lash.Answer, lash.ModelFault], Capacity] waits {

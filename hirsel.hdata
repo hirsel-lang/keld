@@ -1,7 +1,15 @@
 pkg_v1.Workspace(
-    apps: [("app.hirsel", "keld"), ("guestbook/app.hirsel", "guestbook")],
+    apps: [
+        ("app.hirsel", "keld"),
+        ("guestbook/app.hirsel", "guestbook"),
+        ("mosaic/app.hirsel", "mosaic"),
+        ("calendar/app.hirsel", "calendar"),
+    ],
     members: [
+        "os/access",
         "os/hub",
+        "calendar/place",
+        "mosaic/place",
         "os/installer",
         "agents/session",
         "agents/manager",
@@ -22,6 +30,15 @@ pkg_v1.Workspace(
         "tests/visitor",
     ],
     dependencies: Some([
+        (
+            "access",
+            Path(
+                package: "keld.hirsel.ai/access",
+                major: 1,
+                path: "os/access",
+                authority: [Dir, Args, Clock, Seed],
+            ),
+        ),
         ("offers", Path(package: "local/offers", major: 1, path: "agents/offers", authority: [])),
         (
             "inference",
@@ -38,17 +55,22 @@ pkg_v1.Workspace(
         ),
         (
             "codebase",
-            Path(package: "local/keld_codebase", major: 1, path: "dev/codebase/lib", authority: []),
+            Path(
+                package: "keld.hirsel.ai/codebase",
+                major: 1,
+                path: "dev/codebase/lib",
+                authority: [],
+            ),
         ),
         (
             "lash",
             Published(
                 package: "hirsel.ai/lash",
                 major: 2,
-                root: "sha256:598db8c73dde19975165f2baeae7083e380a16376e6cade28bf6fed93e3ee899",
+                root: "sha256:8f7bc4d0cfeed0747cd771d29c320bdc3562d932dd07da9f9ee46dd646dabee1",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/lash",
-                    rev: "e1615a2d4581709e29eb03272c151d83b2f462a6",
+                    rev: "2d923ee048b6178fe667b67691d95e5385bcb923",
                     dir: Some("harness"),
                 ),
                 authority: [Dir, Net, Clock, Random, Telemetry, Tasks, Secret, Cred, Places, Seed],

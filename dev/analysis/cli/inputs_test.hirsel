@@ -1,6 +1,6 @@
 fn verify(root: Dir, packages: Dir, kit: Dir, out: Stdout, label: String) -> u64 waits {
     let lock = result.unwrap(read_file(root, "hirsel.lock", 1048576))
-    let Ok(scope) = std.lock.inventory(lock, inventory.limits()) else {
+    let Ok(scope) = source.lock_inventory.inventory(lock, inventory.limits()) else {
         fail("invalid lock in \(label)")
     }
     let workspace = result.unwrap(collect(root, packages, scope, lock))
@@ -25,7 +25,7 @@ fn verify(root: Dir, packages: Dir, kit: Dir, out: Stdout, label: String) -> u64
         }
     }
     let rows = lock_rows(report.members)
-    if let Error(why) = std.lock.require_coverage(scope, "ws", [], Some(view rows)) {
+    if let Error(why) = source.lock_inventory.require_coverage(scope, "ws", [], Some(view rows)) {
         fail("incomplete or incorrect coverage for \(label): \(inventory_reason(why))")
     }
     assert(report.include_tests && string.byte_len(report.revision) == 64)
@@ -48,10 +48,10 @@ fn frozen_workspaces(source: Dir, packages: Dir, toolchain: Dir, out: Stdout) wa
 }
 
 @test
-fn frozen_inputs(source: Dir, packages: Dir) waits {
-    let lock = result.unwrap(read_file(source, "hirsel.lock", 1048576))
-    let scope = result.unwrap(std.lock.inventory(lock, inventory.limits()))
-    let inputs = result.unwrap(collect(source, packages, scope, lock))
+fn frozen_inputs(root: Dir, packages: Dir) waits {
+    let lock = result.unwrap(read_file(root, "hirsel.lock", 1048576))
+    let scope = result.unwrap(source.lock_inventory.inventory(lock, inventory.limits()))
+    let inputs = result.unwrap(collect(root, packages, scope, lock))
     assert(list.len(inputs.members) == list.len(scope.locals))
     assert(list.len(inputs.pins) == list.len(scope.pins))
     let mut hub = false
@@ -81,7 +81,7 @@ fn frozen_inputs(source: Dir, packages: Dir) waits {
         assert(string.byte_len(pin.root) == 64 && !list.is_empty(pin.content))
     }
     let library = "e34465d136afaa3c0b66703e28142328139feb6e74b9c109e479084640305692"
-    let archive = result.unwrap(read_file(source, "dev/analysis/cli/library.hpkg", 33554432))
+    let archive = result.unwrap(read_file(root, "dev/analysis/cli/library.hpkg", 33554432))
     let content = result.unwrap(archive_content(archive, library, 33554432))
     let size = list.len(content)
     assert(size > 0 && inventory.content_root(content) == library)
@@ -95,15 +95,15 @@ fn frozen_inputs(source: Dir, packages: Dir) waits {
     assert(result.is_err(archive_content(damaged, library, size)))
 }
 
-fn inventory_reason(e: std.lock.InventoryError) -> String {
+fn inventory_reason(e: source.lock_inventory.InventoryError) -> String {
     match view e {
-        std.lock.Document(_) => "unreadable lock document",
-        std.lock.MalformedGraph(why) => "malformed graph \(why)",
-        std.lock.Duplicate(why) => "duplicate \(why)",
-        std.lock.Missing(why) => "missing \(why)",
-        std.lock.Masked(why) => "masked \(why)",
-        std.lock.Unavailable(why) => "unavailable \(why)",
-        std.lock.Unexpected(why) => "unexpected \(why)",
-        std.lock.WrongIdentity(why) => "wrong identity \(why)",
+        source.lock_inventory.Document(_) => "unreadable lock document",
+        source.lock_inventory.MalformedGraph(why) => "malformed graph \(why)",
+        source.lock_inventory.Duplicate(why) => "duplicate \(why)",
+        source.lock_inventory.Missing(why) => "missing \(why)",
+        source.lock_inventory.Masked(why) => "masked \(why)",
+        source.lock_inventory.Unavailable(why) => "unavailable \(why)",
+        source.lock_inventory.Unexpected(why) => "unexpected \(why)",
+        source.lock_inventory.WrongIdentity(why) => "wrong identity \(why)",
     }
 }

@@ -1,4 +1,8 @@
 // The installed service and clients use the same typed operations and identities.
+pub const ISSUER: u8 = 6u8
+
+pub const SESSION_ISSUER: u8 = 3u8
+
 pub type Grant: send =
     Verify(runner.jwtbind.PublicGrant, Option[runner.jwtbind.PublicGrant])
     | Query(Sender[Work])
@@ -57,16 +61,18 @@ fn session_subject(subject: Bytes, prefix: Bytes) -> bool {
 }
 
 pub fn admitted(caller: runner.Caller) -> bool {
-    (caller.issuer == 2u8 && caller.subject == b"dev")
-        || (caller.issuer == 3u8 && session_subject(caller.subject, b"agent:"))
+    (caller.issuer == ISSUER && caller.subject == b"dev")
+        || (caller.issuer == SESSION_ISSUER && session_subject(caller.subject, b"agent:"))
 }
 
 pub fn installer(caller: runner.Caller) -> bool {
-    caller.issuer == 2u8 && caller.subject == b"installer"
+    caller.issuer == ISSUER && caller.subject == b"installer"
 }
 
 pub fn deposit(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: Chunk,
 ) -> Result[Result[bool, analysis.Failure], Capacity] waits {
@@ -91,6 +97,8 @@ pub fn deposit(
 
 pub fn deposit_toolchain(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: ToolchainChunk,
 ) -> Result[Result[bool, analysis.Failure], Capacity] waits {
@@ -115,6 +123,8 @@ pub fn deposit_toolchain(
 
 pub fn analyze(
     g: Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: Request,
 ) -> Result[Result[List[analysis.Answer], analysis.Failure], Capacity] waits {

@@ -169,7 +169,7 @@ pub fn valid_apps(apps: List[Installed]) -> bool {
         let p = view row.permission
         match row.route {
             Signed(url, entry) => {
-                let Some(peer) = codebase_endpoint(url) else {
+                let Some(peer) = service_endpoint(url) else {
                     return false
                 }
                 if peer.port == 0
@@ -493,6 +493,9 @@ pub fn invoke(
                         Ok(std.codec.decode(c, raw) ?=> |_| Storage)
                     },
                     Some(
+                        ArgumentLimit(_, size, maximum),
+                    ) => Ok(Denied("arguments use \(size) bytes, limit \(maximum)")),
+                    Some(
                         runner.triggers.BusinessError(..)
                             | runner.triggers.Raised(..)
                             | runner.triggers.OutOfTime(..)
@@ -545,6 +548,8 @@ pub fn triggers(w: Wired) -> runner.triggers.Entries {
 
 pub fn external(
     g: Grants,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     _caller: store.Caller,
     take work: (Binding, Invocation),
 ) -> Result[Outcome, Capacity] waits {

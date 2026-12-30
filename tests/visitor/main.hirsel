@@ -1,5 +1,5 @@
 const USAGE: String =
-    "usage: guestbook-visit HUB_ADDR HUB_NAME add|lose-answer ID_HEX TEXT | read AFTER | follow AFTER | limit KEY NEWEST|none < key"
+    "usage: guestbook-visit HUB_ADDR HUB_NAME EDGE_ADDR add|lose-answer ID_HEX TEXT | read AFTER | follow AFTER | limit KEY NEWEST|none < key"
 
 fn credential(input: Stdin) -> Result[Bytes, String] waits {
     let mut token: Bytes = list.with_capacity(4097u64)
@@ -13,10 +13,7 @@ fn credential(input: Stdin) -> Result[Bytes, String] waits {
 }
 
 fn json[T: codec + readable](value: T) -> Result[String, String] {
-    let format: std.json.Format[T] = std.json.typed() ?=> |_| "unsupported output"
-    let mut line = string.new()
-    std.json.push_typed(mut line, format, value) ?=> |_| "invalid output"
-    Ok(take line)
+    Ok(std.json.text(value) ?=> |_| "invalid output")
 }
 
 fn run(
@@ -33,7 +30,7 @@ fn run(
         let word = args.get(argv, i) ?=> |_| clone(USAGE)
         list.push(mut words, string.from(word))
     }
-    if list.len(words) < 4u64 {
+    if list.len(words) < 5u64 {
         return Error(USAGE)
     }
     let r = Reach(
@@ -43,32 +40,44 @@ fn run(
         random,
         hub: std.net.parse_addr(words[0]) ?=> |_| "invalid Hub address",
         hub_name: clone(words[1]),
+        edge: std.net.parse_addr(words[2]) ?=> |_| "invalid edge address",
         token: credential(input)?,
     )
     let app = find_app(r, b"guestbook")?
-    match (words[2], list.len(words)) {
-        ("add", 5u64) | ("lose-answer", 5u64) => {
-            let id = std.hex.decode_string(words[3]) ?=> |_| "invalid id"
+    match (words[3], list.len(words)) {
+        ("add", 6u64) | ("lose-answer", 6u64) => {
+            let id = std.hex.decode_string(words[4]) ?=> |_| "invalid id"
             let mut v = visit(r, app)?
-            let entry = guestbook.main.Entry(id: take id, text: clone(words[4]))
-            if words[2] == "lose-answer" {
+            let entry = guestbook.main.Entry(id: take id, text: clone(words[5]))
+            if words[3] == "lose-answer" {
                 let _ = call(mut v, guestbook.main.add_entry(), take entry)?
                 return Error("add answer discarded")
             }
             let at: u64 = call(mut v, guestbook.main.add_entry(), take entry)?
             json(at)
         },
-        ("read", 4u64) => {
-            let after = int.parse_uint(words[3], 10) ?=> |_| "AFTER is a number"
+        ("read", 5u64) => {
+            let after = int.parse_uint(words[4], 10) ?=> |_| "AFTER is a number"
             let mut v = visit(r, app)?
             let page: guestbook.main.Page = read(mut v, after)?
             json(page)
         },
-        ("follow", 4u64) => {
-            let mut after = int.parse_uint(words[3], 10) ?=> |_| "AFTER is a number"
+        ("follow", 5u64) => {
+            let mut after = int.parse_uint(words[4], 10) ?=> |_| "AFTER is a number"
+            let Error("the app refused this key") = direct(r, app.origin, b"unissued") else {
+                return Error("the app did not reject an unissued credential")
+            }
             let mut v = visit(r, app)?
             loop {
-                let page: guestbook.main.Page = read(mut v, after)?
+                let page = match read(mut v, after) {
+                    Ok(take seen) => take seen,
+                    Error(take why) => {
+                        let Error("the app refused this key") = visit(r, app) else {
+                            return Error("the app did not reject the withdrawn credential")
+                        }
+                        return Error(take why)
+                    },
+                }
                 after = page.from + list.len(page.lines)
                 if !list.is_empty(page.lines) {
                     stdout.write_line(out, json(page)?) ?=> |_| "cannot write"
@@ -76,14 +85,14 @@ fn run(
                 std.clock.sleep_ns(clock, 250000000u64)
             }
         },
-        ("limit", 5u64) => {
-            let newest = if words[4] == "none" {
+        ("limit", 6u64) => {
+            let newest = if words[5] == "none" {
                 None
             } else {
-                Some(int.parse_uint(words[4], 10) ?=> |_| "NEWEST is a number")
+                Some(int.parse_uint(words[5], 10) ?=> |_| "NEWEST is a number")
             }
             let mut v = visit(r, app)?
-            let rule = guestbook.main.Limit(key: clone(string.as_bytes(words[3])), newest)
+            let rule = guestbook.main.Limit(key: clone(string.as_bytes(words[4])), newest)
             let _: () = call(mut v, guestbook.main.limit_entry(), take rule)?
             Ok("limited")
         },

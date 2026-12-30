@@ -40,7 +40,7 @@ fn frozen_dependencies(
     request: compiler.DependencyRequest,
 ) -> Result[(compiler.EffectiveLock, analysis.Request), compiler.DependencyError] waits {
     let lock = compiler.effective_lock(c, request, true)?
-    let scope = std.lock.inventory(lock.content, inventory.limits())
+    let scope = source.lock_inventory.inventory(lock.content, inventory.limits())
         ?=> |_| DependencyRefusal(Rejected("Cannot inspect the selected workspace lock."))
     let mut members = workspace_members(scope)
     for file in request.files {

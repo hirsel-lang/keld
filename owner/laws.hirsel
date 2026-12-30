@@ -34,14 +34,14 @@ fn decode_hex(hex: String) -> String {
 
 @test
 fn public_verifier_only() {
-    let text = result.unwrap(exercise(["jwks", "hub"], fixture()))
+    let text = result.unwrap(exercise(["jwks", "compiler"], fixture()))
     assert(
         text
             == "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"local\",\"alg\":\"EdDSA\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}]}",
     )
     assert(std.jwt.public_len(result.unwrap(std.jwt.jwks_public(text))) == 1)
     let short = result.unwrap(secret.seal(b"short", "seed(ed25519)"))
-    assert(!result.is_ok(exercise(["hex", "hub", "admin"], short)))
+    assert(!result.is_ok(exercise(["hex", "compiler", "installer"], short)))
     let wrong = result.unwrap(secret.seal([0u8; 32], "mac"))
     assert(!result.is_ok(exercise(["jwks", "agent"], wrong)))
 }
@@ -49,22 +49,22 @@ fn public_verifier_only() {
 @test
 fn stock_credential_scoped_and_expiring() {
     let keys = result
-        .unwrap(std.jwt.jwks_public(result.unwrap(exercise(["jwks", "hub"], fixture()))))
-    let token = decode_hex(result.unwrap(exercise(["hex", "hub", "admin"], fixture())))
-    let jwt = result.unwrap(std.jwt.verify_jwt_public(token, rules("hub", 1899), keys))
+        .unwrap(std.jwt.jwks_public(result.unwrap(exercise(["jwks", "compiler"], fixture()))))
+    let token = decode_hex(result.unwrap(exercise(["hex", "compiler", "installer"], fixture())))
+    let jwt = result.unwrap(std.jwt.verify_jwt_public(token, rules("compiler", 1899), keys))
     assert(
         jwt.header.alg == EdDsa && jwt.header.kid == Some("local") && jwt.header.typ == Some("JWT"),
     )
-    assert(jwt.claims.iss == Some("keld") && jwt.claims.sub == Some("admin"))
+    assert(jwt.claims.iss == Some("keld") && jwt.claims.sub == Some("installer"))
     assert(
-        jwt.claims.aud == ["hub"]
+        jwt.claims.aud == ["compiler"]
             && jwt.claims.iat == Some(1000u64)
             && jwt.claims.exp == Some(1900u64),
     )
-    let Error(Expired) = std.jwt.verify_jwt_public(token, rules("hub", 1900), keys) else {
+    let Error(Expired) = std.jwt.verify_jwt_public(token, rules("compiler", 1900), keys) else {
         fail("expiry")
     }
-    let Error(NotYetValid) = std.jwt.verify_jwt_public(token, rules("hub", 999), keys) else {
+    let Error(NotYetValid) = std.jwt.verify_jwt_public(token, rules("compiler", 999), keys) else {
         fail("future")
     }
     let Error(
@@ -73,14 +73,17 @@ fn stock_credential_scoped_and_expiring() {
         fail("audience")
     }
     let other = result.unwrap(secret.seal([1u8; 32], "seed(ed25519)"))
-    let wrong = result.unwrap(std.jwt.jwks_public(result.unwrap(exercise(["jwks", "hub"], other))))
-    let Error(BadSignature) = std.jwt.verify_jwt_public(token, rules("hub", 1000), wrong) else {
+    let wrong = result
+        .unwrap(std.jwt.jwks_public(result.unwrap(exercise(["jwks", "compiler"], other))))
+    let Error(
+        BadSignature,
+    ) = std.jwt.verify_jwt_public(token, rules("compiler", 1000), wrong) else {
         fail("wrong key")
     }
 }
 
 @test
-fn browser_credentials_are_compact_and_single_audience() {
+fn service_credentials_are_compact_and_single_audience() {
     for (
         aud,
         sub,
@@ -122,7 +125,8 @@ fn no_defaults_or_arbitrary_claims() {
     ] = [
         ["hex"],
         ["jwks", "unknown"],
-        ["jwks", "hub", "admin"],
+        ["jwks", "hub"],
+        ["hex", "hub", "admin"],
         ["compact", "hub", "admin"],
         ["compact", "compiler", "installer"],
         ["hex", "hub", "reader"],
@@ -132,7 +136,7 @@ fn no_defaults_or_arbitrary_claims() {
         ["hex", "accounts", "personal"],
         ["jwks", "mosaic"],
         ["hex", "codebase", "reader:other"],
-        ["hex", "hub", "admin", "3600"],
+        ["hex", "compiler", "installer", "3600"],
         ["hex", "agent-mcp"],
         ["compact", "agent-mcp", "s1"],
         ["hex", "agent-mcp", ""],
@@ -142,188 +146,4 @@ fn no_defaults_or_arbitrary_claims() {
     for words in rejected {
         assert(option.is_none(parse(words)))
     }
-}
-
-@test
-fn browser_profiles_separate_origins_and_roles() {
-    let conversation = option
-        .unwrap(profile([
-        "profile",
-        "conversation",
-        "https://ui.test",
-        "wss://agent.test/hirsel",
-        "wss://accounts.test/hirsel",
-    ]))
-    assert(conversation.connections[0].credential.subject == "personal")
-    assert(conversation.connections[1].credential.subject == "viewer")
-    let dev = option
-        .unwrap(profile([
-        "profile",
-        "dev",
-        "http://localhost:3000",
-        "ws://p.localhost:4411/hirsel",
-    ]))
-    assert(dev.connections[0].credential.subject == "reader:dev")
-    for url in [
-        "ws://external.test/hirsel",
-        "wss://ui.test/hirsel",
-        "wss://x.test/hirsel?x",
-        "wss://z@x.test/hirsel",
-        "wss://x.test:0/hirsel",
-        "wss://x.test/other",
-        "wss://ui.test:443/hirsel",
-    ] {
-        assert(option.is_none(profile(["profile", "accounts", "https://ui.test", clone(url)])))
-    }
-    assert(option
-        .is_none(profile([
-        "profile",
-        "conversation",
-        "https://ui.test",
-        "wss://x.test/hirsel",
-        "wss://x.test/hirsel",
-    ])))
-    assert(option
-        .is_none(profile(["profile", "conversation", "https://ui.test", "wss://x.test/hirsel"])))
-    assert(option
-        .is_none(profile(["profile", "dev", "http://external.test", "wss://x.test/hirsel"])))
-}
-
-@test
-fn linked_views_do_not_add_authority() {
-    let dev = option
-        .unwrap(profile([
-        "profile",
-        "dev",
-        "https://dev.test",
-        "wss://source.test/hirsel",
-        "--conversation",
-        "https://conversation.test",
-        "--project",
-        "Example",
-    ]))
-    assert(list.len(dev.connections) == 1 && dev.connections[0].credential.subject == "reader:dev")
-    assert(
-        profile_header(dev)
-            == "{\"version\":1,\"browser\":\"https://dev.test\",\"conversationView\":\"https://conversation.test\",\"project\":\"Example\"",
-    )
-    let owner = option
-        .unwrap(profile([
-        "profile",
-        "dev-owner",
-        "https://dev.test",
-        "wss://source.test/hirsel",
-        "wss://compiler.test/hirsel",
-        "--conversation",
-        "https://conversation.test",
-    ]))
-    assert(owner.app == "dev" && owner.connections[0].credential.subject == "owner")
-    assert(owner.connections[1].credential.audience == "compiler")
-    let conversation = option
-        .unwrap(profile([
-        "profile",
-        "conversation",
-        "https://conversation.test",
-        "wss://agent.test/hirsel",
-        "wss://payer.test/hirsel",
-        "--project",
-        "Keld",
-        "--surface",
-        "https://surface.test",
-        "--accounts",
-        "https://accounts.test",
-    ]))
-    assert(
-        list.len(conversation.connections) == 2
-            && conversation.connections[1].credential.subject == "viewer",
-    )
-    assert(string.contains(
-        profile_header(conversation),
-        "\"surfaceView\":\"https://surface.test\"",
-    ))
-    let rejected: List[
-        List[String],
-    ] = [
-        ["wss://compiler.test/hirsel"],
-        ["--surface", "https://conversation.test"],
-        ["--conversation", "https://dev.test"],
-        ["--conversation", "https://source.test"],
-        ["--conversation", "https://other.test/?token=bad"],
-        ["--conversation", "https://other.test", "--conversation", "https://second.test"],
-        ["--project", "bad\nname"],
-        ["--project"],
-    ]
-    for extra in rejected {
-        let mut words: List[
-            String,
-        ] = ["profile", "dev", "https://dev.test", "wss://source.test/hirsel"]
-        for word in extra {
-            list.push(mut words, clone(word))
-        }
-        assert(option.is_none(profile(words)))
-    }
-}
-
-fn codebase_profile(view_name: String, extra: List[String]) -> Option[Profile] {
-    let mut args: List[
-        String,
-    ] = ["profile", clone(view_name), "https://ui.test", "wss://source.test/hirsel"]
-    for word in extra {
-        list.push(mut args, clone(word))
-    }
-    profile(args)
-}
-
-@test
-fn essentials_profiles_bind_one_view_and_explicit_review_authority() {
-    for (
-        view_name,
-        app,
-        role,
-        flag,
-        field,
-    ) in [
-        ("inbox", "inbox", "reader:dev", "--surface", "surfaceView"),
-        ("surface", "surface", "reader:dev", "--conversation", "conversationView"),
-        ("surface-owner", "surface", "owner", "--conversation", "conversationView"),
-    ] {
-        let p = option.unwrap(codebase_profile(view_name, []))
-        assert(list.len(p.connections) == 1)
-        let req = view p.connections[0].credential
-        assert(req.audience == "codebase" && req.subject == role && req.output == Compact)
-        assert(
-            profile_header(p)
-                == "{\"version\":1,\"browser\":\"https://ui.test\",\"app\":\"\(app)\",\"project\":\"Keld\"",
-        )
-        let browser = option
-            .unwrap(codebase_profile(
-            view_name,
-            [clone(flag), "https://other.test", "--project", "Example"],
-        ))
-        assert(
-            list.len(browser.connections) == 1 && browser.connections[0].credential.subject == role,
-        )
-        assert(
-            profile_header(browser)
-                == "{\"version\":1,\"browser\":\"https://ui.test\",\"app\":\"\(app)\",\"\(field)\":\"https://other.test\",\"project\":\"Example\"",
-        )
-        assert(option.is_none(codebase_profile(view_name, [clone(flag), "https://source.test"])))
-        assert(option.is_none(codebase_profile(view_name, ["wss://compiler.test/hirsel"])))
-    }
-    assert(option.is_none(codebase_profile("inbox-owner", [])))
-    assert(option
-        .is_none(codebase_profile("inbox", ["--conversation", "https://conversation.test"])))
-    let accounts = option
-        .unwrap(profile([
-        "profile",
-        "accounts",
-        "https://ui.test",
-        "wss://payer.test/hirsel",
-        "--conversation",
-        "https://conversation.test",
-    ]))
-    assert(string.contains(
-        profile_header(accounts),
-        "\"conversationView\":\"https://conversation.test\"",
-    ))
 }

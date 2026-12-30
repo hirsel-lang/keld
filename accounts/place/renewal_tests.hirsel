@@ -148,8 +148,7 @@ fn generation_disconnect_during_renewal(dir: Dir, tasks: Tasks) waits {
     let waiting = pending(tasks, g, offer, b"first")
     result.unwrap(channel.receive(starts))
     let disconnect = inference.main.Change(expected: offer.generation, action: Disconnect)
-    let off = result
-        .unwrap(result.unwrap(inference.main.configure(g, generation_owner(), take disconnect)))
+    let off = result.unwrap(inference.main.ask(g, generation_owner(), Edit(take disconnect)))
     assert(off.state == Disconnected)
     result.unwrap(channel.send(reply, successor()))
     let Error(Rejected("account changed")) = result.unwrap(task.join(take waiting)) else {

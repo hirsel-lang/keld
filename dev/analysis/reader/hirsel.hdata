@@ -4,5 +4,8 @@ pkg_v1.Package(
     min_hirsel: "0.6.0",
     charge: ChargeV1,
     sources: [("inventory.hirsel", "inventory")],
-    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    dependencies: [
+        ("source", Toolchain(package: "source", major: 1, authority: [])),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+    ],
 )

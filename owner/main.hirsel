@@ -8,9 +8,6 @@ type Request {
 
 // These are the installed owner identities. No free-form claims or lifetime.
 fn allowed(aud: String, sub: String, output: Output) -> bool {
-    if aud == "hub" {
-        return sub == "admin" && output == Hex
-    }
     if aud == "accounts" {
         return sub == "viewer" || sub == "owner"
     }
@@ -47,8 +44,7 @@ fn parse(words: List[String]) -> Option[Request] {
     let aud = view words[1]
     if words[0] == "jwks" && count == 2 {
         // Session trust is verifier-only here. Only Agents signs for its sessions.
-        if aud == "hub"
-            || aud == "agent"
+        if aud == "agent"
             || aud == "accounts"
             || aud == "compiler"
             || aud == "codebase"
@@ -127,7 +123,7 @@ fn run(
     random: Random,
 ) -> Result[(), String] waits {
     let mut words: List[String] = list.new()
-    if args.len(argv) <= 11 {
+    if args.len(argv) <= 3 {
         for i in 0u64 .. args.len(argv) {
             let word = option.unwrap(args.get(argv, i))
             if string.byte_len(word) > 256 {
@@ -136,17 +132,9 @@ fn run(
             list.push(mut words, string.from(word))
         }
     }
-    if let Some(p) = profile(words) {
-        if stdout.is_terminal(out) || !stdin.is_terminal(input) || !stderr.is_terminal(err) {
-            return Error("Profiles require a private terminal and redirected output.")
-        }
-        let text = issue_profile(p, input, err, clock, random)?
-        stdout.write_line(out, text) ?=> |_| "Output failed."
-        return Ok(())
-    }
     let Some(request) = parse(words) else {
         return Error(
-            "Usage: jwks SERVICE | hex AUDIENCE SUBJECT | compact AUDIENCE SUBJECT | hex agent-mcp NAME | profile VIEW ORIGIN WIRE [WIRE] [--project NAME] [--surface ORIGIN] [--conversation ORIGIN] [--accounts ORIGIN]",
+            "Usage: jwks SERVICE | hex AUDIENCE SUBJECT | compact AUDIENCE SUBJECT | hex agent-mcp NAME",
         )
     }
     if request.output != Jwks && stdout.is_terminal(out) {

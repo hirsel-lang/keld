@@ -35,9 +35,10 @@ const PEER: String =
     #|  echo +memory +pids >"$p/cgroup.subtree_control"
     #|  mkdir "$p/peer"
     #|  python3 -c "import os,sys; os.setxattr(sys.argv[1], \"user.delegate\", b\"1\")" "$p/peer"
+    #|  resolver=$(readlink -f /etc/resolv.conf)
     #|  exec bwrap --die-with-parent --new-session --unshare-pid --unshare-user --uid 0 --gid 0 --cap-drop ALL \
     #|    --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
-    #|    --dev /dev --proc /proc --ro-bind /etc /etc --ro-bind /sys /sys --bind "$p/peer" "$p/peer" \
+    #|    --dev /dev --proc /proc --ro-bind /etc /etc --ro-bind "$resolver" "$resolver" --ro-bind /sys /sys --bind "$p/peer" "$p/peer" \
     #|    --bind "$PWD" /job --bind "$PWD/credentials" /var/lib/hirsel-credentials --bind "$1" "$1" --ro-bind "$2" /kit \
     #|    --ro-bind /proc/loadavg /job/state/fleet/loadavg --ro-bind /proc/meminfo /job/state/fleet/meminfo \
     #|    --ro-bind /proc/pressure/cpu /job/state/fleet/cpu-pressure --clearenv \

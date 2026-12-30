@@ -1,5 +1,5 @@
 const idle = new Set(["Connecting", "Backoff"]);
-const refusals = new Set(["CredentialNeeded", "ConnectDenied", "BindingRevoked"]);
+const refusals = new Set(["CredentialNeeded", "ConnectDenied", "Unbound", "BindingRevoked"]);
 export const encoder = new TextEncoder();
 export const decoder = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
 
@@ -44,6 +44,7 @@ export const ref = x => ({rev: hex(x.rev), generation: count(x.generation)});
 export const guard = x => ({rev: digest(x.rev), generation: word(x.generation)});
 
 function refusal(reason) {
+  if (reason === "denied") return problem("forbidden", "Your key does not open this.");
   switch (reason?.tag) {
     case "Forbidden": case "Unauthorized": case "Denied":
       return problem("forbidden", "Your key does not open this.");
@@ -193,15 +194,15 @@ export class Wire {
 }
 
 // `describe` is what the Place says about itself, so a page needs no code generated for it.
-// The host fronts an installed app, which makes its connection a managed one.
-export async function connect(url, describe, key, managed = false) {
-  const [{Client}, {MemoryStorage}, {bindDynamic, decodeDescribe}] = await Promise.all([
-    import("../sdk/client/live.js"), import("../sdk/client/memory.js"), import("../sdk/client/dynamic.js"),
+export async function connect(url, describe, key) {
+  const [{Client, bindDynamic, decodeDescribe}, {MemoryStorage}] = await Promise.all([
+    import("../sdk/client/live.js"), import("../sdk/client/memory.js"),
   ]);
   const description = decodeDescribe(describe);
   const {identity, kinds, wants, stubs} = description;
   const client = await Client.open({
-    url, managed, storage: new MemoryStorage(), credential: async () => encoder.encode(key), identity, kinds, wants, stubs,
+    url, storage: new MemoryStorage(), credential: async () => typeof key === "string" ? encoder.encode(key) : key,
+    identity, kinds, wants, stubs,
   });
   let deadline, off;
   try {

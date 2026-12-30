@@ -6,10 +6,7 @@ pub fn main(
     tasks: Tasks,
     args: Args,
     apps: places.Places,
-    agents: places.Places,
-    sessions: places.Places,
-    compilers: places.Places,
-    accounts: places.Places,
+    net: Net,
     errors: Stderr,
 ) -> Result[(), Exit] waits {
     let Some(
@@ -23,7 +20,7 @@ pub fn main(
     )? else {
         return Ok(())
     }
-    let _ = (web, apps, agents, sessions, compilers, accounts, errors)
+    let _ = (web, apps, net, errors)
     // The host prepares an update without the Hub's own launch words.
     let own = std.http_origin.native_origin()
     runner.store_hosted(setup(dir, clock, random, tasks, args, take own)?, args)
@@ -37,28 +34,15 @@ fn serve(
     tasks: Tasks,
     args: Args,
     apps: places.Places,
-    agents: places.Places,
-    sessions: places.Places,
-    compilers: places.Places,
-    accounts: places.Places,
+    net: Net,
     errors: Stderr,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
-    // The host requires this parameter because the agent manager creates sessions.
-    // The startup plan never names it, so no Hub entry can use it.
-    let _ = sessions
-    let services: List[
-        Service,
-    ] = [
-        Service(name: "agent", pool: agents),
-        Service(name: "compiler", pool: compilers),
-        Service(name: "accounts", pool: accounts),
-    ]
     let first = launch(args)?
     let own = std.http_origin.origin_policy([string.from(first.address)], false)
         ?=> |_| Exit(status: 2u8)
     let base = setup(dir, clock, random, tasks, args, take own)?
-    let mut running = start(take first, web, clock, random, tasks, errors, apps, take services)?
+    let mut running = start(take first, web, clock, random, tasks, errors, apps, net)?
     let inputs = option.unwrap(replace(mut running.inputs, None))
     runner.serve_checked(entry, args, take base, code.describe(provide), take inputs, None)
 }

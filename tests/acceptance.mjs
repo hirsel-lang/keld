@@ -45,7 +45,9 @@ async function frozen(home) {
   const holding = pattern => Object.entries(found.requested_grants)
     .filter(([, grants]) => grants.some(grant => pattern.test(grant))).map(([key]) => key);
   assert.deepEqual(holding(/^Places/), ["hub"], "only the Hub creates Places");
-  assert.deepEqual(holding(/^(Net|Secret)/), [], "nothing holds a network or a secret");
+  assert.deepEqual(holding(/^Net/), ["hub"], "only the Hub may open a private Wire link");
+  assert.deepEqual(holding(/^Seed/), ["apps"], "apps receive their own controller and browser origin");
+  assert.deepEqual(holding(/^Secret/), [], "no app inherits a provider secret");
   assert.deepEqual(Object.entries(found.grant_resolution).filter(([, [state]]) => state !== "Resolved"), []);
 }
 

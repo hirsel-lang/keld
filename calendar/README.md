@@ -1,50 +1,41 @@
 # Calendar
 
-Pack from this directory with `hirsel pack app.hirsel -o calendar.hpkg --frozen`.
-The App has one hosted Process member, `calendar`, and one Runner interface,
-`agenda`. It has no browser surface, wire credential binder or embedded keys.
-The installing host supplies the member recipe and normal App consent. Discover
-each operation from the current permission projection for this installation.
-Bind the exact key, interface and operation identity. Never select by ordinal.
+Calendar runs as an installed Place. From the Keld workspace root, pack
+`calendar/app.hirsel` and install member `calendar` using the
+[Hub installer](../os/API.md#install-an-app). It has a Wire endpoint and
+no page of its own.
 
-## Owner and recipient
+## Share a calendar
 
-1. Give Ben alone the create and subscription offers. His first successful
-   `calendar.create` pins the Runner caller for the calendar in the same commit
-   as event 1. Restrict create before the first call. The receiver cannot infer
-   who owns a blank installation. Subsequent changes require that same caller
-   and a Runner-bound transaction grant.
-2. Give Jo's key only the `calendar.read` offer. For Ben's subscription
-   change, use the subject from Jo's authenticated Runner caller,
-   `runner.permission_caller(context).subject`.
-3. Start Jo's cursor at zero. Request the next event for each delivery. A live
-   host selection and a stored reader entry are both required. The query checks
-   the reader and event in one snapshot and exposes no raw table slots. This is
-   a pull subscription. Each host invocation returns a single answer.
-4. To withdraw, remove the reader through Ben's subscription operation and
-   revoke the read grant for Jo's key. Keep withdrawal pending until both are
-   acknowledged. After removal, every cursor returns a denial, including one
-   saved before removal. Create a new event and check its title through Ben's
-   own read. Reopening a Store preserves the removal. A restored older Store
-   still needs the new birth its host assigns.
+1. Give Ben the entries `main/create`, `main/subscription` and `main/read`.
+   Restrict create access before the first event. The first successful
+   creation saves the key's name as the owner in the same commit as event 1.
+2. Give Jo `main/read` on Calendar. Ben then enables Jo with a subscription
+   change. The map key is the UTF-8 bytes of Jo's exact Keld key name.
+   The query checks both the Keld rule and the calendar's reader list.
+3. Start Jo's cursor at zero. Advance by one on `Some`, retain the cursor on
+   `None` and stop on `Error`. Events arrive in creation order.
+4. To withdraw Calendar access, Ben disables Jo's name. Subsequent reads
+   fail at every cursor, including cursors saved before withdrawal. The Hub
+   can also withdraw the key entirely. Replacing a key with another under
+   the same name preserves the reader setting.
 
-| Checked key | Input | Reply |
+| Entry | Input | Answer |
 | --- | --- | --- |
-| `calendar.create` | One-entry `Map[u64, String]` from UTC Unix milliseconds to a nonblank title of at most 512 UTF-8 bytes | Recovered `Result[u64, String]` with the new one-based event number |
-| `calendar.subscription` | One-entry `Map[Bytes, bool]` from the 32-byte Runner subject to enabled or disabled | Recovered `Result[bool, String]` with the resulting setting |
-| `calendar.read` | `u64` count of events already consumed, in creation order | Query value `Result[Option[Map[u64, String]], String]`. Advance by one on `Some`, retain the cursor on `None`, stop on `Error` |
+| `main/create` | One-entry `Map[u64, String]` from UTC Unix milliseconds to a nonblank title of at most 512 UTF-8 bytes | Recovered `Result[u64, String]` with the one-based event number |
+| `main/subscription` | One-entry `Map[Bytes, bool]` from a key name to enabled or disabled | Recovered `Result[bool, String]` with the resulting setting |
+| `main/read` | `u64` count of events already consumed | Query value `Result[Option[Map[u64, String]], String]` |
 
-Retry an uncertain write with the original host request identity. A new
-request can create another event with the same time and title.
+Retry an uncertain write with the original caller, stream and position.
+A new request can create another event with the same time and title.
 
-## Receiver law
+## Check
 
 ```sh
-hirsel test place --all --exact local/calendar@1/main/read_only_until_withdrawal --frozen --grant Tasks --test-timeout 300
+hirsel test --all calendar/place --exact local/calendar@1/main/read_only_until_withdrawal --frozen --grant Tasks --package-store "$STORE"
 ```
 
-The law joins the checked offers to Runner's description and exercises the
-Store operations with caller fixtures across power cuts. It checks refusal
-of an unbound create, invokes the owner mutation bodies directly without
-minting grants, and reads through the registered query function.
-Transport and host consent are outside this law.
+The test exercises the registered operation bodies over a Store across
+simulated power cuts. It checks owner-only writes, reader withdrawal and
+reopening. The [two-machine check](../tests/two-hosts/README.md) covers
+the shared Wire binder with Guestbook.

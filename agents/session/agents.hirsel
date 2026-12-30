@@ -1,5 +1,7 @@
 // How this session reaches its owner's other agents. The manager keeps them all, so every
 // request goes there, signed with this agent's own name.
+pub const TENANT_ISSUER: u8 = 6u8
+
 const AGENTS_MS: u32 = 25000u32
 
 const AGENTS_TRIES: u64 = 2u64
@@ -18,7 +20,7 @@ pub type AgentsAsk: codec + send {
 // The manager depends on this package, so its entry is named here in full: kind, path,
 // parameters and result. A law in the manager's tests compares the two.
 const AGENTS_ENTRY: String =
-    "\x03local%2Fagent_manager@1/main/agents(local%2Fagent_manager@1/main/Grants,store@1/store/Caller,take local%2Fagent_session@1/agent/AgentsAsk)waits->core@1/core/Result[core@1/core/Result[core@1/core/List[u8],hirsel%2Eai%2Flash@2/lash/Fault],core@1/core/Capacity]"
+    "\x03local%2Fagent_manager@1/main/agents(local%2Fagent_manager@1/main/Grants,store@1/store/Reader,store@1/store/Snapshot,store@1/store/Caller,take local%2Fagent_session@1/agent/AgentsAsk)waits->core@1/core/Result[core@1/core/Result[core@1/core/List[u8],hirsel%2Eai%2Flash@2/lash/Fault],core@1/core/Capacity]"
 
 pub fn agents_entry() -> runner.client.Callee[AgentsAsk, Result[Bytes, lash.Fault]] {
     let ca: std.codec.Codec[AgentsAsk] = std.codec.of()
@@ -37,7 +39,7 @@ pub fn agents_entry() -> runner.client.Callee[AgentsAsk, Result[Bytes, lash.Faul
 fn own_name(g: Grants) -> Option[String] {
     let id = lash.launched_identity(view g.place_session?)
     let mut personal: Bytes = list.new()
-    let owner = store.Caller(issuer: 2u8, subject: b"personal")
+    let owner = store.Caller(issuer: TENANT_ISSUER, subject: b"personal")
     if result.is_err(runner.caller_key(owner, mut personal)) || id.tenant != personal {
         return None
     }

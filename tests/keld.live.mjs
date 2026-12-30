@@ -48,7 +48,7 @@ try {
   await activate(mine, "Add sketch");
   await activate(mine, "Make key");
   await control(mine, "Copy key").waitFor();
-  const key = await mine.getByText(/^[A-Za-z0-9]{28,32}$/).textContent();
+  const key = await mine.getByText(/^[A-Za-z0-9_-]{32}$/).textContent();
 
   step = "open only what the key opens";
   const theirs = await enter(key);

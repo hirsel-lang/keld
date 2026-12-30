@@ -3,7 +3,7 @@ pub const ISSUER_JWKS: String = "{\"keys\":[]}"
 // The key the sessions sign with.
 pub const SESSION_JWKS: String = "{\"keys\":[]}"
 
-type Links: codec {
+type Links: codec + buildable {
     origin: String,
     accounts: String,
     project: Option[session.agent.Project],

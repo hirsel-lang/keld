@@ -171,7 +171,7 @@ export class Codebase {
 }
 
 export async function openCodebase(keld) {
-  const client = new Codebase(await keld.open("codebase"), keld.opens("codebase", "land"));
+  const client = new Codebase(await keld.open("codebase"), keld.opens("codebase", "codebase/land"));
   try { return await client.open(); }
   catch (error) {
     await client.close();

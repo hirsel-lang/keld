@@ -499,8 +499,42 @@ fn attempt(
     }
 }
 
+fn share(mut db: store.Db, h: Tables) -> Result[(), String] waits {
+    let outcome = store.run(
+        mut db,
+        None,
+        store.copy_env(h),
+        fn(mut tx: store.Tx, t: Tables) -> Result[(), String] {
+            let mut rules: Map[Bytes, access.Rule] = map.new()
+            let sketch = access.Rule(
+                name: "Jo",
+                rights: Listed(["mosaic/board", "mosaic/sketch", "mosaic/undo"]),
+            )
+            let reader = access.Rule(
+                name: "Ben",
+                rights: Listed(["mosaic/board", "mosaic/export_drawing"]),
+            )
+            map.insert(mut rules, access.digest(b"Jo"), take sketch)
+            map.insert(mut rules, access.digest(b"Ben"), take reader)
+            map.insert(mut rules, access.digest(b"Ada"), access.Rule(name: "Ada", rights: Whole))
+            let issuer = store.Caller(issuer: 4u8, subject: b"hub")
+            access.synchronize(
+                mut tx,
+                t.book,
+                issuer,
+                access.Update(serial: 1u64, valid_until: 5000u64, rules: take rules),
+            )
+        },
+    )
+        ?=> |_| "cannot install rules"
+    let Committed(_) = take outcome else {
+        return Error("rules refused")
+    }
+    Ok(())
+}
+
 fn visit(mut db: store.Db, t: Tables, actor: Bytes, take op: Attempt) -> Observed waits {
-    let caller = store.Caller(issuer: 3u8, subject: clone(actor))
+    let caller = store.Caller(issuer: 3u8, subject: access.digest(actor))
     let tried = result
         .unwrap(store.run(
         mut db,
@@ -555,6 +589,16 @@ fn sketches_stay_small_replay_once_and_copy_out(tasks: Tasks) -> Result[(), Stri
         let h = store.bind_declaration(mut db, mode, schema) ?=> |_| "schema"
         source = Some(store.identity(db))
         if phase == 0 {
+            share(mut db, h)?
+            let Denied(Denied) = visit(mut db, h, jo, Full(strip(1, 1))) else {
+                return Error("sketcher could paint")
+            }
+            let Denied(Denied) = visit(mut db, h, ben, Small(strip(1, 1))) else {
+                return Error("reader could draw")
+            }
+            let Denied(Denied) = visit(mut db, h, jo, History(0)) else {
+                return Error("sketcher read history")
+            }
             let Denied(Invalid(why)) = visit(mut db, h, jo, Small(strip(1, 17))) else {
                 return Error("stroke bound")
             }
@@ -624,6 +668,7 @@ fn sketches_stay_small_replay_once_and_copy_out(tasks: Tasks) -> Result[(), Stri
     let mut db = result.unwrap(store.memory(clock, random, options))
     assert(Some(store.identity(db)) != source)
     let h = store.bind_declaration(mut db, Migrate, schema) ?=> |_| "new schema"
+    share(mut db, h)?
     let Image(empty) = visit(mut db, h, owner, Pull) else {
         return Error("blank")
     }

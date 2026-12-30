@@ -1,7 +1,7 @@
 // An opt-in integration law. The local model only chooses which tools to call.
 // The real session reads, changes, checks and proposes through two other Places,
 // each admitting the short-lived tickets this session signs with its own seed.
-type Links: codec {
+type Links: codec + buildable {
     codebase: String,
     compiler: String
 }
@@ -10,19 +10,22 @@ type Links: codec {
 // Accounts route is a closed local placeholder.
 const ACCOUNTS: String = "ws://accounts.localhost:1/hirsel"
 
-fn proposed_tests(opened: String, hub: String, desktop: String) -> Result[String, String] {
+const AUTHOR_PROMPT: String =
+    "Test overrides without a default and read-only project access. Check and propose the change."
+
+fn proposed_tests(opened: String, hub: String, project: String) -> Result[String, String] {
     let extra_hub =
         "\n@test\nfn rejects_overrides_without_a_default() {\n    let mut fates = places.Fates(all: None, entries: [])\n    list.push(mut fates.entries, places.EntryFate(path: b\"app/edit\", fate: Release))\n    assert(!explicit(fates))\n    fates.all = Some(Cancel)\n    assert(explicit(fates))\n}\n"
-    let extra_desktop =
-        "\n@test\nfn private_profiles_are_never_static_files() {\n    for path in [b\"/profile.json\", b\"/session.json\", b\"/bindings/profile.json\"] {\n        let None = asset(path) else {\n            fail(\"a connection file is not a public asset\")\n        }\n    }\n}\n"
+    let extra_project =
+        "\n@test\nfn session_readers_cannot_land() {\n    let reader = store.Caller(issuer: codebase.auth.SESSION_ISSUER, subject: b\"reader:0011223344556677889900112233445566778899\")\n    assert(codebase.auth.can_read(reader))\n    assert(!codebase.auth.can_write(reader))\n    assert(!codebase.auth.can_land(reader))\n}\n"
     let input = WriteArgs(
         change: "agent-laws",
         expected: clone(opened),
         files: [
             FileText(path: "os/hub/laws.hirsel", text: "\(hub)\(extra_hub)", executable: false),
             FileText(
-                path: "dev/desktop/place/tests.hirsel",
-                text: "\(desktop)\(extra_desktop)",
+                path: "dev/codebase/place/laws.hirsel",
+                text: "\(project)\(extra_project)",
                 executable: false,
             ),
         ],
@@ -34,12 +37,7 @@ fn proposed_tests(opened: String, hub: String, desktop: String) -> Result[String
     Ok(take body)
 }
 
-fn checked_reply(
-    text: String,
-    expected: u64,
-    directory: String,
-    identity: String,
-) -> Result[(), String] {
+fn checked_reply(text: String, expected: u64) -> Result[(), String] {
     let f: std.json.Format[
         Result[List[analysis.Answer], analysis.Failure],
     ] = std.json.typed() ?=> |_| "answer format"
@@ -56,7 +54,17 @@ fn checked_reply(
     if list.len(batch) != 1 {
         return Error("expected one diagnostics reply")
     }
-    checked_members(batch[0], expected, directory, identity)
+    for (
+        directory,
+        identity,
+    ) in [
+        ("ws/os/hub", "local/hub@1"),
+        ("ws/dev/codebase/place", "local/codebase_place@1"),
+        ("ws/mosaic/place", "keld.hirsel.ai/mosaic@1"),
+    ] {
+        checked_members(batch[0], expected, directory, identity)?
+    }
+    Ok(())
 }
 
 fn checked_members(
@@ -97,7 +105,7 @@ fn checked_members(
 @test
 fn author_requires_covered_package() {
     let row = analysis.MemberResult(
-        directory: "ws/place",
+        directory: "ws/mosaic/place",
         identity: "keld.hirsel.ai/mosaic@1",
         coverage: Complete,
         diagnostics: [],
@@ -114,28 +122,28 @@ fn author_requires_covered_package() {
         sites: [],
         authority: None,
     )
-    let Ok(()) = checked_members(report, 1, "ws/place", "keld.hirsel.ai/mosaic@1") else {
+    let Ok(()) = checked_members(report, 1, "ws/mosaic/place", "keld.hirsel.ai/mosaic@1") else {
         fail("complete")
     }
-    let Error(_) = checked_members(report, 1, "ws/place", "local/desktop@1") else {
+    let Error(_) = checked_members(report, 1, "ws/mosaic/place", "local/codebase_place@1") else {
         fail("wrong package")
     }
     report.include_tests = false
-    let Error(_) = checked_members(report, 1, "ws/place", "keld.hirsel.ai/mosaic@1") else {
+    let Error(_) = checked_members(report, 1, "ws/mosaic/place", "keld.hirsel.ai/mosaic@1") else {
         fail("tests excluded")
     }
     report.include_tests = true
     report.members[0].dropped = 1
-    let Error(_) = checked_members(report, 1, "ws/place", "keld.hirsel.ai/mosaic@1") else {
+    let Error(_) = checked_members(report, 1, "ws/mosaic/place", "keld.hirsel.ai/mosaic@1") else {
         fail("truncated")
     }
     report.members[0].dropped = 0
     report.members[0].coverage = Partial("missing dependency")
-    let Error(_) = checked_members(report, 1, "ws/place", "keld.hirsel.ai/mosaic@1") else {
+    let Error(_) = checked_members(report, 1, "ws/mosaic/place", "keld.hirsel.ai/mosaic@1") else {
         fail("partial")
     }
     report.members = [clone(row), clone(row)]
-    let Error(_) = checked_members(report, 2, "ws/place", "keld.hirsel.ai/mosaic@1") else {
+    let Error(_) = checked_members(report, 2, "ws/mosaic/place", "keld.hirsel.ai/mosaic@1") else {
         fail("duplicate")
     }
 }
@@ -175,13 +183,17 @@ fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         let rev = hex_of(head)
         list.push(
             mut calls,
+            ask("lock", "read_file", "{\"rev\":\"\(rev)\",\"path\":\"hirsel.lock\"}"),
+        )
+        list.push(
+            mut calls,
             ask("old-keld", "read_file", "{\"rev\":\"\(rev)\",\"path\":\"os/hub/laws.hirsel\"}"),
         )
         list.push(
             mut calls,
             ask(
                 "old-dev",
-                "read_file", "{\"rev\":\"\(rev)\",\"path\":\"dev/desktop/place/tests.hirsel\"}",
+                "read_file", "{\"rev\":\"\(rev)\",\"path\":\"dev/codebase/place/laws.hirsel\"}",
             ),
         )
         list.push(
@@ -197,10 +209,10 @@ fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         let Some(hub) = returned(r, "old-keld") else {
             return Error("missing Hub source")
         }
-        let Some(desk) = returned(r, "old-dev") else {
-            return Error("missing desktop source")
+        let Some(project) = returned(r, "old-dev") else {
+            return Error("missing Codebase source")
         }
-        let write = proposed_tests(opened, hub, desk)?
+        let write = proposed_tests(opened, hub, project)?
         list.push(mut calls, ask("edit", "write_files", take write))
         return Ok((take calls, ""))
     }
@@ -208,26 +220,16 @@ fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         return Error("the writer lost its predecessor")
     }
     let rev = hex_of(tip)
-    for (
-        id,
-        root,
-        count,
-        directory,
-        identity,
-    ) in [
-        ("check-keld", ".", 34u64, "ws/os/hub", "local/hub@1"),
-        ("check-mosaic", "mosaic", 3u64, "ws/place", "keld.hirsel.ai/mosaic@1"),
-    ] {
-        let Some(report) = returned(r, id) else {
-            let args = "{\"rev\":\"\(rev)\",\"workspace\":\"\(root)\",\"operation\":\"diagnostics\"}"
-            list.push(mut calls, ask(id, "workspace_query", take args))
-            return Ok((take calls, ""))
-        }
-        checked_reply(report, count, directory, identity)?
-        if root == "." {
-            checked_reply(report, count, "ws/dev/desktop/place", "local/desktop@1")?
-        }
+    let Some(report) = returned(r, "check-keld") else {
+        let args = "{\"rev\":\"\(rev)\",\"workspace\":\".\",\"operation\":\"diagnostics\"}"
+        list.push(mut calls, ask("check-keld", "workspace_query", take args))
+        return Ok((take calls, ""))
     }
+    let Some(raw) = returned(r, "lock") else {
+        return Error("missing workspace lock")
+    }
+    let scope = inventory(string.as_bytes(raw)) ?=> |_| "invalid workspace lock"
+    checked_reply(report, 1 + list.len(scope.dirs) + list.len(scope.roots))?
     let Some(proposal) = returned(r, "offer") else {
         list.push(
             mut calls,
@@ -235,7 +237,7 @@ fn author_script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         )
         return Ok((take calls, ""))
     }
-    Ok((take calls, "checked diagnostics in two workspaces and submitted \(proposal)"))
+    Ok((take calls, "checked workspace diagnostics and submitted \(proposal)"))
 }
 
 fn author_fault(fault: lash.ModelFault) -> String {
@@ -257,7 +259,9 @@ fn author_fault(fault: lash.ModelFault) -> String {
                 "wrong package identity",
                 "the project moved",
                 "missing Hub source",
-                "missing desktop source",
+                "missing workspace lock",
+                "invalid workspace lock",
+                "missing Codebase source",
                 "the writer lost its predecessor",
                 "model deadline",
             ] {
@@ -272,7 +276,7 @@ fn author_fault(fault: lash.ModelFault) -> String {
                 "open",
                 "edit",
                 "check-keld",
-                "check-mosaic",
+                "lock",
                 "offer",
             ] {
                 for status in [
@@ -378,7 +382,7 @@ fn installed_author_round(
             lash.start_session(mut tx, e.1.harness, e.0)?
             let ask = Message(
                 client_key: "two-laws",
-                text: "Test overrides without a default and exclusion of private connection files. Check and propose the change.",
+                text: AUTHOR_PROMPT,
                 rights: Fresh(clone(e.4)),
                 reply: None,
             )

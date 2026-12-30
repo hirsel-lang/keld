@@ -1,4 +1,0 @@
-pkg_v1.Workspace(
-    apps: [("app.hirsel", "calendar")],
-    members: ["place"],
-)

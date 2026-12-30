@@ -68,21 +68,23 @@ fn synthetic_delivery(
 }
 
 fn generation_agent() -> runner.Caller {
-    store.Caller(issuer: 3u8, subject: b"agent:0011223344556677889900112233445566778899")
+    store.Caller(
+        issuer: inference.main.SESSION_ISSUER,
+        subject: b"agent:0011223344556677889900112233445566778899",
+    )
 }
 
 fn generation_owner() -> runner.Caller {
-    store.Caller(issuer: 2u8, subject: b"owner")
+    store.Caller(issuer: inference.main.ISSUER, subject: b"owner")
 }
 
 fn generation_status(g: inference.main.Grant) -> inference.main.Status waits {
-    result.unwrap(result.unwrap(inference.main.status(g, generation_owner(), ())))
+    result.unwrap(inference.main.ask(g, generation_owner(), Read))
 }
 
 fn allow_ten(g: inference.main.Grant) -> inference.main.Offer waits {
     let allow = inference.main.Change(expected: 0, action: Allow(model: "org/test", calls: 10))
-    let enabled = result
-        .unwrap(result.unwrap(inference.main.configure(g, generation_owner(), take allow)))
+    let enabled = result.unwrap(inference.main.ask(g, generation_owner(), Edit(take allow)))
     assert(enabled.state == Enabled && enabled.limit == 10 && enabled.used == 0)
     clone(enabled.offer)
 }
@@ -104,7 +106,7 @@ fn generation(
         warm,
     )
     let input = inference.main.Generation(offer: clone(offer), request: take request)
-    result.unwrap(inference.main.generate(g, caller, take input))
+    inference.main.run(g, caller, take input)
 }
 
 @test
@@ -197,8 +199,8 @@ fn generation_refusals_never_reach_the_provider(dir: Dir, tasks: Tasks) waits {
     let offer = allow_ten(g)
     for caller in [
         generation_owner(),
-        store.Caller(issuer: 2u8, subject: clone(agent.subject)),
-        store.Caller(issuer: 3u8, subject: b"agent:invalid"),
+        store.Caller(issuer: inference.main.ISSUER, subject: clone(agent.subject)),
+        store.Caller(issuer: inference.main.SESSION_ISSUER, subject: b"agent:invalid"),
     ] {
         let Error(Rejected(_)) = generation(g, caller, offer, b"id", false) else {
             fail("wrong caller")
@@ -217,8 +219,7 @@ fn generation_refusals_never_reach_the_provider(dir: Dir, tasks: Tasks) waits {
     }
     assert(generation_status(g).used == 0)
     let disconnect = inference.main.Change(expected: offer.generation, action: Disconnect)
-    let off = result
-        .unwrap(result.unwrap(inference.main.configure(g, generation_owner(), take disconnect)))
+    let off = result.unwrap(inference.main.ask(g, generation_owner(), Edit(take disconnect)))
     assert(off.state == Disconnected && off.offer.generation == 2)
     let Error(Rejected(_)) = generation(g, agent, offer, b"id", false) else {
         fail("stale authorization")

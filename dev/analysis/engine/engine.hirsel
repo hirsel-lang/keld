@@ -621,7 +621,7 @@ fn evidence(a: workspace_analysis.workspace.AuthoritySummary) -> analysis.Eviden
         kinds: clone(a.kinds),
         operations: clone(a.operations),
         provided: clone(a.provided),
-        contained: clone(a.contained),
+        wasm: clone(a.wasm),
         unresolved: clone(a.unresolved),
         witnesses: take witnesses,
     )

@@ -112,6 +112,8 @@ fn test_next(
 
 fn test_effect(
     g: Grants,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     _caller: store.Caller,
     take key: lash.EffectKey,
 ) -> Result[lash.Worked, Capacity] waits {
@@ -231,10 +233,7 @@ fn run_place(
         http: None,
         members: None,
     )
-    let plan = store.planned(Directory, 18446744073709551615u64, config.sizes) ?=> |_| "store plan"
-    let allowance = (runner.operate_bytes(config) ?=> |_| "operate bytes")
-        + 2 * 1048576u64
-        + store.planned_bytes(plan)
+    let allowance = runner.operate_task_bytes(config) ?=> |problem| runner.start_text(problem)
     let (stop_to, stop_from): (Sender[()], Receiver[()]) = channel.new(1u64)
     let status = runner.status_root() ?=> |_| "status"
     let life = Life(config: take config, stop: take stop_from, status: latest.handle(status))

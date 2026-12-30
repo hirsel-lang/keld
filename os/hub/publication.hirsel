@@ -24,6 +24,7 @@ type Reservation: codec + send {
 
 type Handles: shareable + send {
     keys: store.Table[Bytes, Key],
+    authority: store.Table[u64, Authority],
     requests: store.Table[Bytes, Reservation],
     latest: store.Table[u64, runner.triggers.Id],
     attempts: runner.triggers.Tables
@@ -37,21 +38,31 @@ fn receipt_key(intent: places.Intent) -> Result[Bytes, Refusal] {
 }
 
 fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
+    let authority: store.TableDecl[u64, Authority] = store.declare_table(mut d, "authority")?
     let keys: store.TableDecl[Bytes, Key] = store.declare_table(mut d, "keys")?
     let requests: store.TableDecl[Bytes, Reservation] = store.declare_table(mut d, "publications")?
     let latest: store.TableDecl[u64, runner.triggers.Id] = store.declare_table(mut d, "last_build")?
     Ok(Handles(
         keys: store.finish(mut d, take keys)?,
+        authority: store.finish(mut d, take authority)?,
         requests: store.finish(mut d, take requests)?,
         latest: store.finish(mut d, take latest)?,
         attempts: runner.triggers.declare_tables(mut d)?,
     ))
 }
 
+// The queued attempt carries the same reviewed source tree as the Wire request.
+fn publication_target() -> runner.triggers.Entry[Build] {
+    result
+        .unwrap(runner.triggers.granted_attempt_with_argument_max(
+        code.describe(admit),
+        FRAME_BYTES,
+    ))
+}
+
 fn publication_entries() -> runner.triggers.Entries {
     let mut entries = runner.triggers.empty_entries()
-    let target = result.unwrap(runner.triggers.granted_attempt(code.describe(admit)))
-    result.unwrap(runner.triggers.allow(mut entries, target))
+    result.unwrap(runner.triggers.allow(mut entries, publication_target()))
     take entries
 }
 
@@ -78,7 +89,7 @@ fn progress(tx: store.Tx, h: Handles, trigger: runner.triggers.Id) -> Result[Pro
             }
             return Ok(Building)
         },
-        Some(ArgumentLimit(_, _, _)) => "the argument exceeded its limit",
+        Some(ArgumentLimit(_, size, limit)) => "the argument took \(size) bytes of \(limit)",
         Some(OutOfBytes(asked, room)) => "needed \(asked) bytes of memory and had \(room)",
         Some(OutOfTime(steps)) => "ran out of time after \(steps) steps",
         Some(ReplyMax(size, limit)) => "the answer took \(size) bytes of \(limit)",
@@ -138,12 +149,11 @@ fn publish(
             return Error(Busy)
         }
     }
-    let target = runner.triggers.granted_attempt(code.describe(admit)) ?=> |_| Storage
     let trigger = runner.triggers.write(
         mut tx,
         h.attempts,
         publication_entries(),
-        target,
+        publication_target(),
         build,
         AfterCommit,
     )

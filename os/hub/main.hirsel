@@ -2,23 +2,36 @@ type Grant: send = Door(Door) | Operate(Hub) | Publisher(places.Places)
 
 const BIND_BYTES: u64 = 131072
 
+const REPLY_BYTES: u64 = 49152
+
+const FRAME_BYTES: u64 = 1048576u64
+
+const OPEN_BYTES: u64 = 10485760u64
+
+const SESSIONS: u64 = 16u64
+
 fn share_hub(hub: Hub) -> Hub {
     Hub(
         address: string.from(hub.address),
         apps: hub.apps,
-        services: clone(hub.services),
-        door: share_door(hub.door),
+        net: hub.net,
+        random: hub.random,
+        clock: hub.clock,
+        tasks: hub.tasks,
+        tables: clone(hub.tables),
     )
 }
 
 fn mint(seed: Grant, h: Handles, _input: ()) -> Result[Grant, Capacity] {
     match view seed {
         Door(door) => {
-            let mut own = share_door(door)
-            own.listed = Some(clone(h.keys))
-            Ok(Door(take own))
+            Ok(Door(Door(secret: clone(door.secret), listed: Some(clone(h.keys)))))
         },
-        Operate(hub) => Ok(Operate(share_hub(hub))),
+        Operate(hub) => {
+            let mut own = share_hub(hub)
+            own.tables = Some(clone(h))
+            Ok(Operate(take own))
+        },
         Publisher(_) => fail("publisher cannot mint a Wire grant"),
     }
 }
@@ -36,7 +49,7 @@ fn mint_publisher(
 
 fn place(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.RegisterError] {
     runner.http_fallback(mut reg, show_page)
-    runner.with_reply_max(mut reg, 49152u64, register)
+    runner.with_reply_max(mut reg, REPLY_BYTES, register)
 }
 
 fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.RegisterError] {
@@ -44,39 +57,20 @@ fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Regis
     runner.granted(mut reg, code.describe(list_apps), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(describe), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(plan_upgrade), 524288u64, runner.DEFAULT_STEPS)?
-    // The Runner sizes operation room for the largest entry and 4 KiB of its argument. A queued
-    // `admit` also holds its whole request, up to one frame, so this entry carries that margin.
     runner.granted(mut reg, code.describe(install), 8388608u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(upgrade), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(remove), 524288u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(provision), PROVISION_BYTES, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(service), 524288u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(retire_service), 524288u64, runner.DEFAULT_STEPS)?
-    runner.granted(mut reg, code.describe(open_app), 4194304u64, runner.DEFAULT_STEPS)?
+    runner.granted(mut reg, code.describe(open_app), OPEN_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut reg, code.describe(give), 1048576u64, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut reg, code.describe(take_back), 1048576u64, runner.DEFAULT_STEPS)?
     runner.covered_read(mut reg, code.describe(keys), 1048576u64, runner.DEFAULT_STEPS)?
     runner.covered_read(mut reg, code.describe(mine), 1048576u64, runner.DEFAULT_STEPS)?
     runner.transact_unrecovered(
         mut reg,
-        code.describe(first_key),
-        1048576u64,
+        code.describe(directory),
+        4194304u64,
         runner.DEFAULT_STEPS,
     )?
-    runner.transact_unrecovered(
-        mut reg,
-        code.describe(key_by_hash),
-        1048576u64,
-        runner.DEFAULT_STEPS,
-    )?
-    runner.transact_unrecovered(
-        mut reg,
-        code.describe(key_by_name),
-        1048576u64,
-        runner.DEFAULT_STEPS,
-    )?
-    runner.transact_unrecovered(mut reg, code.describe(release), 4194304u64, runner.DEFAULT_STEPS)?
-    runner.transact_unrecovered(mut reg, code.describe(listed), 4194304u64, runner.DEFAULT_STEPS)?
     runner.use_trigger_tables(
         mut reg,
         fn(h: Handles) -> runner.triggers.Tables {
@@ -84,14 +78,22 @@ fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Regis
         },
     )
     runner.transact_recovered(mut reg, code.describe(publish), 16777216u64, runner.DEFAULT_STEPS)?
-    runner.granted_attempt(mut reg, code.describe(admit), 6291456u64, runner.DEFAULT_STEPS)?
+    runner.granted_attempt_with_argument_max(
+        mut reg,
+        code.describe(admit),
+        FRAME_BYTES,
+        6291456u64,
+        runner.DEFAULT_STEPS,
+    )?
     runner.covered_read(mut reg, code.describe(publication), 4194304u64, runner.DEFAULT_STEPS)?
     Ok(())
 }
 
 fn allow[A: codec, R: codec](
     mut entries: runner.triggers.Entries,
-    entry: StaticFn[fn(Grant, store.Reader, store.Snapshot, runner.Caller, take A) -> Result[R, Capacity] waits],
+    entry: StaticFn[
+        fn(Grant, store.Reader, store.Snapshot, runner.Caller, take A) -> Result[R, Capacity] waits,
+    ],
 ) {
     result.unwrap(runner.triggers.allow(mut entries, result.unwrap(runner.triggers.granted(entry))))
 }
@@ -101,15 +103,15 @@ const WEB: u32 = 1
 
 const CLOCK: u32 = 2
 
+const RANDOM: u32 = 3
+
+const TASKS: u32 = 4
+
 const APPS: u32 = 6
 
-const AGENTS: u32 = 7
+const NET: u32 = 7
 
-const COMPILERS: u32 = 9
-
-const ACCOUNTS: u32 = 10
-
-const ERRORS: u32 = 11
+const ERRORS: u32 = 8
 
 fn startup() -> FrozenBytes {
     let mut entries = runner.triggers.empty_entries()
@@ -120,14 +122,19 @@ fn startup() -> FrozenBytes {
     allow(mut entries, code.describe(install))
     allow(mut entries, code.describe(upgrade))
     allow(mut entries, code.describe(remove))
-    allow(mut entries, code.describe(provision))
-    allow(mut entries, code.describe(service))
-    allow(mut entries, code.describe(retire_service))
     allow(mut entries, code.describe(open_app))
-    let mut plan = runner.empty_startup(16777216u64, 16u64, Some(8388608u64))
+    let mut plan = runner.empty_startup(16777216u64, SESSIONS, Some(8388608u64))
     plan
         .needs = [
-        runner.ProviderNeed(slot: CLOCK, kind: "Clock", purpose: "bind", operations: ["wall_ms"]),
+        runner.ProviderNeed(
+            slot: CLOCK,
+            kind: "Clock",
+            purpose: "call",
+            operations: ["wall_ms", "mono_ns"],
+        ),
+        runner.ProviderNeed(slot: RANDOM, kind: "Random", purpose: "call", operations: ["random"]),
+        runner.ProviderNeed(slot: TASKS, kind: "Tasks", purpose: "call", operations: ["try_spawn"]),
+        runner.ProviderNeed(slot: NET, kind: "Net", purpose: "call", operations: ["connect"]),
         runner.ProviderNeed(slot: ERRORS, kind: "Stderr", purpose: "http", operations: ["write"]),
         runner.ProviderNeed(slot: WEB, kind: "Dir", purpose: "http_fallback", operations: ["read"]),
         runner.ProviderNeed(
@@ -142,25 +149,12 @@ fn startup() -> FrozenBytes {
                 "remove",
                 "expose",
                 "control",
-                "end",
-                "grant",
+                "link",
                 "publish",
             ],
         ),
     ]
-    let mut slots: List[u32] = [APPS]
-    for slot in [AGENTS, COMPILERS, ACCOUNTS] {
-        list.push(mut slots, slot)
-        list.push(
-            mut plan.needs,
-            runner.ProviderNeed(
-                slot,
-                kind: "Places",
-                purpose: "call",
-                operations: ["list", "ensure", "remove"],
-            ),
-        )
-    }
+    let slots: List[u32] = [CLOCK, RANDOM, TASKS, APPS, NET]
     plan
         .wire = Some(runner.WirePlan(
         mode: WatchedWire(
@@ -172,7 +166,7 @@ fn startup() -> FrozenBytes {
                 identity: clone(code.identity(code.describe(mint))),
                 mint_bytes: 65536u64,
                 mint_steps: runner.DEFAULT_STEPS,
-                slots: [CLOCK],
+                slots: [],
             ),
         ),
         group: runner.GroupFact(
@@ -184,7 +178,7 @@ fn startup() -> FrozenBytes {
         .http = Some(runner.HttpFact(
         identities: [clone(code.identity(code.describe(open_desk)))],
         routes: list.new(),
-        slots: [WEB, APPS, ERRORS],
+        slots: [WEB, CLOCK, RANDOM, TASKS, APPS, NET, ERRORS],
         limits: http_limits(),
     ))
     plan
@@ -248,6 +242,15 @@ fn provide(
     ))
 }
 
+fn wire_config(take own: std.http_origin.OriginPolicy) -> runner.WireConfig {
+    let mut session = runner.wire_defaults(FRAME_BYTES, take own)
+    // Reserve the largest granted call plus its watcher and a parallel catalog read.
+    // Wire's frame, service and subscription credit share the 16 MiB session ceiling.
+    session.n_granted = OPEN_BYTES + 1048576u64
+    session.n_pool = 134217728u64
+    take session
+}
+
 fn setup(
     dir: Dir,
     clock: Clock,
@@ -256,16 +259,13 @@ fn setup(
     args: Args,
     take own: std.http_origin.OriginPolicy,
 ) -> Result[runner.HostedBase[Grant, Handles], Exit] {
-    let mut session = runner.wire_defaults(1048576u64, take own)
-    session.n_granted = 10485760u64
-    session.n_pool = 134217728u64
     Ok(runner.HostedBase(
         directory: dir,
         sizes: store.default_settings(),
         selection: runner.launch_selection(args)?,
         place: code.describe(place),
         schema: code.describe(schema),
-        session: take session,
+        session: wire_config(take own),
         proxies: list.new(),
         tasks,
         clock,
@@ -314,10 +314,9 @@ fn word_after(words: List[String], name: String) -> Result[String, Exit] {
     Ok(word)
 }
 
-// The tasks live as long as this value, which `serve` holds until the Hub stops.
+// The credential source lives for exactly as long as the local worker.
 type Running {
     inputs: Option[Inputs],
-    delivery: Task[()],
     secret: Task[()]
 }
 
@@ -329,33 +328,32 @@ fn start(
     tasks: Tasks,
     errors: Stderr,
     apps: places.Places,
-    take services: List[Service],
+    net: Net,
 ) -> Result[Running, Exit] {
     let Launch(address: take address, owner: take owner) = take first
     let mut secret: Bytes = list.with_capacity(32u64)
     host.random(random, mut secret)
-    let (take mail, take inbox): (Sender[Mail], Receiver[Mail]) = channel.new(DESK_ASKS)
-    let delivery = task.spawn(tasks, bytes 262144u64, take inbox, deliver)
-    let door = Door(mail: channel.sender(mail), secret: clone(secret), clock, listed: None)
+    let door = Door(secret: clone(secret), listed: None)
     let budget = runner.client.worker_cost(CredentialSource)
     let (
         take provider,
         take source,
     ) = runner.credential.source(tasks, budget, take secret, desk_token) ?=> |_| Exit(status: 1u8)
-    let policy = runner.service_policy(random, provider, desk_caller(), desk_callees())
+    let entry = runner.local.callee(runner.client.unrecovered_entry(code.describe(directory)))
+    let policy = runner.service_policy(random, provider, desk_caller(), [take entry])
+    let hub = Hub(address: take address, apps, clock, random, tasks, net, tables: None)
+    let mut root: Bytes = list.with_capacity(32u64)
+    host.random(random, mut root)
     let desk = Desk(
-        mail: take mail,
-        inbox: None,
-        first: take owner,
-        clock,
-        apps,
+        first: First(owner: take owner, root: take root),
+        hub: share_hub(hub),
+        serial: 0u64,
+        renew: 0u64,
     )
     let mut http = desk_http(web, errors, take desk)
     runner.installed_worker(mut http, take policy, attend, DESK_BYTES)
-    let hub = Hub(address: take address, apps, services: take services, door: share_door(door))
     Ok(Running(
         inputs: Some(Inputs(door: take door, hub: take hub, http: take http)),
-        delivery: take delivery,
         secret: take source,
     ))
 }

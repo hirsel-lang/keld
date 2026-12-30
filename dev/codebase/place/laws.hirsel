@@ -23,6 +23,8 @@ fn only_named_roles_bind(clock: Clock, random: Random) {
     let Error(_) = verifier("{\"keys\":[]}", clock) else {
         fail("the shipped empty key set produced a verifier")
     }
+    assert(!runner.is_reserved_app_issuer(codebase.auth.ISSUER))
+    assert(!codebase.auth.can_read(store.Caller(issuer: 2u8, subject: b"owner")))
     let (keys, signer) = test_keys(random)
     let g = codebase.auth.Keys(
         owner: runner.jwtbind.public_grant(result.unwrap(verifier(keys, clock))),
@@ -47,6 +49,9 @@ fn only_named_roles_bind(clock: Clock, random: Random) {
         let Ok(Named(bound)) = bind(g, signed(signer, good, codebase.auth.AUDIENCE, end)) else {
             fail("refused a signed codebase role")
         }
-        assert(bound.caller.issuer == 2u8 && bound.caller.subject == string.as_bytes(good))
+        assert(
+            bound.caller.issuer == codebase.auth.ISSUER
+                && bound.caller.subject == string.as_bytes(good),
+        )
     }
 }

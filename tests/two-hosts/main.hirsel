@@ -1,4 +1,4 @@
-const CHECKS: String = "join restart update move drain fork restore lost-reply"
+const CHECKS: String = "join rights update sharing restart move drain fork restore lost-reply"
 
 const PICK: String = "/workspace/code/hirsel-briefs/tools/pick-box"
 
@@ -36,9 +36,10 @@ const BOOT: String =
     #|  [[ $p == */hirsel-launcher ]]
     #|  p=${p%/hirsel-launcher}
     #|  echo +memory +pids >"$p/cgroup.subtree_control"
+    #|  resolver=$(readlink -f /etc/resolv.conf)
     #|  exec bwrap --die-with-parent --new-session --unshare-pid --unshare-user --uid 0 --gid 0 --cap-drop ALL \
     #|    --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
-    #|    --dev /dev --proc /proc --ro-bind /etc /etc --ro-bind /sys /sys --bind "$p" "$p" \
+    #|    --dev /dev --proc /proc --ro-bind /etc /etc --ro-bind "$resolver" "$resolver" --ro-bind /sys /sys --bind "$p" "$p" \
     #|    --bind "$PWD" /job --bind "$1" "$1" --ro-bind "$2" /kit --clearenv \
     #|    --setenv PATH /usr/bin:/bin --setenv HOME /job/home --setenv TMPDIR /job/tmp --setenv GROUP "$p" \
     #|    --setenv HIRSEL_CACHE_DIR "$1" --setenv HIRSEL_MAX_JOBS 8 --setenv HIRSEL_OFFLINE 1 \
@@ -256,8 +257,10 @@ fn report(
 fn run(s: System, vars: Env, check: String, seed: u64) -> Result[bool, String] waits {
     let mut choices: List[
         String,
-    ] = ["join", "lost-reply", "fork", "restore", "restart", "update"]
-    if check != "all" {
+    ] = ["join", "rights", "lost-reply", "fork", "restore", "restart", "update"]
+    if check == "sharing" {
+        choices = ["join", "rights", "update"]
+    } else if check != "all" {
         if !list.contains(choices, check) && check != "move" && check != "drain" {
             return Error("expected all or one of \(CHECKS)")
         }
@@ -280,22 +283,26 @@ fn session(s: System, vars: Env, choices: List[String], seed: u64) -> Result[boo
     let port = 20000u64 + (int.parse_uint(random_text(s, 2), 16) ?=> |_| "invalid port") % 30000u64
     let (box, take connected) = match connect(s, vars, port) {
         Ok(take pair) => take pair,
-        Error(why) => {
-            for name in choices {
-                let _ = report(s, name, Error(clone(why)), started)?
-            }
-            return Ok(false)
-        },
+        Error(why) => return report(s, "connect", Error(clone(why)), started),
     }
     let mut remote = take connected
     let visitor = "out/visit-\(random_text(s, 8))"
     let mut peer: Option[Peer] = None
     let fleet = choices[0] == "move" || choices[0] == "drain"
-    let setup = prepare(s, mut remote, box, visitor, port, fleet, mut peer)
+    if let Error(why) = prepare(s, mut remote, box, visitor, port, fleet, mut peer) {
+        if let Some(mut other) = peer {
+            let _ = close_peer(s, mut other)
+        }
+        remote.input = None
+        let _ = status(mut remote, deadline(s, 45))
+        let _ = host.remove(s.log, visitor)
+        return report(s, "setup", Error(clone(why)), started)
+    }
     let mut green = true
     let mut book = Book(
         visitor: clone(visitor),
         hub: "127.0.0.1:\(port + 7)",
+        edge: "127.0.0.1:\(port)",
         seed,
         edition: 1,
         lines: [],
@@ -307,10 +314,7 @@ fn session(s: System, vars: Env, choices: List[String], seed: u64) -> Result[boo
         } else {
             host.mono_ns(s.clock)
         }
-        let mut outcome = match setup {
-            Ok(()) => exercise(s, mut remote, mut book, name, mut peer, port),
-            Error(why) => Error(clone(why)),
-        }
+        let mut outcome = exercise(s, mut remote, mut book, name, mut peer, port)
         if i + 1 == list.len(choices) {
             if let Some(mut other) = peer {
                 if !close_peer(s, mut other) {
@@ -320,7 +324,7 @@ fn session(s: System, vars: Env, choices: List[String], seed: u64) -> Result[boo
             remote.input = None
             let stopped = status(mut remote, deadline(s, 45))
             let removed = host.remove(s.log, visitor)
-            if stopped != Ok(0u8) || (result.is_ok(setup) && result.is_err(removed)) {
+            if stopped != Ok(0u8) || result.is_err(removed) {
                 log(s, "teardown failed")?
                 if result.is_ok(outcome) {
                     outcome = Error("teardown failed")

@@ -27,25 +27,12 @@ const ENTRIES_MAX: u64 = 64
 
 const KEYS_MAX: u64 = 256
 
-fn digest(raw: Bytes) -> Bytes {
-    clone(bytebuf.view_inline(std.sha256.hash(raw), 0, 32))
-}
-
-// Browser and managed clients send the key as an HTTP bearer credential.
-fn presented(credential: Bytes) -> Bytes {
-    let prefix = b"Bearer "
-    if std.list.starts_with(credential, prefix) {
-        return clone(list.slice(credential, list.len(prefix), list.len(credential)))
-    }
-    clone(credential)
-}
-
 fn holder(row: Key) -> runner.Caller {
     let issuer = match view row.rights {
-        Everything => 2u8,
+        Everything => 5u8,
         Only(_) => 3u8,
     }
-    store.Caller(issuer, subject: clone(string.as_bytes(row.name)))
+    store.Caller(issuer, subject: clone(row.hash))
 }
 
 fn desk_caller() -> runner.Caller {
@@ -53,13 +40,11 @@ fn desk_caller() -> runner.Caller {
 }
 
 fn administrator(caller: runner.Caller) -> bool {
-    caller.issuer == 2u8
+    caller.issuer == 5u8
 }
 
 // The entries a key opens on one app. `Whole` is every entry it has.
-type Reach: key + send = Whole | Listed(List[String])
-
-fn reach(row: Key, app: Bytes) -> Option[Reach] {
+fn reach(row: Key, app: Bytes) -> Option[access.Rights] {
     let Only(apps) = view row.rights else {
         return Some(Whole)
     }
@@ -71,27 +56,6 @@ fn reach(row: Key, app: Bytes) -> Option[Reach] {
     None
 }
 
-// `main/add` out of `package@major/main/add(arguments)->result`.
-fn entry_name(identity: Bytes) -> Option[String] {
-    let text = string.view_utf8(list.slice(identity, 1u64, list.len(identity)))?
-    let from = string.find(text, 0u64, "/")? + 1u64
-    let mut end = string.find(text, from, "(")?
-    if let Some(generic) = string.find(text, from, "[") {
-        end = std.order.min(end, generic)
-    }
-    Some(clone(string.slice(text, from, end)))
-}
-
-fn permits(reach: Reach, identity: Bytes) -> bool {
-    let Listed(names) = view reach else {
-        return true
-    }
-    let Some(name) = entry_name(identity) else {
-        return false
-    }
-    list.contains(names, name)
-}
-
 fn valid_opens(opens: Opens) -> bool {
     if list.is_empty(opens.app)
         || list.is_empty(opens.entries)
@@ -100,7 +64,14 @@ fn valid_opens(opens: Opens) -> bool {
     }
     let mut seen: Map[String, ()] = map.new()
     for name in opens.entries {
-        if string.is_empty(name) || map.contains(seen, name) {
+        let Some((unit, entry)) = string.split_once(name, "/") else {
+            return false
+        }
+        if string.is_empty(unit)
+            || string.is_empty(entry)
+            || string.contains(entry, "/")
+            || name == "access/synchronize"
+            || map.contains(seen, name) {
             return false
         }
         map.insert(mut seen, clone(name), ())
@@ -116,7 +87,7 @@ fn valid_key(row: Key) -> bool {
     let Only(apps) = view row.rights else {
         return true
     }
-    if list.len(apps) > APPS_MAX {
+    if list.is_empty(apps) || list.len(apps) > APPS_MAX {
         return false
     }
     let mut seen: Map[Bytes, ()] = map.new()
@@ -138,15 +109,6 @@ fn all_keys(tx: store.Tx, h: Handles) -> Result[List[Key], Refusal] {
     Ok(take out)
 }
 
-fn named_key(tx: store.Tx, h: Handles, name: Bytes) -> Result[Option[Key], Refusal] {
-    for row in all_keys(tx, h)? {
-        if string.as_bytes(row.name) == name {
-            return Ok(Some(clone(row)))
-        }
-    }
-    Ok(None)
-}
-
 // Without a key that may do everything, nobody could change the list again.
 fn keep_owner(held: List[Key], changed: String) -> Result[(), Refusal] {
     for row in held {
@@ -165,24 +127,44 @@ fn give(mut tx: store.Tx, h: Handles, caller: runner.Caller, take row: Key) -> R
     if !valid_key(row) {
         return Error(Invalid)
     }
-    let held = all_keys(tx, h)?
+    let mut held = all_keys(tx, h)?
     if row.rights != Everything {
         keep_owner(held, row.name)?
     }
-    let mut known = false
-    for old in held {
-        if old.name == row.name {
-            known = true
-            let _ = store.delete(mut tx, h.keys, old.hash) ?=> |_| Storage
-        } else if old.hash == row.hash {
+    let mut prior: Option[u64] = None
+    for i in 0u64 .. list.len(held) {
+        if held[i].name == row.name {
+            prior = Some(i)
+        } else if held[i].hash == row.hash {
             return Error(Conflict)
         }
     }
-    if !known && list.len(held) >= KEYS_MAX {
+    let previous = match prior {
+        Some(i) => {
+            let hash = clone(held[i].hash)
+            held[i] = clone(row)
+            Some(take hash)
+        },
+        None => {
+            if list.len(held) >= KEYS_MAX {
+                return Error(Busy)
+            }
+            list.push(mut held, clone(row))
+            None
+        },
+    }
+    // A change must leave the entire list deliverable, including the worker's envelope.
+    let config = (store.fetch(tx, h.authority, 0u64) ?=> |_| Storage) ?=> |_| Storage
+    let reply: Result[Directory, Refusal] = Ok(Directory(config: take config, rows: take held))
+    let size = std.codec.encoded_len(std.codec.of(), reply) ?=> |_| Invalid
+    if size > runner.returned_room(REPLY_BYTES) {
         return Error(Busy)
     }
+    if let Some(hash) = previous {
+        let _ = store.delete(mut tx, h.keys, hash) ?=> |_| Storage
+    }
     store.put(mut tx, h.keys, row.hash, row) ?=> |_| Storage
-    Ok(())
+    advance(mut tx, h)
 }
 
 fn take_back(
@@ -198,6 +180,7 @@ fn take_back(
     keep_owner(held, name)?
     for old in held {
         if old.name == name {
+            advance(mut tx, h)?
             return Ok(store.delete(mut tx, h.keys, old.hash) ?=> |_| Storage)
         }
     }
@@ -218,7 +201,7 @@ fn keys(
 
 // What the key that asks may use.
 fn mine(tx: store.Tx, h: Handles, caller: runner.Caller, take _input: ()) -> Result[Mine, Refusal] {
-    let Some(row) = named_key(tx, h, caller.subject)? else {
+    let Some(row) = store.fetch(tx, h.keys, caller.subject) ?=> |_| Storage else {
         return Error(Denied)
     }
     if holder(row) != caller {
@@ -227,79 +210,67 @@ fn mine(tx: store.Tx, h: Handles, caller: runner.Caller, take _input: ()) -> Res
     Ok(Mine(name: clone(row.name), rights: clone(row.rights)))
 }
 
-// The installation names the first key. It counts only while the list is empty.
-fn first_key(
-    mut tx: store.Tx,
-    h: Handles,
-    caller: runner.Caller,
-    take hash: Bytes,
-) -> Result[(), Refusal] {
-    if caller != desk_caller() {
-        return Error(Denied)
+// A single private value belongs to the Hub Store. It authenticates the
+// Hub to each Place independently and never goes into a Place's seed.
+type Authority: codec + send {
+    root: Bytes,
+    serial: u64
+}
+
+type First: codec + send {
+    owner: Bytes,
+    root: Bytes
+}
+
+type Directory: codec + send {
+    config: Authority,
+    rows: List[Key]
+}
+
+fn advance(mut tx: store.Tx, h: Handles) -> Result[(), Refusal] {
+    let Some(take config) = store.fetch(tx, h.authority, 0u64) ?=> |_| Storage else {
+        return Error(Storage)
     }
-    if !list.is_empty(all_keys(tx, h)?) {
-        return Ok(())
-    }
-    let row = Key(name: "owner", hash: clone(hash), rights: Everything)
-    store.put(mut tx, h.keys, hash, row) ?=> |_| Storage
+    let next = Authority(
+        root: clone(config.root),
+        serial: int.checked_add(config.serial, 1u64) ?=> |_| Storage,
+    )
+    store.put(mut tx, h.authority, 0u64, next) ?=> |_| Storage
     Ok(())
 }
 
-fn key_by_hash(
+// The startup hash installs the first owner only on an empty Store.
+fn directory(
     mut tx: store.Tx,
     h: Handles,
     caller: runner.Caller,
-    take hash: Bytes,
-) -> Result[Option[Key], Refusal] {
+    take first: First,
+) -> Result[Directory, Refusal] {
     if caller != desk_caller() {
         return Error(Denied)
     }
-    Ok(store.fetch(tx, h.keys, hash) ?=> |_| Storage)
-}
-
-fn key_by_name(
-    mut tx: store.Tx,
-    h: Handles,
-    caller: runner.Caller,
-    take name: Bytes,
-) -> Result[Option[Key], Refusal] {
-    if caller != desk_caller() {
-        return Error(Denied)
-    }
-    named_key(tx, h, name)
-}
-
-fn listed(
-    mut tx: store.Tx,
-    h: Handles,
-    caller: runner.Caller,
-    take _input: (),
-) -> Result[List[Key], Refusal] {
-    if caller != desk_caller() {
-        return Error(Denied)
-    }
-    all_keys(tx, h)
-}
-
-// The finished publication kept the description of the release it made.
-fn release(
-    mut tx: store.Tx,
-    h: Handles,
-    caller: runner.Caller,
-    take template: places.Template,
-) -> Result[Option[Bytes], Refusal] {
-    if caller != desk_caller() {
-        return Error(Denied)
-    }
-    let mut rows = store.range(tx, h.requests, Unbounded, Unbounded) ?=> |_| Storage
-    while let Some((_, row)) = store.next_in(tx, mut rows) ?=> |_| Storage {
-        if let Ended(Ok(made)) = progress(tx, h, row.trigger)? {
-            if made.template == template {
-                return Ok(Some(clone(made.describe)))
+    let config = match store.fetch(tx, h.authority, 0u64) ?=> |_| Storage {
+        Some(take known) => take known,
+        None => {
+            let config = Authority(root: clone(first.root), serial: 1u64)
+            store.put(mut tx, h.authority, 0u64, config) ?=> |_| Storage
+            if list.is_empty(all_keys(tx, h)?) {
+                let owner = Key(name: "owner", hash: clone(first.owner), rights: Everything)
+                store.put(mut tx, h.keys, first.owner, owner) ?=> |_| Storage
             }
-        }
+            take config
+        },
     }
-    Ok(None)
+    Ok(Directory(config: take config, rows: all_keys(tx, h)?))
+}
+
+fn authority(
+    reader: store.Reader,
+    snap: store.Snapshot,
+    h: Handles,
+) -> Result[Authority, Refusal] waits {
+    let found = store.get(reader, snap, h.authority, 0u64) ?=> |_| Storage
+    Ok((take found) ?=> |_| Busy)
 }
 
 // The host asks again after each commit that touches the row, so removing or

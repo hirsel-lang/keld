@@ -19,7 +19,7 @@ fn hex(text: String) -> Digest {
 }
 
 fn who(take subject: Bytes) -> runner.Caller {
-    store.Caller(issuer: 2u8, subject: subject)
+    store.Caller(issuer: auth.ISSUER, subject: subject)
 }
 
 fn big() -> Bytes {
@@ -149,7 +149,7 @@ fn agent_proposal_survives_owner_restart(
             ) -> Result[(Land, Ref), CodebaseError] {
                 let owner = who(b"owner")
                 let agent = store.Caller(
-                    issuer: 3u8,
+                    issuer: auth.SESSION_ISSUER,
                     subject: b"agent:0011223344556677889900112233445566778899",
                 )
                 let h = store.copy_env(env.0)
@@ -257,18 +257,18 @@ fn a_change_keeps_exact_bytes_and_lands_only_through_the_owner(
         fn(mut tx, h) -> Result[(), store.Error] {
             let owner = who(b"owner")
             let agent = store.Caller(
-                issuer: 3u8,
+                issuer: auth.SESSION_ISSUER,
                 subject: b"agent:0011223344556677889900112233445566778899",
             )
             let other = store.Caller(
-                issuer: 3u8,
+                issuer: auth.SESSION_ISSUER,
                 subject: b"agent:0011223344556677889900112233445566778898",
             )
-            assert(!auth.can_read(store.Caller(issuer: 3u8, subject: b"owner")))
+            assert(!auth.can_read(store.Caller(issuer: auth.SESSION_ISSUER, subject: b"owner")))
             assert(
                 !auth
                     .can_write(store.Caller(
-                    issuer: 3u8,
+                    issuer: auth.SESSION_ISSUER,
                     subject: b"reader:0011223344556677889900112233445566778899",
                 )),
             )
@@ -287,7 +287,7 @@ fn a_change_keeps_exact_bytes_and_lands_only_through_the_owner(
                 clone(agent),
                 clone(reader),
                 who(b"stranger"),
-                store.Caller(issuer: 3u8, subject: b"owner"),
+                store.Caller(issuer: auth.SESSION_ISSUER, subject: b"owner"),
             ] {
                 let Error(Forbidden) = create_target(mut tx, h, c, NewTarget(name: "main")) else {
                     fail("a non-owner created a target")

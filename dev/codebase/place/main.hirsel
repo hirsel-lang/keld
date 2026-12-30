@@ -1,13 +1,16 @@
 const CREDENTIAL_MAX_LIFE_S: u64 = 3600u64
 
-pub fn verifier(keys: String, clock: Clock) -> Result[runner.jwtbind.PublicVerifier, runner.jwtbind.ConfigError] {
+pub fn verifier(
+    keys: String,
+    clock: Clock,
+) -> Result[runner.jwtbind.PublicVerifier, runner.jwtbind.ConfigError] {
     let mut issuer = runner.jwtbind.issuer_defaults(
         codebase.auth.ISSUER_URL,
         codebase.auth.AUDIENCE,
         codebase.auth.ISSUER,
         std.jwt.allow(EdDsa),
     )
-    issuer.max_life_s = CREDENTIAL_MAX_LIFE_S
+    issuer.max_life_s = Some(CREDENTIAL_MAX_LIFE_S)
     issuer.leeway_s = 0u64
     runner.jwtbind.static_verifier(take issuer, keys, clock)
 }
@@ -31,7 +34,11 @@ pub fn bind(
             verified = runner.jwtbind.verify_public(key, credential)
         }
     }
-    let runner.jwtbind.Verified(caller: take caller, expires_at_ms: expires, claims: _) = (take verified)?
+    let runner.jwtbind.Verified(
+        caller: take caller,
+        expires_at_ms: expires,
+        claims: _,
+    ) = (take verified)?
     if !codebase.auth.can_read(caller) {
         return Error(Rejected)
     }
@@ -97,17 +104,22 @@ fn provide(
         let mut policy = runner.jwtbind.issuer_defaults(
             "keld-agents",
             codebase.auth.AUDIENCE,
-            3u8,
+            codebase.auth.SESSION_ISSUER,
             std.jwt.allow(EdDsa),
         )
         policy.leeway_s = 0
-        policy.max_life_s = 120
-        let v = runner.jwtbind.static_verifier(take policy, trust.SESSION_JWKS, clock) ?=> |_| refused
+        policy.max_life_s = Some(120)
+        let v = runner.jwtbind.static_verifier(take policy, trust.SESSION_JWKS, clock)
+            ?=> |_| refused
         Some(runner.jwtbind.public_grant(v))
     }
     Ok(runner.StartupLive(
         wire: Some(LiveBound(
-            runner.wire(code.describe(bind), 2u64 * runner.jwtbind.BIND_BYTES, 2u64 * runner.jwtbind.BIND_STEPS),
+            runner.wire(
+                code.describe(bind),
+                2u64 * runner.jwtbind.BIND_BYTES,
+                2u64 * runner.jwtbind.BIND_STEPS,
+            ),
             runner.LiveMint(
                 seed: codebase.auth.Keys(
                     owner: runner.jwtbind.public_grant(verifier),

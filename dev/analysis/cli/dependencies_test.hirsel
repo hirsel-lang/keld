@@ -26,6 +26,14 @@ fn pinned_frame(packages: Dir, root: String) -> compiler.LibraryEntry waits {
     compiler.LibraryEntry(root: clone(root), content: take frame)
 }
 
+fn checked_review(c: Compiler, input: compiler.DependencyRequest) -> DependencyReview waits {
+    match review_dependencies(c, input) {
+        Ok(take value) => take value,
+        Error(DependencyDiagnostics(diagnostics_json: reason, ..)) => fail(take reason),
+        Error(DependencyRefusal(why)) => fail(refusal_text(why)),
+    }
+}
+
 @test
 fn dependency_review(c: Compiler, _source: Dir, packages: Dir, toolchain: Dir) waits {
     let manifest =
@@ -54,12 +62,8 @@ fn dependency_review(c: Compiler, _source: Dir, packages: Dir, toolchain: Dir) w
                 fail(take details)
             }
         },
-        Error(DependencyRefusal(Rejected(text))) => fail(take text),
-        Error(DependencyRefusal(Unavailable(text))) => fail(take text),
-        Ok(..)
-            | Error(
-                DependencyRefusal(Unsupported(..) | Minimum(..) | Limit(..) | Busy | Internal(..)),
-            ) => fail("the dependency needs explicit authority review"),
+        Error(DependencyRefusal(why)) => fail(refusal_text(why)),
+        Ok(..) => fail("the dependency needs explicit authority review"),
     }
     let allowed: compiler.DependencyEdit = BindDependency(
         alias: "assets",
@@ -69,16 +73,7 @@ fn dependency_review(c: Compiler, _source: Dir, packages: Dir, toolchain: Dir) w
         tests: true,
     )
     input.edits[0] = take allowed
-    let review = match review_dependencies(c, input) {
-        Ok(take value) => take value,
-        Error(DependencyDiagnostics(diagnostics_json: reason, ..)) => fail(take reason),
-        Error(DependencyRefusal(Rejected(text))) => fail(take text),
-        Error(
-            DependencyRefusal(
-                Unsupported(..) | Minimum(..) | Limit(..) | Busy | Unavailable(..) | Internal(..),
-            ),
-        ) => fail("review refused"),
-    }
+    let review = checked_review(c, input)
     assert(list.len(input.files) == 2 && input.files[0].content == manifest)
     assert(
         review.selected.path == "hirsel.test.lock"
@@ -109,10 +104,10 @@ fn dependency_review(c: Compiler, _source: Dir, packages: Dir, toolchain: Dir) w
     let tools = result.unwrap(read_toolchain(toolchain, ids))
     let snapshot = result.unwrap(engine.open(tools, workspace))
     let diagnostics = result.unwrap(engine.ask(snapshot, Diagnostics, 100))
-    let scope = result.unwrap(std.lock.inventory(checked.content, inventory.limits()))
+    let scope = result.unwrap(source.lock_inventory.inventory(checked.content, inventory.limits()))
     assert(diagnostics.include_tests)
     let rows = lock_rows(diagnostics.members)
-    result.unwrap(std.lock.require_coverage(scope, "ws", [], Some(view rows)))
+    result.unwrap(source.lock_inventory.require_coverage(scope, "ws", [], Some(view rows)))
     for row in diagnostics.members {
         assert(row.dropped == 0 && list.is_empty(row.diagnostics))
     }
@@ -130,6 +125,22 @@ fn dependency_review(c: Compiler, _source: Dir, packages: Dir, toolchain: Dir) w
     lock_refusal(c, input, "hirsel.lock is missing")
 }
 
+fn refusal_text(why: compiler.Refusal) -> String {
+    match why {
+        Rejected(reason)
+            | Unsupported(reason)
+            | Unavailable(reason)
+            | Internal(reason) => clone(reason),
+        Minimum(required, found) => "requires Hirsel \(required), found \(found)",
+        Busy => "compiler worker busy",
+        Limit(Input) => "compiler input limit",
+        Limit(Cpu) => "compiler CPU limit",
+        Limit(Wall) => "compiler time limit",
+        Limit(Memory) => "compiler memory limit",
+        Limit(Output) => "compiler output limit",
+    }
+}
+
 @test
 fn app_preview_after_test_edit(c: Compiler, _source: Dir, packages: Dir) waits {
     let mut input = compiler.DependencyRequest(
@@ -137,7 +148,7 @@ fn app_preview_after_test_edit(c: Compiler, _source: Dir, packages: Dir) waits {
         files: [
             compiler.WorkspaceFile(
                 path: "hirsel.hdata",
-                content: b"pkg_v1.Workspace(members: [\"notes\"])",
+                content: b"pkg_v1.Workspace(apps: [(\"app.hirsel\", \"review\")], members: [\"notes\"])",
             ),
             compiler.WorkspaceFile(
                 path: "notes/hirsel.hdata",
@@ -145,11 +156,11 @@ fn app_preview_after_test_edit(c: Compiler, _source: Dir, packages: Dir) waits {
             ),
             compiler.WorkspaceFile(
                 path: "notes/main.hirsel",
-                content: b"pub fn main(web: Dir) -> Result[(), ()] { Ok(()) }",
+                content: b"pub fn main(web: Dir) -> Result[(), Exit] { Ok(()) }",
             ),
             compiler.WorkspaceFile(
                 path: "app.hirsel",
-                content: b"pub fn compose() -> app.App {\n    let notes = app.place(\"notes\", \"notes\")\n    app.new(\"review\", [app.host(notes, app.Process), app.place_assets(notes, \"web\", \"site\")])\n}\n",
+                content: b"pub fn compose() -> List[app.Decl] {\n    let notes = app.program(\"notes\", \"notes\")\n    [app.host(notes), app.assets(notes, \"web\", \"site\")]\n}\n",
             ),
             compiler.WorkspaceFile(
                 path: "site/index.html",
@@ -169,16 +180,7 @@ fn app_preview_after_test_edit(c: Compiler, _source: Dir, packages: Dir) waits {
         ],
         policy: None,
     )
-    let review = match review_dependencies(c, input) {
-        Ok(take value) => take value,
-        Error(DependencyDiagnostics(diagnostics_json: reason, ..)) => fail(take reason),
-        Error(DependencyRefusal(Rejected(text))) => fail(take text),
-        Error(
-            DependencyRefusal(
-                Unsupported(..) | Minimum(..) | Limit(..) | Busy | Unavailable(..) | Internal(..),
-            ),
-        ) => fail("member review refused"),
-    }
+    let review = checked_review(c, input)
     assert(review.selected.roots == [ASSETS_ROOT, MIME_ROOT])
     for file in review.plan.manifests {
         overlay(mut input.files, file.path, file.content)
@@ -193,11 +195,7 @@ fn app_preview_after_test_edit(c: Compiler, _source: Dir, packages: Dir) waits {
     let mut sources = compiler.AppSources(files: clone(input.files), libraries: [], review: None)
     let first = match app_preview(c, sources) {
         Ok(take value) => take value,
-        Error(Rejected(s)) => fail(take s),
-        Error(Internal(s)) => fail(take s),
-        Error(
-            Unsupported(..) | Minimum(..) | Limit(..) | Busy | Unavailable(..),
-        ) => fail("could not reopen the preview"),
+        Error(why) => fail(refusal_text(why)),
     }
     assert(list.is_empty(first.app.libraries))
     sources.review = Some(clone(first.app.root))

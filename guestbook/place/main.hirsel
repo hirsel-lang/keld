@@ -25,6 +25,7 @@ pub type Limit: codec + readable + send {
 }
 
 type Handles: shareable + send {
+    book: access.Book,
     lines: store.Table[u64, Line],
     added: store.Table[Bytes, u64],
     limits: store.Table[Bytes, u64]
@@ -35,6 +36,7 @@ fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
     let added: store.TableDecl[Bytes, u64] = store.declare_table(mut d, "added")?
     let limits: store.TableDecl[Bytes, u64] = store.declare_table(mut d, "limits")?
     Ok(Handles(
+        book: access.declare(mut d)?,
         lines: store.finish(mut d, take lines)?,
         added: store.finish(mut d, take added)?,
         limits: store.finish(mut d, take limits)?,
@@ -56,9 +58,10 @@ fn end(tx: store.Tx, h: Handles) -> Result[u64, String] {
 pub fn add(
     mut tx: store.Tx,
     h: Handles,
-    who: runner.Caller,
+    key: runner.Caller,
     take entry: Entry,
 ) -> Result[u64, String] {
+    let who = access.authorize(tx, h.book, key, code.describe(add)) ?=> |_| "denied"
     if list.len(entry.id) != 16
         || std.string.trim(entry.text) == ""
         || string.byte_len(entry.text) > 256 {
@@ -80,9 +83,10 @@ pub fn add(
 pub fn limit(
     mut tx: store.Tx,
     h: Handles,
-    _who: runner.Caller,
+    key: runner.Caller,
     take rule: Limit,
 ) -> Result[(), String] {
+    let _ = access.authorize(tx, h.book, key, code.describe(limit)) ?=> |_| "denied"
     match rule.newest {
         Some(count) => store.put(mut tx, h.limits, rule.key, count) ?=> |_| "store",
         None => {
@@ -110,20 +114,33 @@ fn page(tx: store.Tx, h: Handles, who: runner.Caller, after: u64) -> Result[Page
 pub fn read(
     tx: store.Tx,
     h: Handles,
-    who: runner.Caller,
+    key: runner.Caller,
     take after: u64,
 ) -> Result[runner.Answer[Result[Page, String]], Capacity] {
+    let Some(take who) = access.authorize(tx, h.book, key, code.describe(read)) else {
+        return Ok(runner.Answer(value: Error("denied"), covers: runner.covers()))
+    }
     Ok(runner.Answer(value: page(tx, h, who, after), covers: runner.covers()))
 }
 
-fn register(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
+fn book(h: Handles) -> access.Book {
+    clone(h.book)
+}
+
+fn register(mut r: runner.Registry[access.Grant, Handles]) -> Result[(), runner.RegisterError] {
+    runner.transact_via_unrecovered(
+        mut r,
+        code.describe(access.synchronize),
+        code.describe(book),
+        access.update_book,
+        8388608u64,
+        runner.DEFAULT_STEPS,
+    )?
     runner.transact_unrecovered(mut r, code.describe(add), 262144u64, runner.DEFAULT_STEPS)?
-    runner.transact_unrecovered(mut r, code.describe(limit), 262144u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(limit), 262144u64, runner.DEFAULT_STEPS)?
     runner.query_as(mut r, code.describe(read), runner.slots(), 262144u64, runner.DEFAULT_STEPS)
 }
 
-// The public client surface is typed all the way to the app's own Place.
-// Opening a call does not involve Hub admission or a front-side entry table.
 pub fn client_keys() -> Result[List[Bytes], runner.StartError] {
     runner.client.entry_keys(code.describe(register))
 }
@@ -140,74 +157,15 @@ pub fn read_entry() -> runner.client.ViewEntry[u64, Result[Page, String]] {
     runner.client.query_as_entry(code.describe(read), runner.slots())
 }
 
-const BIND_BYTES: u64 = 4096u64
-const BIND_STEPS: u64 = runner.DEFAULT_STEPS
-
-fn bind(credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    let mut raw = clone(credential)
-    if std.list.starts_with(raw, b"Bearer ") {
-        raw = clone(list.slice(raw, 7u64, list.len(raw)))
-    }
-    if list.is_empty(raw) {
-        return Error(Rejected)
-    }
-    let digest = std.sha256.hash(raw)
-    Ok(Named(runner.BoundCaller(
-        origin: None,
-        caller: store.Caller(issuer: 5u8, subject: clone(bytebuf.view_inline(digest, 0, 32))),
-        expires_at_ms: None,
-    )))
-}
-
 fn startup() -> FrozenBytes {
-    let mut plan = runner.empty_startup(16777216u64, 2u64, Some(8388608u64))
-    plan.wire = Some(runner.WirePlan(
-        mode: runner.PlainWire(
-            clone(code.identity(code.describe(bind))),
-            BIND_BYTES,
-            BIND_STEPS,
-        ),
-        group: runner.GroupFact(entries: list.new(), slots: list.new()),
-    ))
-    runner.freeze_startup(Fixed(take plan))
+    access.startup(code.describe(schema), 16777216u64, 8u64, 8388608u64)
 }
 
 fn provide(
-    _plan: runner.Closed,
-    take unit: (),
-) -> Result[runner.StartupLive[(), Handles, (), ()], Exit] {
-    Ok(runner.StartupLive(
-        wire: Some(runner.LivePlain(runner.wire_plain(code.describe(bind), BIND_BYTES, BIND_STEPS))),
-        http: None,
-        triggers: None,
-        members: None,
-        claim: None,
-        call: None,
-    ))
-}
-
-fn setup(
-    dir: Dir,
-    clock: Clock,
-    random: Random,
-    tasks: Tasks,
-    args: Args,
-) -> Result[runner.HostedBase[(), Handles], Exit] {
-    Ok(runner.HostedBase(
-        directory: dir,
-        sizes: store.default_settings(),
-        selection: runner.launch_selection(args)?,
-        place: code.describe(register),
-        schema: code.describe(schema),
-        session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
-        proxies: list.new(),
-        tasks: tasks,
-        clock: clock,
-        random: random,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-        idle: None,
-        errors: None,
-    ))
+    plan: runner.Closed,
+    take auth: access.Authority[Handles],
+) -> Result[runner.StartupLive[access.Grant, Handles, access.Authority[Handles], ()], Exit] {
+    access.provide(plan, take auth)
 }
 
 pub fn main(
@@ -216,6 +174,7 @@ pub fn main(
     random: Random,
     tasks: Tasks,
     args: Args,
+    seed: places.Seed,
 ) -> Result[(), Exit] waits {
     let Some(
         _,
@@ -228,7 +187,18 @@ pub fn main(
     )? else {
         return Ok(())
     }
-    runner.store_hosted(setup(dir, clock, random, tasks, args)?, args)
+    let _ = seed
+    let base = access.base(
+        dir,
+        clock,
+        random,
+        tasks,
+        args,
+        code.describe(register),
+        code.describe(schema),
+        std.http_origin.native_origin(),
+    )?
+    runner.store_hosted(take base, args)
 }
 
 fn serve(
@@ -237,14 +207,25 @@ fn serve(
     random: Random,
     tasks: Tasks,
     args: Args,
+    seed: places.Seed,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
-    runner.serve_checked(
-        entry,
+    let site = access.installation(seed)?
+    let own = std.http_origin.origin_policy([clone(site.hub)], false) ?=> |_| Exit(status: 2u8)
+    let base = access.base(
+        dir,
+        clock,
+        random,
+        tasks,
         args,
-        setup(dir, clock, random, tasks, args)?,
-        code.describe(provide),
-        (),
-        None,
+        code.describe(register),
+        code.describe(schema),
+        take own,
+    )?
+    let auth = access.Authority(
+        book: code.describe(book),
+        controller: clone(site.controller),
+        clock,
     )
+    runner.serve_checked(entry, args, take base, code.describe(provide), take auth, None)
 }

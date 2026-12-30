@@ -1,6 +1,6 @@
 # Verifying Keld
 
-Start with the [native checks](../README.md#native-checks) and the rows
+Start with the [native checks](../README.md#checks) and the rows
 affected by the change. Run from the repository root with the frozen package
 store populated. Keep installed tests separate from tests using local doubles.
 
@@ -8,7 +8,7 @@ store populated. Keep installed tests separate from tests using local doubles.
 | --- | --- | --- | --- |
 | Codebase | Two owners approve against one head, an identical save supersedes a proposal, a replay changes the predecessor | [Store restart](../dev/codebase/lib/laws.hirsel), [all six transaction orders](../dev/codebase/lib/race.hirsel), [review UI](../tests/surface.test.mjs) | [Lean](lean/Codebase.lean), [TLA+](tla/Codebase.tla) |
 | Analysis | A retry follows a different revision or counts a missing member as complete | [Native compiler tests](../dev/analysis/cli/tests.hirsel) with a matching worker | |
-| Keys and pages | A limited key opens more than it lists, or a key that was taken back keeps its open page | [Hub laws](../os/hub/laws.hirsel), [live browser run](../tests/keld.live.mjs) | Two signed-in browsers on an installed Keld |
+| Keys and pages | A limited key opens more than it lists, or a key that was taken back keeps its open page | [Hub laws](../os/hub/laws.hirsel), [Place key checks](../os/access/laws.hirsel), [live browser run](../tests/keld.live.mjs) | Two signed-in browsers on an installed Keld |
 | Guestbook | Lost writes and duplicate retries across machines | [Two-host check](../tests/two-hosts/README.md) | Direct visitor and disposable hosts |
 | Hub | Publication reply disappears or an upgrade leaves a stale observation | [Receipt readback, saved upgrade and reopen](../os/hub/laws.hirsel) | [Lean](lean/Hub.lean) |
 | Accounts | A delayed edit clears usage, a duplicate claim spends twice, or renewal bypasses a disconnect | [Ledger](../accounts/place/tests.hirsel), [generation](../accounts/place/generation_tests.hirsel), [synthetic renewal](../accounts/place/renewal_tests.hirsel), [reconnect](../tests/accounts-ui.test.mjs) | [TLA+ allowance model](tla/Allowance.tla) |
@@ -18,8 +18,11 @@ store populated. Keep installed tests separate from tests using local doubles.
 ## App definition
 
 `node tests/acceptance.mjs frozen` imports the [vendored packages](../vendor/README.md)
-into an empty store and checks which member may create Places and that
-none holds a network or a secret.
+into an empty package store. It checks that only the Hub may create Places
+and open network connections, installed apps receive a seed and no member
+inherits a provider secret. The [sharing check](../tests/two-hosts/README.md)
+exercises the direct Wire connection, withdrawal and upgrade on a disposable
+host with a separate visitor machine.
 
 ## Seeded native checks
 
@@ -30,16 +33,16 @@ simulation, record that limitation separately from a native result.
 ```sh
 hirsel test --all dev/codebase/lib --frozen --grant Clock --grant Random --grant Tasks --grant Fs --sim --seeds 16 -j 2
 hirsel test --all os/hub --frozen --grant Clock --grant Random --grant Tasks --grant Fs --sim --seeds 8 -j 2 \
-  --filter publication_survives_reopen --filter lost_publication_reply \
+  --filter publication_survives_reopen --filter lost_home_reply \
   --filter upgrade_intent_binds
 hirsel test --all accounts/place --frozen --grant Clock --grant Random --grant Tasks --grant Fs --sim --seeds 8 -j 2 \
   --filter delayed_allowance_edits --filter allowance_survives_reopen --filter generation_
 hirsel test --all agents/manager --frozen --grant Clock --grant Random --grant Net --sim --seeds 8 -j 2 \
   --filter each_sign_in_reaches --filter only_current_exact_permissions \
   --filter only_pinned_apps
-(cd mosaic && hirsel test --all place --frozen --grant Clock --grant Random --grant Tasks --sim --seeds 8 -j 2 \
+hirsel test --all mosaic/place --frozen --grant Clock --grant Random --grant Tasks --sim --seeds 8 -j 2 \
   --filter strokes_are_guarded --filter two_stale_artists \
-  --filter sketches_stay_small --filter stroke_receipts)
+  --filter sketches_stay_small --filter stroke_receipts
 ```
 
 The Codebase and Accounts races enumerate orderings inside each test.

@@ -1,5 +1,5 @@
 // One key signs a person in on every page. The Hub says what the key opens and
-// where each app is, and the page then connects to that app with the same key.
+// returns a credential for one Place. The Hub key stays on the Hub connection.
 import {connect, encoder} from "./wire.js";
 
 const STORED = "keld.key";
@@ -27,8 +27,7 @@ const text = bytes => new TextDecoder().decode(bytes);
 const socket = url => url.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
 
 export class Keld {
-  constructor(key, hub, {name, rights}, connecting = connect) {
-    this.key = key;
+  constructor(hub, {name, rights}, connecting = connect) {
     this.hub = hub;
     this.name = name;
     this.rights = rights;
@@ -37,37 +36,34 @@ export class Keld {
 
   get owner() { return this.rights.tag === "Everything"; }
 
-  // Whether this key opens an entry, such as `paint` for `mosaic/paint`. The app
-  // still decides what the entry does for this key.
-  opens(app, entry) {
-    if (this.owner) return true;
-    return this.rights.value.some(row => text(row.app) === app &&
-      row.entries.some(path => entryName(path) === entry));
+  opens(app, path) {
+    if (path === "access/synchronize") return false;
+    return this.owner || this.rights.value.some(row =>
+      text(row.app) === app && row.entries.includes(path));
   }
 
   async open(app) {
-    const {origin, describe} = await this.hub.call("open_app", encoder.encode(app));
-    return this.connecting(socket(new URL("/hirsel", origin).href), describe, this.key, true);
+    const {origin, describe, credential} = await this.hub.call("open_app", encoder.encode(app));
+    return this.connecting(socket(new URL("/hirsel", origin).href), describe, credential);
   }
 
-  // Apps and services this key could use now.
+  // Apps this key could use now.
   async apps() {
     if (!this.owner) return this.rights.value.map(({app, entries}) => ({name: text(app), entries}));
-    const {apps, services} = await this.hub.call("catalog");
-    return [...apps.map(({key}) => ({name: text(key)})),
-      ...services.filter(({reach}) => reach.tag === "Some").map(({name}) => ({name}))];
+    const {apps} = await this.hub.call("catalog");
+    return apps.map(({key}) => ({name: text(key)}));
   }
 
   // The names of every entry an app has.
   async entries(app) {
     const {describe} = await this.hub.call("open_app", encoder.encode(app));
-    const {decodeDescribe} = await import("../sdk/client/dynamic.js");
-    return decodeDescribe(describe).stubs.map(({key}) => key);
+    const {decodeDescribe} = await import("../sdk/client/live.js");
+    return decodeDescribe(describe).stubs.map(({key}) => key).filter(path => path !== "access/synchronize");
   }
 
   // Makes a key in this page. The Hub gets only its hash.
   async give(name, rights) {
-    const key = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24)))).replace(/[+/=]/g, "");
+    const key = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24)))).replaceAll("+", "-").replaceAll("/", "_");
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(key)));
     await this.hub.call("give", {name, hash, rights});
     return key;
@@ -88,7 +84,7 @@ async function enter(key) {
   if (!response.ok) throw new Error("The Hub's description is missing.");
   const describe = new Uint8Array(await response.arrayBuffer());
   const hub = await connect(socket(new URL(PATH, location.origin).href), describe, key);
-  try { return new Keld(key, hub, await hub.call("mine")); }
+  try { return new Keld(hub, await hub.call("mine")); }
   catch (error) {
     await hub.close();
     throw error;

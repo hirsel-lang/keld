@@ -118,7 +118,7 @@ fn sign_ticket(g: Grants, link: Link, audience: String, id: String) -> Result[By
 }
 
 pub fn local(url: String) -> bool {
-    string.byte_len(url) <= REPO_URL_MAX && option.is_some(codebase_endpoint(url))
+    string.byte_len(url) <= REPO_URL_MAX && option.is_some(service_endpoint(url))
 }
 
 pub fn validate(a: Access) -> Result[(), lash.Refused] {
@@ -154,48 +154,48 @@ pub fn validate(a: Access) -> Result[(), lash.Refused] {
     Ok(())
 }
 
-type TreeArgs: codec + send {
+type TreeArgs: codec + buildable + send {
     rev: String,
     after: Option[String]
 }
 
-type FileArgs: codec + send {
+type FileArgs: codec + buildable + send {
     rev: String,
     path: String
 }
 
-type HeadArgs: codec + send {
+type HeadArgs: codec + buildable + send {
     target: String
 }
 
-type ChangeArgs: codec + send {
+type ChangeArgs: codec + buildable + send {
     name: String
 }
 
-type OpenArgs: codec + send {
+type OpenArgs: codec + buildable + send {
     name: String,
     target: String
 }
 
-type FileText: codec + send {
+type FileText: codec + readable + buildable + send {
     path: String,
     text: String,
     executable: bool
 }
 
-type WriteArgs: codec + send {
+type WriteArgs: codec + readable + buildable + send {
     change: String,
     expected: String,
     files: List[FileText],
     delete: List[String]
 }
 
-type ProposeArgs: codec + send {
+type ProposeArgs: codec + buildable + send {
     change: String,
     expected: String
 }
 
-fn args[T: codec](raw: Bytes, max: u64, shape: String) -> Result[T, lash.Fault] {
+fn args[T: codec + buildable](raw: Bytes, max: u64, shape: String) -> Result[T, lash.Fault] {
     if list.len(raw) > max {
         return Error(TooLarge)
     }
@@ -288,12 +288,12 @@ type Repo {
     tasks: Tasks
 }
 
-// Codebase publishes its own origin. Route through that origin directly.
-fn codebase_endpoint(url: String) -> Option[std.websocket.Endpoint] {
+// The service name selects the Place at the loopback front. No DNS grant is needed.
+fn service_endpoint(url: String) -> Option[std.websocket.Endpoint] {
     let Ok(take peer) = std.websocket.endpoint(url) else {
         return None
     }
-    if peer.target != "/hirsel" {
+    if peer.secure || peer.target != "/hirsel" {
         return None
     }
     if peer.host == "127.0.0.1"
@@ -322,20 +322,21 @@ fn dial(g: Grants, url: String, token: Bytes, keys: List[Bytes]) -> Result[Repo,
     let Some(link) = view g.link else {
         return Error(Unavailable)
     }
-    let end = At(g.clock, std.clock.deadline_after_ms(host.mono_ns(g.clock), REPO_MS))
-    let route = runner.wire_client.route(link.net, url, System, PublicWeb1, end)
-        ?=> |_| Refused("the attached service did not publish a usable origin")
+    let Some(peer) = service_endpoint(url) else {
+        return Error(Refused("the attached service did not publish a usable origin"))
+    }
     let source = runner.credential.fixed(clone(token))
     let socket = runner.wire_defaults(SOCKET_BYTES, std.http_origin.native_origin()).socket
-    let client = runner.client.open(
+    let client = runner.client.client_at(
         link.tasks,
         runner.client.client_cost(source),
-        take route,
-        1u32,
+        link.net,
         g.clock,
         link.random,
         keys,
         socket,
+        std.net.localhost(peer.port),
+        string.as_bytes(peer.authority),
         take source,
         None,
         REPO_MS,

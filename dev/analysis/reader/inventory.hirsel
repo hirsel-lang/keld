@@ -17,7 +17,7 @@ pub fn limits() -> std.data.Limits {
     )
 }
 
-fn explain(take e: std.lock.InventoryError) -> String {
+fn explain(take e: source.lock_inventory.InventoryError) -> String {
     match e {
         Document(_) => "Expected a complete hirsel.lock.",
         MalformedGraph(name) => "Invalid dependency graph at \(name).",
@@ -31,7 +31,7 @@ fn explain(take e: std.lock.InventoryError) -> String {
 }
 
 pub fn inspect(input: Bytes) -> Result[Layout, String] {
-    let scope = std.lock.inventory(input, limits()) ?=> explain
+    let scope = source.lock_inventory.inventory(input, limits()) ?=> explain
     let mut members: List[(String, String)] = list.new()
     for local in scope.locals {
         if let Some(id) = local.identity {

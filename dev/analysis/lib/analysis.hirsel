@@ -97,7 +97,7 @@ pub type Evidence: codec + send {
     kinds: List[String],
     operations: List[String],
     provided: List[String],
-    contained: List[String],
+    wasm: List[String],
     unresolved: Option[String],
     witnesses: List[Witness]
 }

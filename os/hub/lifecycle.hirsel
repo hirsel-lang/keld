@@ -6,7 +6,6 @@ type Listing: codec + send {
 type Inventory: codec + send {
     generation: u64,
     children: List[places.Child],
-    services: List[String]
 }
 
 pub type Lookup: codec + send {
@@ -65,8 +64,11 @@ pub type Refusal: codec + send =
 type Hub: send {
     address: String,
     apps: places.Places,
-    services: List[Service],
-    door: Door
+    net: Net,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    tables: Option[Handles]
 }
 
 fn operator(g: Grant, caller: runner.Caller) -> Option[View[Hub]] in g {
@@ -93,14 +95,10 @@ fn inventory(g: Grant, caller: runner.Caller, page: Listing) -> Result[Inventory
     if page.limit == 0u32 || page.limit > 64u32 {
         return Error(Invalid)
     }
-    let mut names: List[String] = list.new()
-    for item in hub.services {
-        list.push(mut names, clone(item.name))
-    }
     let from = hub.apps
     let generation = places.generation(from)
     let children = places.list(from, generation, page.after, page.limit) ?=> Registry
-    Ok(Inventory(generation, children: take children, services: take names))
+    Ok(Inventory(generation, children: take children))
 }
 
 fn observe(apps: places.Places, key: Bytes) -> Result[Description, Refusal] waits {
@@ -187,19 +185,28 @@ fn review_upgrade(
 
 fn create(
     g: Grant,
+    reader: store.Reader,
+    snap: store.Snapshot,
     caller: runner.Caller,
     input: Install,
 ) -> Result[places.Ensured, Refusal] waits {
-    let apps = installed(g, caller)?
+    let Some(hub) = operator(g, caller) else {
+        return Error(Denied)
+    }
+    let Some(tables) = view hub.tables else {
+        return Error(Storage)
+    }
+    let config = authority(reader, snap, tables)?
+    let installation = access.Installation(
+        controller: access.digest(control(config, input.key)),
+        hub: string.from(hub.address),
+        input: clone(input.seed),
+    )
+    let mut raw: Bytes = []
+    let codec: std.codec.Codec[access.Installation] = std.codec.of()
+    std.codec.encode(codec, mut raw, installation) ?=> |_| Invalid
     Ok(
-        places.ensure(
-            apps,
-            input.key,
-            input.seed,
-            Packed,
-            Some(clone(input.template)),
-            input.intent,
-        )
+        places.ensure(hub.apps, input.key, raw, Packed, Some(clone(input.template)), input.intent)
             ?=> Registry,
     )
 }
@@ -306,12 +313,12 @@ fn plan_upgrade(
 
 fn install(
     g: Grant,
-    _reader: store.Reader,
-    _snapshot: store.Snapshot,
+    reader: store.Reader,
+    snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: Install,
 ) -> Result[Result[places.Ensured, Refusal], Capacity] waits {
-    Ok(create(g, caller, input))
+    Ok(create(g, reader, snapshot, caller, input))
 }
 
 fn upgrade(

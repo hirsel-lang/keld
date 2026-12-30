@@ -4,7 +4,7 @@ type Counter: shareable + send {
     count: store.Table[u64, u64]
 }
 
-type Increment: codec {
+type Increment: codec + buildable {
     amount: u64
 }
 
@@ -84,8 +84,9 @@ fn start_counter(
         std.jwt.allow(EdDsa),
     )
     issuer.leeway_s = 0u64
-    issuer.max_life_s = 60u64
-    let verifier = runner.jwtbind.static_verifier(take issuer, keys, clock) ?=> |_| "counter verifier"
+    issuer.max_life_s = Some(60u64)
+    let verifier = runner.jwtbind.static_verifier(take issuer, keys, clock)
+        ?=> |_| "counter verifier"
     let setup: runner.PlaceSetup[
         runner.jwtbind.PublicGrant,
         Counter,

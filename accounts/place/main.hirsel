@@ -251,10 +251,15 @@ fn verifier(
     id: u8,
     keys: String,
 ) -> Result[runner.jwtbind.PublicVerifier, Exit] {
-    let mut issuer = runner.jwtbind.issuer_defaults(clone(name), "accounts", id, std.jwt.allow(EdDsa))
+    let mut issuer = runner.jwtbind.issuer_defaults(
+        clone(name),
+        "accounts",
+        id,
+        std.jwt.allow(EdDsa),
+    )
     issuer.leeway_s = 0u64
-    if id == 3u8 {
-        issuer.max_life_s = 120u64
+    if id == inference.main.SESSION_ISSUER {
+        issuer.max_life_s = Some(120u64)
     }
     Ok(runner.jwtbind.static_verifier(take issuer, keys, clock) ?=> |_| Exit(status: 2u8))
 }
@@ -334,7 +339,6 @@ fn serve_disconnected(
     take ended
 }
 
-// A pinned installation receives its two reviewed origins from the Hub.
 pub fn offline(
     data: Dir,
     clock: Clock,
@@ -397,8 +401,8 @@ fn provide(
     take inputs: (Clock, inference.main.Grant),
 ) -> Result[runner.StartupLive[inference.main.Grant, (), inference.main.Grant, ()], Exit] {
     let (clock, take access) = take inputs
-    let owner = verifier(clock, "keld", 2u8, trust.ISSUER_JWKS)?
-    let session = verifier(clock, "keld-agents", 3u8, trust.SESSION_JWKS)?
+    let owner = verifier(clock, "keld", inference.main.ISSUER, trust.ISSUER_JWKS)?
+    let session = verifier(clock, "keld-agents", inference.main.SESSION_ISSUER, trust.SESSION_JWKS)?
     let keys: inference.main.Grant = Verify(
         runner.jwtbind.public_grant(owner),
         runner.jwtbind.public_grant(session),

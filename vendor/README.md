@@ -4,7 +4,7 @@
 [workspace lock](../hirsel.lock). Import it into an empty package store
 using the [frozen setup](../README.md#run-it). It includes the
 Lash harness. Its embedded lock must match the workspace lock byte for byte. Keep all package frames out of web assets.
-The archive SHA-256 is `c08dda3a8ac64b697d2a65a971e9b307ef83300e0975d851eab65815e700600c`.
+The archive SHA-256 is `d6cfa268819f701cf05b85dd87a66f10f16a1fb95a866c3e282d256e0e68cd91`.
 
 ## Codebase
 
@@ -17,9 +17,9 @@ The [Place library](../dev/codebase/lib/hirsel.hdata) pins standalone
 ## Lash
 
 The workspace uses public Lash revision
-`e1615a2d4581709e29eb03272c151d83b2f462a6` of `hirsel.ai/lash@2`, version
+`2d923ee048b6178fe667b67691d95e5385bcb923` of `hirsel.ai/lash@2`, version
 2.0.0. The expected package root is
-`sha256:598db8c73dde19975165f2baeae7083e380a16376e6cade28bf6fed93e3ee899`.
+`sha256:8f7bc4d0cfeed0747cd771d29c320bdc3562d932dd07da9f9ee46dd646dabee1`.
 The frame must match the canonical export from that revision.
 
 ## Updating
@@ -31,18 +31,19 @@ with Hirsel and update its root in the workspace manifest. Check dependency
 and license changes. Refresh the workspace lock and the test selection with
 the same toolchain, then export at the workspace root.
 
-Locking and vendoring look in the store for the libraries that Hirsel itself
-ships. Copy the toolchain's `core-packages/vendor` frames into it first.
+Use `fetch` before locking so the store records the origin of each new
+revision. Copy the toolchain’s `core-packages/vendor` frames into the store
+if its bundled libraries are missing.
 
 ```sh
+hirsel fetch . --package-store "$STORE"
 hirsel lock . --offline --package-store "$STORE"
 hirsel check --workspace --offline --package-store "$STORE"
 hirsel vendor . --archive vendor/keld.hpkg-set --package-store "$STORE"
 ```
 
-Check a fresh import, the affected frozen checks, both App definitions
-and the native caller laws before accepting the pin. Deployment recipes
-and installed services require their own qualification.
+Check a fresh import with `node tests/acceptance.mjs frozen` and run the
+affected consumer tests. Rebuild deployment recipes with the selected kit.
 
 ## Licenses
 

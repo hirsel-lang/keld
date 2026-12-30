@@ -46,16 +46,18 @@ fn check_change(
 // ledger nor reserves a request. Configure checks again inside the owner.
 fn review(
     g: inference.main.Grant,
+    reader: store.Reader,
+    snapshot: store.Snapshot,
     caller: runner.Caller,
     take change: inference.main.Change,
 ) -> Result[Result[inference.main.Status, inference.main.Failure], Capacity] waits {
-    if caller.issuer != 2u8 || caller.subject != b"owner" {
+    if caller.issuer != inference.main.ISSUER || caller.subject != b"owner" {
         return Ok(Error(Unauthorized))
     }
     let Serve(..) = view g else {
         return Ok(Error(Disabled))
     }
-    let status = match inference.main.status(g, caller, ())? {
+    let status = match inference.main.status(g, reader, snapshot, caller, ())? {
         Ok(take current) => take current,
         Error(take reason) => return Ok(Error(take reason)),
     }

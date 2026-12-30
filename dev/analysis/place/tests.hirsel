@@ -3,18 +3,30 @@ fn staged_contents_are_verified_before_use(data: Dir) waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let tmp = result.unwrap(std.dir.create_temp(data, mut name))
     let d = result.unwrap(cache_dir(tmp))
-    let dev = store.Caller(issuer: 2u8, subject: b"dev")
-    let owner = store.Caller(issuer: 2u8, subject: b"installer")
+    let dev = store.Caller(issuer: analysis.main.ISSUER, subject: b"dev")
+    let owner = store.Caller(issuer: analysis.main.ISSUER, subject: b"installer")
     let agent = store.Caller(
-        issuer: 3u8,
+        issuer: analysis.main.SESSION_ISSUER,
         subject: b"agent:0011223344556677889900112233445566778899",
     )
-    assert(!analysis.main.admitted(store.Caller(issuer: 2u8, subject: clone(agent.subject))))
-    assert(!analysis.main.installer(store.Caller(issuer: 3u8, subject: b"installer")))
+    assert(
+        !analysis
+            .main
+            .admitted(store.Caller(issuer: analysis.main.ISSUER, subject: clone(agent.subject))),
+    )
+    assert(
+        !analysis
+            .main
+            .installer(store.Caller(issuer: analysis.main.SESSION_ISSUER, subject: b"installer")),
+    )
     assert(analysis.main.admitted(agent) && !analysis.main.installer(agent))
-    assert(!analysis.main.admitted(store.Caller(issuer: 2u8, subject: b"stranger")))
+    assert(
+        !analysis.main.admitted(store.Caller(issuer: analysis.main.ISSUER, subject: b"stranger")),
+    )
     assert(!analysis.main.admitted(store.Caller(issuer: 1u8, subject: b"agent:dev")))
     assert(!analysis.main.installer(store.Caller(issuer: 1u8, subject: b"installer")))
+    assert(!analysis.main.admitted(store.Caller(issuer: 2u8, subject: b"dev")))
+    assert(!analysis.main.installer(store.Caller(issuer: 2u8, subject: b"installer")))
     assert(analysis.main.admitted(dev) && !analysis.main.installer(dev))
     assert(!analysis.main.admitted(owner) && analysis.main.installer(owner))
     // Independent SHA-256 vector over the domain and length-prefixed Content.

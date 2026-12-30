@@ -1,12 +1,16 @@
 # Design decisions
 
+## 30 December 2026
+
+**One key list, checked inside each Place.** The Hub exchanges the sign-in key for a credential tied to one birth and sends that Place a versioned list of rules over its private Wire link. Each Place authenticates callers, watches changes and reads the rule for the exact entry alongside the application data. If refreshes stop, access expires after 30 seconds. Only the Hub has network access.
+
+**One workspace.** The Hub and its installable apps share the access package and lock. Each app has a separate composition and publication, so updating Mosaic leaves Calendar alone.
+
 ## 28 December 2026
 
 **One list of keys (Sam).** Each Place has API entries. A key gives access to one or more entries of one or more Places. The Place itself enforces how much access an entry gives, such as only the last week of rows or at most 16 cells in a stroke. People, agents and pages use the same keys, and the Hub keeps the one list. Remote people are not a separate kind of user.
 
 **Pages are not part of an app (Sam).** An app is a Place that answers keys. Keld's pages are one static site that the Hub serves at its own address, and a page signs in with the visitor's key. A page can do what the visitor's key can do.
-
-**One Keld.** There is one App definition. Each installable app has its own folder, workspace and lock, and is packed alone.
 
 ## 16 December 2026
 
@@ -20,7 +24,7 @@
 
 **Project state.** The Agents service owns conversations backed by Lash. Codebase owns project history. The browser holds the current layout. A disconnected view cannot claim an edit was saved.
 
-**Boot and trust.** The owner keeps a separate signing key for each service. Only public verifiers and explicitly trusted browser origins belong in a release. Local startup uses a private deployment directory so credentials never need to enter the source checkout. A browser keeps user credentials in memory.
+**Boot and trust.** The owner keeps a separate signing key for each service. Only public verifiers and explicitly trusted browser origins belong in a release. Local startup uses a private deployment directory so credentials never need to enter the source checkout. The standalone services use short-lived credentials. The Keld pages keep the Hub key in local storage until sign-out.
 
 **Browser and agent contracts.** Surface reads named rows from generated Hirsel subscriptions and checks every file and tree digest. Every write includes a revision and generation. An agent edits a change it owns and can propose that change. The project owner controls landing. Browser reads and programmatic calls share the same Codebase types and authorization.
 
@@ -38,7 +42,7 @@
 
 **Workspace evidence.** Supply the actual workspace declaration, member files and exact bytes of non-toolchain libraries. The compiler resolves the installed toolchain. Treat error recovery, incomplete coverage and a row limit as visible facts. Only a complete result for every member can establish absence.
 
-**Queries from a session.** The session uses the compiler's typed query operation under a separate credential. It verifies the Codebase tree and every requested file at the selected revision. The session reads the frozen lock at the requested revision and derives the inventory with `std.lock.inventory`. A changed lock can only use roots already present at the compiler. The browser, session and installer use separate credentials.
+**Queries from a session.** The session uses the compiler's typed query operation under a separate credential. It verifies the Codebase tree and every requested file at the selected revision. The session reads the frozen lock at the requested revision and derives the inventory with `source.lock_inventory`. A changed lock can only use roots already present at the compiler. The browser, session and installer use separate credentials.
 
 **Complete coverage.** The compiler returns a row for each explicitly supplied pinned library. Count them alongside packages and workspace manifests. A missing row prevents a clean result even if the remaining packages report no errors. A refused workspace keeps all the entries known from its lock. An unreadable lock gets a workspace warning because the exact inventory is unknown. A diagnostics limit makes the report inconclusive even when all members were checked.
 

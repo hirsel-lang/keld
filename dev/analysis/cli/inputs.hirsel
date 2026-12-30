@@ -18,7 +18,9 @@ fn open_frozen(
         Error(ReadError(Io(NotFound))) => None,
         Error(
             std.file.ReadError(
-                std.file.Io(Denied | Exists | Closed | Other(..) | NoSpace) | std.file.NotUtf8,
+                std.file.Io(Denied | Exists | Closed | Other(..) | NoSpace)
+                    | std.file.NotUtf8
+                    | std.file.WrongKind(..),
             )
                 | std.file.TooLarge(..),
         ) => return Error(Invalid("Unreadable or oversized hirsel.test.lock.")),
@@ -34,7 +36,7 @@ fn open_frozen(
 
 // A workspace declaration contributes only its manifest. Each member owns
 // the files below its directory up to the boundary of the next member.
-fn select(scope: std.lock.Inventory, path: String) -> Option[(u64, String)] {
+fn select(scope: source.lock_inventory.Inventory, path: String) -> Option[(u64, String)] {
     let mut index = 0u64
     let mut cut = 0u64
     for i in 1u64 .. list.len(scope.locals) {
@@ -50,7 +52,7 @@ fn select(scope: std.lock.Inventory, path: String) -> Option[(u64, String)] {
     Some((index, string.from(string.slice(path, cut, string.byte_len(path)))))
 }
 
-fn workspace_members(scope: std.lock.Inventory) -> List[analysis.Member] {
+fn workspace_members(scope: source.lock_inventory.Inventory) -> List[analysis.Member] {
     let mut members: List[analysis.Member] = list.new()
     for local in scope.locals {
         let directory = if local.directory == "." {
@@ -63,8 +65,8 @@ fn workspace_members(scope: std.lock.Inventory) -> List[analysis.Member] {
     take members
 }
 
-fn decode_lock(raw: Bytes) -> Result[std.lock.Lock, String] {
-    let witness: std.data.Witness[std.lock.Lock] = std.data.witness("pkg_v1")
+fn decode_lock(raw: Bytes) -> Result[source.lock_inventory.Lock, String] {
+    let witness: std.data.Witness[source.lock_inventory.Lock] = std.data.witness("pkg_v1")
     Ok(std.data.decode(witness, raw, inventory.limits()) ?=> |_| "Invalid workspace lock.")
 }
 
@@ -108,7 +110,7 @@ fn read_pin(
     root: Dir,
     packages: Dir,
     lock: Bytes,
-    pin: std.lock.Pin,
+    pin: source.lock_inventory.Pin,
     cap: u64,
 ) -> Result[Bytes, String] waits {
     let path = "\(string.slice(pin.root, 0, 2))/\(string.slice(pin.root, 2, 64))"
@@ -127,7 +129,9 @@ fn read_pin(
         },
         Error(
             std.file.ReadError(
-                std.file.Io(Denied | Exists | Closed | Other(..) | NoSpace) | std.file.NotUtf8,
+                std.file.Io(Denied | Exists | Closed | Other(..) | NoSpace)
+                    | std.file.NotUtf8
+                    | std.file.WrongKind(..),
             )
                 | std.file.TooLarge(..),
         ) => return Error("Unreadable or oversized pinned package \(pin.root)."),
@@ -143,7 +147,7 @@ fn read_pin(
 fn collect(
     root: Dir,
     packages: Dir,
-    scope: std.lock.Inventory,
+    scope: source.lock_inventory.Inventory,
     lock: Bytes,
 ) -> Result[analysis.Request, String] waits {
     let mut members = workspace_members(scope)
@@ -241,7 +245,7 @@ fn describe(failure: analysis.Failure) -> String {
     }
 }
 
-// std.lock checks coverage over the compiler row shape. Only the directory,
+// source.lock_inventory checks coverage over the compiler row shape. Only the directory,
 // identity and coverage of a row take part.
 fn lock_rows(members: List[analysis.MemberResult]) -> List[compiler.MemberResult] {
     let mut rows: List[compiler.MemberResult] = list.new()

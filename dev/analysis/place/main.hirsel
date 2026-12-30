@@ -58,7 +58,11 @@ fn bind(
             verified = runner.jwtbind.verify_public(key, credential)
         }
     }
-    let runner.jwtbind.Verified(caller: take caller, expires_at_ms: expires, claims: _) = (take verified)?
+    let runner.jwtbind.Verified(
+        caller: take caller,
+        expires_at_ms: expires,
+        claims: _,
+    ) = (take verified)?
     if !analysis.main.admitted(caller) && !analysis.main.installer(caller) {
         return Error(Rejected)
     }
@@ -100,6 +104,8 @@ type LockInput: codec + send {
 
 fn inspect_lock(
     grant: analysis.main.Grant,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: LockInput,
 ) -> Result[Result[inventory.Layout, analysis.Failure], Capacity] waits {
@@ -217,7 +223,11 @@ fn provide(
     let Inputs(owner: take owner, agents: take agents, queries: take queries) = take inputs
     Ok(runner.StartupLive(
         wire: Some(LiveBound(
-            runner.wire(code.describe(bind), 2u64 * runner.jwtbind.BIND_BYTES, 2u64 * runner.jwtbind.BIND_STEPS),
+            runner.wire(
+                code.describe(bind),
+                2u64 * runner.jwtbind.BIND_BYTES,
+                2u64 * runner.jwtbind.BIND_STEPS,
+            ),
             runner.LiveMint(seed: Verify(take owner, take agents), mint: code.describe(mint)),
         )),
         http: None,
@@ -291,7 +301,12 @@ fn serve(
     browser: places.Seed,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
-    let mut issuer = runner.jwtbind.issuer_defaults("keld", "compiler", 2u8, std.jwt.allow(EdDsa))
+    let mut issuer = runner.jwtbind.issuer_defaults(
+        "keld",
+        "compiler",
+        analysis.main.ISSUER,
+        std.jwt.allow(EdDsa),
+    )
     issuer.leeway_s = 0u64
     let verifier = runner.jwtbind.static_verifier(take issuer, trust.ISSUER_JWKS, clock)
         ?=> |_| Exit(status: 2u8)
@@ -301,10 +316,10 @@ fn serve(
         let mut policy = runner.jwtbind.issuer_defaults(
             "keld-agents",
             "compiler",
-            3u8,
+            analysis.main.SESSION_ISSUER,
             std.jwt.allow(EdDsa),
         )
-        policy.max_life_s = 120
+        policy.max_life_s = Some(120)
         policy.leeway_s = 0
         let v = runner.jwtbind.static_verifier(take policy, trust.SESSION_JWKS, clock)
             ?=> |_| Exit(status: 2u8)
@@ -328,7 +343,11 @@ fn serve(
         args,
         take base,
         code.describe(provide),
-        Inputs(owner: runner.jwtbind.public_grant(verifier), agents: take agents, queries: take send),
+        Inputs(
+            owner: runner.jwtbind.public_grant(verifier),
+            agents: take agents,
+            queries: take send,
+        ),
         None,
     )
     let _ = task.join(take engine)

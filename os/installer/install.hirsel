@@ -24,9 +24,16 @@ type Reader = runner.client.CoveredReader[
 
 fn json[T: codec](value: T) -> Result[String, String] {
     let format: std.json.Format[T] = std.json.typed() ?=> |_| "unsupported output"
-    let mut line = string.new()
-    std.json.push_typed(mut line, format, value) ?=> |_| "invalid output"
-    Ok(take line)
+    let mut data: Bytes = []
+    let _ = std.json.write_typed(
+        format,
+        encoded(value)?,
+        scoped fn(b: u8) {
+            list.push(mut data, b)
+        },
+    )
+        ?=> |_| "invalid output"
+    Ok(string.from_utf8(take data) ?=> |_| "invalid output")
 }
 
 fn answered[R](

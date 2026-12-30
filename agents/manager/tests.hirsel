@@ -1,4 +1,3 @@
-@test
 fn test_signer(random: Random) -> (String, std.jwt.Signer) {
     let mut public: Bytes = list.with_capacity(32u64)
     let key = result.unwrap(secret.sign_key(Ed25519, random, "sign(ed25519)", mut public))
@@ -29,6 +28,14 @@ fn denied[T](take reply: Result[Result[T, Failure], Capacity]) {
 
 @test
 fn each_sign_in_reaches_only_its_own_entries(clock: Clock, random: Random) waits {
+    let db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 33554432u64, store.default_settings()),
+    ))
+    let reader = result.unwrap(store.reader(db))
+    let snapshot = store.snapshot(db)
     let (keys, signer) = test_signer(random)
     let (session_keys, agent_signer) = test_signer(random)
     let users = result.unwrap(auth.verifier(keys, clock, User))
@@ -71,29 +78,45 @@ fn each_sign_in_reaches_only_its_own_entries(clock: Clock, random: Random) waits
     let Ok(Named(other)) = bind(g, test_ticket(signer, "agent", "alpha", end)) else {
         fail("other tenant refused")
     }
+    assert(!runner.is_reserved_app_issuer(owner.caller.issuer))
+    assert(!auth.tenant(store.Caller(issuer: 2u8, subject: b"personal")))
     assert(result.unwrap(tenant_of(other.caller)) != result.unwrap(tenant_of(owner.caller)))
     let offer = inference.main.Offer(generation: 1, model: "org/test")
     for named in [clone(client.caller), clone(agent.caller)] {
         let Error(Unauthorized) = tenant_of(named) else {
             fail("a named caller gained tenant access")
         }
-        denied(create(g, named, Create(name: "alpha", system: None, model: "org/test", key: "k")))
-        denied(sessions(g, named, Listing(after: None)))
-        denied(fork(g, named, Fork(from: "alpha", name: "beta", key: "k")))
-        denied(remove(g, named, "alpha"))
-        denied(status(g, named, "alpha"))
-        denied(transcript(g, named, Read(name: "alpha", from: 0, limit: 1)))
-        denied(cancel(g, named, Cancel(name: "alpha", run: None)))
+        denied(create(
+            g,
+            reader,
+            snapshot,
+            named,
+            Create(name: "alpha", system: None, model: "org/test", key: "k"),
+        ))
+        denied(sessions(g, reader, snapshot, named, Listing(after: None)))
+        denied(fork(g, reader, snapshot, named, Fork(from: "alpha", name: "beta", key: "k")))
+        denied(remove(g, reader, snapshot, named, "alpha"))
+        denied(status(g, reader, snapshot, named, "alpha"))
+        denied(transcript(g, reader, snapshot, named, Read(name: "alpha", from: 0, limit: 1)))
+        denied(cancel(g, reader, snapshot, named, Cancel(name: "alpha", run: None)))
     }
     for stranger in [clone(client.caller), clone(agent.caller), clone(other.caller)] {
-        denied(permissions(g, stranger, "alpha"))
+        denied(permissions(g, reader, snapshot, stranger, "alpha"))
         denied(submit(
             g,
+            reader,
+            snapshot,
             stranger,
             Say(name: "alpha", key: "k", text: "hello", offer: clone(offer), scope: Chat),
         ))
         for allow in [true, false] {
-            denied(consent(g, stranger, Selection(name: "alpha", choice: choice("small", allow))))
+            denied(consent(
+                g,
+                reader,
+                snapshot,
+                stranger,
+                Selection(name: "alpha", choice: choice("small", allow)),
+            ))
         }
         let ask = session.agent.AgentsAsk(
             key: "0.0.0",
@@ -101,7 +124,7 @@ fn each_sign_in_reaches_only_its_own_entries(clock: Clock, random: Random) waits
             scope: Chat,
             call: Request(ListAgents(lash.AgentsPage(after: None))),
         )
-        let reply = agents(g, stranger, take ask)
+        let reply = agents(g, reader, snapshot, stranger, take ask)
         if stranger == agent.caller {
             let Ok(Error(Unavailable)) = take reply else {
                 fail("agent scope")
@@ -112,21 +135,25 @@ fn each_sign_in_reaches_only_its_own_entries(clock: Clock, random: Random) waits
             }
         }
     }
-    denied(app_tools(g, owner.caller, ()))
-    denied(app_tools(g, agent.caller, ()))
-    denied(app_call(g, other.caller, app_request("app_append_small")))
+    denied(app_tools(g, reader, snapshot, owner.caller, ()))
+    denied(app_tools(g, reader, snapshot, agent.caller, ()))
+    denied(app_call(g, reader, snapshot, other.caller, app_request("app_append_small")))
     // Correct roles reach the capability check. A verifier holds no Places grant.
     let mcp = view client.caller
-    let Ok(Error(Unavailable(_))) = app_tools(g, mcp, ()) else {
+    let Ok(Error(Unavailable(_))) = app_tools(g, reader, snapshot, mcp, ()) else {
         fail("MCP tools scope")
     }
-    let Ok(Error(Unavailable(_))) = app_call(g, mcp, app_request("app_append_small")) else {
+    let Ok(
+        Error(Unavailable(_)),
+    ) = app_call(g, reader, snapshot, mcp, app_request("app_append_small")) else {
         fail("MCP call scope")
     }
-    let Ok(Error(Unavailable(_))) = permissions(g, owner.caller, "alpha") else {
+    let Ok(Error(Unavailable(_))) = permissions(g, reader, snapshot, owner.caller, "alpha") else {
         fail("owner scope")
     }
-    let Ok(Error(Unavailable(_))) = sessions(g, other.caller, Listing(after: None)) else {
+    let Ok(
+        Error(Unavailable(_)),
+    ) = sessions(g, reader, snapshot, other.caller, Listing(after: None)) else {
         fail("tenant scope")
     }
     let edit = result.unwrap(change(fixture(), choice("small", true)))
@@ -263,7 +290,7 @@ fn inventory(mut tx: store.Tx, trial: Trial) -> Result[(), lash.Refused] {
     let h = view trial.h
     let apps = view trial.access.apps
     let reader = lash.session_reader(trial.child)
-    let stranger = store.Caller(issuer: 2u8, subject: b"other")
+    let stranger = store.Caller(issuer: session.agent.TENANT_ISSUER, subject: b"other")
     lash.start_session(mut tx, h.harness, trial.child)?
     let before = session.agent.permissions(mut tx, h, reader, clone(apps))?
     assert(list.is_empty(tools(before)))

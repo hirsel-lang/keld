@@ -1,0 +1,117 @@
+fn update(serial: u64, until: u64, writer: bool) -> Update {
+    let mut rules: Map[Bytes, Rule] = map.new()
+    let reader = Rule(name: "reader", rights: Listed(["main/read"]))
+    map.insert(mut rules, digest(b"read-key"), take reader)
+    if writer {
+        map.insert(mut rules, digest(b"write-key"), Rule(name: "writer", rights: Whole))
+    }
+    Update(serial, valid_until: until, rules: take rules)
+}
+
+fn apply(mut db: store.Db, h: Book, take change: Update) -> Result[(), String] waits {
+    let result = store.run(
+        mut db,
+        None,
+        (store.copy_env(h), take change),
+        fn(mut tx: store.Tx, env: (Book, Update)) -> Result[(), String] {
+            let outsider = store.Caller(issuer: 3u8, subject: b"hub")
+            assert(synchronize(mut tx, env.0, outsider, clone(env.1)) == Error("denied"))
+            synchronize(mut tx, env.0, controller(), clone(env.1))?
+            let reader = store.Caller(issuer: 3u8, subject: digest(b"read-key"))
+            let Some(name) = principal(tx, env.0, reader, "main/read") else {
+                return Error("reader lost read")
+            }
+            assert(name.subject == b"reader")
+            for path in ["main/read_all", "main/add", "other/read", "access/synchronize"] {
+                assert(option.is_none(principal(tx, env.0, reader, path)))
+            }
+            assert(option.is_none(principal(tx, env.0, controller(), "main/read")))
+            Ok(())
+        },
+    )
+        ?=> |_| "cannot commit rules"
+    let Committed(_) = take result else {
+        return Error("rules refused")
+    }
+    Ok(())
+}
+
+@test
+fn withdrawn_key_loses_its_open_session_and_cannot_reenter(
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let (clock, mut hand) = provide.clock(0, 0)
+    let random = provide.random(87)
+    let (dir, server) = std.sim.fs.mount(tasks, clock, std.sim.fs.new(), 262144, bytes 16777216)
+    let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options()) ?=> |_| "open"
+    let h = store.bind_declaration(mut db, Migrate, declare) ?=> |_| "schema"
+    let g = Grant(controller: digest(b"control"), clock, book: clone(h))
+    let r = store.reader(db) ?=> |_| "reader"
+    apply(mut db, h, update(1, 2000, true))?
+    let first = store.snapshot(db)
+    for wrong in [b"", b"Bearer ", b"made-up", b"key-for-another-place"] {
+        let Error(Rejected) = bind(g, r, first, wrong) else {
+            return Error("accepted an unissued credential")
+        }
+    }
+    let Ok(Named(writer)) = bind(g, r, first, b"Bearer write-key") else {
+        return Error("denied writer")
+    }
+    let Ok(Named(reader)) = bind(g, r, first, b"read-key") else {
+        return Error("denied reader")
+    }
+    let Live = live(g, r, first, writer.key) else {
+        return Error("writer lost")
+    }
+    apply(mut db, h, update(2, 3000, false))?
+    let next = store.snapshot(db)
+    let Revoked = live(g, r, next, writer.key) else {
+        return Error("withdrawal missed the open writer")
+    }
+    let Error(Rejected) = bind(g, r, next, b"write-key") else {
+        return Error("withdrawn writer got back in")
+    }
+    let Live = live(g, r, next, reader.key) else {
+        return Error("another key closed")
+    }
+    assert(apply(mut db, h, update(1, 9000, true)) == Error("rules refused"))
+    let Error(Rejected) = bind(g, r, store.snapshot(db), b"write-key") else {
+        return Error("stale snapshot reopened writer")
+    }
+    core.clock.set_wall(mut hand, 3000)
+    let Unanswered = live(g, r, next, reader.key) else {
+        return Error("expired reader still live")
+    }
+    let Error(Unavailable) = bind(g, r, next, b"read-key") else {
+        return Error("stale list allowed a new reader")
+    }
+    let Ok(Named(issuer)) = bind(g, r, next, b"control") else {
+        return Error("hub could not refresh")
+    }
+    assert(issuer.binding.caller == controller())
+    apply(mut db, h, update(2, 5000, false))?
+    let Live = live(g, r, store.snapshot(db), reader.key) else {
+        return Error("renewal failed")
+    }
+    let mut changed = update(3, 5000, false)
+    let extra = Rule(name: "reader", rights: Listed(["main/read", "main/history"]))
+    map.insert(mut changed.rules, digest(b"read-key"), take extra)
+    apply(mut db, h, take changed)?
+    let renewed = store.snapshot(db)
+    let Revoked = live(g, r, renewed, reader.key) else {
+        return Error("the old session survived changed rights")
+    }
+    let Ok(Named(expanded)) = bind(g, r, renewed, b"read-key") else {
+        return Error("a fresh session did not get its new rights")
+    }
+    assert(expanded.binding.caller == reader.binding.caller)
+    assert(expanded.key != reader.key)
+    apply(mut db, h, update(4, 6000, false))?
+    let Revoked = live(g, r, store.snapshot(db), expanded.key) else {
+        return Error("a session kept the extra entry after it was removed")
+    }
+    drop(take db)
+    drop(take dir)
+    let _ = std.sim.fs.power_cut(take server, std.sim.world.plan(0)) ?=> |_| "power cut"
+    Ok(())
+}

@@ -29,12 +29,25 @@ fn adopt(
     expected: String,
     receipt: String,
 ) -> Result[(), String] waits {
-    let _ = checked(
-        s,
-        "prepare standalone guestbook",
-        "/usr/bin/cp",
-        ["tests/two-hosts/standalone.hirsel", "guestbook/standalone.hirsel"],
-    )?
+    // The workspace assigns the guestbook key to this one composition path.
+    let path = "guestbook/app.hirsel"
+    let mut original: Bytes = []
+    let mut standalone: Bytes = []
+    std.file.read(s.log, mut original, path) ?=> |_| "cannot read guestbook definition"
+    std.file.read(s.log, mut standalone, "tests/two-hosts/standalone.hirsel")
+        ?=> |_| "cannot read adoption definition"
+    std.file.write(s.log, path, standalone) ?=> |_| "cannot prepare adoption"
+    let result = admit_restore(s, assembly, expected, receipt)
+    std.file.write(s.log, path, original) ?=> |_| "cannot put back guestbook definition"
+    take result
+}
+
+fn admit_restore(
+    s: System,
+    assembly: String,
+    expected: String,
+    receipt: String,
+) -> Result[(), String] waits {
     emit(s, "+ host adopt")?
     let mut reply = command(
         s,
@@ -44,7 +57,7 @@ fn adopt(
             "adopt",
             "@restore.json",
             "--as",
-            "guestbook/standalone.hirsel",
+            "guestbook/app.hirsel",
             "--assembly",
             clone(assembly),
             "--context",
@@ -52,7 +65,7 @@ fn adopt(
             "--wait",
             "--json",
             "--package-store",
-            "guestbook/.hirsel/keld-store",
+            STORE,
         ],
         "",
     )?

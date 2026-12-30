@@ -1,4 +1,4 @@
 pub fn compose() -> List[app.Decl] {
-    let book = app.program("guestbook", "place")
+    let book = app.program("guestbook", "guestbook/place")
     [app.host(book), app.memory(book, 805306368u64)]
 }

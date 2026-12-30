@@ -1,4 +1,7 @@
-type Agenda = store.Table[Bytes, Bytes]
+type Agenda: shareable + send {
+    book: access.Book,
+    events: store.Table[Bytes, Bytes]
+}
 
 type Event = Map[u64, String]
 
@@ -11,7 +14,10 @@ type Head: codec + send {
 
 fn schema(mut declaration: store.Declare) -> Result[Agenda, store.Error] {
     let rows: store.TableDecl[Bytes, Bytes] = store.declare_table(mut declaration, "agenda")?
-    store.finish(mut declaration, take rows)
+    Ok(Agenda(
+        book: access.declare(mut declaration)?,
+        events: store.finish(mut declaration, take rows)?,
+    ))
 }
 
 fn encode[T: codec](value: T) -> Result[Bytes, String] {
@@ -21,14 +27,14 @@ fn encode[T: codec](value: T) -> Result[Bytes, String] {
 }
 
 fn head(tx: store.Tx, rows: Agenda) -> Result[Option[Head], String] {
-    let Some(raw) = store.fetch(tx, rows, b"head") ?=> |_| "store" else {
+    let Some(raw) = store.fetch(tx, rows.events, b"head") ?=> |_| "store" else {
         return Ok(None)
     }
     Ok(Some(std.codec.decode(std.codec.of(), raw) ?=> |_| "head"))
 }
 
 fn principal(who: runner.Caller) -> bool {
-    who.issuer == 2u8 && list.len(who.subject) == 32
+    who.issuer == 3u8 && !list.is_empty(who.subject) && list.len(who.subject) <= 64u64
 }
 
 fn valid(event: Event) -> bool {
@@ -43,7 +49,13 @@ fn valid(event: Event) -> bool {
     true
 }
 
-fn append(mut tx: store.Tx, rows: Agenda, who: runner.Caller, event: Event) -> Result[u64, String] {
+fn create(
+    mut tx: store.Tx,
+    rows: Agenda,
+    key: runner.Caller,
+    take event: Event,
+) -> Result[u64, String] {
+    let who = access.authorize(tx, rows.book, key, code.describe(create)) ?=> |_| "denied"
     if !principal(who) {
         return Error("denied")
     }
@@ -56,22 +68,17 @@ fn append(mut tx: store.Tx, rows: Agenda, who: runner.Caller, event: Event) -> R
         Some(..) => return Error("denied"),
     }
     let next = int.checked_add(last, 1) ?=> |_| "full"
-    store.put(mut tx, rows, encode(next)?, encode(event)?) ?=> |_| "store"
-    store.put(mut tx, rows, b"head", encode(Head(owner: clone(who.subject), last: next))?)
+    store.put(mut tx, rows.events, encode(next)?, encode(event)?) ?=> |_| "store"
+    store.put(mut tx, rows.events, b"head", encode(Head(owner: clone(who.subject), last: next))?)
         ?=> |_| "store"
     Ok(next)
 }
 
-fn create(
-    mut tx: store.Tx,
-    rows: Agenda,
-    who: runner.Caller,
-    take event: Event,
-) -> Result[u64, String] {
-    if option.is_none(store.bound_grant(tx)) {
-        return Error("denied")
-    }
-    append(mut tx, rows, who, event)
+// Names are user-chosen and must never overlap the head or an event's key.
+fn reader_key(name: Bytes) -> Bytes {
+    let mut key = b"calendar/reader/"
+    list.extend(mut key, name)
+    take key
 }
 
 fn valid_subscription(change: Map[Bytes, bool]) -> bool {
@@ -79,19 +86,20 @@ fn valid_subscription(change: Map[Bytes, bool]) -> bool {
         return false
     }
     for (reader, _) in change {
-        if list.len(reader) != 32 {
+        if list.is_empty(reader) || list.len(reader) > 64u64 {
             return false
         }
     }
     true
 }
 
-fn set_reader(
+fn subscription(
     mut tx: store.Tx,
     rows: Agenda,
-    who: runner.Caller,
-    change: Map[Bytes, bool],
+    key: runner.Caller,
+    take change: Map[Bytes, bool],
 ) -> Result[bool, String] {
+    let who = access.authorize(tx, rows.book, key, code.describe(subscription)) ?=> |_| "denied"
     let Some(h) = head(tx, rows)? else {
         return Error("denied")
     }
@@ -106,25 +114,13 @@ fn set_reader(
             return Error("owner")
         }
         if enabled {
-            store.put(mut tx, rows, reader, b"reader") ?=> |_| "store"
+            store.put(mut tx, rows.events, reader_key(reader), b"reader") ?=> |_| "store"
         } else {
-            let _ = store.delete(mut tx, rows, reader) ?=> |_| "store"
+            let _ = store.delete(mut tx, rows.events, reader_key(reader)) ?=> |_| "store"
         }
         return Ok(enabled)
     }
     Error("invalid subscription")
-}
-
-fn subscription(
-    mut tx: store.Tx,
-    rows: Agenda,
-    who: runner.Caller,
-    take change: Map[Bytes, bool],
-) -> Result[bool, String] {
-    if option.is_none(store.bound_grant(tx)) {
-        return Error("denied")
-    }
-    set_reader(mut tx, rows, who, change)
 }
 
 fn delivery(tx: store.Tx, rows: Agenda, who: runner.Caller, after: u64) -> Delivery {
@@ -134,14 +130,15 @@ fn delivery(tx: store.Tx, rows: Agenda, who: runner.Caller, after: u64) -> Deliv
     if !principal(who)
         || (
             who.subject != h.owner
-                && (store.fetch(tx, rows, who.subject) ?=> |_| "store") != Some(b"reader")
+                && (store.fetch(tx, rows.events, reader_key(who.subject)) ?=> |_| "store")
+                    != Some(b"reader")
         ) {
         return Error("denied")
     }
     if after >= h.last {
         return Ok(None)
     }
-    let Some(raw) = store.fetch(tx, rows, encode(after + 1u64)?) ?=> |_| "store" else {
+    let Some(raw) = store.fetch(tx, rows.events, encode(after + 1u64)?) ?=> |_| "store" else {
         return Error("missing event")
     }
     Ok(Some(std.codec.decode(std.codec.of(), raw) ?=> |_| "event"))
@@ -150,174 +147,42 @@ fn delivery(tx: store.Tx, rows: Agenda, who: runner.Caller, after: u64) -> Deliv
 fn read(
     tx: store.Tx,
     rows: Agenda,
-    who: runner.Caller,
+    key: runner.Caller,
     take after: u64,
 ) -> Result[runner.Answer[Delivery], Capacity] {
+    let Some(take who) = access.authorize(tx, rows.book, key, code.describe(read)) else {
+        return Ok(runner.Answer(value: Error("denied"), covers: runner.covers()))
+    }
     Ok(runner.Answer(value: delivery(tx, rows, who, after), covers: runner.covers()))
 }
 
-fn app_permissions() -> List[runner.PermissionOffer] {
-    [
-        runner.PermissionOffer(
-            key: "calendar.read",
-            member: "calendar",
-            interface: "agenda",
-            identity: clone(code.identity(code.describe(read))),
-            kind: runner.Query,
-            recovery: None,
-            args_fp: 10214084778917392428u64,
-            result_fp: 7777828677043758358u64,
-            args_max: 8,
-            reply_max: 8192,
-            review: "Read the next event in this calendar, including its time and title.",
-        ),
-        runner.PermissionOffer(
-            key: "calendar.create",
-            member: "calendar",
-            interface: "agenda",
-            identity: clone(code.identity(code.describe(create))),
-            kind: runner.Transact,
-            recovery: Some(runner.Recovered),
-            args_fp: 2732069756936236272u64,
-            result_fp: 13632697613176969659u64,
-            args_max: 528,
-            reply_max: 8192,
-            review: "Owner only. Add an event. The first event establishes the calendar owner.",
-        ),
-        runner.PermissionOffer(
-            key: "calendar.subscription",
-            member: "calendar",
-            interface: "agenda",
-            identity: clone(code.identity(code.describe(subscription))),
-            kind: runner.Transact,
-            recovery: Some(runner.Recovered),
-            args_fp: 14865931758079217021u64,
-            result_fp: 12022666595214527330u64,
-            args_max: 41,
-            reply_max: 8192,
-            review: "Owner only. Start or stop one recipient's read-only subscription.",
-        ),
-    ]
+fn book(h: Agenda) -> access.Book {
+    clone(h.book)
 }
 
-fn accepts(offer: runner.PermissionOffer, raw: Bytes) -> bool {
-    for declared in app_permissions() {
-        if offer.key != declared.key {
-            continue
-        }
-        if offer.member != declared.member
-            || offer.interface != declared.interface
-            || offer.identity != declared.identity
-            || offer.kind != declared.kind
-            || offer.recovery != declared.recovery
-            || offer.args_fp != declared.args_fp
-            || offer.result_fp != declared.result_fp
-            || offer.args_max != declared.args_max
-            || offer.reply_max != declared.reply_max
-            || list.len(raw) > declared.args_max {
-            return false
-        }
-        if declared.identity == code.identity(code.describe(read)) {
-            return result.is_ok(std.codec.decode(std.codec.of_u64(), raw))
-        }
-        if declared.identity == code.identity(code.describe(create)) {
-            let Ok(event) = std.codec.decode(std.codec.of_map::[u64, String](), raw) else {
-                return false
-            }
-            return valid(event)
-        }
-        if declared.identity == code.identity(code.describe(subscription)) {
-            let Ok(change) = std.codec.decode(std.codec.of_map::[Bytes, bool](), raw) else {
-                return false
-            }
-            return valid_subscription(change)
-        }
-    }
-    false
-}
-
-fn permit(context: runner.PermissionContext, offer: runner.PermissionOffer, raw: Bytes) -> bool {
-    !list.is_empty(context.issuer)
-        && !list.is_empty(context.caller)
-        && !list.is_empty(context.grant)
-        && accepts(offer, raw)
-}
-
-fn register(mut r: runner.Registry[(), Agenda]) -> Result[(), runner.RegisterError] {
-    runner.on_permission(mut r, code.describe(permit))?
+fn register(mut r: runner.Registry[access.Grant, Agenda]) -> Result[(), runner.RegisterError] {
+    runner.transact_via_unrecovered(
+        mut r,
+        code.describe(access.synchronize),
+        code.describe(book),
+        access.update_book,
+        8388608u64,
+        runner.DEFAULT_STEPS,
+    )?
     runner.transact_recovered(mut r, code.describe(create), 262144u64, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut r, code.describe(subscription), 262144u64, runner.DEFAULT_STEPS)?
     runner.query_as(mut r, code.describe(read), runner.slots(), 262144u64, runner.DEFAULT_STEPS)
 }
 
-const BIND_BYTES: u64 = 4096u64
-const BIND_STEPS: u64 = runner.DEFAULT_STEPS
-
-fn bind(credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    let mut raw = clone(credential)
-    if std.list.starts_with(raw, b"Bearer ") {
-        raw = clone(list.slice(raw, 7u64, list.len(raw)))
-    }
-    if list.is_empty(raw) {
-        return Error(Rejected)
-    }
-    let digest = std.sha256.hash(raw)
-    Ok(Named(runner.BoundCaller(
-        origin: None,
-        caller: store.Caller(issuer: 5u8, subject: clone(bytebuf.view_inline(digest, 0, 32))),
-        expires_at_ms: None,
-    )))
-}
-
 fn startup() -> FrozenBytes {
-    let mut plan = runner.empty_startup(16777216u64, 2u64, Some(8388608u64))
-    plan.wire = Some(runner.WirePlan(
-        mode: runner.PlainWire(
-            clone(code.identity(code.describe(bind))),
-            BIND_BYTES,
-            BIND_STEPS,
-        ),
-        group: runner.GroupFact(entries: list.new(), slots: list.new()),
-    ))
-    runner.freeze_startup(Fixed(take plan))
+    access.startup(code.describe(schema), 16777216u64, 8u64, 8388608u64)
 }
 
 fn provide(
-    _plan: runner.Closed,
-    take unit: (),
-) -> Result[runner.StartupLive[(), Agenda, (), ()], Exit] {
-    Ok(runner.StartupLive(
-        wire: Some(runner.LivePlain(runner.wire_plain(code.describe(bind), BIND_BYTES, BIND_STEPS))),
-        http: None,
-        triggers: None,
-        members: None,
-        claim: None,
-        call: None,
-    ))
-}
-
-fn setup(
-    dir: Dir,
-    clock: Clock,
-    random: Random,
-    tasks: Tasks,
-    args: Args,
-) -> Result[runner.HostedBase[(), Agenda], Exit] {
-    Ok(runner.HostedBase(
-        directory: dir,
-        sizes: store.default_settings(),
-        selection: runner.launch_selection(args)?,
-        place: code.describe(register),
-        schema: code.describe(schema),
-        session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
-        proxies: list.new(),
-        tasks: tasks,
-        clock: clock,
-        random: random,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-        idle: None,
-        errors: None,
-    ))
+    plan: runner.Closed,
+    take auth: access.Authority[Agenda],
+) -> Result[runner.StartupLive[access.Grant, Agenda, access.Authority[Agenda], ()], Exit] {
+    access.provide(plan, take auth)
 }
 
 pub fn main(
@@ -326,6 +191,7 @@ pub fn main(
     random: Random,
     tasks: Tasks,
     args: Args,
+    seed: places.Seed,
 ) -> Result[(), Exit] waits {
     let Some(
         _,
@@ -338,7 +204,18 @@ pub fn main(
     )? else {
         return Ok(())
     }
-    runner.store_hosted(setup(dir, clock, random, tasks, args)?, args)
+    let _ = seed
+    let base = access.base(
+        dir,
+        clock,
+        random,
+        tasks,
+        args,
+        code.describe(register),
+        code.describe(schema),
+        std.http_origin.native_origin(),
+    )?
+    runner.store_hosted(take base, args)
 }
 
 fn serve(
@@ -347,14 +224,25 @@ fn serve(
     random: Random,
     tasks: Tasks,
     args: Args,
+    seed: places.Seed,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] waits {
-    runner.serve_checked(
-        entry,
+    let site = access.installation(seed)?
+    let own = std.http_origin.origin_policy([clone(site.hub)], false) ?=> |_| Exit(status: 2u8)
+    let base = access.base(
+        dir,
+        clock,
+        random,
+        tasks,
         args,
-        setup(dir, clock, random, tasks, args)?,
-        code.describe(provide),
-        (),
-        None,
+        code.describe(register),
+        code.describe(schema),
+        take own,
+    )?
+    let auth = access.Authority(
+        book: code.describe(book),
+        controller: clone(site.controller),
+        clock,
     )
+    runner.serve_checked(entry, args, take base, code.describe(provide), take auth, None)
 }

@@ -1,11 +1,12 @@
 // A key and an address are all a visitor has. The Hub at the address says where
-// the app runs and what it offers; the same key then opens the app itself.
+// the app runs and what it offers; it returns a credential specific to that birth.
 type Reach {
     tasks: Tasks,
     net: Net,
     clock: Clock,
     random: Random,
     hub: Addr,
+    edge: Addr,
     hub_name: String,
     token: Bytes
 }
@@ -92,26 +93,35 @@ type Visit {
 }
 
 fn visit(r: Reach, app: hub.main.Opened) -> Result[Visit, String] waits {
+    direct(r, app.origin, app.credential)
+}
+
+fn direct(r: Reach, origin: String, credential: Bytes) -> Result[Visit, String] waits {
     let keys = guestbook.main.client_keys() ?=> |_| "the app has no usable entries"
-    let end = std.clock.deadline_after_ms(host.mono_ns(r.clock), 10000u64)
-    let route = runner.wire_client.route(r.net, app.origin, System, PublicWeb1, At(r.clock, end))
-        ?=> |_| "no app answered"
-    let source = runner.credential.fixed(clone(r.token))
+    let authority = string.strip_prefix(origin, "https://") ?=> |_| "invalid published origin"
+    let source = runner.credential.fixed(clone(credential))
     let socket = runner.wire_defaults(1048576u64, std.http_origin.native_origin()).socket
-    let client = runner.client.open(
+    let client = runner.client.client_at(
         r.tasks,
         runner.client.client_cost(source),
-        take route,
-        1u32,
+        r.net,
         r.clock,
         r.random,
         keys,
         socket,
+        r.edge,
+        string.as_bytes(authority),
         take source,
         None,
         10000u64,
     )
-        ?=> |_| "the app refused this key"
+        ?=> |why| {
+            if let ConnectDenied | Unbound(Some(_)) | BindingRevoked = why {
+                "the app refused this key"
+            } else {
+                "no app answered"
+            }
+        }
     Ok(Visit(client: take client, tasks: r.tasks))
 }
 
@@ -124,6 +134,7 @@ fn call[A: codec, R: codec](
         ?=> |_| "the connection ended before the answer"
     match take reply {
         runner.client.Replied(answer: Returned(Ok(take value)), ..) => Ok(take value),
+        Replied(answer: Returned(Error("denied")), ..) => Error("this key may not make that call"),
         Replied(answer: Returned(Error(_)) | Failed(..) | Refused(..) | Abandoned, ..) => {
             Error("the app refused this call")
         },
@@ -131,8 +142,21 @@ fn call[A: codec, R: codec](
 }
 
 fn read(mut v: Visit, after: u64) -> Result[guestbook.main.Page, String] waits {
-    let seen = runner.client.fence(mut v.client, guestbook.main.read_entry(), after, v.tasks, int.widen(WITHIN_MS))
+    let seen = runner.client.fence(
+        mut v.client,
+        guestbook.main.read_entry(),
+        after,
+        v.tasks,
+        int.widen(WITHIN_MS),
+    )
         ?=> |_| "the connection ended before the answer"
     let runner.client.Seen(value: take value, ..) = take seen
-    Ok(value ?=> |_| "the app refused this call")
+    Ok(
+        value
+            ?=> |why| if why == "denied" {
+                "this key may not make that call"
+            } else {
+                "the app refused this call"
+            },
+    )
 }

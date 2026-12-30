@@ -1,6 +1,6 @@
 // A snapshot carries explicit kinds because Dir cannot expose execute bits
 // or read or create symlinks. Never infer Regular from an incomplete stat.
-type Source: codec {
+type Source: codec + readable + buildable {
     path: String,
     kind: codebase.Kind,
     content: Bytes,
@@ -10,7 +10,7 @@ const CONTENT_MAX: u64 = 25165824u64
 
 const JSON_MAX: u64 = 50331648u64
 
-fn json[T: codec](value: T) -> Result[String, String] {
+fn json[T: codec + readable](value: T) -> Result[String, String] {
     let format: std.json.Format[T] = std.json.typed() ?=> |_| "unsupported output"
     let mut line = string.new()
     std.json.push_typed(mut line, format, value) ?=> |_| "invalid output"

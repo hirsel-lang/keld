@@ -37,57 +37,40 @@ a refused workspace or query. Invalid stdin exits 65. In JSON, byte strings use 
 | Dependents | `{"Dependents":["administrator",true]}` |
 | Authority | `{"Authority":"administrator"}` |
 
-The answer includes the compiler identity, revision, resolved target, test selection, coverage per member, diagnostics and omitted rows, resolution, source sites and authority evidence. An absent authority card for a private definition makes no claim about its permissions. A partial or unavailable member, a missing coverage row, or dropped diagnostics prevent a clean result. Diagnostics use one-based line and Unicode scalar column positions. The browser resolves these into UTF-8 byte ranges on the checked snapshot and offers only safe fixes whose complete ranges can be located.
+The answer includes the compiler identity, revision, resolved target, test selection, coverage per member, diagnostics and omitted rows, resolution, source sites and authority evidence. An absent authority card for a private definition makes no claim about its permissions. A partial or unavailable member, a missing coverage row, or dropped diagnostics prevent a clean result. Diagnostics use one-based line and Unicode scalar column positions.
 
-## Using the workbench
+## Standalone service
 
-Open a saved Hirsel file and choose **Compiler**. Select a name and use **Definition here**
-to follow it, or use **References** to find uses inside that workspace. A typed name overrides
-the selection for references, transitive dependents and authority. The authority view includes
-capability operations and the supporting paths returned by the compiler. If a short name is
-ambiguous, enter its full name. External library references cannot open an unrelated local file.
+The [analysis Place](place/main.hirsel) receives workspace bytes and verified
+library roots. It serves one analysis request at a time. The
+[program manifest](place/hirsel.hdata) sets a 4 GiB memory limit. The worker
+uses up to 3 GiB for its toolchain and diagnostics.
 
-**Check Draft** uses the verified Codebase revision and the saved lock inventory.
-Dev sends the affected workspaces to `main/analyze` with unsaved source edits
-in `changes`. The engine derives an immutable snapshot in memory. Diagnostic
-ranges and safe fixes refer to the edited bytes. Editing again clears the
-result. Save any manifest or lock changes before checking a draft.
-
-**Check saved tip** reads every frozen workspace on the revision. An unsaved buffer is excluded.
-Save the buffer before following saved ranges in it. The compiler panel keeps partial results
-visible and groups entries by workspace. If a check fails after reading the lock,
-the report keeps the full inventory for that workspace and shows why it was unavailable.
-If the lock itself is unreadable, a single warning identifies the workspace. A truncated
-report cannot establish that the saved revision has no diagnostics.
-
-## Installed service
-
-The App assigns the compiler service a 4 GiB process limit. Within that
-limit the single analysis worker has a 3 GiB budget for the loaded
-toolchain and workspace diagnostics. The remaining 1 GiB covers the
-Runner, Store and request handling. Queries share the same worker.
-
-The Hub pins the [analysis Place](place/main.hirsel) in its own process. It accepts an issuer key specific to that service. The browser origin comes from the creation seed. The operator issuer is `keld`. The session issuer is `keld-agents` with a separate verifier. Both use the audience `compiler`.
+The Keld App does not launch Analysis. A standalone deployment supplies its
+own verifier keys and a seed containing the allowed browser origin. Leave the
+seed empty for native clients only. The operator issuer is `keld`. The session
+issuer is `keld-agents` with a separate verifier. Both use the audience
+`compiler`. The [owner program](../../owner/README.md#issue-one-credential)
+issues operator credentials.
 
 - The `installer` role can only deposit canonical library contents. `main/deposit` takes the lowercase root without a prefix, a byte offset, the total length and a 64 KiB part. Only the final part may be shorter. The returned boolean confirms whether the whole package has been verified and atomically stored. The package limit is 8 MiB.
 - The `installer` role also deposits the toolchain inputs. `main/deposit_toolchain` takes the input `id` (`std@1` for the raw standard library capture, otherwise `<package>@1` for a toolchain package archive), the lowercase SHA-256 of the whole input as `digest`, a byte offset, the total length and a 64 KiB part. An input is limited to 32 MiB and all inputs together to 96 MiB. The service checks the digest and decodes the input before atomically replacing the stored one. The next query loads the replaced set. Queries are refused until `std@1` is present.
-- The browser role `dev` and a session with a 60-second `agent:` ticket naming its Store can inspect frozen locks and query workspaces. `main/inspect_lock` takes the lock bytes as `content` and returns the member directory and library root paired with each package identity. It neither compiles nor fetches dependencies. For `main/analyze`, each caller submits the library request with `roots` replacing `pins`. The service loads at most 16 MiB of verified dependencies. The service has no Compiler grant. A single task owns the loaded toolchain and serializes analysis. Sessions have no authority to name files on the machine. A missing root refuses the request.
-- Coverage follows each frozen lock and includes test sources. App composition and undeclared files require their own gates. The browser reports unavailable workspaces when a request or result exceeds a wire limit. The workspace API supplies diagnostics. Executing tests and producing build artifacts from the same bytes require an upstream runner contract.
+- The operator role `dev` and a session with a 60-second `agent:` ticket naming its Store can inspect frozen locks and query workspaces. `main/inspect_lock` takes the lock bytes as `content` and returns the member directory and library root paired with each package identity. It neither compiles nor fetches dependencies. For `main/analyze`, each caller submits the library request with `roots` replacing `pins`. The service loads at most 16 MiB of verified dependencies. The service has no Compiler grant. A single task owns the loaded toolchain and serializes analysis. Sessions have no authority to name files on the machine. A missing root refuses the request.
+- A request may include whole-file puts and deletes in `changes`. Analysis applies them in memory. Reported ranges refer to those edited bytes. The service returns diagnostics and symbol information. It does not execute tests or produce build artifacts.
 
 ## Frozen input check
 
-Dev requires saving edits to `hirsel.hdata`, `hirsel.lock` and
-`hirsel.test.lock` before checking a draft. The current clients read the
-member and library inventory from `hirsel.lock`.
-The installed clients still need the new Compiler operation
-before they can check workspaces with additional test-only roots.
+Save edits to `hirsel.hdata`, `hirsel.lock` and `hirsel.test.lock` before
+checking a draft. The current CLI and agent derive member and library rows
+from `hirsel.lock`. Test-only library roots outside that inventory require
+the effective-lock operation used by the in-memory dependency review below.
 
-Check the source inventory and pinned bytes for the root and Mosaic workspaces
-without analysing a workspace. Use the same populated store as the build.
+Check the source inventory and pinned bytes for the root workspace
+without analysing it. Use the same populated store as the build.
 
 ```sh
-hirsel test --all dev/analysis/cli --frozen --exact local/analysis_cli@1/main/frozen_inputs \
-  --package-store "$STORE" --rebind-dir "source=$PWD" --rebind-dir "packages=$STORE"
+hirsel test dev/analysis/cli --frozen --exact local/analysis_cli@1/main/frozen_inputs \
+  --package-store "$STORE" --rebind-dir "root=$PWD" --rebind-dir "packages=$STORE"
 ```
 
 ## In-memory dependency review
@@ -109,33 +92,39 @@ tests. It has no installed entry, write operation or approval authority.
   root, declarations, requirements and library list. Review pins only
   the App root. No signing, staging or publication takes place.
 
-The [native tests](cli/dependencies_test.hirsel) use an assets
-frame from the read-only package store. The workspaces under review are
-created in memory. Use a matching worker and frozen Analysis workspace.
+The [native tests](cli/dependencies_test.hirsel) use the assets and MIME
+frames in the read-only package store. The workspaces under review are created
+in memory. On Linux the compiler worker needs a control group with memory and
+PID delegation. In a systemd user session, the following commands provide one.
 
 ```sh
-hirsel test --all dev/analysis/cli --frozen --exact local/analysis_cli@1/main/dependency_review \
-  --rebind-dir "packages=$STORE"
-hirsel test --all dev/analysis/cli --frozen --exact local/analysis_cli@1/main/app_preview_after_test_edit \
-  --rebind-dir "packages=$STORE"
+systemd-run --user --scope --property=Delegate=yes -- \
+  hirsel test dev/analysis/cli --frozen --exact local/analysis_cli@1/main/dependency_review \
+  --package-store "$STORE" --rebind-dir "_source=$PWD" --rebind-dir "packages=$STORE" \
+  --rebind-dir "toolchain=$KIT"
+systemd-run --user --scope --property=Delegate=yes -- \
+  hirsel test dev/analysis/cli --frozen --exact local/analysis_cli@1/main/app_preview_after_test_edit \
+  --package-store "$STORE" --rebind-dir "_source=$PWD" --rebind-dir "packages=$STORE"
 ```
 
-## Installed checks
+## Local checks
 
 The [semantic tests](cli/tests.hirsel) exercise edits, byte ranges, diagnostics,
 refusals and row limits. The [workspace test](cli/inputs_test.hirsel) checks
-one row for every member and pinned library in the root lock.
+one row for every member and pinned library in the root workspace lock.
 The CLI and this test allow up to 16 GiB for the in-memory workspace,
 which retains checked syntax trees for all members.
 
 ```sh
-hirsel test --all dev/analysis/cli --frozen --exact local/analysis_cli@1/main/semantic_edits
-hirsel test --all dev/analysis/cli --frozen --exact local/analysis_cli@1/main/independent_reviews
-hirsel test --all dev/analysis/cli --release --frozen --exact local/analysis_cli@1/main/frozen_workspaces \
-  --package-store "$STORE" --grant Compiler --grant Dir=. --grant Stdout \
-  --rebind-dir "source=$PWD" --rebind-dir "packages=$(realpath "$STORE")" --rebind-dir "toolchain=$KIT"
+for law in semantic_edits independent_reviews; do
+  hirsel test dev/analysis/cli --frozen --exact "local/analysis_cli@1/main/$law" \
+    --package-store "$STORE" --rebind-dir "_source=$PWD" --rebind-dir "_packages=$STORE" \
+    --rebind-dir "toolchain=$KIT"
+done
+hirsel test dev/analysis/cli --release --frozen --exact local/analysis_cli@1/main/frozen_workspaces \
+  --package-store "$STORE" --rebind-dir "source=$PWD" --rebind-dir "packages=$STORE" \
+  --rebind-dir "toolchain=$KIT"
 ```
 
-These checks require the installed worker. A missing worker is a failed check.
-The browser and agent allow 1.5 MiB of source data per workspace request.
+An agent can send up to 1.5 MiB of source data per workspace request.
 Use the local CLI for larger inputs.

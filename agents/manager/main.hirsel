@@ -173,6 +173,8 @@ fn refused(e: places.Refused) -> Failure {
         Gone => NotFound,
         Denied => Unauthorized,
         RequestTooLarge => TooLarge,
+        HostFull => Unavailable("session host full"),
+        Unserved(_) => Unavailable("session protocol unavailable"),
         Full(_) => Unavailable("session limit reached"),
         Unavailable | Unpublished | Waited(..) | Exposed(..) => Unavailable("places unavailable"),
     }
@@ -564,6 +566,8 @@ fn authorized[A, R](
 
 fn create(
     g: Grants,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: Create,
 ) -> Result[Result[(), Failure], Capacity] waits {
@@ -572,6 +576,8 @@ fn create(
 
 fn fork(
     g: Grants,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: Fork,
 ) -> Result[Result[(), Failure], Capacity] waits {
@@ -580,6 +586,8 @@ fn fork(
 
 fn remove(
     g: Grants,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: String,
 ) -> Result[Result[(), Failure], Capacity] waits {
@@ -588,6 +596,8 @@ fn remove(
 
 fn sessions(
     g: Grants,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: Listing,
 ) -> Result[Result[List[String], Failure], Capacity] waits {
@@ -596,6 +606,8 @@ fn sessions(
 
 fn submit(
     g: Grants,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: Say,
 ) -> Result[Result[session.agent.Placed, Failure], Capacity] waits {
@@ -604,6 +616,8 @@ fn submit(
 
 fn permissions(
     g: Grants,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: String,
 ) -> Result[Result[Catalog, Failure], Capacity] waits {
@@ -612,6 +626,8 @@ fn permissions(
 
 fn consent(
     g: Grants,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: Selection,
 ) -> Result[Result[Catalog, Failure], Capacity] waits {
@@ -620,6 +636,8 @@ fn consent(
 
 fn app_tools(
     g: Grants,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: (),
 ) -> Result[Result[List[AppTool], Failure], Capacity] waits {
@@ -628,6 +646,8 @@ fn app_tools(
 
 fn app_call(
     g: Grants,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: AppCall,
 ) -> Result[Result[session.agent.Outcome, Failure], Capacity] waits {
@@ -636,6 +656,8 @@ fn app_call(
 
 fn status(
     g: Grants,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: String,
 ) -> Result[Result[session.agent.Status, Failure], Capacity] waits {
@@ -644,6 +666,8 @@ fn status(
 
 fn transcript(
     g: Grants,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: Read,
 ) -> Result[Result[session.agent.Page, Failure], Capacity] waits {
@@ -652,6 +676,8 @@ fn transcript(
 
 fn cancel(
     g: Grants,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: Cancel,
 ) -> Result[Result[Option[lash.Finish], Failure], Capacity] waits {
@@ -661,6 +687,8 @@ fn cancel(
 // The agent tools of the personal owner's sessions, and the replies those sessions owe.
 fn agents(
     g: Grants,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: session.agent.AgentsAsk,
 ) -> Result[Result[Bytes, lash.Fault], Capacity] waits {

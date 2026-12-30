@@ -11,6 +11,7 @@ pkg_v1.Package(
             "engine",
             Path(package: "hirsel.ai/analysis_engine", major: 1, path: "../engine", authority: []),
         ),
+        ("source", Toolchain(package: "source", major: 1, authority: [])),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
     ],
     program: Some(Program(
@@ -39,10 +40,7 @@ pkg_v1.Package(
             Stdout,
         ],
         runs: [
-            (
-                "local/analysis_cli@1/main/frozen_workspaces",
-                TestRun(root_limit: Some(17179869184)),
-            ),
+            ("local/analysis_cli@1/main/frozen_workspaces", TestRun(root_limit: Some(17179869184))),
         ],
     )),
 )

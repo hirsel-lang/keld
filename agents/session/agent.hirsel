@@ -15,7 +15,7 @@ pub type Step: codec + send {
     status: StepStatus
 }
 
-type PlanArgs: codec + send {
+type PlanArgs: codec + buildable + send {
     steps: List[Step]
 }
 

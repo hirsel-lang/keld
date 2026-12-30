@@ -1,4 +1,7 @@
-# Local owner credentials
+# Credentials for standalone services
+
+This tool signs credentials for Agents, Accounts, Codebase and Analysis.
+The Hub and its installed apps use [Keld keys](../os/API.md#keys).
 
 Run from the repository root with a trusted Hirsel installation. Each invocation
 shows the requested action on stderr and reads one seed from the owner's terminal
@@ -16,12 +19,12 @@ cannot check randomness. Do not use a memorable password, a hex encoding of a
 binary seed, or a seed shared across services.
 
 ```text
-hirsel run owner --frozen -- jwks hub
+hirsel run owner --frozen -- jwks compiler
 ```
 
-Check the prompt before entering the seed. Install the resulting public JSON as
-the Hub's admin JWKS. Repeat for each required verifier using its own service
-name. The `agent` verifier also validates conversation credentials. The additional
+Check the prompt before entering the seed. Pin the resulting public JSON in
+the [compiler service](../dev/analysis/place/trust.hirsel). Repeat for each
+required verifier using its own service name. The `agent` verifier also validates conversation credentials. The additional
 `jwks session` command only exports the verifier for the separate Agents session
 signing seed. That seed must match the bytes provisioned to Agents.
 
@@ -46,7 +49,6 @@ a custom lifetime, additional audience, or arbitrary claims.
 
 | Audience | Subjects | Output |
 | --- | --- | --- |
-| `hub` | `admin` | hex |
 | `agent` | `personal` | hex or compact |
 | `accounts` | `viewer`, `owner` | hex or compact |
 | `codebase` | `reader:dev`, `owner` | hex or compact |
@@ -55,12 +57,12 @@ a custom lifetime, additional audience, or arbitrary claims.
 | `agent-mcp` | the agent's name | hex |
 
 For stock `hirsel call` or `hirsel mcp`, capture the hex line without its newline
-in a variable supplied only to the client via `--credential-env VAR`. For example,
-after a successful `hex hub admin` issuance, supply the result as `HUB_JWT_HEX`
-to the following client. Use a trusted Hub URL and disable shell tracing.
+in a variable supplied only to the client via `--credential-env VAR`. To inspect
+an allowance, issue `hex accounts viewer`, then pass the result in
+`ACCOUNTS_JWT_HEX` to a trusted Accounts address with shell tracing off.
 
 ```text
-hirsel mcp --url HUB_URL --credential-env HUB_JWT_HEX
+hirsel call --url ACCOUNTS_URL --credential-env ACCOUNTS_JWT_HEX -- main/status
 ```
 
 For an external conversation client, use `hex agent-mcp NAME` with the
@@ -71,67 +73,8 @@ agent's name is never used again, so an old credential can't reach a new agent.
 Keep the broader `agent personal` credential
 with the owner.
 
-## Browser connections
-
-Use the following commands with stdout redirected to a fresh private file
-outside the checkout. Disable tracing and set a restrictive umask first.
-ORIGIN is the exact browser origin without a trailing slash. Supply full
-Wire URLs ending in `/hirsel`. Use HTTPS and WSS except on loopback.
-Each prompt identifies the service, role and address before reading its seed.
-
-```text
-hirsel run owner --frozen -- profile conversation ORIGIN AGENTS_URL ACCOUNTS_URL [--project NAME] [--surface SURFACE_ORIGIN] [--accounts ACCOUNTS_ORIGIN]
-hirsel run owner --frozen -- profile inbox ORIGIN CODEBASE_URL [--project NAME] [--surface SURFACE_ORIGIN]
-hirsel run owner --frozen -- profile surface ORIGIN CODEBASE_URL [--project NAME] [--conversation CONVERSATION_ORIGIN]
-hirsel run owner --frozen -- profile surface-owner ORIGIN CODEBASE_URL [--project NAME] [--conversation CONVERSATION_ORIGIN]
-hirsel run owner --frozen -- profile accounts ORIGIN ACCOUNTS_URL [--conversation CONVERSATION_ORIGIN]
-hirsel run owner --frozen -- profile dev ORIGIN CODEBASE_URL [--project NAME] [--conversation CONVERSATION_ORIGIN]
-hirsel run owner --frozen -- profile dev-owner ORIGIN CODEBASE_URL [COMPILER_URL] [--project NAME] [--conversation CONVERSATION_ORIGIN]
-```
-
-For Essentials, issue three separate files. Conversation receives a personal
-Agents credential and an Accounts viewer credential. Inbox always uses a
-Codebase reader. Surface also uses a reader unless you choose `surface-owner`
-to land proposals. That choice issues a full Codebase owner credential.
-
-Connect Inbox and Surface to the same Codebase. Supply the Surface browser
-origin to Inbox and Conversation to open the corresponding change in Surface.
-Use the same project label across the three views. Set `--project` on
-Conversation only for a project already configured on the manager. This
-exposes the per-message scope choices. The manager enforces the project and
-scope. A link carries no credential, unsaved text or approval.
-
-Mosaic opens with a [key](../os/API.md#keys) and needs no connection profile.
-
-Accounts opens as a viewer. For the optional
-Dev tools, choose `dev` for read-only access or `dev-owner` to edit and land
-proposals, optionally with compiler queries. The program refuses shared
-addresses and validates every URL before signing. Never publish or bundle a
-connection file. Replace it when the 15-minute credentials expire.
-
-## Open site
-
-This offline tool cannot open an installed site. It has no authenticated HTTPS
-page or private browser response path. No command takes an approval or emits a
-handoff form.
-
-The [test-only owner flow](open.hirsel) uses Hirsel's `platform.browser`
-client with a synthetic page and operator. It reviews one exact selection,
-confirms consent by readback and checks the initiating HTTPS origin before
-requesting a handoff on the same grant. It renders a private, no-store POST
-form once per approval and retains the session until close or expiry.
-A lost close reply leaves termination uncertain. The test sends no form.
-
-The [installed flow](../os/API.md#installed-sites) still needs a trusted
-issuer to authenticate the action, prevent cross-site requests, keep the
-grant server-side and deliver the response only to the initiating page.
-The client checks session expiry. The Place enforces the code's own lifetime
-and single use.
-
 ## Verification
 
-Run `hirsel test --all owner --frozen` with a toolchain providing
-`platform@1/browser`. The workspace's `hirsel.test.lock` supplies the extra
-test dependency. The offline executable still builds with `hirsel.lock`.
-The native tests use a published Ed25519 test vector, virtual time and synthetic
-inputs. They require no live credentials or services.
+Run `hirsel test owner --frozen` with the workspace package store. The tests
+use a published Ed25519 test vector and virtual time. They need no live
+credentials or running services.

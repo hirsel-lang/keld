@@ -1,5 +1,3 @@
-const ISSUER: u8 = 2u8
-
 const MCP: u8 = 4u8
 
 const AGENT: u8 = 5u8
@@ -16,7 +14,7 @@ pub fn verifier(
     kind: Kind,
 ) -> Result[runner.jwtbind.PublicVerifier, runner.jwtbind.ConfigError] {
     let (take issued_by, take audience, id, life) = match kind {
-        User => ("keld", "agent", ISSUER, 3600u64),
+        User => ("keld", "agent", session.agent.TENANT_ISSUER, 3600u64),
         Client => ("keld", "agent-mcp", MCP, 900u64),
         Agent => ("keld-agents", "agents", AGENT, 120u64),
     }
@@ -26,7 +24,7 @@ pub fn verifier(
         id,
         std.jwt.allow(EdDsa),
     )
-    issuer.max_life_s = life
+    issuer.max_life_s = Some(life)
     issuer.leeway_s = 0u64
     runner.jwtbind.static_verifier(take issuer, keys, clock)
 }
@@ -66,13 +64,13 @@ pub fn verify(
 }
 
 pub fn tenant(caller: runner.Caller) -> bool {
-    caller.issuer == ISSUER
+    caller.issuer == session.agent.TENANT_ISSUER
         && !list.is_empty(caller.subject)
         && list.len(caller.subject) <= runner.SUBJECT_MAX
 }
 
 pub fn personal() -> runner.Caller {
-    store.Caller(issuer: ISSUER, subject: b"personal")
+    store.Caller(issuer: session.agent.TENANT_ISSUER, subject: b"personal")
 }
 
 pub fn valid_name(name: Bytes) -> bool {

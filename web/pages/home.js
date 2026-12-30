@@ -22,7 +22,7 @@ export async function mount(root, keld, {ui = browser(root, "Home")} = {}) {
     const [label, href] = VIEWS[name] ?? [];
     return card(title(name), text(title(name), "Subheading"),
       entries && caption(count(entries.length, "entry")),
-      href ? link("Open " + label, href) : caption("No page. Connect to it with your key."),
+      href ? link("Open " + label, href) : caption("No page. Ask the Hub for this app’s connection details."),
       name === "codebase" && link("Open Inbox", pages.inbox));
   }
 
@@ -55,7 +55,7 @@ export async function mount(root, keld, {ui = browser(root, "Home")} = {}) {
   function keyCard({name, rights}) {
     return card("Key " + name, text(name, "Subheading"), text(rightsText(rights)),
       name === keld.name ? caption("The key you are using.")
-        : dropping === name ? caption("Its open connections close within about a second.") : null,
+        : dropping === name ? caption("Apps normally get the change within a second. If disconnected, they stop accepting the key after 30 seconds.") : null,
       name !== keld.name && (dropping === name
         ? [button("Keep it", () => { dropping = null; draw(); }, {disabled: busy}),
           button("Take back", () => takeBack(name), {kind: "Danger", name: "Confirm taking back " + name, disabled: busy})]

@@ -1,4 +1,16 @@
 @test
+fn hub_wire_fits_the_host_session_and_credit_limits() -> Result[(), String] {
+    let c = wire_config(std.http_origin.native_origin())
+    let settings = runner.operator.defaults()
+    let floor = runner.wire_pool_floor(c, SESSIONS, runner.operator.call_window(settings))
+        ?=> |why| runner.start_text(why)
+    assert(c.n_pool >= floor)
+    let _ = runner.serve_wire_bytes(c, bytes[Grant], SESSIONS, BIND_BYTES)
+        ?=> |_| "the Hub overcommits a Wire session"
+    Ok(())
+}
+
+@test
 fn unambiguous_fates() {
     let mut fates = places.Fates(all: None, entries: [])
     assert(!explicit(fates))
@@ -13,13 +25,8 @@ fn unambiguous_fates() {
     assert(explicit(fates))
 }
 
-fn door(clock: Clock) -> Grant {
-    let (take mail, _): (Sender[Mail], Receiver[Mail]) = channel.new(1u64)
-    Door(Door(mail, secret: [7u8; 32], clock, listed: None))
-}
-
 @test
-fn launch_names_one_address_and_one_owner_key(clock: Clock) waits {
+fn launch_names_one_address_and_one_owner_key() {
     let hash = "1111111111111111111111111111111111111111111111111111111111111111"
     let at = "https://keld.test"
     let bad_inputs: List[
@@ -61,37 +68,39 @@ fn launch_names_one_address_and_one_owner_key(clock: Clock) waits {
         fail("refused the launch")
     }
     assert(read.owner == [17u8; 32] && read.address == at)
-    let owner = store.Caller(issuer: 2u8, subject: b"owner")
-    let g = door(clock)
-    let Ok(Error(Denied)) = catalog(g, owner, ()) else {
-        fail("the way in exposed the catalog")
-    }
-    let plan = UpgradePlan(
-        key: b"app",
-        current: sample_template(b"old"),
-        template: sample_template(b"new"),
-        fates: places.Fates(all: Some(Cancel), entries: []),
-    )
-    let Ok(Error(Denied)) = plan_upgrade(g, owner, take plan) else {
-        fail("the way in prepared an upgrade")
-    }
 }
 
 fn row(name: String, secret: Bytes, rights: Rights) -> Key {
-    Key(name: clone(name), hash: digest(secret), rights: clone(rights))
+    Key(name: clone(name), hash: access.digest(secret), rights: clone(rights))
+}
+
+@test
+fn key_lists_only_business_entries() {
+    assert(!valid_key(row("empty", b"key", Only([]))))
+    for path in ["", "/", "/read", "main/", "main/read/other", "read", "access/synchronize"] {
+        let grants = Opens(app: b"guestbook", entries: [clone(path)])
+        assert(!valid_key(row("bad", b"key", Only([take grants]))))
+    }
+    let repeated = Opens(app: b"guestbook", entries: ["main/read", "main/read"])
+    assert(!valid_key(row("bad", b"key", Only([take repeated]))))
+}
+
+fn first(raw: Bytes) -> First {
+    First(owner: access.digest(raw), root: access.digest(raw))
 }
 
 fn key_list(mut tx: store.Tx, h: Handles) -> Result[(), Refusal] {
     let desk = desk_caller()
-    let owner = store.Caller(issuer: 2u8, subject: b"owner")
-    let ada = store.Caller(issuer: 3u8, subject: b"ada")
+    let owner = store.Caller(issuer: 5u8, subject: access.digest(b"one"))
+    let ada = store.Caller(issuer: 3u8, subject: access.digest(b"ada-1"))
     let shared: Rights = Only([Opens(app: b"guestbook", entries: ["main/read"])])
-    let Error(Denied) = first_key(mut tx, h, owner, digest(b"one")) else {
+    let Error(Denied) = directory(mut tx, h, owner, first(b"one")) else {
         fail("a caller installed the first key")
     }
-    first_key(mut tx, h, desk, digest(b"one"))?
+    let initial = directory(mut tx, h, desk, first(b"one"))?
     // A relaunch with another key must not add a second owner.
-    first_key(mut tx, h, desk, digest(b"two"))?
+    let again = directory(mut tx, h, desk, first(b"two"))?
+    assert(initial.config.root == again.config.root)
     assert(list.len(keys(tx, h, owner, ())?) == 1u64)
 
     give(mut tx, h, owner, row("ada", b"ada-1", clone(shared)))?
@@ -108,15 +117,29 @@ fn key_list(mut tx: store.Tx, h: Handles) -> Result[(), Refusal] {
         fail("a key could not ask what it opens")
     }
     assert(shown == shared)
-    let Some(held) = key_by_hash(mut tx, h, desk, digest(b"ada-1"))? else {
+    let Some(held) = store.fetch(tx, h.keys, access.digest(b"ada-1")) ?=> |_| Storage else {
         fail("lost a given key")
     }
     let Some(opens) = reach(held, b"guestbook") else {
         fail("a key lost the app it opens")
     }
-    assert(permits(opens, b"\x03local%2Fguestbook@1/main/read(u64)->u64"))
-    assert(!permits(opens, b"\x03local%2Fguestbook@1/main/add(u64)->u64"))
-    assert(!permits(opens, b"\x03local%2Fguestbook@1/main/read_all(u64)->u64"))
+    assert(opens == access.Listed(["main/read"]))
+    let dir = directory(mut tx, h, desk, first(b"three"))?
+    let birth = sample_birth("first")
+    let book = projection(dir, b"guestbook", birth, 500u64)
+    let other = projection(dir, b"mosaic", birth, 500u64)
+    let token = credential(dir.config, held, birth)
+    assert(token != credential(dir.config, held, sample_birth("second")))
+    let elsewhere = Authority(root: access.digest(b"elsewhere"), serial: dir.config.serial)
+    assert(token != credential(elsewhere, held, birth))
+    assert(token != credential(dir.config, row("ada", b"ada-2", clone(shared)), birth))
+    assert(token != control(dir.config, b"guestbook"))
+    let hash = access.digest(token)
+    assert(map.contains(book.rules, hash))
+    assert(!map.contains(other.rules, hash))
+    assert(!map.contains(book.rules, held.hash))
+    assert(dir.config.serial > initial.config.serial)
+    assert(control(dir.config, b"guestbook") != control(dir.config, b"mosaic"))
     assert(option.is_none(reach(held, b"mosaic")))
 
     let Error(Conflict) = give(mut tx, h, owner, row("bo", b"ada-1", Everything)) else {
@@ -129,11 +152,21 @@ fn key_list(mut tx: store.Tx, h: Handles) -> Result[(), Refusal] {
         fail("the last owner was removed")
     }
 
+    let mut path = "main/"
+    let letters: Bytes = [b'z'; 49152]
+    string.push(mut path, option.unwrap(string.view_utf8(letters)))
+    let oversize: Rights = Only([Opens(app: b"guestbook", entries: [take path])])
+    let Error(Busy) = give(mut tx, h, owner, row("ada", b"too-large", oversize)) else {
+        fail("a key made the list too large to deliver")
+    }
+    assert(mine(tx, h, ada, ())?.rights == shared)
+    assert(directory(mut tx, h, desk, first(b"one"))?.config.serial == book.serial)
     give(mut tx, h, owner, row("ada", b"ada-2", clone(shared)))?
-    assert(option.is_none(key_by_hash(mut tx, h, desk, digest(b"ada-1"))?))
-    assert(option.is_some(key_by_hash(mut tx, h, desk, digest(b"ada-2"))?))
+    assert(option.is_none(store.fetch(tx, h.keys, access.digest(b"ada-1")) ?=> |_| Storage))
+    assert(option.is_some(store.fetch(tx, h.keys, access.digest(b"ada-2")) ?=> |_| Storage))
     assert(take_back(mut tx, h, owner, "ada")?)
-    assert(option.is_none(key_by_hash(mut tx, h, desk, digest(b"ada-2"))?))
+    assert(option.is_none(store.fetch(tx, h.keys, access.digest(b"ada-2")) ?=> |_| Storage))
+    assert(directory(mut tx, h, desk, first(b"three"))?.config.serial > book.serial)
     let Error(Denied) = mine(tx, h, ada, ()) else {
         fail("a removed key still had rights")
     }
@@ -291,12 +324,13 @@ fn publication_worker_is_trigger_only() {
         fail("missing bind")
     }
     assert(list.len(attempts.group.entries) == 1u64 && attempts.group.entries[0u64].meta.granted)
+    assert(attempts.group.entries[0u64].meta.argument_max == FRAME_BYTES)
     assert(runner.triggers.names_path(
         code.identity(code.describe(admit)),
         attempts.group.entries[0u64].meta.path,
     ))
     assert(attempts.group.slots == [6u32] && worker.slots == [6u32])
-    assert(bind_fact.slots == [2u32])
+    assert(list.is_empty(bind_fact.slots))
     let mut display = false
     let mut planning = false
     for row in wire.group.entries {
@@ -310,10 +344,7 @@ fn publication_worker_is_trigger_only() {
         }
     }
     assert(display && planning)
-    // Position 8 is the agent sessions, which only the agent manager may use.
-    for need in plan.needs {
-        assert(need.slot != 8u32)
-    }
+    assert(wire.group.slots == [CLOCK, RANDOM, TASKS, APPS, NET])
 }
 
 fn sample_handle(data: Bytes) -> places.AssetSet {
@@ -336,7 +367,7 @@ fn reservation_phase(
     phase: u64,
     prior: Option[runner.triggers.Id],
 ) -> Result[runner.triggers.Id, Refusal] {
-    let owner = store.Caller(issuer: 2u8, subject: b"admin")
+    let owner = store.Caller(issuer: 5u8, subject: b"admin")
     let reader = store.Caller(issuer: 3u8, subject: b"reader")
     let mut request = Build(
         intent: sample_intent([1u8; 16]),
@@ -347,6 +378,10 @@ fn reservation_phase(
             assets: None,
         ),
     )
+    // Real reviews include source files larger than the default 4 KiB attempt.
+    let mut source: Bytes = []
+    list.fill(mut source, 16384u64, b'x')
+    list.push(mut request.tree.files, places.TreeFile(path: "app.hirsel", content: take source))
     let Error(Denied) = publish(mut tx, h, reader, clone(request)) else {
         fail("reader wrote")
     }
@@ -548,193 +583,6 @@ fn pages_open_by_folder_and_never_leave_the_tree() {
     for path in refused {
         assert(option.is_none(page_file(path)))
     }
-}
-
-type Note: codec + send {
-    text: String
-}
-
-fn save_note(
-    mut _tx: store.Tx,
-    _h: Handles,
-    _caller: runner.Caller,
-    take note: Note,
-) -> Result[u64, Refusal] {
-    Ok(string.byte_len(note.text))
-}
-
-fn note_place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
-    runner.transact_recovered(mut r, code.describe(save_note), 1048576, runner.DEFAULT_STEPS)
-}
-
-fn fingerprint(label: String) -> Bytes {
-    let hash = std.sha256.hash(string.as_bytes(label))
-    clone(bytebuf.view_inline(hash, 0, 32))
-}
-
-fn agent_pin() -> offers.Pin {
-    let image = runner.ReleaseImage(
-        digest: fingerprint("executable"),
-        revision: fingerprint("source"),
-        target: "test",
-    )
-    let raw = result
-        .unwrap(runner.describe_release(
-        take image,
-        16777216,
-        code.describe(note_place),
-        code.describe(schema),
-    ))
-    let sdk = result.unwrap(runner.decode_description(raw))
-    let member = runner.PermissionMember(
-        member: "bookmarks",
-        n_place: sdk.n_place,
-        executable: clone(sdk.digest),
-        revision: clone(sdk.revision),
-        release: result.unwrap(runner.described_release(sdk)),
-    )
-    let offer = runner.PermissionOffer(
-        key: "save",
-        member: clone(member.member),
-        interface: "library",
-        identity: clone(code.identity(code.describe(save_note))),
-        kind: Transact,
-        recovery: Some(Recovered),
-        args_fp: sdk.exported[0].args_fp,
-        result_fp: sdk.exported[0].result_fp,
-        args_max: 4096,
-        reply_max: sdk.exported[0].described.reply_max,
-        review: "Save a note in the owner's library.",
-    )
-    let projection = result.unwrap(runner.describe_permissions(sdk, member, [clone(offer)]))
-    let scope = platform.operator.AppScope(
-        tenant: "personal",
-        alias: "bookmarks",
-        install_id: fingerprint("installation"),
-        revision: fingerprint("revision"),
-        root: fingerprint("root"),
-        release: None,
-        member: clone(member.member),
-        birth: 7,
-        activation: 3,
-        generation: 1,
-        digest: clone(projection.digest),
-    )
-    let selected = platform.operator.AppSelection(
-        scope: clone(scope),
-        key: clone(offer.key),
-        interface: clone(offer.interface),
-        identity: clone(offer.identity),
-    )
-    offers.Pin(
-        page: platform.operator.AppPermissions(
-            version: 1,
-            scope: take scope,
-            projection: take projection,
-        ),
-        describe: take raw,
-        selected: [take selected],
-    )
-}
-
-fn provision_call(
-    g: Grant,
-    caller: runner.Caller,
-    raw: Bytes,
-) -> Result[places.Ensured, Refusal] waits {
-    let answer = bound bytes PROVISION_BYTES {
-        let c: std.codec.Codec[Provision] = std.codec.of()
-        provision(g, caller, result.unwrap(std.codec.decode(c, raw)))
-    }
-    result.unwrap(result.unwrap(take answer))
-}
-
-@test
-fn provision_checked_agent(
-    apps: places.Places,
-    agents: places.Places,
-    accounts: places.Places,
-    manager_seed: places.Seed,
-    clock: Clock,
-    random: Random,
-) waits {
-    let owner = store.Caller(issuer: 2u8, subject: b"owner")
-    let Door(way_in) = door(clock) else {
-        fail("no way in")
-    }
-    let g: Grant = Operate(Hub(
-        address: "https://keld.test",
-        apps,
-        services: [Service(name: "agent", pool: agents), Service(name: "accounts", pool: accounts)],
-        door: take way_in,
-    ))
-    let pin = agent_pin()
-    let format: std.json.Format[offers.Pin] = result.unwrap(std.json.interop(RejectUnknown))
-    let mut json = string.new()
-    result.unwrap(std.json.push_typed(mut json, format, pin))
-    let seed = string.into_bytes(
-        "{\"origin\":\"\",\"accounts\":\"ws://accounts.localhost:31248/hirsel\",\"project\":null,\"apps\":[\(json)]}",
-    )
-    let intent = places.Intent(generation: places.generation(agents), operation: [1u8; 16])
-    let input = Provision(name: "agent", seed: take seed, intent)
-    let raw = encoded(input)
-    let socket = std.wsock.defaults(std.http_origin.native_origin())
-    let mut encoder = result.unwrap(std.wsock.outbound(Client, socket, Some(random)))
-    let call = runner
-        .inline_local(runner.LocalItem(
-        id: 1,
-        slot: 0,
-        deadline_ms: 10000,
-        arg: clone(raw),
-        trace: None,
-    ))
-    let frame: runner.Frame = Call([take call], [])
-    let mut packet: Bytes = []
-    result.unwrap(std.wsock.encode(mut encoder, mut packet, true, 2u8, encoded(frame)))
-    assert(list.len(input.seed) > 1024 && list.len(input.seed) <= platform.DEFAULT_PLACE_SEED_BYTES)
-    let reader = store.Caller(issuer: 3u8, subject: b"reader")
-    let Error(Denied) = provision_call(g, reader, raw) else {
-        fail("a limited key provisioned the manager")
-    }
-    let Error(Denied) = provision_call(door(clock), owner, raw) else {
-        fail("the way in granted service authority")
-    }
-    let mut other = clone(input)
-    other.name = "accounts"
-    let Error(Invalid) = provision_call(g, owner, encoded(other)) else {
-        fail("another service accepted a large seed")
-    }
-    let mut oversized = clone(input)
-    oversized.seed = []
-    list.fill(mut oversized.seed, platform.DEFAULT_PLACE_SEED_BYTES + 1, 0u8)
-    let Error(
-        Registry(Full(SeedBytes(limit))),
-    ) = provision_call(g, owner, encoded(oversized)) else {
-        fail("host seed limit lost")
-    }
-    assert((int.widen(limit) : u64) == platform.DEFAULT_PLACE_SEED_BYTES)
-    assert(option.is_none(result.unwrap(service_state(agents)).child))
-    let admitted = bound bytes PROVISION_BYTES {
-        let c: std.codec.Codec[Provision] = std.codec.of()
-        let request = result.unwrap(std.codec.decode(c, raw))
-        let (
-            _,
-            Provision(name: _, seed: take body, intent: _),
-        ) = result.unwrap(admit_service(g, owner, take request))
-        take body
-    }
-    let accepted = result.unwrap(take admitted)
-    assert(accepted == input.seed)
-    let birth = places.seed_place(manager_seed)
-    let services = result.unwrap(manager.trust.services(take accepted, places.key_text(birth)))
-    assert(list.len(services.apps) == 1)
-    let row = view services.apps[0]
-    let Hosted(selection) = view row.route else {
-        fail("manager discarded the checked selection")
-    }
-    assert(selection == encoded(pin.selected[0]))
-    assert(row.permission.tool == "app_bookmarks_save_save_note")
-    assert(string.contains(row.permission.input, "\"text\""))
 }
 
 @test

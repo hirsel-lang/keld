@@ -1,4 +1,6 @@
-pub const ISSUER: u8 = 2u8
+pub const ISSUER: u8 = 6u8
+
+pub const SESSION_ISSUER: u8 = 3u8
 
 const NAME_MAX: u64 = 58u64
 
@@ -35,7 +37,7 @@ fn session_subject(subject: Bytes, prefix: Bytes) -> bool {
 }
 
 pub fn role(caller: runner.Caller) -> Option[Role] {
-    if caller.issuer == 3u8 {
+    if caller.issuer == SESSION_ISSUER {
         if session_subject(caller.subject, b"agent:") {
             return Some(Agent)
         }

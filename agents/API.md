@@ -1,26 +1,24 @@
 # Agents
 
-An agent has a name, and that name is its whole address. The Conversation page, an
-MCP client and the owner's other agents all use it. Each agent keeps a Lash
-transcript, a plan, a model and its app permissions in its own Store. Its turns and
-external MCP clients use the same approved app tools. Neither needs a project.
-Creating, reading and removing agents work with a disconnected account. A model
-request needs a reviewed allowance in [Accounts](../accounts/README.md).
+Agents is a standalone service. The Keld App does not launch a manager or
+provision its credentials. The Conversation page expects a Hub key and cannot
+open this service. A native client needs a separate [signed credential](../owner/README.md#issue-one-credential).
 
-[manager](manager/main.hirsel) creates each agent's own Place, and passes messages between agents. Each agent runs the
-[session program](session/main.hirsel). Use a fresh deployment and Store for this
-session schema and manager seed.
+The [manager](manager/main.hirsel) creates one Place per agent. A name identifies
+one agent within its owner's account. The [session](session/main.hirsel) keeps
+a Lash transcript, a plan, a model and app permissions in its own Store.
+The owner's other agents and external MCP clients use the same name.
+Creating, reading and removing agents work with a disconnected account.
+Model requests need a reviewed allowance in [Accounts](../accounts/README.md).
 
-The [workspace](../hirsel.hdata) pins [Lash 2 at revision `a7f3c3c4f87d`](../vendor/README.md#lash),
+The [workspace](../hirsel.hdata) pins [Lash 2](../vendor/README.md#lash),
 [Codebase](../dev/codebase/lib), [Analysis](../dev/analysis/lib) and
 [Inference](../accounts/lib). Enrollment uses the `agents@1` profile and no plan
-credential. The Accounts service owns the model transport.
+credential. Accounts owns the model transport.
 
 ## Calling the manager
 
-The [Conversation page](../web/pages/conversation) opens the manager and a read-only
-Accounts connection. The generated SDK exposes the following entries in module
-`main`.
+These Wire entries are in module `main`.
 
 | Entry | Argument | Success |
 | --- | --- | --- |
@@ -50,13 +48,8 @@ starts when the current turn ends. `status.waiting` counts such messages, and
 to 64 entries. `cancel` without a run stops whichever is running. The manager requests
 just the typed entry it needs on each short-lived connection.
 
-In Conversation, `#agent=NAME` after the page's address opens that agent. The page keeps
-its own address up to date, so copy it to share a link to the open agent.
-
-The development host issues a loopback origin for each Place. The manager
-accepts a direct loopback connection only for the exact `<birth>.localhost`
-address its `sessions` grant returned. Other addresses go through Runner's
-checked Place route.
+The manager opens a checked Runner route to each session using its
+`sessions` grant and the reach returned by Lash.
 
 ### Agents working together
 
@@ -83,18 +76,10 @@ A turn that another agent starts has no more project access or model allowance t
 turn that asked for it. The receiving agent keeps its own model and app permissions. A
 crash or lost reply never makes a second agent, message or answer.
 
-### Instructions and drafts
+### Instructions
 
-On desktop, Conversation opens on a blank draft. On a phone, choose
-**New agent** in the agent list. Opening a draft creates no session and spends no
-allowance. Name the agent or leave the name blank. To customize how it works,
-expand **Agent instructions**. The Reviewer, Planner and Editor buttons fill
-editable text. Creating saves the reviewed instructions
-as `Some(text)` with a 65,536-byte UTF-8 limit. Blank input selects the default
-assistant. Instructions grant no tool permissions. The message field is a
-separate draft that stays in the current tab. Switching agents keeps each draft
-separate. Reloading discards them. **Start** sends only when both the message
-and its allowance are still the ones the user reviewed.
+Supply `Some(text)` with up to 65,536 UTF-8 bytes for the system instructions.
+Use `None` for the default assistant. Instructions grant no tool permissions.
 
 ### Forks
 
@@ -111,7 +96,7 @@ following fields.
 
 | Field | Meaning |
 | --- | --- |
-| `version` | The agent's permission version, a `u64` represented as `bigint` in the browser SDK |
+| `version` | The agent's permission version, a `u64` |
 | `available` | Reviewed `Permission` rows for installed apps |
 | `allowed` | Saved `{permission, grant, active}` rows, including inactive grants for review and revocation |
 
@@ -125,30 +110,33 @@ Send `consent` with the reviewed selection, `expected` equal to the last catalog
 version and `allow` set to grant or revoke. A stale version returns `Conflict`.
 After a lost response, read `permissions` again before deciding whether to edit.
 A changed route, callable or tool definition, or a change to the set of actions,
-deactivates the entire key. An unrelated key stays usable. The browser cancels
-an open confirmation when the reviewed catalog changes, even at the same
-grant version. A failed refresh clears the choices until access can be read.
+deactivates the entire key. An unrelated key stays usable.
 Revoke the old key before approving its replacement. Revocation prevents future
 dispatch under that grant. An in-flight action may already have reached the app.
 
 ### Provisioning
 
-The manager reads the [checked offers](../docs/app-tools.md) from its trusted
+The manager reads the [checked offers](offers/offers.hirsel) from its trusted
 installation seed. The seed contains
 `{origin, accounts, project, apps}`. Set `project` to `null` without
-Codebase or to `{url, compiler}` with an optional compiler. Each element of `apps`
+Codebase or to `{url, compiler}` with an optional compiler. Use a distinct
+`ws://<birth>.localhost:<port>/hirsel` address for each service. The session
+connects to the IPv4 loopback front and sends the service name as the HTTP
+authority. The manager derives its own address from the Accounts address and
+its birth, so run them on the same host. Each element of `apps`
 is a `{page, describe, selected}` pin. Use `[]` when no apps are installed.
-The manager verifies the host's permission projection against the Runner
-description and checks the owner's exact selections. Duplicate aliases, stale
-selections and ambiguous tools fail startup. Hosted tool invocation remains
-unavailable until the host supplies a caller-bound exchange.
+The manager checks the host's listed permissions against the Runner
+description and the owner's exact selections. Duplicate aliases, stale
+selections and ambiguous tools fail startup. The [session](session/apps.hirsel)
+checks the active grant before and after the [hosted exchange](offers/hosted.hirsel).
+Without a serving session, dispatch is refused.
 The joined catalog supports 32 tools and at most 32,768 encoded
-bytes. The browser and model cannot provide destinations, entry identities or
+bytes. Clients and models cannot provide destinations, entry identities or
 grant IDs.
 
 ### External MCP
 
-Use the [native owner and MCP commands](../docs/agent-mcp.md) on the trusted
+Use the [native owner and MCP commands](../owner/README.md#issue-one-credential) on the trusted
 host. Expose only the two granted entries below. The manager independently enforces the same restriction. The operator signs a
 15-minute `keld` JWT for `agent-mcp` with the agent key. The subject is the
 agent's name. The manager resolves that agent on each call. Removing the agent
@@ -185,63 +173,24 @@ project, Accounts and installed app routes. The session binds all fields to the
 submit key in its own Store and binds the resulting access to that run.
 Repeating an exact request returns its original turn. Reusing the key with a different message,
 access choice or allowance returns `Conflict`. Turns of one agent run one at a time, in
-the order their messages arrived. Only the owner can land a reviewed proposal in Surface.
-
-Surface can open a draft with
-a saved change, revision and optional byte range. The user can discard this hint.
-Conversation clears the URL fragment once read. The handoff sends neither
-a credential nor an unsaved edit.
-
-### Reviewing an agent's change
-
-The browser reads project work from the transcript it already loads. A step
-counts only when an `open_change`, `write_files` or `propose` call has inline
-JSON arguments and its own result has the fixed text from the
-[session repo tools](session/repo.hirsel). Model prose never counts. Open
-**Plan and changes** to see project work, most recent first. Each change shows
-the target, last confirmed revision and current status. A later save clears
-an earlier proposal. While a Propose run is working, the panel says so until
-the first save.
-
-With a `surfaceView` link, the change's latest confirmed tip opens Surface in a new tab
-with `noopener,noreferrer` and this fragment.
-
-```
-#review=encodeURIComponent(JSON.stringify({
-  change: string,
-  tip: { rev: string, generation: string },  // 64 lowercase hex, decimal within the browser's safe range
-  proposal: number | null,                   // a safe integer ≥ 0 while proposed at this tip
-}))
-```
-
-The header offers **Review in Surface** for a proposal, or **Open change in Surface**
-otherwise. The agent list marks a loaded agent whose latest change is proposed.
-The link is a hint. Surface reads the change, proposal and target again before
-anything lands. Without a confirmed tip or a valid Surface link, no link is shown.
-
-When the agent service's connection is closed, sending stays off and the
-header offers a reload. Reloading discards unsent drafts. After a reconnect
-the page reads the list, allowance and open conversations again. It never
-resends anything.
+the order their messages arrived. An agent can propose a change. Only a project owner can land one.
+Review the change, proposal and target again in [Codebase](../dev/codebase/API.md#native-codebase-cli)
+before landing.
 
 ## Identity and approval
 
 For user connections the manager accepts Ed25519 JWTs issued by `keld` for `agent` with at most
 one hour of validity and zero leeway. Operator files expire after 15 minutes.
-Each browser has its own approved origin. Native callers omit Origin.
+Set the exact browser origin in the service seed. Leave it empty for native clients only.
 The checked-in trust files contain no usable public key.
 
 The manager derives one reader per tenant from sealed `agents_manager_key` and
 the canonical caller key. A session admits its exact opening before normal calls.
-The composition lets the manager create sessions and list, fork and remove them. A
-composition must state how many a host may hold, and this one says 4,096. The manager
-cannot publish new session programs.
+A deployment needs a sessions grant with an explicit capacity and permission
+to create, find, list, fork and remove sessions.
 
 A session signs short-lived tickets with sealed `agents_session_seed` as
-`keld-agents`. For an app, a 60-second ticket targets `keld-app-<app>`.
-The subject binds the exact encoded app, birth, key, action, grant ID,
-request ID and argument text by SHA-256. The receiving app authenticates this
-tuple, enforces its key semantics and deduplicates the request ID.
+`keld-agents`.
 To reach another agent, a session signs a ticket for the audience `agents` with its own
 name as the subject. The manager checks it against `SESSION_JWKS` in
 [manager trust](manager/trust.hirsel), so provision that with the public half of
@@ -253,7 +202,7 @@ The compiler accepts a separate 60-second ticket for queries. Accounts accepts a
 120-second ticket for a single model request against an exact offer. Only Accounts
 can hold a provider key. Its ledger reserves a request before contacting the
 provider and rejects a repeated attempt. A failed reply never triggers a second
-charge automatically. See [installation](../README.md#install-agents).
+charge automatically.
 
 ## Agent tools
 
@@ -276,7 +225,7 @@ charge automatically. See [installation](../README.md#install-agents).
 
   - `workspace_query{rev, workspace, operation, symbol?, path?, offset?, transitive?}` submits the exact files of one saved workspace to the compiler. Choose `diagnostics`, `references`, `dependents`, `authority` or `definition`. Definition takes a workspace-relative path and a zero-based byte offset. The three symbol queries take a name. Inspect the returned coverage, diagnostics and dropped counts before inferring absence.
 
-  Reads may run up to three times. Compiler queries may run twice. Writes run once. Project operations require the current Store and run. A query covers at most 4,096 tree entries, 768 KiB of source input, 128 result rows and a 64 KiB encoded answer. Larger inputs require the [standalone compiler](../dev/analysis/API.md).
+  Reads may run up to three times. Compiler queries may run twice. Writes run once. Project operations require the current Store and run. A query covers at most 4,096 tree entries, 1.5 MiB of source input, 128 result rows and a 64 KiB encoded answer. Larger inputs require the [standalone compiler](../dev/analysis/API.md).
 
 ## Tests
 
@@ -295,8 +244,8 @@ isolated fixture with a disposable project, an installed compiler and
 Codebase, the fixture's sealed `author_fixture_seed` and a read-only
 `links` directory with `links.json` containing the two Wire URLs as
 `codebase` and `compiler`. The scripted session asks for diagnostics on the
-saved tip in the root and Mosaic workspaces before proposing. It
-checks the three expected packages, distinct coverage rows and absence of
+saved tip in the root workspace before proposing. It checks Hub, Codebase and
+Mosaic, the row count from the saved lock, distinct coverage rows and absence of
 dropped or reported diagnostics. This includes test sources without executing
 the tests. It submits a real proposal. Check the original
 head, author and exact proposed bytes before owner review.
