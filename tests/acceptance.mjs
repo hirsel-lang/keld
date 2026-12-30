@@ -41,6 +41,8 @@ async function frozen(home) {
     Owned && Object.hasOwn(Owned.detail, kind) ? [[Owned.member.key, Owned.detail[kind]]] : []);
   assert.deepEqual(found.selected, ["hub"]);
   assert.deepEqual(rows("Create").map(([key, {configuration, limit}]) => [key, configuration.key, limit]), [["hub", "apps", 8]]);
+  assert.deepEqual(rows("Manage").map(([key, {configuration, rights}]) => [key, configuration.key, rights.sort()]),
+    [["hub", "apps", ["Control", "Link", "List", "Remove", "Status", "Upgrade"]]]);
   assert.deepEqual(rows("Rooms").map(([key, {allowed}]) => [key, allowed]), [["apps", ["Packed"]]]);
   const holding = pattern => Object.entries(found.requested_grants)
     .filter(([, grants]) => grants.some(grant => pattern.test(grant))).map(([key]) => key);

@@ -9,7 +9,11 @@ pub fn compose() -> List[app.Decl] {
         app.assets(hub, "web", "out/pages"),
         app.memory(hub, 1610612736u64),
         app.create(hub, apps, 8u64),
-        app.manage(hub, apps, operations()),
+        app.manage(
+            hub,
+            apps,
+            [app.List, app.Remove, app.Upgrade, app.Status, app.Control, app.Link],
+        ),
         app.publish(hub, apps, 16u64),
         app.rooms(apps, [app.Packed]),
         app.memory(apps, 1610612736u64),
@@ -17,8 +21,4 @@ pub fn compose() -> List[app.Decl] {
         app.wake(apps),
         http.publish(apps_site),
     ]
-}
-
-fn operations() -> List[app.Right] {
-    [app.List, app.Remove, app.Upgrade, app.Control, app.Link]
 }
