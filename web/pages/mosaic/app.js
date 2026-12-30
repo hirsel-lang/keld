@@ -107,7 +107,9 @@ async function showBoard(root, session, home) {
   canvas.tabIndex = 0;
   canvas.setAttribute("role", "application");
   canvas.setAttribute("aria-label", "Mosaic board");
-  canvas.setAttribute("aria-description", "24 by 18. Use arrows to move and Space to paint. B brush, E eraser, F fill. 1–9, 0, minus and equals choose colours.");
+  canvas.setAttribute("aria-description", session.canDraw
+    ? "24 by 18. Use arrows to move and Space to paint. B brush, E eraser, F fill. 1–9, 0, minus and equals choose colours."
+    : "24 by 18. Use arrows to inspect the colours.");
   const a11yRoot = doc.createElement("div");
   a11yRoot.id = "mosaic-semantics";
   const imeInput = doc.createElement("textarea");
@@ -147,6 +149,7 @@ async function showBoard(root, session, home) {
       cells, version: BigInt(session.version), shown: BigInt(past ?? session.version), earliest: BigInt(low),
       playing: playing !== null, connected: session.connection === "open", reconnecting: session.connection === "reconnecting",
       pending: session.pending() + session.landed.length, history: session.hasHistory,
+      can_draw: session.canDraw, can_undo: session.canUndo,
       undo: !!session.mine.length, redo: !!session.redos.length,
       device: session.device, home: !!home, dark: dark.matches, notice, warning, flash,
       changes: session.strokes.toReversed().map(s => ({
@@ -269,8 +272,10 @@ async function showBoard(root, session, home) {
     }
     if (event.type === "notice" || event.state === "closed") {
       warning = event.tone === "warn" || event.state === "closed";
-      notice = event.type === "notice" ? event.text : session.pending()
-        ? "Stroke unconfirmed. Mosaic disconnected." : "Mosaic disconnected. Reload to reconnect.";
+      notice = event.type === "notice" ? event.text
+        : session.pending() ? "Stroke unconfirmed. Mosaic disconnected."
+        : event.reason === "forbidden" ? "This key no longer opens Mosaic."
+        : "Mosaic disconnected. Reload to reconnect.";
       clearTimeout(noticeTimer);
       if (event.state === "closed") end(false);
       else if (!session.unconfirmed) noticeTimer = setTimeout(() => { notice = ""; warning = false; refresh(); }, 6000);

@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {problem} from "../web/pages/lib/wire.js";
 import {setImmediate as settle} from "node:timers/promises";
+import {board as openBoard} from "../web/pages/mosaic/entry.js";
 import {CELLS, Session, rewind} from "../web/pages/mosaic/model.js";
 
 const pixel = {at: 0, from: 0, to: 4};
@@ -114,4 +115,50 @@ test("a stale stroke keeps a competing colour and gives the remaining cells a fr
   assert.notDeepEqual(calls[1].request, calls[0].request);
   assert.deepEqual(session.mine, [1]);
   await session.close();
+});
+
+test("read-only Mosaic keys cannot queue edits, and sketch and undo are independent", async () => {
+  const calls = [];
+  const allowed = new Set(["mosaic/history"]);
+  const keld = {
+    opens: (app, entry) => app === "mosaic" && allowed.has(entry),
+    async open(name) {
+      calls.push(name);
+      return {
+        follow(entry, _, next) { next(board(0n)); return () => {}; },
+        call(entry) { calls.push(entry); return applied(1n); },
+        close() {},
+      };
+    },
+  };
+  await assert.rejects(openBoard(keld), {code: "forbidden"});
+  assert.deepEqual(calls, []);
+
+  allowed.add("mosaic/board");
+  const reader = await new Session(await openBoard(keld)).open();
+  assert.ok(reader.hasHistory && !reader.canDraw && !reader.canUndo);
+  reader.paint([pixel]);
+  assert.equal(reader.pending(), 0);
+  assert.deepEqual(calls, ["mosaic"]);
+  await reader.close();
+
+  allowed.delete("mosaic/history");
+  allowed.add("mosaic/sketch");
+  const guest = await new Session(await openBoard(keld)).open();
+  assert.ok(guest.canDraw && !guest.hasHistory && !guest.canUndo);
+  guest.paint([pixel]);
+  await settle();
+  assert.equal(guest.undoLast(), false);
+  assert.deepEqual(calls, ["mosaic", "mosaic", "sketch"]);
+  await guest.close();
+
+  allowed.add("mosaic/paint");
+  allowed.add("mosaic/undo");
+  const editor = await new Session(await openBoard(keld)).open();
+  editor.paint([pixel]);
+  await settle();
+  assert.equal(editor.undoLast(), true);
+  await settle();
+  assert.deepEqual(calls.slice(-3), ["mosaic", "paint", "undo"]);
+  await editor.close();
 });

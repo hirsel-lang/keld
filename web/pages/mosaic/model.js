@@ -88,6 +88,8 @@ function stroke(id, row) {
 }
 
 export class Session {
+  get canDraw() { return Boolean(this.source.stroke); }
+  get canUndo() { return Boolean(this.source.undo); }
   get hasHistory() { return Boolean(this.source.history); }
 
   constructor(source, {device = "", random = n => crypto.getRandomValues(new Uint8Array(n)), now = () => Date.now()} = {}) {
@@ -115,7 +117,7 @@ export class Session {
       const fail = error => {
         if (this.connection === "closed") return;
         this.connection = "closed";
-        this.emit({type: "connection", state: "closed"});
+        this.emit({type: "connection", state: "closed", reason: error?.code});
         reject(error);
       };
       this.stop = this.source.watchBoard(async board => {
@@ -203,7 +205,7 @@ export class Session {
   }
 
   paint(pixels) {
-    if (!pixels.length || this.unconfirmed) return;
+    if (!this.canDraw || !pixels.length || this.unconfirmed) return;
     this.redos = [];
     this.queue.push({kind: "paint", request: this.request(), device: this.device, pixels});
     this.emit({type: "pending", submitted: true});
@@ -211,7 +213,7 @@ export class Session {
   }
 
   undo(id, redo = false) {
-    if (this.unconfirmed) return;
+    if (!this.canUndo || this.unconfirmed) return;
     const target = this.hasHistory ? this.strokes.find(s => s.id === id) : this.local.get(id);
     if (!target) {
       this.emit({type: "notice", tone: "warn", text: "That stroke has left the history."});
@@ -225,14 +227,14 @@ export class Session {
 
   undoLast() {
     const id = this.mine.at(-1);
-    if (id === undefined) return false;
+    if (!this.canUndo || id === undefined) return false;
     this.undo(id);
     return true;
   }
 
   redoLast() {
     const id = this.redos.at(-1);
-    if (id === undefined) return false;
+    if (!this.canUndo || id === undefined) return false;
     this.undo(id, true);
     return true;
   }

@@ -85,6 +85,11 @@ function condition(state) {
   return idle.has(state) ? "reconnecting" : "closed";
 }
 
+function disconnected(state) {
+  return refusals.has(state) ? problem("forbidden", "Your key no longer opens this.")
+    : problem("unavailable", "The Place is disconnected.");
+}
+
 export class Wire {
   constructor(client, description, bind) {
     this.client = client;
@@ -108,7 +113,7 @@ export class Wire {
 
   async call(name, argument, options) {
     checkAbort(options);
-    if (this.state() === "closed") throw problem("unavailable", "The Place is disconnected.");
+    if (this.state() === "closed") throw disconnected(this.client.state);
     const pending = this.bound.call(this.key(name), argument);
     let answer;
     try { answer = await pending; }
@@ -135,7 +140,7 @@ export class Wire {
   // Calls `update` with each new value of a read until the returned function is called.
   follow(name, argument, update, error) {
     if (this.state() === "closed") {
-      error(problem("unavailable", "The Place is disconnected."));
+      error(disconnected(this.client.state));
       return () => {};
     }
     const query = this.bound.subscribe(this.key(name), argument);
@@ -147,6 +152,7 @@ export class Wire {
     };
     const inspect = () => {
       if (done) return;
+      if (this.state() === "closed") return fail(disconnected(this.client.state));
       const view = query.value();
       if (view.tag === "Ready") {
         if (view.value === last) return;
@@ -155,7 +161,7 @@ export class Wire {
         try { value = reading(last); }
         catch (reason) { return fail(reason); }
         update(value);
-      } else if (view.tag === "Ended" || this.state() === "closed") {
+      } else if (view.tag === "Ended") {
         fail(problem("unavailable", "The subscription ended."));
       }
     };

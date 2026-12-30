@@ -1,15 +1,17 @@
 import {page, pages} from "../lib/keld.js";
+import {problem} from "../lib/wire.js";
 import {mount} from "./app.js";
 
-// A key without `paint` draws through `sketch`, which Mosaic keeps small.
 export async function board(keld) {
+  const allows = entry => keld.opens("mosaic", "mosaic/" + entry);
+  if (!allows("board")) throw problem("forbidden", "Your key does not open the Mosaic board.");
   const wire = await keld.open("mosaic");
-  const draw = keld.opens("mosaic", "mosaic/paint") ? "paint" : "sketch";
+  const draw = allows("paint") ? "paint" : allows("sketch") ? "sketch" : null;
   return {
     watchBoard: (next, fail) => wire.follow("board", undefined, next, fail),
-    stroke: stroke => wire.call(draw, stroke),
-    undo: undo => wire.call("undo", undo),
-    ...(keld.opens("mosaic", "mosaic/history") && {history: before => wire.read("history", before)}),
+    ...(draw && {stroke: stroke => wire.call(draw, stroke)}),
+    ...(allows("undo") && {undo: undo => wire.call("undo", undo)}),
+    ...(allows("history") && {history: before => wire.read("history", before)}),
     close: () => wire.close(),
   };
 }

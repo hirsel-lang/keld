@@ -90,3 +90,23 @@ test("table subscriptions expose live moves and dispose on close", async () => {
   await base.close();
   assert.equal(watches.size, 0);
 });
+
+test("revoking a subscription wins over a cached Ready image", () => {
+  const values = [], failures = [], listeners = new Set();
+  const observe = fn => { listeners.add(fn); return () => listeners.delete(fn); };
+  const client = {state: "Ready", observe, observeState: observe};
+  let releases = 0;
+  let image = {tag: "Ready", value: {tag: "Ok", value: "before"}};
+  const wire = new Wire(client, {stubs: [{key: "mosaic/board"}]}, () => ({
+    subscribe: () => ({value: () => image, unsubscribe() { releases++; }}),
+  }));
+  const stop = wire.follow("board", undefined, value => values.push(value), error => failures.push(error.code));
+  client.state = "BindingRevoked";
+  image = {tag: "Ready", value: {tag: "Ok", value: "after"}};
+  for (const listener of [...listeners]) listener();
+  assert.deepEqual(values, ["before"]);
+  assert.deepEqual(failures, ["forbidden"]);
+  assert.equal(listeners.size, 0);
+  stop();
+  assert.equal(releases, 1);
+});

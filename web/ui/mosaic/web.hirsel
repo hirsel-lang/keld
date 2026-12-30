@@ -21,6 +21,8 @@ pub type Snapshot: codec {
     reconnecting: bool,
     pending: u32,
     history: bool,
+    can_draw: bool,
+    can_undo: bool,
     undo: bool,
     redo: bool,
     device: String,
@@ -210,11 +212,15 @@ fn shortcuts(mut page: Page, key: u32, mods: u32) -> Option[Msg] {
     }
 }
 
+fn painting(data: Snapshot) -> bool {
+    data.can_draw && data.shown == data.version && (data.connected || data.reconnecting)
+}
+
 fn trace(mut page: Page, at: u32) {
     let Some(data) = page.data else {
         return
     }
-    if data.shown != data.version || !(data.connected || data.reconnecting) {
+    if !painting(data) {
         return
     }
     if page.tool == Fill && page.drawing {
@@ -247,7 +253,7 @@ fn act(mut page: Page, msg: Msg) {
     let Some(data) = page.data else {
         return
     }
-    let active = data.shown == data.version && data.connected
+    let active = data.can_undo && data.shown == data.version && data.connected
     page.fresh = true
     match msg {
         Cell(at) => {
@@ -256,6 +262,9 @@ fn act(mut page: Page, msg: Msg) {
             return
         },
         Pick(c) => {
+            if !data.can_draw {
+                return
+            }
             page.prefs.colour = c
             if page.tool == Eraser {
                 page.tool = Brush
@@ -268,6 +277,9 @@ fn act(mut page: Page, msg: Msg) {
             page.prefs.accessible = !page.prefs.accessible
         },
         Use(tool) => {
+            if !data.can_draw {
+                return
+            }
             page.tool = tool
             return
         },
@@ -598,7 +610,7 @@ fn board(
     for colour in colours {
         list.push(mut inks, contrast(colour))
     }
-    let painting = data.shown == data.version && (data.connected || data.reconnecting)
+    let drawing = painting(data)
     for y in 0u64 .. 18 {
         let mut row: List[ui_core.vnode.Element[Msg]] = list.new()
         for x in 0u64 .. 24 {
@@ -613,7 +625,6 @@ fn board(
                 SemRole(RoleButton),
                 JustifyContent(JustifyCenter),
                 AlignItems(AlignCenter),
-                Cursor(CursorCrosshair),
             ]
             if marked[at] > 0 {
                 list.push(
@@ -636,7 +647,9 @@ fn board(
             if FIRST + at != tab {
                 list.push(mut ops, NoTabStop)
             }
-            if !painting {
+            if drawing {
+                list.push(mut ops, Cursor(CursorCrosshair))
+            } else {
                 list.push(mut ops, SemDisabled)
             }
             let mut kids: List[ui_core.vnode.Element[Msg]] = list.new()
@@ -721,7 +734,11 @@ fn tools(
     th: ui_widgets.theme.Theme,
     w: f32,
 ) -> ui_core.vnode.Element[Msg] {
-    let b = (w - 16.0) / 5.0
+    let b = if data.can_undo {
+        (w - 16.0) / 5.0
+    } else {
+        (w - 8.0) / 3.0
+    }
     let active = data.shown == data.version && data.connected
     let undo = if active && data.undo {
         Some(Undo)
@@ -740,8 +757,10 @@ fn tools(
         button(th, 42, "Eraser", "Eraser", b, Some(page.tool == Eraser), Some(Use(Eraser))),
         button(th, 43, "Fill", "Fill", b, Some(page.tool == Fill), Some(Use(Fill))),
     ]
-    list.push(mut buttons, button(th, 44, "Undo", "Undo", b, None, undo))
-    list.push(mut buttons, button(th, 45, "Redo", "Redo", b, None, redo))
+    if data.can_undo {
+        list.push(mut buttons, button(th, 44, "Undo", "Undo", b, None, undo))
+        list.push(mut buttons, button(th, 45, "Redo", "Redo", b, None, redo))
+    }
     ui_core.vnode.row([Gap(4.0), W(w)], take buttons)
 }
 
@@ -799,8 +818,13 @@ fn history_row(
     th: ui_widgets.theme.Theme,
     w: f32,
     colours: List[ui_core.geom.Color],
-    active: bool,
+    data: Snapshot,
 ) -> ui_core.vnode.Element[Msg] {
+    let width = if data.can_undo {
+        w - 76.0
+    } else {
+        w
+    }
     let verb = if s.undoes > 0 {
         "Undid v\(s.undoes) ·"
     } else if s.erased {
@@ -838,14 +862,14 @@ fn history_row(
     } else {
         "Undo v\(s.version)"
     }
-    let undo = if active && !s.undone {
+    let undo = if data.connected && data.shown == data.version && !s.undone {
         Some(UndoAt(s.id))
     } else {
         None
     }
     let colour: u64 = int.widen(s.colour)
     let text = ui_core.vnode.col(
-        [W(w - 118.0), Gap(2.0)],
+        [W(width - 42.0), Gap(2.0)],
         [
             label(clone(title), page.bold, 13.0, th.text),
             ui_core.vnode.text_v(
@@ -854,7 +878,7 @@ fn history_row(
                     FontSize(12.0),
                     FontId(page.regular),
                     TextColor(th.text_muted),
-                    W(w - 118.0),
+                    W(width - 42.0),
                     NoWrap,
                     Ellipsis,
                 ],
@@ -864,7 +888,7 @@ fn history_row(
     let row = ui_core.vnode.pressable(
         ui_core.vnode.key_indexed("change", s.id),
         [
-            W(w - 76.0),
+            W(width),
             H(46.0),
             Row,
             AlignItems(AlignCenter),
@@ -882,10 +906,14 @@ fn history_row(
             take text,
         ],
     )
+    let named = ui_core.vnode.named(take row, "\(title) · \(by)")
+    if !data.can_undo {
+        return take named
+    }
     ui_core.vnode.row(
         [W(w), AlignItems(AlignCenter), Gap(6.0)],
         [
-            ui_core.vnode.named(take row, "\(title) · \(by)"),
+            take named,
             button(
                 th,
                 ui_core.vnode.key_indexed("undo", s.id),
@@ -907,14 +935,14 @@ fn panel(
     colours: List[ui_core.geom.Color],
     visible: u64,
 ) -> ui_core.vnode.Element[Msg] {
-    let mut look = ui_widgets.text_input.input_look(th)
-    look.height = 40.0
-    let mut children: List[
-        ui_core.vnode.Element[Msg],
-    ] = [
-        tools(page, data, th, w),
-        swatches(page, th, w, colours, 1),
-        swatches(page, th, w, colours, 7),
+    let mut children = empty()
+    if data.can_draw {
+        list.push(mut children, tools(page, data, th, w))
+        list.push(mut children, swatches(page, th, w, colours, 1))
+        list.push(mut children, swatches(page, th, w, colours, 7))
+    }
+    list.push(
+        mut children,
         ui_core.vnode.named(
             ui_core.vnode.row(
                 [W(w), Gap(6.0), SemRole(RoleGroup)],
@@ -949,27 +977,34 @@ fn panel(
             ),
             "My view",
         ),
-        ui_core.vnode.row(
-            [W(w), Gap(10.0), AlignItems(AlignCenter)],
-            [
-                ui_core.vnode.box_v(
-                    [W(90.0)],
-                    [label("Strokes from", page.regular, 13.0, th.text_muted)],
-                ),
-                ui_widgets.text_input.text_input(
-                    DEVICE,
-                    ui_widgets.text_input.input_spec(
-                        "This device's name",
-                        clone(data.device),
-                        "Device",
+    )
+    if data.can_draw || (data.can_undo && data.history) {
+        let mut look = ui_widgets.text_input.input_look(th)
+        look.height = 40.0
+        list.push(
+            mut children,
+            ui_core.vnode.row(
+                [W(w), Gap(10.0), AlignItems(AlignCenter)],
+                [
+                    ui_core.vnode.box_v(
+                        [W(90.0)],
+                        [label("Strokes from", page.regular, 13.0, th.text_muted)],
                     ),
-                    look,
-                    [W(w - 100.0)],
-                    Some(Done),
-                ),
-            ],
-        ),
-    ]
+                    ui_widgets.text_input.text_input(
+                        DEVICE,
+                        ui_widgets.text_input.input_spec(
+                            "This device's name",
+                            clone(data.device),
+                            "Device",
+                        ),
+                        look,
+                        [W(w - 100.0)],
+                        Some(Done),
+                    ),
+                ],
+            ),
+        )
+    }
     if !data.history {
         return ui_core.vnode.col([W(w), Gap(8.0)], take children)
     }
@@ -1006,17 +1041,7 @@ fn panel(
         if i >= total {
             break
         }
-        list.push(
-            mut children,
-            history_row(
-                page,
-                data.changes[i],
-                th,
-                w,
-                colours,
-                data.connected && data.shown == data.version,
-            ),
-        )
+        list.push(mut children, history_row(page, data.changes[i], th, w, colours, data))
     }
     ui_core.vnode.col([W(w), Gap(8.0)], take children)
 }
@@ -1125,6 +1150,12 @@ fn scene(page: Page, data: Snapshot, th: ui_widgets.theme.Theme) -> ui_core.vnod
     }
     let hint = if !string.is_empty(data.notice) {
         clone(data.notice)
+    } else if !data.can_draw {
+        if data.can_undo && data.history {
+            "Choose a change to undo it."
+        } else {
+            "View only"
+        }
     } else if data.shown != data.version {
         "Viewing history. Choose Now to draw."
     } else {

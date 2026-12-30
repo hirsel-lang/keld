@@ -116,6 +116,8 @@ fn point_through(fonts: Dir, width: f32, height: f32, scale: f32) waits {
         reconnecting: false,
         pending: 0,
         history: true,
+        can_draw: true,
+        can_undo: true,
         undo: true,
         redo: false,
         device: "Desk",
@@ -208,12 +210,35 @@ fn point_through(fonts: Dir, width: f32, height: f32, scale: f32) waits {
         fail("timeline missed")
     }
     assert(v == 0)
+    let mut viewer = option.unwrap(clone(page.data))
+    viewer.can_undo = false
+    viewer.can_draw = false
+    let prefs = clone(page.prefs)
+    let view_time = page.root.now * 1000.0
+    sync(mut page, clone(viewer), prefs)
+    let _ = step(mut page, [], view_time + 16.0)
+    for node in page.root.a11y.nodes {
+        assert(node.label != "Undo" && node.label != "Undo v1" && node.label != "Brush")
+        assert(node.label != "Colour 8")
+    }
+    assert(list.is_empty(press(mut page, "Cell 431 colour 0")))
+    let Seek(0) = press(mut page, "Decrease Board version")[0] else {
+        fail("a reader lost the timeline")
+    }
+    viewer.can_draw = true
+    let draw_time = page.root.now * 1000.0
+    sync(mut page, take viewer, prefs)
+    let _ = step(mut page, [], draw_time + 16.0)
+    for node in page.root.a11y.nodes {
+        assert(node.label != "Undo" && node.label != "Undo v1")
+    }
+    gesture(mut page, false, 112)
     let mut board_only = option.unwrap(clone(page.data))
     board_only.changes = []
     board_only.history = false
     board_only.earliest = board_only.version
     board_only.undo = true
-    let prefs = clone(page.prefs)
+    board_only.can_undo = true
     let t = page.root.now * 1000.0
     sync(mut page, clone(board_only), prefs)
     let _ = step(mut page, [], t + 16.0)
