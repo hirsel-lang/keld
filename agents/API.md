@@ -1,8 +1,9 @@
 # Agents
 
 Agents is a standalone service. The Keld App does not launch a manager or
-provision its credentials. The Conversation page expects a Hub key and cannot
-open this service. A native client needs a separate [signed credential](../owner/README.md#issue-one-credential).
+provision its credentials. The [Conversation page](../web/pages/conversation/app.js)
+speaks the manager protocol, but its Hub sign-in cannot open a standalone
+manager. A native client needs a separate [signed credential](../owner/README.md#issue-one-credential).
 
 The [manager](manager/main.hirsel) creates one Place per agent. A name identifies
 one agent within its owner's account. The [session](session/main.hirsel) keeps
@@ -96,7 +97,7 @@ following fields.
 
 | Field | Meaning |
 | --- | --- |
-| `version` | The agent's permission version, a `u64` |
+| `version` | An opaque `u64` covering the agent's grants and the installed offers, including their routes |
 | `available` | Reviewed `Permission` rows for installed apps |
 | `allowed` | Saved `{permission, grant, active}` rows, including inactive grants for review and revocation |
 
@@ -160,6 +161,9 @@ could duplicate the effect.
 
 Only the operator's `personal` subject can submit. Choose project access for every message.
 Approved app tools remain available in all three scopes.
+Conversation defaults to `Chat` for each new message. A retry preserves the
+original scope, text, key and model offer. The optional scope in `status`
+describes the most recent run in that Store. It grants no access to the next run.
 
 | Scope | Authority |
 | --- | --- |

@@ -2,13 +2,13 @@
 // plan and composer. Drafts and messages are never written to browser storage.
 import {Agents} from "./client.js";
 import {
-  DEFAULT_MODEL, INSTRUCTIONS_MAX, bytes, contextLabel, displayName, explain, inDoubt,
-  WORK_LABEL, agentLink, labels, parseContext, phase, reviewLink, slug, some, stepLabel, suggest, validModel,
+  DEFAULT_MODEL, INSTRUCTIONS_MAX, SCOPE_LABEL, SCOPES, accessGroups, activeApps, bytes, contextLabel, displayName, explain, inDoubt,
+  WORK_LABEL, agentLink, labels, parseContext, phase, reviewLink, slug, some, stepLabel, suggest, toolLabel, validModel,
 } from "./model.js";
 import {actions, browser, button, caption, card, field, group, heading, link, stack, text} from "../lib/ui.js";
 import {pages} from "../lib/keld.js";
 
-const emptyDraft = () => ({text: "", context: null});
+const emptyDraft = () => ({text: "", context: null, scope: "Chat"});
 
 // These are editable starting points. Only the text the user reviews is saved.
 const STARTERS = [
@@ -22,12 +22,13 @@ const disclosure = (name, active, run) => button(name, run, {kind:"Disclosure", 
 const primary = (name, run, disabled) => button(name, run, {kind:"Primary", disabled});
 
 class View {
-  constructor(ui) {
+  constructor(ui, project) {
     this.ui = ui;
+    this.project = project;
     this.selected = null;
     this.listVisible = true;
     this.showWork = false;
-    // Each open agent keeps its own unsent text, project context, in
+    // Each open agent keeps its own unsent text, project context and access, in
     // memory only. A fork or a reused name is a new row with an empty draft.
     this.drafts = new WeakMap();
     this.fresh = {...emptyDraft(), name: "", model: "", instructions: ""};
@@ -163,6 +164,7 @@ class View {
       this.loose = null;
     }
     if (row && !row.loaded) this.act("load:" + row.name, () => this.agents.load(row));
+    if (row && !row.access) this.agents.permissions(row);
     if (!name && !this.fresh.model) this.fresh.model = this.agents?.allowance().model ?? DEFAULT_MODEL;
     if (!listVisible) this.focus = "Message";
     this.render();
@@ -182,8 +184,8 @@ class View {
     const row = this.row;
     if (!row) return;
     const draft = this.draftOf(row);
-    const message = {text: draft.text, context: draft.context};
-    if (this.agents.blocked(row, message.text)) return;
+    const message = {text: draft.text, context: draft.context, scope: draft.scope};
+    if (this.agents.blocked(row, message.text, message.scope)) return;
     return this.act("send:" + row.name, () => this.sendFrom(row, draft, message));
   }
 
@@ -192,6 +194,7 @@ class View {
   async sendFrom(row, draft, message) {
     draft.text = "";
     draft.context = null;
+    draft.scope = "Chat";
     this.changed(draft);
     try { await this.agents.send(row, message); }
     catch (error) {
@@ -206,7 +209,7 @@ class View {
 
   // The new-agent draft moves to the agent it created, so nothing typed is lost.
   adopt(row) {
-    const moved = {text: this.fresh.text, context: this.fresh.context};
+    const moved = {text: this.fresh.text, context: this.fresh.context, scope: this.fresh.scope};
     this.drafts.set(row, moved);
     Object.assign(this.fresh, emptyDraft(), {name: "", instructions: ""});
     this.setup = false;
@@ -216,7 +219,7 @@ class View {
   }
 
   // A new agent is created first (free). "Start" also sends, but only if the
-  // message and the reviewed allowance are unchanged once the
+  // message, its access and the reviewed allowance are unchanged once the
   // agent exists; otherwise the message waits in the new agent's composer.
   get pendingCreate() {
     return this.agents.unconfirmed.find(request => request.kind === "create");
@@ -240,17 +243,17 @@ class View {
     const name = this.nameFor(draft.name, "agent");
     const instructions = draft.instructions;
     if (!name || !validModel(model) || bytes(instructions) > INSTRUCTIONS_MAX) return;
-    const message = {text: draft.text, context: draft.context};
+    const message = {text: draft.text, context: draft.context, scope: draft.scope};
     const trial = {name: "new", model, status: null, pendingSend: null};
-    const sending = Boolean(message.text.trim()) && !this.agents.blocked(trial, message.text);
+    const sending = Boolean(message.text.trim()) && !this.agents.blocked(trial, message.text, message.scope);
     const reviewed = this.reviewed();
     return this.act("create", async () => {
       const row = await this.agents.create({model, name, instructions});
       const moved = this.adopt(row);
       if (!sending) return;
-      const same = moved.text === message.text && moved.context === message.context;
-      if (!same || this.reviewed() !== reviewed || this.agents.blocked(row, message.text)) {
-        this.notify("Created. Your message wasn't sent because it or your allowance changed. Review it and send.");
+      const same = moved.text === message.text && moved.context === message.context && moved.scope === message.scope;
+      if (!same || this.reviewed() !== reviewed || this.agents.blocked(row, message.text, message.scope)) {
+        this.notify("Created. Your message wasn't sent because it, its access or your allowance changed. Review it and send.");
         return;
       }
       await this.sendFrom(row, moved, message);
@@ -328,7 +331,8 @@ class View {
     const edit = key => value => { d[key] = value; this.render(); };
     return [
       stack(heading("New conversation"),
-        caption("New agents can use the model and talk to other agents. Change their keys in Home."),
+        caption((this.project ? "Choose access to the project per message. " : "") +
+          "New agents start without app access. You can allow apps after creating one."),
         field("Name", d.name, edit("name"), {disabled:locked, text:displayName(this.nameFor("", "agent")) + " (optional)"}),
         field("Model", d.model, edit("model"), {disabled:locked}),
         disclosure("Agent instructions", this.setup, () => { this.setup = !this.setup; this.render(); })),
@@ -341,7 +345,7 @@ class View {
       }, {disabled:locked}))),
       this.setup && stack(field("Instructions", d.instructions, edit("instructions"),
         {kind:"Instructions", disabled:locked, text:"Leave blank for the default assistant."}),
-        caption("Saved with this agent.")),
+        caption("Saved with this agent. Project access is a separate choice.")),
       this.pendingCreate ? card("Unconfirmed request",
         text("We couldn't confirm “" + displayName(this.pendingCreate.argument.name) +
           "”. Retry uses the same name, instructions and model. Your message stays in the draft.", "Alert"),
@@ -354,12 +358,14 @@ class View {
   composer() {
     const draft = this.draft;
     const row = this.row;
+    const active = row?.access ? activeApps(row.access) : [];
+    const scope = draft.scope;
     const model = this.fresh.model.trim();
-    const reason = this.agents.blocked(row || {model}, draft.text);
+    const reason = this.agents.blocked(row || {model}, draft.text, scope);
     let disabled, label, note;
     if (row) {
       disabled = this.busy.has("send:" + row.name) || Boolean(reason);
-      label = "Send";
+      label = scope === "Chat" ? "Send" : "Send · " + SCOPE_LABEL[scope];
       note = reason !== "Write a message." && reason;
     } else {
       const busy = this.busy.has("create") || this.busy.has("retry");
@@ -377,6 +383,12 @@ class View {
         button("Remove context", () => { draft.context = null; this.changed(draft); })),
       stack(field("Message", draft.text, value => { draft.text = value; this.changed(draft); },
         {kind:"Message", text:"Ask the agent…", run:submit, id:"message:" + (row?.name ?? "")})),
+      this.project && group("Choices", "Project access for this message", SCOPES.map(s =>
+        button(SCOPE_LABEL[s], () => { draft.scope = s; this.changed(draft); }, {kind:"Radio", active:s === scope}))),
+      this.project && stack(caption(scope === "Chat" ? "No project access. Apps you allowed still work."
+        : scope === "Propose" ? "May edit files and propose changes for your review. Only the owner can land them."
+          : "May read files and ask the compiler about the project.")),
+      active.length > 0 && stack(button("Apps on: " + active.join(", "), () => this.openDialog("access", row))),
       actions(primary(label, submit, disabled), note && text(note, "Status")),
     ];
   }
@@ -384,23 +396,27 @@ class View {
   session(row) {
     const p = row.error && !row.status ? {kind:"failed", label:"Unavailable"} : phase(row.status);
     const working = p.kind === "working";
+    const scope = some(row.status?.scope)?.tag;
     const pending = this.agents.unconfirmed.find(r => r.kind === "fork" && r.argument.from === row.name);
     const review = row.work.find(c => c.tip);
-    const hasWork = Boolean(row.status?.plan?.length || row.work.length);
+    const hasWork = Boolean(row.status?.plan?.length || row.work.length || (working && scope === "Propose"));
     const made = some(row.status?.made_by);
     const load = () => this.act("load:" + row.name, () => this.agents.load(row));
+    const apps = row.access && activeApps(row.access);
+    const access = !apps ? row.accessError ? "App access unavailable" : "Checking app access…"
+      : apps.length ? "Apps: " + apps.join(", ") : "No app access";
     return [
       stack(heading(this.labelOf(row)), caption(row.title), text(p.label, "Status"),
-        caption([row.model, made && "Created by " + (this.labels.get(made) ?? made)]
+        caption([row.model, made && "Created by " + (this.labels.get(made) ?? made), scope && (working ? "Current run · " : "Last run · ") + SCOPE_LABEL[scope]]
           .filter(Boolean).join(" · ")),
         row.status?.waiting > 0n && caption(row.status.waiting + (row.status.waiting === 1n ? " message" : " messages") + " waiting")),
-      actions(caption(this.agents.summary(row)), link("Manage keys in Home", pages.home)),
       actions(review && link(review.proposal != null ? "Review in Surface" : "Open change in Surface",
         reviewLink(review), (review.proposal != null ? "Review " : "Open ") + review.change + " in Surface"),
         working && button("Stop", () => this.act("stop", () => this.agents.stop(row)), {disabled:this.busy.has("stop")}),
         pending ? button("Retry fork", () => this.retry(pending), {disabled:this.busy.has("retry")})
           : button("Fork", () => this.openDialog("fork", row), {disabled:!row.status || this.busy.has("fork") || this.busy.has("retry")}),
         button("Remove", () => this.openDialog("remove", row)), button("Refresh", load),
+        button(access, () => this.openDialog("access", row)),
         hasWork && disclosure("Plan and changes", this.showWork, () => { this.showWork = !this.showWork; this.render(); })),
       pending && stack(text("Unconfirmed fork “" + displayName(pending.argument.name) + "”. Retrying repeats the same request.", "Alert"),
         button("Dismiss request", () => this.agents.release(pending), {disabled:this.busy.has("retry")})),
@@ -421,7 +437,7 @@ class View {
       button("Newer messages", () => move(-20), {disabled:!this.earlier}))];
     for (const m of messages.slice(Math.max(0, end - 20), end)) {
       if (m.role === "tool") {
-        const name = m.step ? stepLabel(m.step) : m.name + (m.ok ? "" : " failed");
+        const name = m.step ? stepLabel(m.step) : toolLabel(row.access, m.name) + (m.ok ? "" : " failed");
         const open = this.expanded.has(m);
         result.push(stack(disclosure(name, open, () => {
           if (open) this.expanded.delete(m);
@@ -438,7 +454,8 @@ class View {
     if (pending) {
       const doubt = pending.state === "doubt";
       result.push(card("Pending message", pending.shown.context && caption("Context · " + contextLabel(pending.shown.context)),
-        text(pending.shown.text), doubt ? text("Not confirmed. It may have been received. Retry sends the identical message, model and allowance.", "Alert")
+        text(pending.shown.text), caption("Project access · " + SCOPE_LABEL[pending.shown.scope]),
+        doubt ? text("Not confirmed. It may have been received. Retry sends the identical message, model, allowance and access.", "Alert")
           : text("Sending…", "Status"),
         doubt && button("Retry exactly", () => this.act("retry-send", () => this.agents.deliver(row)), {disabled:this.busy.has("retry-send")}),
         doubt && button("Discard", () => this.agents.discard(row))));
@@ -470,10 +487,12 @@ class View {
   }
 
   openDialog(kind, row) {
-    const title = {fork:"Fork “" + this.labelOf(row) + "”", remove:"Remove “" + this.labelOf(row) + "”?"}[kind];
-    this.modal = {kind, title, row, name:""};
-    this.focus = kind === "fork" ? "Name (optional)" : "Cancel";
+    const title = {fork:"Fork “" + this.labelOf(row) + "”", remove:"Remove “" + this.labelOf(row) + "”?",
+      access:"App access · " + this.labelOf(row)}[kind];
+    this.modal = {kind, title, row, name:"", reviewed:row.access};
+    this.focus = kind === "access" ? "Close" : kind === "fork" ? "Name (optional)" : "Cancel";
     this.render();
+    if (kind === "access") this.agents.permissions(row);
   }
 
   closeDialog() {
@@ -486,7 +505,7 @@ class View {
     const close = () => this.closeDialog();
     const header = stack(heading(title));
     if (kind === "remove") return [
-      header, stack(text("Its conversation and plan are deleted. Agents sharing its key will lose access. Its name can't be used again.")),
+      header, stack(text("Its conversation and plan are deleted. Agents it created stay. Its name can't be used again.")),
       actions(button("Cancel", close), button("Remove", () => {
         close();
         this.act("remove", async () => {
@@ -509,12 +528,63 @@ class View {
         caption("Keeps the same model " + row.model + ".")),
       actions(button("Cancel", close), primary("Fork", fork, !chosen))];
     }
+    const reviewed = row.access;
+    if (modal.reviewed !== reviewed) {
+      modal.reviewed = reviewed;
+      if (modal.confirming) {
+        modal.confirming = null;
+        modal.note = "App access changed. Review the current permissions before allowing access.";
+      }
+    }
+    const busyKey = "consent:" + row.name;
+    const disabled = this.busy.has(busyKey);
+    const choose = (key, allow) => {
+      if (reviewed !== row.access || this.modal !== modal || allow && modal.confirming !== key.id) return;
+      modal.confirming = null;
+      modal.note = "";
+      this.act(busyKey, async () => {
+        try {
+          await this.agents.consent(row, reviewed, key, allow);
+          modal.note = (allow ? "Allowed " : "Revoked ") + key.label + ".";
+        } catch (error) { modal.note = explain(error); }
+      });
+    };
+    const groups = accessGroups(reviewed);
+    const body = [header, stack(button("Close", close),
+      caption("Allowed apps work with any project setting. Each permission is a separate choice."),
+      text(modal.note, "Status"), row.accessError && text(explain(row.accessError), "Alert"),
+      row.accessError && button("Try again", () => this.agents.permissions(row)),
+      !reviewed && !row.accessError && caption("Checking app access…"),
+      reviewed && !groups.length && text("No installed app offers permissions yet. This agent can still chat."))];
+    const state = {on:"Allowed", off:"Not allowed", review:"Changed by the app", gone:"No longer offered"};
+    for (const app of groups) {
+      body.push(stack(text(app.label, "Subheading"), caption(app.active ? app.active + " of " + app.keys.length + " allowed" : "Nothing allowed")));
+      for (const k of app.keys) {
+        const name = app.label + " " + k.label;
+        const confirming = modal.confirming === k.id;
+        body.push(card(confirming ? "Confirm " + k.label : name,
+          text(k.label + " · " + state[k.state]),
+          ...k.callables.flatMap(p => [text(p.name), caption(p.description)]),
+          k.shares.length && caption("Separate from " + k.shares.join(", ") + ", which uses the same action. Each is allowed on its own."),
+          k.state === "review" && text("This permission changed and is off. Revoke the old permission before allowing the new one.", "Alert"),
+          k.state === "gone" && caption("The app no longer offers this. It can't be used. Revoke it to tidy up."),
+          confirming ? [
+            text("Let this agent use " + app.label + " · " + k.label + " without asking each time? You can revoke it whenever you like."),
+            button("Cancel", () => { modal.confirming = null; this.render(); }, {disabled}),
+            primary("Allow", () => choose(k, true), disabled),
+          ] : k.state === "off"
+            ? button("Allow…", () => { modal.confirming = k.id; modal.note = ""; this.focus = "Cancel"; this.render(); },
+              {name:"Allow " + name, id:k.id, disabled})
+            : button("Revoke", () => choose(k, false), {name:"Revoke " + name, id:k.id, disabled})));
+      }
+    }
+    return body;
   }
 }
 
-export async function mount(root, keld, deps = {}) {
+export async function mount(root, {open, project}, deps = {}) {
   const ui = deps.ui ?? browser(root, "Conversation");
-  const view = new View(ui);
+  const view = new View(ui, project);
   view.compact = globalThis.matchMedia?.("(max-width: 889px)");
   const resize = () => view.render();
   view.compact?.addEventListener("change", resize);
@@ -549,7 +619,7 @@ export async function mount(root, keld, deps = {}) {
     await Promise.allSettled([manager?.close?.(), accounts?.close?.()]);
   };
 
-  const [m, a] = await Promise.allSettled([keld.open("agents"), keld.open("accounts")]);
+  const [m, a] = await Promise.allSettled([open("agents"), open("accounts")]);
   if (closed) {
     await Promise.allSettled([m.value?.close?.(), a.value?.close?.()]);
     return {unmount};
@@ -563,7 +633,7 @@ export async function mount(root, keld, deps = {}) {
     return {unmount};
   }
   manager = m.value;
-  agents = new Agents({manager, accounts, random: deps.random, keld});
+  agents = new Agents({manager, accounts, random: deps.random, projectScopes: project});
   if (!accounts) agents.account = {error: a.reason};
   view.bind(agents);
   const states = new Map();
@@ -592,7 +662,6 @@ export async function mount(root, keld, deps = {}) {
   await Promise.allSettled([
     agents.list().catch(() => {}),
     agents.refreshAccount(),
-    agents.refreshKeys(),
   ]);
   if (!view.fresh.model) {
     view.fresh.model = agents.allowance().model ?? DEFAULT_MODEL;

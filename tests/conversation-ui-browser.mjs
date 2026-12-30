@@ -17,8 +17,8 @@ const context = {change: "home-menu", tip: {rev: REV, generation: 7}, selections
 
 // Stands in for the module that signs a person in and opens their apps.
 const keld = `
-import {Manager, Accounts, home} from "/test/double.js";
-export const pages = {home: "/", conversation: "/conversation/", surface: "/surface/"};
+import {Manager, Accounts} from "/test/double.js";
+export const pages = {home: "/", conversation: "/conversation/", surface: "/surface/", accounts: "/accounts/"};
 export async function page(title, mount) {
   const q = new URLSearchParams(location.search);
   const manager = new Manager();
@@ -59,6 +59,16 @@ export async function page(title, mount) {
   if (q.has("wire")) {
     manager.listen = fn => { window.wireState = fn; fn("open"); return () => {}; };
   }
+  if (q.get("apps") === "1") {
+    const perm = (key, action, name, description) => ({app: "mosaic", birth: "mosaic-birth-1", key, action, name, description,
+      tool: "app_mosaic_" + key, input: '{"type":"object"}'});
+    manager.apps = [
+      perm("paint_small", "paint", "Paint a few tiles", "Change up to 4 tiles at once."),
+      perm("paint_large", "paint", "Paint many tiles", "Change any number of tiles at once."),
+      perm("read", "read", "Look at the board", "See every tile's colour."),
+      {...perm("post", "post", "Post a note", "Pin a short note beside the board."), app: "notes", birth: "notes-birth-1", tool: "app_notes_post"},
+    ];
+  }
   const accounts = new Accounts({state: q.get("account") || "Enabled"});
   window.doubles = {manager, accounts};
   const open = async name => {
@@ -70,7 +80,7 @@ export async function page(title, mount) {
   };
   const refresh = Number(q.get("refresh"));
   if (refresh) setInterval(() => window.dispatchEvent(new Event("focus")), refresh);
-  await mount(document.getElementById("app"), home(open));
+  await mount(document.getElementById("app"), {open, has: async app => app === "codebase" && q.has("project")});
 }`;
 
 await mkdir(output, {recursive: true});
@@ -132,9 +142,7 @@ async function conversations() {
     await activate(p, "Start");
     await status(p, "Working");
     assert.deepEqual((await calls(p, "create")).map(c => c.system), [{tag:"None"}]);
-    assert.deepEqual((await calls(p, "submit")).map(c => c.text), ["Help me plan the launch"]);
-    await p.getByText(/opens accounts, agents/).first().waitFor();
-    await role(p, "link", "Manage keys in Home").waitFor();
+    assert.deepEqual((await calls(p, "submit")).map(c => [c.text, c.scope.tag]), [["Help me plan the launch","Chat"]]);
     await p.context().close();
   }
   {
@@ -176,7 +184,7 @@ async function conversations() {
   }
   {
     const hash = "#context=" + encodeURIComponent(JSON.stringify(context));
-    const p = await open(desktop, "?seed=1" + hash);
+    const p = await open(desktop, "?seed=1&project=Home" + hash);
     await p.getByText("Saved context · home-menu @ c0ffee00 · 1 selection").waitFor();
     assert.equal(await p.evaluate(() => location.hash), "");
     assert.deepEqual(await calls(p, "submit"), []);
@@ -188,9 +196,10 @@ async function conversations() {
     await activate(p, "Plan and changes");
     assert.equal(await role(p, "heading", "Plan · 1/3").count(), 0);
     await shot(p, "desktop-session");
+    await activate(p, "Propose changes", "radio");
     await fill(p, "Message", "Also add a clear button");
     await p.evaluate(() => window.doubles.manager.drop("submit"));
-    await activate(p, "Send");
+    await activate(p, "Send · Propose changes");
     await control(p, "Retry exactly").waitFor();
     await shot(p, "desktop-unconfirmed");
     await activate(p, "Retry exactly");
@@ -198,12 +207,15 @@ async function conversations() {
     await control(p, "Retry exactly").waitFor({state:"detached"});
     const [first, second] = await calls(p, "submit");
     assert.deepEqual(first, second);
+    assert.equal(first.scope.tag, "Propose");
     assert.deepEqual(first.offer, {generation:"3n", model:"acme/large-1"});
     assert.ok(first.text.startsWith('Keld Dev saved context {"change":"home-menu","tip":"' + REV + ':7"'));
     assert.equal(await control(p, "Remove context").count(), 0);
+    assert.equal(await role(p, "radio", "No project").getAttribute("aria-checked"), "true");
     await fill(p, "Message", "Then summarize it");
     await activate(p, "Send");
     await p.getByText("1 message waiting").waitFor();
+    assert.equal((await calls(p, "submit")).at(-1).scope.tag, "Chat");
     await p.evaluate(() => window.doubles.manager.answer("menu", "The clear button resets the query."));
     await p.getByText("The clear button resets the query.").waitFor();
     await p.getByText("Then summarize it").waitFor();
@@ -225,7 +237,7 @@ async function conversations() {
     await p.context().close();
   }
   {
-    const p = await open(desktop, "");
+    const p = await open(desktop, "?project=Home");
     await fill(p, "Name", "Reading list");
     await p.keyboard.press("Enter");
     await frame(p);
@@ -244,15 +256,18 @@ async function conversations() {
     await p.keyboard.type("t");
     await p.evaluate(() => { window.doubles.accounts.value.state = {tag:"Enabled"}; window.dispatchEvent(new Event("focus")); });
     await status(p, /calls left/);
+    await activate(p, "Propose changes", "radio");
     await p.evaluate(h => { location.hash = h; }, "#context=" + encodeURIComponent(JSON.stringify(context)));
     await control(p, "Remove context").waitFor();
     await activate(p, "New agent");
     assert.equal(await field(p, "Message"), "");
     assert.equal(await control(p, "Remove context").count(), 0);
+    assert.equal(await role(p, "radio", "No project").getAttribute("aria-checked"), "true");
     await activate(p, "Create agent");
     await heading(p, "Agent");
     await activate(p, "Reading list");
     assert.equal(await field(p, "Message"), "Draft for the reading list");
+    assert.equal(await role(p, "radio", "Propose changes").getAttribute("aria-checked"), "true");
     await control(p, "Remove context").waitFor();
     await activate(p, "Fork");
     await textbox(p, "Name (optional)").waitFor();
@@ -263,6 +278,7 @@ async function conversations() {
     assert.equal(fork.name, "reading-list-2");
     assert.equal(await field(p, "Message"), "");
     assert.equal(await control(p, "Remove context").count(), 0);
+    assert.equal(await role(p, "radio", "No project").getAttribute("aria-checked"), "true");
     await shot(p, "desktop-names");
     await activate(p, "New agent");
     await fill(p, "Name", "Later");
@@ -386,6 +402,62 @@ async function conversations() {
     assert.equal((await calls(p, "submit")).length, 1);
     await p.context().close();
   }
+  for (const [label, viewport] of viewports) {
+    const p = await open(viewport, "?seed=1&apps=1");
+    await activate(p, "Menu");
+    await activate(p, "No app access");
+    await heading(p, "Notes");
+    await p.getByText(/Separate from Paint large/).waitFor();
+    assert.equal(await control(p, /^Revoke /).count(), 0);
+    await activate(p, "Allow Mosaic Paint small");
+    const confirm = role(p, "group", "Confirm Paint small");
+    await confirm.waitFor();
+    assert.deepEqual(await calls(p, "consent"), []);
+    await p.evaluate(() => {
+      window.doubles.manager.apps[0].description = "Change up to 6 tiles at once.";
+      window.dispatchEvent(new Event("focus"));
+    });
+    await confirm.waitFor({state:"detached"});
+    await p.getByText("Change up to 6 tiles at once.").waitFor();
+    assert.deepEqual(await calls(p, "consent"), []);
+    await activate(p, "Allow Mosaic Paint small");
+    const firstReview = await p.evaluate(() => window.doubles.manager.permissions("menu").version.toString() + "n");
+    await activate(p, "Allow");
+    await control(p, "Revoke Mosaic Paint small").waitFor();
+    assert.equal(await control(p, "Revoke Mosaic Paint large").count(), 0);
+    await activate(p, "Close");
+    await control(p, "Apps: Mosaic").waitFor();
+    await control(p, "Apps on: Mosaic").waitFor();
+    const [grant] = await calls(p, "consent");
+    assert.deepEqual(grant.choice, {app:"mosaic", birth:"mosaic-birth-1", key:"paint_small", expected:firstReview, allow:true});
+    await p.evaluate(() => { window.doubles.manager.apps[0].description = "Change up to 9 tiles."; window.dispatchEvent(new Event("focus")); });
+    await activate(p, "No app access");
+    await role(p, "alert", /Revoke the old permission/).waitFor();
+    assert.equal(await control(p, "Allow Mosaic Paint small").count(), 0);
+    await activate(p, "Revoke Mosaic Paint small");
+    await control(p, "Allow Mosaic Paint small").waitFor();
+    assert.deepEqual((await calls(p, "consent")).map(c => c.choice.allow), [true, false]);
+    await shot(p, label + "-access");
+    await activate(p, "Close");
+    const birth = "mosaic-birth-" + "a".repeat(50);
+    await p.evaluate(birth => {
+      const apps = window.doubles.manager.apps;
+      apps.push({...apps[0], birth, tool:"app_other_paint"}, {...apps[0], birth, key:"paint-small", tool:"app_other_dashed"});
+    }, birth);
+    await activate(p, "No app access");
+    await activate(p, "Allow Mosaic · mosaic / " + birth + " Paint small · paint-small");
+    await role(p, "group", "Confirm Paint small · paint-small").getByText("Mosaic · mosaic / " + birth).waitFor();
+    const otherReview = await p.evaluate(() => window.doubles.manager.permissions("menu").version.toString() + "n");
+    await activate(p, "Allow");
+    await control(p, "Revoke Mosaic · mosaic / " + birth + " Paint small · paint-small").waitFor();
+    assert.equal(await control(p, /^Revoke /).count(), 1);
+    assert.equal((await calls(p, "consent")).at(-1).name, "menu");
+    assert.deepEqual((await calls(p, "consent")).at(-1).choice, {app:"mosaic", birth, key:"paint-small", expected:otherReview, allow:true});
+    await p.evaluate(() => { window.doubles.manager.remove("menu"); window.dispatchEvent(new Event("focus")); });
+    await p.getByRole("dialog").waitFor({state:"detached"});
+    assert.deepEqual(await calls(p, "submit"), []);
+    await p.context().close();
+  }
   {
     const p = await open(desktop, "?seed=1&refresh=400#agent=old-model");
     await heading(p, "Old model");
@@ -418,7 +490,7 @@ async function conversations() {
 try {
   if (!process.argv.includes("--handoff-only")) await conversations();
   for (const [label, viewport] of viewports) {
-    const p = await open(viewport, "?seed=work&wire=1");
+    const p = await open(viewport, "?seed=work&project=Home&wire=1");
     await activate(p, "Search");
     const head = role(p, "link", "Review menu-search in Surface");
     await head.waitFor();
