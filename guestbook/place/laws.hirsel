@@ -1,6 +1,7 @@
 fn test_place(
     parent: Dir,
     clock: Clock,
+    authority_clock: Clock,
     random: Random,
     net: Net,
     tasks: Tasks,
@@ -36,7 +37,7 @@ fn test_place(
     let auth = access.Authority(
         book: code.describe(book),
         controller: access.digest(b"control"),
-        clock,
+        clock: authority_clock,
     )
     let plan = runner.empty_startup(setup.n_place, setup.max_sessions, setup.publisher_bytes)
     let live = result.unwrap(provide(plan, take auth))
@@ -113,7 +114,8 @@ fn direct_subscriptions_enforce_key_changes(
     tasks: Tasks,
     telemetry: Telemetry,
 ) -> Result[(), runner.client.CallError] waits {
-    let config = test_place(parent, clock, random, net, tasks, telemetry)
+    let (lease, mut hand) = provide.clock(0, 0)
+    let config = test_place(parent, clock, lease, random, net, tasks, telemetry)
     let serving = match runner.fixture.start(take config, 5000u64) {
         Ok(take f) => take f,
         Error(Start(problem)) => fail(runner.start_text(problem)),
@@ -127,14 +129,14 @@ fn direct_subscriptions_enforce_key_changes(
         random,
     )
     let mut hub = join(v, b"control")?
-    send_list(mut hub, directory(clock, 1, true))?
+    send_list(mut hub, directory(lease, 1, true))?
     let mut owner = join(v, b"owner")?
     let mut guest = join(v, b"guest")?
     let mut reader = join(v, b"reader")?
     let forged = runner.client.call(
         mut owner,
         access.update_entry(),
-        directory(clock, 2, false),
+        directory(lease, 2, false),
         5000u32,
     )?
     let Returned(Error("denied")) = view forged.answer else {
@@ -160,7 +162,7 @@ fn direct_subscriptions_enforce_key_changes(
         fail("missing reader access")
     }
     assert(list.is_empty(one.lines) && list.is_empty(two.lines))
-    send_list(mut hub, directory(clock, 2, false))?
+    send_list(mut hub, directory(lease, 2, false))?
     let wrote = runner.client.call(mut owner, add_entry(), take line, 5000u32)?
     let Returned(Ok(0u64)) = view wrote.answer else {
         fail("missing first line")
@@ -179,7 +181,26 @@ fn direct_subscriptions_enforce_key_changes(
     assert(page.lines[0].author == b"Pat" && page.lines[0].text == "hello")
     runner.client.close(take guest)
     runner.client.close(take reader)
+
+    core.clock.set_wall(mut hand, 60000u64)
+    let late = Entry(id: b"0123456789abcdeg", text: "too late")
+    let Error(_) = runner.client.call(mut owner, add_entry(), take late, 5000u32) else {
+        fail("an expired session received a reply")
+    }
+    assert(runner.client.last_close_code(owner) == Some(4401u16))
     runner.client.close(take owner)
+
+    send_list(mut hub, directory(lease, 2, false))?
+    let mut again = join(v, b"reader")?
+    let resumed = runner.client.subscribe(mut again, read_entry(), 0u64, 5000u64)?
+    let Some(image) = runner.client.current(again, resumed, 0u64)? else {
+        fail("renewal did not restore the page")
+    }
+    let Ok(after) = view image.value else {
+        fail("the surviving reader could not return after renewal")
+    }
+    assert(list.len(after.lines) == 1u64 && after.lines[0].text == "hello")
+    runner.client.close(take again)
     runner.client.close(take hub)
     let Ok(Stopped(None)) = runner.fixture.end(take serving, 5000u64) else {
         fail("could not stop the guestbook")
