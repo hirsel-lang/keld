@@ -61,7 +61,10 @@ Any key can ask what it opens and then open it.
 
 Send the Hub key only to the Hub. On the first open the Hub publishes a
 Wire endpoint, then sends the Place its current list over a private Wire
-link. The holder uses the returned credential at `wss://APP_HOST/hirsel`
+link. Keep the Hub and its apps together on one Linux host. The private
+link cannot reach another host, and macOS cannot pass it between processes.
+The Hub refuses the open if it cannot refresh access over this link.
+The holder uses the returned credential at `wss://APP_HOST/hirsel`
 on the returned origin. This credential is specific to the Place's birth.
 A replacement under the same name needs a fresh exchange. An upgrade
 preserves the published origin. If a read loses its connection at the

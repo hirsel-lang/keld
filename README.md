@@ -31,7 +31,9 @@ The [owner program](owner/README.md) issues those separate credentials.
 
 ## Run it
 
-Use one Hirsel kit for everything. Import the [vendored packages](vendor/README.md)
+Run the Hub and its apps on the same Linux host. The Hub delivers the key
+list over a private Wire link between processes. Visitors can use another
+machine. Use one Hirsel kit for everything. Import the [vendored packages](vendor/README.md)
 once into a store beneath the checkout, then build the pages and the Hub.
 
 ```sh
