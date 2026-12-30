@@ -274,6 +274,42 @@ fn open_app(
     Ok(opened(g, reader, snap, caller, app))
 }
 
+// Key editing only needs the reviewed schema. It must not publish the app,
+// wake it, or issue a credential.
+fn app_schema(
+    g: Grant,
+    reader: store.Reader,
+    snap: store.Snapshot,
+    caller: runner.Caller,
+    take app: Bytes,
+) -> Result[Result[Bytes, Refusal], Capacity] waits {
+    let Some(hub) = operator(g, caller) else {
+        return Ok(Error(Denied))
+    }
+    let Some(h) = view hub.tables else {
+        return Ok(Error(Storage))
+    }
+    Ok(
+        match installed_image(hub, reader, snap, h, app) {
+            Ok((_, take describe)) => Ok(take describe),
+            Error(take why) => Error(take why),
+        },
+    )
+}
+
+fn installed_image(
+    hub: Hub,
+    reader: store.Reader,
+    snap: store.Snapshot,
+    h: Handles,
+    app: Bytes,
+) -> Result[(places.Inspection, Bytes), Refusal] waits {
+    let current = clone(observe(hub.apps, app)?.current) ?=> |_| Registry(Gone)
+    let template = clone(current.template) ?=> |_| Stale
+    let describe = release(reader, snap, h, template)?
+    Ok((take current, take describe))
+}
+
 fn release(
     reader: store.Reader,
     snap: store.Snapshot,
@@ -351,9 +387,7 @@ fn opened(
         return Error(Denied)
     }
     let until = host.wall_ms(hub.clock) + LEASE_MS
-    let current = clone(observe(hub.apps, app)?.current) ?=> |_| Registry(Gone)
-    let template = clone(current.template) ?=> |_| Stale
-    let describe = release(reader, snap, h, template)?
+    let (current, take describe) = installed_image(hub, reader, snap, h, app)?
     let origin = publish_wire(hub.apps, current)?
     let child = issued(hub.apps, app, current.place)?
     let mut rows: List[Key] = []

@@ -167,6 +167,10 @@ hirsel mcp --url "$HUB_URL" --credential-env KEY_HEX --allow main/catalog
 each listed birth as itself, so one that was replaced or removed meanwhile makes
 the read `Stale`. A failure returns no partial catalog.
 
+An owner can call `main/app_schema` with an app key to read the installed
+version's Wire description. Home uses that description to let you choose
+entries. Reviewing them does not publish the app, wake it or issue a credential.
+
 ## Publication recovery
 
 Use `main/publish` for the owner's `apps` configuration. Signed release

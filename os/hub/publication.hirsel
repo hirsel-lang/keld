@@ -56,7 +56,7 @@ fn publication_target() -> runner.triggers.Entry[Build] {
     result
         .unwrap(runner.triggers.granted_attempt_with_argument_max(
         code.describe(admit),
-        FRAME_BYTES,
+        BUILD_LIMIT,
     ))
 }
 

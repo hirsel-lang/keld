@@ -324,7 +324,7 @@ fn publication_worker_is_trigger_only() {
         fail("missing bind")
     }
     assert(list.len(attempts.group.entries) == 1u64 && attempts.group.entries[0u64].meta.granted)
-    assert(attempts.group.entries[0u64].meta.argument_max == FRAME_BYTES)
+    assert(attempts.group.entries[0u64].meta.argument_max == BUILD_LIMIT)
     assert(runner.triggers.names_path(
         code.identity(code.describe(admit)),
         attempts.group.entries[0u64].meta.path,
@@ -539,6 +539,22 @@ fn publication_survives_reopen(
             schema,
         )
             ?=> |_| "schema"
+        let reader = store.reader(db) ?=> |_| "reader"
+        let snapshot = store.snapshot(db)
+        let Error(Stale) = release(reader, snapshot, h, sample_template(b"other")) else {
+            return Error("the key editor showed another template")
+        }
+        let reviewed = release(reader, snapshot, h, sample_template(b"admitted"))
+        if phase < 3u64 {
+            let Error(Stale) = reviewed else {
+                return Error("displayed a pending or refused build")
+            }
+        } else {
+            let Ok(description) = reviewed else {
+                return Error("missing the installed schema after reopening")
+            }
+            assert(description == b"checked")
+        }
         let outcome = store.run(
             mut db,
             None,

@@ -56,7 +56,7 @@ export class Keld {
 
   // The names of every entry an app has.
   async entries(app) {
-    const {describe} = await this.hub.call("open_app", encoder.encode(app));
+    const describe = await this.hub.call("app_schema", encoder.encode(app));
     const {decodeDescribe} = await import("../sdk/client/live.js");
     return decodeDescribe(describe).stubs.map(({key}) => key).filter(path => path !== "access/synchronize");
   }

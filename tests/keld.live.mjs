@@ -38,14 +38,17 @@ try {
   step = "refuse a wrong key";
   await refused(await enter("nonsense"));
 
-  step = "make a limited key";
+  step = "sign in as the owner";
   const mine = await enter(owner);
   await activate(mine, "New key…");
   await fill(mine, "Key name", name);
   await activate(mine, "Only some entries", "radio");
+  step = "read the reviewed Mosaic entries";
   await activate(mine, "Mosaic");
   await activate(mine, "Add board");
+  assert.equal(await control(mine, "Add synchronize").count(), 0);
   await activate(mine, "Add sketch");
+  step = "make a limited key";
   await activate(mine, "Make key");
   await control(mine, "Copy key").waitFor();
   const key = await mine.getByText(/^[A-Za-z0-9_-]{32}$/).textContent();

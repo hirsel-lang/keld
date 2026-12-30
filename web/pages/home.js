@@ -118,7 +118,7 @@ export async function mount(root, keld, {ui = browser(root, "Home")} = {}) {
     try { form.entries.set(app, await keld.entries(app)); }
     catch {
       if (form.open === app) form.open = null;
-      alert = title(app) + " could not be read. It may not have started.";
+      alert = title(app) + " entries could not be read. Try again.";
     }
     draw();
   }

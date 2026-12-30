@@ -4,7 +4,7 @@ const BIND_BYTES: u64 = 131072
 
 const REPLY_BYTES: u64 = 49152
 
-const FRAME_BYTES: u64 = 1048576u64
+const BUILD_LIMIT: u64 = 1048576u64
 
 const OPEN_BYTES: u64 = 10485760u64
 
@@ -60,6 +60,7 @@ fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Regis
     runner.granted(mut reg, code.describe(install), 8388608u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(upgrade), 524288u64, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(remove), 524288u64, runner.DEFAULT_STEPS)?
+    runner.granted(mut reg, code.describe(app_schema), OPEN_BYTES, runner.DEFAULT_STEPS)?
     runner.granted(mut reg, code.describe(open_app), OPEN_BYTES, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut reg, code.describe(give), 1048576u64, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut reg, code.describe(take_back), 1048576u64, runner.DEFAULT_STEPS)?
@@ -81,7 +82,7 @@ fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Regis
     runner.granted_attempt_with_argument_max(
         mut reg,
         code.describe(admit),
-        FRAME_BYTES,
+        BUILD_LIMIT,
         6291456u64,
         runner.DEFAULT_STEPS,
     )?
@@ -122,6 +123,7 @@ fn startup() -> FrozenBytes {
     allow(mut entries, code.describe(install))
     allow(mut entries, code.describe(upgrade))
     allow(mut entries, code.describe(remove))
+    allow(mut entries, code.describe(app_schema))
     allow(mut entries, code.describe(open_app))
     let mut plan = runner.empty_startup(16777216u64, SESSIONS, Some(8388608u64))
     plan
@@ -243,7 +245,7 @@ fn provide(
 }
 
 fn wire_config(take own: std.http_origin.OriginPolicy) -> runner.WireConfig {
-    let mut session = runner.wire_defaults(FRAME_BYTES, take own)
+    let mut session = runner.wire_defaults(1048576u64, take own)
     // Reserve the largest granted call plus its watcher and a parallel catalog read.
     // Wire's frame, service and subscription credit share the 16 MiB session ceiling.
     session.n_granted = OPEN_BYTES + 1048576u64

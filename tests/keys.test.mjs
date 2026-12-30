@@ -1,6 +1,9 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
+import {setImmediate as settle} from "node:timers/promises";
+import {probe} from "./probe.mjs";
+import {mount} from "../web/pages/home.js";
 import {Keld} from "../web/pages/lib/keld.js";
 
 const bytes = text => new TextEncoder().encode(text);
@@ -38,4 +41,25 @@ test("the app gets its own credential on a direct Wire connection", async () => 
   }};
   const keld = new Keld(hub, {name: "jo", rights: {tag: "Everything"}}, (...args) => args);
   assert.deepEqual(await keld.open("guestbook"), ["wss://book.apps.test/hirsel", describe, credential]);
+});
+
+test("reviewing permissions never publishes or opens an app, including on failure", async () => {
+  const calls = [];
+  const hub = {async call(name, app) {
+    if (name === "catalog") return {apps: [{key: bytes("mosaic")}]};
+    if (name === "keys") return [];
+    calls.push([name, app]);
+    throw new Error("review not found");
+  }};
+  const keld = new Keld(hub, {name: "owner", rights: {tag: "Everything"}});
+  const ui = probe("Home");
+  const home = await mount(null, keld, {ui});
+  ui.press("New key…");
+  ui.press("Only some entries");
+  ui.press("Mosaic");
+  await settle();
+  assert.deepEqual(calls, [["app_schema", bytes("mosaic")]]);
+  assert.match(ui.all(), /Mosaic entries could not be read/);
+  assert.ok(ui.find("Make key").disabled);
+  home.unmount();
 });
