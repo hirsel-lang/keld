@@ -59,7 +59,7 @@ fn startup() -> FrozenBytes {
             slot: 5u32,
             kind: "Seed",
             purpose: "bind_and_attempt",
-            operations: ["seed_key", "seed_bytes"],
+            operations: ["seed_key", "seed_bytes", "seed_place"],
         ),
         runner.ProviderNeed(slot: 6u32, kind: "Net", purpose: "attempt", operations: ["connect"]),
         runner.ProviderNeed(
@@ -123,7 +123,13 @@ fn provide(
 ) -> Result[runner.StartupLive[Grants, Handles, Seed, ()], Exit] {
     let Inputs(clock, random, tasks, seed, net, codebase, accounts) = take inputs
     let child = lash.place_session(seed) ?=> |_| Exit(status: 1u8)
-    let link = links.main.Link(clock, net, random, tasks)
+    let link = links.main.Link(
+        clock,
+        net,
+        random,
+        tasks,
+        holder: clone(string.as_bytes(places.key_text(places.seed_place(seed)))),
+    )
     let bind_seed = Seed(child: clone(child), link: None, codebase: None, accounts: None)
     let attempt = Seed(
         child: take child,

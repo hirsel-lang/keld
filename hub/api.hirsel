@@ -10,7 +10,7 @@ fn argument(argv: Args, flag: String) -> Result[String, Exit] {
 }
 
 fn source(g: HubApp, take q: contract.main.Request) -> Result[String, String] {
-    let link = links.main.Link(net: g.net, random: g.random, clock: g.clock, tasks: g.tasks)
+    let link = link(g)
     links.main.source(link, g.codebase, take q)
 }
 
@@ -90,7 +90,7 @@ fn action(g: HubApp, name: String, data: String) -> Result[String, String] {
         map.insert(mut fields, "models", "[]")
         return Ok(mcp.rpc.encode_object(fields))
     }
-    let link = links.main.Link(net: g.net, random: g.random, clock: g.clock, tasks: g.tasks)
+    let link = link(g)
     links.main.invoke(link, g.codebase, "owner", name, data)
 }
 

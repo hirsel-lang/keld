@@ -1,5 +1,5 @@
-pub fn vault(service: places.Places) -> Result[places.Reach, String] {
-    links.main.ensure(service, b"vault")
+pub fn vault(link: links.main.Link, service: places.Places) -> Result[places.Reach, String] {
+    links.main.ensure(link, service, b"vault")
 }
 
 fn config(

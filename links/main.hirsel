@@ -2,7 +2,8 @@ pub type Link: send {
     net: Net,
     random: Random,
     clock: Clock,
-    tasks: Tasks
+    tasks: Tasks,
+    holder: Bytes
 }
 
 pub fn intent(codebase: places.Places, key: Bytes) -> places.Intent {
@@ -15,11 +16,20 @@ pub fn intent(codebase: places.Places, key: Bytes) -> places.Intent {
 }
 
 pub fn share(link: Link) -> Link {
-    Link(net: link.net, random: link.random, clock: link.clock, tasks: link.tasks)
+    Link(
+        net: link.net,
+        random: link.random,
+        clock: link.clock,
+        tasks: link.tasks,
+        holder: clone(link.holder),
+    )
 }
 
-pub fn ensure(service: places.Places, name: Bytes) -> Result[places.Reach, String] {
-    let result = places.ensure(service, name, b"", None, intent(service, name))
+pub fn ensure(link: Link, service: places.Places, name: Bytes) -> Result[places.Reach, String] {
+    // A Place creation receipt binds both the service key and the calling holder.
+    let mut operation = clone(link.holder)
+    list.append(mut operation, name)
+    let result = places.ensure(service, name, b"", None, intent(service, operation))
         ?=> |e| match e {
             Conflict => "Service request identity conflict",
             Denied => "Service access denied",
@@ -110,7 +120,7 @@ pub fn source(
     let raw = send(
         g,
         codebase,
-        ensure(codebase, b"keld")?,
+        ensure(g, codebase, b"keld")?,
         b"keld",
         contract.main.entry(),
         take q,
@@ -130,7 +140,7 @@ pub fn source(
 
 pub fn blob(g: Link, codebase: places.Places, id: String, size: u64) -> Result[Bytes, String] {
     let mut data: Bytes = list.with_capacity(size)
-    let reach = ensure(codebase, b"keld")?
+    let reach = ensure(g, codebase, b"keld")?
     while list.len(data) < size {
         let q = contract.main.Request(
             op: "blob",

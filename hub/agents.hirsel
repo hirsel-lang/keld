@@ -1,12 +1,12 @@
 fn link(g: HubApp) -> links.main.Link {
-    links.main.Link(net: g.net, clock: g.clock, random: g.random, tasks: g.tasks)
+    links.main.Link(net: g.net, clock: g.clock, random: g.random, tasks: g.tasks, holder: [])
 }
 
 fn account(g: HubApp, op: String, data: String) -> Result[String, String] {
     links.main.send(
         link(g),
         g.accounts,
-        accounts.main.vault(g.accounts)?,
+        accounts.main.vault(link(g), g.accounts)?,
         b"keld",
         accounts.main.action_entry(),
         (string.from(op), string.from(data)),

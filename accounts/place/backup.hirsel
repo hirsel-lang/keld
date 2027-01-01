@@ -184,7 +184,13 @@ fn push_edition(
 }
 
 fn backup(v: Vault, mut l: Ledger) -> Result[String, String] {
-    let g = links.main.Link(net: v.net, clock: v.clock, tasks: v.tasks, random: v.random)
+    let g = links.main.Link(
+        net: v.net,
+        clock: v.clock,
+        tasks: v.tasks,
+        random: v.random,
+        holder: b"vault",
+    )
     let history = links.main.source(
         g,
         v.codebase,

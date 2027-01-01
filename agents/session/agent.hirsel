@@ -54,7 +54,7 @@ fn deliver(g: Grants, take r: lash.PlanRequest) -> Result[lash.Answer, lash.Mode
     let Some(link) = view g.link else {
         return Error(Rejected("no connection"))
     }
-    let reach = accounts.main.vault(a) ?=> |_| Rejected("Accounts unavailable")
+    let reach = accounts.main.vault(link, a) ?=> |why| Rejected(clone(why))
     let Some(ctx) = view g.ctx else {
         return Error(Rejected("missing trigger"))
     }
