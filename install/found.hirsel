@@ -41,6 +41,33 @@ fn random_key(h: Host) -> Bytes {
     take value
 }
 
+fn seal_bucket_keys(h: Host) -> Result[(), String] {
+    // An operator can pipe credentials straight from their provider to Hirsel before founding.
+    if let Ok(_) = sudo(h, ["/usr/bin/test", "-d", "\(STATE)/sealed"], []) {
+        return Ok(())
+    }
+    let recovery = random_key(h)
+    let recipient = execute(h, h.compiler, ["secret", "recovery-public"], recovery, false)?
+    let _ = sudo(
+        h,
+        ["/usr/bin/dd", "of=/etc/hirsel/recovery.key", "conv=excl", "status=none"],
+        recovery,
+    )?
+    let _ = sudo(h, ["/usr/bin/chmod", "0400", "/etc/hirsel/recovery.key"], [])?
+    let _ = service(
+        h,
+        ["secret", "init", "--state", STATE, "--recovery-recipient", take recipient],
+        [],
+    )?
+    for name in ["fleet_control_write", "fleet_bucket"] {
+        let id = prompt(h, "\(name) access key ID", true)?
+        let key = prompt(h, "\(name) secret access key", true)?
+        let data = "{\"AccessKeyId\":\(std.json.quote(id)),\"SecretAccessKey\":\(std.json.quote(key)),\"Token\":\"\",\"Expiration\":\"never\"}"
+        let _ = service(h, ["secret", "set", clone(name), "--state", STATE], string.as_bytes(data))?
+    }
+    Ok(())
+}
+
 fn prepare_bucket(h: Host) -> Result[(), String] {
     let endpoint = prompt(h, "S3 endpoint", false)?
     let region_name = prompt(h, "Region", false)?
@@ -67,25 +94,7 @@ fn prepare_bucket(h: Host) -> Result[(), String] {
         [],
     )?
     let _ = sudo(h, ["/usr/bin/install", "-d", "-m", "0700", "/etc/hirsel"], [])?
-    let recovery = random_key(h)
-    let recipient = execute(h, h.compiler, ["secret", "recovery-public"], recovery, false)?
-    let _ = sudo(
-        h,
-        ["/usr/bin/dd", "of=/etc/hirsel/recovery.key", "conv=excl", "status=none"],
-        recovery,
-    )?
-    let _ = sudo(h, ["/usr/bin/chmod", "0400", "/etc/hirsel/recovery.key"], [])?
-    let _ = service(
-        h,
-        ["secret", "init", "--state", STATE, "--recovery-recipient", take recipient],
-        [],
-    )?
-    for name in ["fleet_control_write", "fleet_bucket"] {
-        let id = prompt(h, "\(name) access key ID", true)?
-        let key = prompt(h, "\(name) secret access key", true)?
-        let data = "{\"AccessKeyId\":\(std.json.quote(id)),\"SecretAccessKey\":\(std.json.quote(key)),\"Token\":\"\",\"Expiration\":\"never\"}"
-        let _ = service(h, ["secret", "set", clone(name), "--state", STATE], string.as_bytes(data))?
-    }
+    seal_bucket_keys(h)?
     let environment = "[Service]\nEnvironment=\"HIRSEL_FLEET_BUCKET_ENDPOINT=\(endpoint)\" \"HIRSEL_FLEET_BUCKET_REGION=\(region_name)\" \"HIRSEL_FLEET_BUCKET_NAME=\(bucket)\"\n"
     for unit in ["hirsel", "hirsel-fleet-control"] {
         let _ = sudo(

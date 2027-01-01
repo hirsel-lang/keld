@@ -65,7 +65,7 @@ systemctl --user enable --now keld-deploy.timer
 
 Choose storage once, before Hirsel founds the Fleet.
 
-1. **S3.** Enter the endpoint, region, bucket and the two pairs of access keys. Other machines can join, and the data survives losing this disk. On Scaleway prepare a private bucket with separate controller and worker principals restricted to that bucket, following Hirsel’s Fleet permissions in FLT-3 and FLT-6. The current host requires versioning and a lifecycle rule keeping noncurrent versions at least seven days and removing expired delete markers.
+1. **S3.** Enter the endpoint, region and bucket. Supply the two key pairs when prompted or seal them beforehand as `fleet_control_write` and `fleet_bucket` in the host vault. Other machines can join and the data survives losing this disk. On Scaleway use a dedicated project because IAM applies project-wide. Create a private bucket and restrict separate controller and worker applications to their Fleet prefixes using a bucket policy (FLT-3 and FLT-6). The current host requires versioning and a lifecycle rule keeping noncurrent versions at least seven days and removing expired delete markers.
 2. **This disk.** No outside account is needed. Losing this disk loses the data, a second machine cannot join and changing to S3 requires founding a new Fleet.
 
 The host listens on HTTP port 18945. Publish this port through a TLS terminator for your hostname. The Hub’s local listener uses 18946 and the operator uses loopback UDP 18947. The installer stores the Keld key in `~/.config/keld/key` and pairs the user’s deploy command with the host. The host owns the Fleet in `/var/lib/hirsel`.
