@@ -18,9 +18,21 @@ pub fn share(link: Link) -> Link {
     Link(net: link.net, random: link.random, clock: link.clock, tasks: link.tasks)
 }
 
-pub fn ensure(service: places.Places) -> Result[places.Reach, String] {
-    let result = places.ensure(service, b"keld", b"", None, intent(service, b"keld"))
-        ?=> |_| "cannot open service"
+pub fn ensure(service: places.Places, name: Bytes) -> Result[places.Reach, String] {
+    let result = places.ensure(service, name, b"", None, intent(service, name))
+        ?=> |e| match e {
+            Conflict => "Service request identity conflict",
+            Denied => "Service access denied",
+            Busy => "Service busy",
+            Unserved(why) | Waited(why) | Exposed(why) => clone(why),
+            Full(..)
+                | Gone
+                | Unavailable
+                | Unpublished
+                | InDoubt
+                | RequestTooLarge
+                | HostFull => "Cannot open service"
+        }
     match take result {
         Created(take r) | Exists(take r) => Ok(take r)
     }
@@ -34,22 +46,45 @@ pub fn send[A: codec, R: codec](
     entry: runner.client.Callee[A, R],
     take input: A,
 ) -> Result[R, String] {
-    let route = runner.wire_client.private_route(service, g.net, reach)
-    let auth = runner.credential.fixed(take token)
-    let mut c = runner.client.open(
-        g.tasks,
-        runner.client.client_cost(auth),
-        take route,
-        1u32,
-        g.clock,
-        g.random,
-        [runner.client.entry_key(entry)],
-        contract.main.session_config().socket,
-        take auth,
-        None,
-        15000u64,
-    )
-        ?=> |_| "service unavailable"
+    // A disconnected handshake can be opened again. Dispatch the operation exactly once.
+    let mut attempts = 0u64
+    let mut c = loop {
+        let route = runner.wire_client.private_route(service, g.net, reach)
+        let auth = runner.credential.fixed(clone(token))
+        let connection = runner.client.open(
+            g.tasks,
+            runner.client.client_cost(auth),
+            take route,
+            1u32,
+            g.clock,
+            g.random,
+            [runner.client.entry_key(entry)],
+            contract.main.session_config().socket,
+            take auth,
+            None,
+            15000u64,
+        )
+        attempts += 1
+        let why = match take connection {
+            Ok(take conn) => break take conn,
+            Error(take err) => take err
+        }
+        if let Closed | ConnectUnavailable(_) | PeerClosed(_) = why {
+            // Give the Place time to replenish its admission credits.
+            if attempts < 4 {
+                std.clock.sleep_ns(g.clock, attempts * attempts * 200000000u64)
+                continue
+            }
+            return Error("Service disconnected")
+        }
+        if let ConnectDenied = why {
+            return Error("Service connection denied")
+        }
+        if let Full(_) | Underfunded(_) = why {
+            return Error("Service connection out of capacity")
+        }
+        return Error("Service unavailable")
+    }
     let response = runner.client.call(mut c, entry, take input, 130000u32)
     runner.client.close(take c)
     match take response {
@@ -72,7 +107,14 @@ pub fn source(
     take q: contract.main.Request,
 ) -> Result[String, String] {
     let file = q.op == "file"
-    let raw = send(g, codebase, ensure(codebase)?, b"keld", contract.main.entry(), take q)??
+    let raw = send(
+        g,
+        codebase,
+        ensure(codebase, b"keld")?,
+        b"keld",
+        contract.main.entry(),
+        take q,
+    )??
     if !file || raw == "null" {
         return Ok(take raw)
     }
@@ -88,7 +130,7 @@ pub fn source(
 
 pub fn blob(g: Link, codebase: places.Places, id: String, size: u64) -> Result[Bytes, String] {
     let mut data: Bytes = list.with_capacity(size)
-    let reach = ensure(codebase)?
+    let reach = ensure(codebase, b"keld")?
     while list.len(data) < size {
         let q = contract.main.Request(
             op: "blob",

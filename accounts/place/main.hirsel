@@ -7,7 +7,7 @@ fn config(
     take origin: std.http_origin.OriginPolicy,
 ) -> Result[runner.HostedBase[Grant, ()], Exit] {
     let mut wire = runner.wire_defaults(1048576u64, take origin)
-    wire.n_granted = 16777216u64
+    wire.n_granted = 8388608u64
     wire.n_pool = 134217728u64
     Ok(runner.HostedBase(
         directory: data,
@@ -168,15 +168,10 @@ fn place(mut reg: runner.Registry[Grant, ()]) -> Result[(), runner.RegisterError
                     runner.granted(
                         mut reg,
                         code.describe(generate),
-                        33554432u64,
+                        4194304u64,
                         runner.DEFAULT_STEPS,
                     )?
-                    runner.granted(
-                        mut reg,
-                        code.describe(action),
-                        33554432u64,
-                        runner.DEFAULT_STEPS,
-                    )
+                    runner.granted(mut reg, code.describe(action), 4194304u64, runner.DEFAULT_STEPS)
                 },
             )
         },

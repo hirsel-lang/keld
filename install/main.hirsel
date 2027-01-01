@@ -130,10 +130,19 @@ fn field(text: String, path: String) -> Result[String, String] {
     }
 }
 
-fn deploy(h: Host, source: String) -> Result[String, String] {
-    let key = read(h.d, "key")?
+fn bearer(password: String) -> String {
+    std.base64.encode_string(string.as_bytes(password))
+}
+
+fn deploy(h: Host, source: String, edition: u64, password: String) -> Result[String, String] {
     let origin = read(h.d, "origin")?
-    let hash = std.digest.to_hex(std.sha256.hash(string.as_bytes(key)))
+    let commit = field(run(h, h.compiler, ["version", "--json"])?, "/result/commit")?
+    let auth = if password == "" {
+        ""
+    } else {
+        let hash = std.digest.to_hex(std.sha256.hash(string.as_bytes(bearer(password))))
+        ",\"--password-digest\",\"\(hash)\""
+    }
     let target = "\(source)/.hirsel/packages"
     let _ = run(
         h,
@@ -159,7 +168,7 @@ fn deploy(h: Host, source: String) -> Result[String, String] {
         "--set", "deploy.origin.hub=\(origin)",
         "--set",
         "deploy.listen.hub=127.0.0.1:18946",
-        "--set", "deploy.arguments.hub=[\"--key-digest\",\"\(hash)\"]",
+        "--set", "deploy.arguments.hub=[\"--edition\",\"\(edition)\",\"--hirsel\",\"\(commit)\"\(auth)]",
         "--context",
         "127.0.0.1:18947",
         "--yes",
@@ -196,53 +205,58 @@ fn deploy(h: Host, source: String) -> Result[String, String] {
     let built = host.mono_ns(h.clock)
     let _ = operator(h, args)?
     let ms = (host.mono_ns(h.clock) - built) / 1000000
-    let limits: List[
-        String,
-    ] = [
-        "fleet",
-        "places-approve",
-        "--group",
-        "hub",
-        "--tenant-limit",
-        "1024",
-        "--operation-limit",
-        "65536",
-        "--json",
-    ]
-    let review = operator(h, limits)?
-    let digest = field(review, "/result/digest")?
-    let mut approve = clone(limits)
-    list.push(mut approve, "--approve")
-    list.push(mut approve, take digest)
-    let _ = operator(h, approve)?
     Ok("Serving. Build \((built-start)/1000000) ms, deploy \(ms) ms.")
 }
 
-fn release(h: Host, n: u64) -> Result[String, String] {
+fn release(h: Host, n: u64, password: String) -> Result[String, String] {
     let dir = "edition-\(n)"
     cleanup(h.d, dir)?
     let dest = std.dir.create_dir_all(h.d, dir) ?=> |_| "Cannot stage source"
     materialize(h, dest, n)?
-    let answer = deploy(h, dir)
+    let answer = deploy(h, dir, n, password)
     cleanup(h.d, dir)?
     take answer
 }
 
 fn perform(h: Host, argv: Args) -> Result[(), String] {
-    let mode = args.get(argv, 0) ?=> |_| "Use found, install, restore or sync"
+    let mode = args.get(argv, 0) ?=> |_| "Use found, activate, register, seed, password or sync"
     if mode == "found" {
         return found(h)
     }
-    if mode == "install" || mode == "restore" {
+    if mode == "register" {
+        return register(h)
+    }
+    if mode == "password" {
+        let status = call(h, "status", "{}")?
+        let n = number(status, "running")?
+        let password = password_prompt(h)?
+        let result = release(h, n, password)?
+        write(h.d, "password", password)?
+        let _ = stderr.write_line(h.log, result)
+        return Ok(())
+    }
+    if mode == "activate" || mode == "seed" {
+        if let Ok(_) = host.stat(h.d, "invite") {
+            let _ = operator(h, ["login", "127.0.0.1:18947", "--invitation", "invite"])?
+        }
         let archive = args.get(argv, 1) ?=> |_| "Expected source archive"
         let sha = match args.get(argv, 2) {
             Some(s) => string.from(s),
             None => ""
         }
         let root = unpack(h, archive, "initial")?
-        let answer = deploy(h, "initial")?
-        let _ = stderr.write_line(h.log, answer)
-        cleanup(root, ".hirsel")?
+        if mode == "activate" {
+            let edition = if sha == "" {
+                2u64
+            } else {
+                int.parse::[u64](sha) ?=> |_| "Expected archive edition"
+            }
+            let answer = deploy(h, "initial", edition, read(h.d, "password")?)?
+            let _ = stderr.write_line(h.log, answer)
+            write(h.d, "activation", answer)?
+            return cleanup(h.d, "initial")
+        }
+        let answer = read(h.d, "activation")?
         let _ = call(h, "create", "{}")?
         let n = import_source(h, root, sha, 1u64, "install")?
         let _ = call(h, "report", "{\"expected\":\(n),\"text\":\(std.json.quote(answer))}")?
@@ -254,7 +268,7 @@ fn perform(h: Host, argv: Args) -> Result[(), String] {
     }
     let head = number(call(h, "read_head", "{}")?, "edition")?
     if call(h, "deployment", "{}")? == "\"Waiting for deploy\"" {
-        let answer = match release(h, head) {
+        let answer = match release(h, head, read(h.d, "password")?) {
             Ok(msg) => "Edition \(head). \(msg)",
             Error(msg) => "Edition \(head) failed. \(msg)"
         }

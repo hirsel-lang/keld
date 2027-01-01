@@ -2,13 +2,13 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Keld</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
 <body>
-<main id="login"><form id="unlock"><div class="brand"><b>K</b>Keld</div><h1>Open your workspace</h1>
-<label>Keld key<input name="key" type="password" autocomplete="current-password" required></label>
+<main id="login" hidden><form id="unlock"><div class="brand"><b>K</b>Keld</div><h1>Open your workspace</h1>
+<label>Password<input name="password" type="password" autocomplete="current-password" required></label>
 <button class="primary">Sign in</button></form></main>
 <div id="workspace" hidden>
 <aside><div class="brand"><b>K</b>Keld</div>
 <nav><button data-show="agents">Agents</button><button data-show="source">Codebase</button><button data-show="deployments">Deployments</button><button data-show="accounts">Accounts</button></nav>
-<footer><span id="live"></span><button id="leave">Sign out</button></footer></aside>
+<footer><small id="live"></small><button id="leave">Sign out</button></footer></aside>
 <main id="content">
 <section id="agents"><h1>Agents</h1>
 <div class="row"><input aria-label="Agent name" id="agent" list="agentsList" value="keld"><datalist id="agentsList"></datalist>

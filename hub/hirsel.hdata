@@ -48,6 +48,7 @@ pkg_v1.Package(
             ReadOnlyDir("web"),
             Places(parameter: "agents", class: "sessions"),
             Places(parameter: "accounts", class: "accounts"),
+            Stdin,
         ]),
     )),
 )

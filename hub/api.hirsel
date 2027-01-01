@@ -1,9 +1,8 @@
-fn key_digest(argv: Args) -> Result[String, Exit] {
+fn argument(argv: Args, flag: String) -> Result[String, Exit] {
     for i in 1u64 .. args.len(argv) {
-        if args.get(argv, i - 1u64) == Some("--key-digest") {
-            let text = string.from(option.unwrap(args.get(argv, i)))
-            if string.byte_len(text) == 64 {
-                return Ok(take text)
+        if let Some(word) = args.get(argv, i - 1u64) {
+            if word == flag {
+                return Ok(string.from(option.unwrap(args.get(argv, i))))
             }
         }
     }
@@ -74,6 +73,17 @@ fn action(g: HubApp, name: String, data: String) -> Result[String, String] {
         let mut fields = mcp.rpc.object(account(g, "status", "{}")?) ?=> |_| "cannot read Accounts"
         let _ = map.remove(mut fields, "reference")
         map.insert(mut fields, "head", take value)
+        map.insert(mut fields, "running", clone(g.edition))
+        map.insert(mut fields, "hirsel", std.json.quote(g.hirsel))
+        map.insert(
+            mut fields,
+            "password",
+            if g.digest == "" {
+                "false"
+            } else {
+                "true"
+            },
+        )
         map.insert(mut fields, "upstream", take upstream)
         map.insert(mut fields, "deployment", take report)
         map.insert(mut fields, "agents", names(g)?)
@@ -132,11 +142,13 @@ fn route(
         }
         return response(200, mime, take body)
     }
-    let Ok(Some(key)) = std.http.bearer_token(req) else {
-        return response(401, "application/json", b"{\"error\":\"Enter your Keld key\"}")
-    }
-    if std.digest.to_hex(std.sha256.hash(key)) != g.digest {
-        return response(401, "application/json", b"{\"error\":\"Invalid key\"}")
+    if g.digest != "" {
+        let Ok(Some(key)) = std.http.bearer_token(req) else {
+            return response(401, "application/json", b"{\"error\":\"Enter your password\"}")
+        }
+        if std.digest.to_hex(std.sha256.hash(key)) != g.digest {
+            return response(401, "application/json", b"{\"error\":\"Invalid password\"}")
+        }
     }
     let mut data: Bytes = []
     if let Error(_) = std.http.read_body(mut _out, mut data) {

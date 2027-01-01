@@ -1,19 +1,17 @@
 const STATE: String = "/var/lib/hirsel"
 
-fn sudo(h: Host, args: List[String], input: Bytes) -> Result[String, String] {
-    let mut command: List[String] = ["-n"]
-    for arg in args {
-        list.push(mut command, clone(arg))
-    }
-    execute(h, "/usr/bin/sudo", command, input, false)
+fn admin(h: Host, args: List[String], input: Bytes) -> Result[String, String] {
+    execute(h, "/usr/bin/env", args, input, false)
 }
 
 fn service(h: Host, args: List[String], input: Bytes) -> Result[String, String] {
     let mut command: List[
         String,
     ] = [
+        "/usr/sbin/runuser",
         "-u",
         "hirsel",
+        "--",
         "/usr/bin/env",
         "-C",
         STATE,
@@ -23,7 +21,7 @@ fn service(h: Host, args: List[String], input: Bytes) -> Result[String, String] 
     for arg in args {
         list.push(mut command, clone(arg))
     }
-    sudo(h, command, input)
+    admin(h, command, input)
 }
 
 fn prompt(h: Host, label: String, hidden: bool) -> Result[String, String] {
@@ -43,17 +41,23 @@ fn random_key(h: Host) -> Bytes {
 
 fn seal_bucket_keys(h: Host) -> Result[(), String] {
     // An operator can pipe credentials straight from their provider to Hirsel before founding.
-    if let Ok(_) = sudo(h, ["/usr/bin/test", "-d", "\(STATE)/sealed"], []) {
+    if let Ok(_) = admin(h, ["/usr/bin/test", "-d", "\(STATE)/sealed"], []) {
         return Ok(())
     }
     let recovery = random_key(h)
-    let recipient = execute(h, h.compiler, ["secret", "recovery-public"], recovery, false)?
-    let _ = sudo(
+    let recipient = execute(
+        h,
+        read(h.d, "host-compiler")?,
+        ["secret", "recovery-public"],
+        recovery,
+        false,
+    )?
+    let _ = admin(
         h,
         ["/usr/bin/dd", "of=/etc/hirsel/recovery.key", "conv=excl", "status=none"],
         recovery,
     )?
-    let _ = sudo(h, ["/usr/bin/chmod", "0400", "/etc/hirsel/recovery.key"], [])?
+    let _ = admin(h, ["/usr/bin/chmod", "0400", "/etc/hirsel/recovery.key"], [])?
     let _ = service(
         h,
         ["secret", "init", "--state", STATE, "--recovery-recipient", take recipient],
@@ -73,7 +77,7 @@ fn prepare_bucket(h: Host) -> Result[(), String] {
     let region_name = prompt(h, "Region", false)?
     let bucket = prompt(h, "Bucket", false)?
     if let Error(_) = run(h, "/usr/bin/id", ["-u", "hirsel"]) {
-        let _ = sudo(
+        let _ = admin(
             h,
             [
                 "/usr/sbin/useradd",
@@ -88,16 +92,16 @@ fn prepare_bucket(h: Host) -> Result[(), String] {
             [],
         )?
     }
-    let _ = sudo(
+    let _ = admin(
         h,
         ["/usr/bin/install", "-d", "-m", "0700", "-o", "hirsel", "-g", "hirsel", STATE],
         [],
     )?
-    let _ = sudo(h, ["/usr/bin/install", "-d", "-m", "0700", "/etc/hirsel"], [])?
+    let _ = admin(h, ["/usr/bin/install", "-d", "-m", "0700", "/etc/hirsel"], [])?
     seal_bucket_keys(h)?
     let environment = "[Service]\nEnvironment=\"HIRSEL_FLEET_BUCKET_ENDPOINT=\(endpoint)\" \"HIRSEL_FLEET_BUCKET_REGION=\(region_name)\" \"HIRSEL_FLEET_BUCKET_NAME=\(bucket)\"\n"
     for unit in ["hirsel", "hirsel-fleet-control"] {
-        let _ = sudo(
+        let _ = admin(
             h,
             [
                 "/usr/bin/install",
@@ -127,8 +131,10 @@ fn found(h: Host) -> Result[(), String] {
     } else if choice != "2" {
         return Error("Choose 1 or 2")
     }
+    let _ = admin(h, up, [])?
+    // A founder needs the worker credential to accept its first Place.
     let config = "[Service]\nExecStart=\nExecStart=\(root) host run --state /var/lib/hirsel --ports 18945 --external-controller --set host.bucket.cred=sealed:fleet_bucket --set host.operator_listen=127.0.0.1:18947\n"
-    let _ = sudo(
+    let _ = admin(
         h,
         [
             "/usr/bin/install",
@@ -140,24 +146,53 @@ fn found(h: Host) -> Result[(), String] {
         ],
         string.as_bytes(config),
     )?
-    let _ = sudo(h, up, [])?
+    let _ = admin(h, ["/usr/bin/systemctl", "daemon-reload"], [])?
+    let _ = admin(h, ["/usr/bin/systemctl", "restart", "hirsel.service"], [])?
     let _ = service(h, ["login", STATE, "--local"], [])?
     let _ = service(h, ["secret", "set", "keld_accounts", "--context", "local"], random_key(h))?
     let path = "/var/lib/hirsel/keld.invitation"
     let _ = service(h, ["host", "pair", clone(path), "--context", "local"], [])?
-    let uid = run(h, "/usr/bin/id", ["-u"])?
-    let _ = sudo(
+    let uid = run(h, "/usr/bin/stat", ["-c", "%u", "."])?
+    let _ = admin(
         h,
-        ["/usr/bin/install", "-m", "0600", "-o", take uid, clone(path), "\(h.home)/invite"],
+        ["/usr/bin/install", "-m", "0600", "-o", clone(uid), clone(path), "\(h.home)/invite"],
         [],
     )?
-    let _ = sudo(h, ["/usr/bin/rm", clone(path)], [])?
-    let _ = operator(h, ["login", "127.0.0.1:18947", "--invitation", "invite"])?
-    if let Error(_) = read(h.d, "key") {
-        let path = std.dir.component(b"key") ?=> |_| "Invalid key path"
-        let mut f = std.file.create_mode(h.d, path, 384u16) ?=> |_| "Cannot create key"
-        std.file.write_all(mut f, string.as_bytes(std.hex.encode(random_key(h))))
-            ?=> |_| "Cannot write key"
-    }
+    let _ = admin(h, ["/usr/bin/rm", clone(path)], [])?
+    let password = password_prompt(h)?
+    let _ = admin(
+        h,
+        ["/usr/bin/install", "-m", "0600", "-o", take uid, "/dev/stdin", "\(h.home)/password"],
+        string.as_bytes("\(password)\n"),
+    )?
+    Ok(())
+}
+
+fn password_prompt(h: Host) -> Result[String, String] {
+    prompt(h, "Keld password (leave empty for none)", true)
+}
+
+fn register(h: Host) -> Result[(), String] {
+    let limits: List[
+        String,
+    ] = [
+        "fleet",
+        "places-approve",
+        "--context",
+        "local",
+        "--group",
+        "hub",
+        "--tenant-limit",
+        "1024",
+        "--operation-limit",
+        "65536",
+        "--json",
+    ]
+    let review = service(h, limits, [])?
+    let digest = field(review, "/result/digest")?
+    let mut approve = clone(limits)
+    list.push(mut approve, "--approve")
+    list.push(mut approve, take digest)
+    let _ = service(h, approve, [])?
     Ok(())
 }

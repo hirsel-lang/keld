@@ -11,7 +11,9 @@ type HubApp: send {
     web: Dir,
     agents: places.Places,
     accounts: places.Places,
-    digest: String
+    digest: String,
+    edition: String,
+    hirsel: String
 }
 
 fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
@@ -43,6 +45,8 @@ fn hub_connect(seed: HubApp) -> HubApp {
         tasks: seed.tasks,
         web: seed.web,
         digest: clone(seed.digest),
+        edition: clone(seed.edition),
+        hirsel: clone(seed.hirsel),
     )
 }
 
@@ -271,6 +275,8 @@ fn place_setup(
     ))
 }
 
+// Stdin selects a dedicated process, as in the counter service. Packed Describe
+// cannot decode the nine HTTP provider slots in this startup plan.
 pub fn main(
     dir: Dir,
     clock: Clock,
@@ -283,6 +289,7 @@ pub fn main(
     web: Dir,
     agents: places.Places,
     accounts: places.Places,
+    _input: Stdin,
 ) -> Result[(), Exit] {
     let Some(
         _,
@@ -311,9 +318,15 @@ fn serve(
     web: Dir,
     agents: places.Places,
     accounts: places.Places,
+    _input: Stdin,
     entry: places.ServingEntry,
 ) -> Result[(), Exit] {
-    let digest = key_digest(args)?
+    let digest = match argument(args, "--password-digest") {
+        Ok(value) => clone(value),
+        Error(_) => ""
+    }
+    let edition = argument(args, "--edition") ?=> |_| Exit(status: 81u8)
+    let hirsel = argument(args, "--hirsel") ?=> |_| Exit(status: 82u8)
     runner.serve_checked(
         entry,
         args,
@@ -331,6 +344,8 @@ fn serve(
                 tasks,
                 random,
                 digest: take digest,
+                edition: take edition,
+                hirsel: take hirsel,
             ),
         ),
         None,

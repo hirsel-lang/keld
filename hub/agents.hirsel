@@ -6,7 +6,7 @@ fn account(g: HubApp, op: String, data: String) -> Result[String, String] {
     links.main.send(
         link(g),
         g.accounts,
-        links.main.ensure(g.accounts)?,
+        links.main.ensure(g.accounts, b"accounts")?,
         b"keld",
         accounts.main.action_entry(),
         (string.from(op), string.from(data)),
@@ -83,8 +83,7 @@ fn conversation(g: HubApp, op: String, data: String) -> Result[String, String] {
     let params = mcp.rpc.object(data) ?=> |_| "Expected arguments"
     let name = mcp.rpc.field_text(params, "agent") ?=> |_| "Expected agent"
     let id = lash.SessionIdentity(tenant: b"keld", session: clone(string.as_bytes(name)))
-    let digest = std.sha256.hash(string.as_bytes(g.digest))
-    let reader = bytebuf.view_inline(digest, 0, 16)
+    let reader: Bytes = b"keld-single-user"
     let prior = lash.find_session(g.agents, places.generation(g.agents), id)
         ?=> |_| "Cannot inspect session"
     let reach = match take prior {

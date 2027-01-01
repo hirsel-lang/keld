@@ -1,25 +1,25 @@
 # Keld
 
-Keld is a single-user workspace that can change its own source. Its [Hirsel App](app.hirsel) serves a browser and MCP through one Hub with one Keld key. Each agent has its own durable Lash session. Accounts holds logins and sends model requests. Codebase owns the installation’s source and history.
+Keld is a single-user workspace that can change its own source. Its [Hirsel App](app.hirsel) serves a browser and MCP through one Hub with an optional password. Each agent has its own durable Lash session. Accounts holds logins and sends model requests. Codebase owns the installation’s source and history.
 
 When changing Keld, use Hirsel’s implementation wherever it exists. Add what every Keld needs here and send missing general-purpose language, runtime or single-host features to Hirsel with a small example. Leave individual preferences for people to add to their own installations.
 
 ## First use
 
-1. Open the published tailnet address. Paste the key from `~/.config/keld/key` and select **Sign in**. The tab remembers the key until sign-out or closing.
+1. Open the published tailnet address. If the installer set a password, enter it and select **Sign in**. Otherwise the workspace opens directly. The sidebar shows the running Keld edition and Hirsel commit.
 2. Open **Accounts → Continue with ChatGPT → Open ChatGPT sign-in**. Authorize Keld. Your browser navigates to a loopback address on your device. Copy that entire address even when the page cannot load. Paste it in **Callback link** within five minutes and select **Connect**. A failed or used callback requires a new sign-in.
 3. In **Agents**, enter a name, choose a model and send a message. Reuse the name for follow-up turns. **Pause** in Accounts stops new model calls for every agent. An interrupted or uncertain request is never resent automatically.
 4. **Codebase** shows the main branch and accepts patches directly. **Deployments** shows the deploy answer, upstream status and backup results. An agent sees its deployment result in its conversation and receives installation status on its next turn.
 
 ## Connect an MCP client
 
-Set `KELD_URL` to your HTTPS origin. Start Codex with this one command on a device with the key file.
+Set `KELD_URL` to your HTTPS origin. Start Codex with this command.
 
 ```sh
-KELD_KEY="$(< ~/.config/keld/key)" codex -c "mcp_servers.keld.url='$KELD_URL/mcp'" -c 'mcp_servers.keld.bearer_token_env_var="KELD_KEY"'
+codex -c "mcp_servers.keld.url='$KELD_URL/mcp'"
 ```
 
-Other Streamable HTTP clients can use the same endpoint and bearer key. Use `agents`, `talk` and `conversation` to work with an agent. For direct edits use `read_head`, `read_tree`, `read_file`, `open_change`, `apply_patch` and `land`. Use the saved edition as the next expected tip. A conflict leaves main intact. Call `deployment` to inspect activation.
+With a password, export its base64-encoded UTF-8 bytes as `KELD_PASSWORD` and add `-c 'mcp_servers.keld.bearer_token_env_var="KELD_PASSWORD"'`. Other Streamable HTTP clients use the same endpoint and optional bearer token. Use `agents`, `talk` and `conversation` to work with an agent. For direct edits use `read_head`, `read_tree`, `read_file`, `open_change`, `apply_patch` and `land`. Use the saved edition as the next expected tip. A conflict leaves main intact. Call `deployment` to inspect activation.
 
 ## Back up source to GitHub
 
@@ -45,7 +45,7 @@ The first backup walks main from installation forward. Each landing adds one com
 
 ## Run it
 
-Use Linux with systemd, curl, tar and the [Hirsel toolchain](hirsel.rev). Set `HOST_HIRSEL` to an absolute, root-owned Hirsel executable that the service account can run. Set `ORIGIN` to the public hostname. Run the following in a source release, with a matching tar archive in `$ARCHIVE` containing one enclosing directory. The founding command uses passwordless sudo on this host.
+Use Linux with systemd, curl, tar and the [Hirsel toolchain](hirsel.rev). Set `HOST_HIRSEL` to an absolute, root-owned Hirsel executable that the service account can run. Set `ORIGIN` to the public hostname. Run the following in a source release, with the absolute path to a matching tar archive in `$ARCHIVE` containing one enclosing directory. The founding command uses passwordless sudo on this host.
 
 ```sh
 umask 077
@@ -57,20 +57,24 @@ printf '%s\n' "$(command -v hirsel)" > ~/.config/keld/compiler
 printf '%s\n' "$HOST_HIRSEL" > ~/.config/keld/host-compiler
 printf '%s\n' "$ORIGIN" > ~/.config/keld/origin
 cd ~/.config/keld
-~/.local/share/keld/deploy found
-~/.local/share/keld/deploy install "$ARCHIVE" "$UPSTREAM_SHA"
+sudo ~/.local/share/keld/deploy found
+~/.local/share/keld/deploy activate "$ARCHIVE"
+sudo ~/.local/share/keld/deploy register
+~/.local/share/keld/deploy seed "$ARCHIVE" "$UPSTREAM_SHA"
 systemctl --user daemon-reload
 systemctl --user enable --now keld-deploy.timer
 ```
+
+Enter a password when prompted or leave it empty. Without a password, anyone who can reach the address controls Keld. To set, change or remove the password later, run `~/.local/share/keld/deploy password` from `~/.config/keld`.
 
 Choose storage once, before Hirsel founds the Fleet.
 
 1. **S3.** Enter the endpoint, region and bucket. Supply the two key pairs when prompted or seal them beforehand as `fleet_control_write` and `fleet_bucket` in the host vault. Other machines can join and the data survives losing this disk. On Scaleway use a dedicated project because IAM applies project-wide. Create a private bucket and restrict separate controller and worker applications to their Fleet prefixes using a bucket policy (FLT-3 and FLT-6). The current host requires versioning and a lifecycle rule keeping noncurrent versions at least seven days and removing expired delete markers.
 2. **This disk.** No outside account is needed. Losing this disk loses the data, a second machine cannot join and changing to S3 requires founding a new Fleet.
 
-The host listens on HTTP port 18945. Publish this port through a TLS terminator for your hostname. The Hub’s local listener uses 18946 and the operator uses loopback UDP 18947. The installer stores the Keld key in `~/.config/keld/key` and pairs the user’s deploy command with the host. The host owns the Fleet in `/var/lib/hirsel`.
+The host listens on HTTP port 18945. Publish this port through a TLS terminator for your hostname. The Hub’s local listener uses 18946 and the operator uses loopback UDP 18947. The installer pairs the user’s deploy command with the host. The host owns the Fleet in `/var/lib/hirsel`.
 
-To restore, use an archive downloaded from the backup repository at the desired commit. On a newly founded installation replace the install command above with `~/.local/share/keld/deploy restore "$ARCHIVE"`. Reconnect accounts after restoring source.
+To restore, use an archive downloaded from the backup repository at the desired commit. On a newly founded installation omit `"$UPSTREAM_SHA"` from the seed command. Reconnect accounts after restoring source. To activate an archive for an existing Codebase without seeding a project, use `~/.local/share/keld/deploy activate "$ARCHIVE" "$EDITION"`.
 
 ## Changing a running installation
 

@@ -4,18 +4,24 @@ fn call(h: Host, name: String, data: String) -> Result[String, String] {
     let mut c = std.http_client.open(h.net, addr, "127.0.0.1:18946", h.clock, deadline)
         ?=> |_| "Cannot reach Hub"
     let body = "{\"op\":\(std.json.quote(name)),\"args\":\(data)}"
-    let key = read(h.d, "key")?
+    let password = read(h.d, "password")?
+    let mut headers: List[
+        std.http_client.Header,
+    ] = [std.http_client.Header(name: "Content-Type", value: Public(b"application/json"))]
+    if password != "" {
+        list.push(
+            mut headers,
+            std.http_client.Header(
+                name: "Authorization",
+                value: Public(string.into_bytes("Bearer \(bearer(password))")),
+            ),
+        )
+    }
     let req = std.http_client.Request(
         method: "POST",
         target: "/api",
         body: Fixed(string.byte_len(body)),
-        headers: [
-            std.http_client.Header(
-                name: "Authorization",
-                value: Public(string.into_bytes("Bearer \(key)")),
-            ),
-            std.http_client.Header(name: "Content-Type", value: Public(b"application/json")),
-        ],
+        headers: take headers,
     )
     std.http_client.start(mut c, req, deadline) ?=> |_| "Cannot send request"
     std.http_client.write(mut c, string.as_bytes(body)) ?=> |_| "Cannot send request"

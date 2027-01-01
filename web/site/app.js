@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id)
-let key=sessionStorage.getItem('keld')||'',state={},page='agents',timer
+let password=sessionStorage.getItem('keld-password')||'',state={},page='agents',timer
 function notice(e) {
   $('notice').textContent=e.message||String(e)
   $('notice').hidden=false
@@ -7,7 +7,15 @@ function notice(e) {
   timer=setTimeout(()=>$('notice').hidden=true,8500)
 }
 async function call(op,args={}) {
-  const reply=await fetch('/api',{method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify({op,args})})
+  const headers={'content-type':'application/json'}
+  if(password) headers.authorization='Bearer '+btoa(String.fromCharCode(...new TextEncoder().encode(password)))
+  const reply=await fetch('/api',{method:'POST',headers,body:JSON.stringify({op,args})})
+  if(reply.status===401) {
+    show('workspace',false)
+    show('login',true)
+    sessionStorage.removeItem('keld-password')
+    $('unlock').elements.password.focus()
+  }
   const result=await reply.json()
   if(!reply.ok) throw Error(result.error||'Request failed')
   return result.value
@@ -32,7 +40,7 @@ function options(id,values) {
 }
 async function refresh() {
   state=await call('status')
-  display('live','Connected')
+  display('live','Keld edition '+state.running+' · Hirsel '+state.hirsel.slice(0,11))
   display('tip','main · edition '+state.head.edition)
   display('release',state.deployment||'Waiting for first release')
   display('backup',state.backup||'No backup recorded')
@@ -51,14 +59,16 @@ async function refresh() {
 }
 async function open() {
   await refresh()
-  sessionStorage.setItem('keld',key)
+  show('leave',state.password)
+  if(state.password) sessionStorage.setItem('keld-password',password)
+  else {password='';sessionStorage.removeItem('keld-password')}
   $('unlock').reset()
   show('workspace',true)
   show('login',false)
   await go(page)
 }
-on('unlock',async()=>{key=$('unlock').elements.key.value.trim();await open()})
-on('leave',()=>{sessionStorage.removeItem('keld');location.reload()})
+on('unlock',async()=>{password=$('unlock').elements.password.value.trim();await open()})
+on('leave',()=>{sessionStorage.removeItem('keld-password');location.reload()})
 on('refresh',refresh)
 async function go(next) {
   page=next
@@ -150,11 +160,11 @@ on('repositories',async()=>{
 on('retry',async()=>{await call('backup');await go('deployments')})
 let following=false
 setInterval(async()=>{
-  if(following||!key||$('workspace').hidden||document.hidden) return
+  if(following||$('workspace').hidden||document.hidden) return
   following=true
   try {
     if(page==='deployments') await refresh()
     if(page==='agents'&&$('send').disabled) await conversation()
   } catch(e) {notice(e)} finally {following=false}
 },3000)
-if(key) open().catch(notice)
+open().catch(e=>{if(password||$('login').hidden) notice(e)})
