@@ -543,7 +543,7 @@ fn app_admission_and_uncertain_reply() {
         tools: [],
         messages: [
             User("act"),
-            ToolResult("a", InDoubt, lash.Presented(text: "unknown", error: true)),
+            ToolResult("a", InDoubt, lash.Presented(text: "unknown", error: true, image: None)),
         ],
         key: b"",
         stream: false,
@@ -552,7 +552,11 @@ fn app_admission_and_uncertain_reply() {
     assert(uncertain(request))
     list.push(
         mut request.messages,
-        ToolResult("b", Returned(Inline(b"ok")), lash.Presented(text: "ok", error: false)),
+        ToolResult(
+            "b",
+            Returned(Inline(b"ok")),
+            lash.Presented(text: "ok", error: false, image: None),
+        ),
     )
     assert(uncertain(request))
     list.push(mut request.messages, User("after review"))
