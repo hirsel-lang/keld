@@ -72,6 +72,21 @@ fn seal_bucket_keys(h: Host) -> Result[(), String] {
     Ok(())
 }
 
+fn drop_in(h: Host, unit: String, file: String, config: String) -> Result[(), String] {
+    let _ = admin(
+        h,
+        [
+            "/usr/bin/install",
+            "-D",
+            "-m",
+            "0644",
+            "/dev/stdin", "/etc/systemd/system/\(unit).d/\(file).conf",
+        ],
+        string.as_bytes(config),
+    )?
+    Ok(())
+}
+
 fn prepare_bucket(h: Host) -> Result[(), String] {
     let endpoint = prompt(h, "S3 endpoint", false)?
     let region_name = prompt(h, "Region", false)?
@@ -101,17 +116,7 @@ fn prepare_bucket(h: Host) -> Result[(), String] {
     seal_bucket_keys(h)?
     let environment = "[Service]\nEnvironment=\"HIRSEL_FLEET_BUCKET_ENDPOINT=\(endpoint)\" \"HIRSEL_FLEET_BUCKET_REGION=\(region_name)\" \"HIRSEL_FLEET_BUCKET_NAME=\(bucket)\"\n"
     for unit in ["hirsel", "hirsel-fleet-control"] {
-        let _ = admin(
-            h,
-            [
-                "/usr/bin/install",
-                "-D",
-                "-m",
-                "0644",
-                "/dev/stdin", "/etc/systemd/system/\(unit).service.d/bucket.conf",
-            ],
-            string.as_bytes(environment),
-        )?
+        drop_in(h, "\(unit).service", "bucket", environment)?
     }
     Ok(())
 }
@@ -131,21 +136,12 @@ fn found(h: Host) -> Result[(), String] {
     } else if choice != "2" {
         return Error("Choose 1 or 2")
     }
+    // up starts the socket. Keep the required dual-stack descriptor on loopback from first bind.
+    drop_in(h, "hirsel-http.socket", "keld", "[Socket]\nBindToDevice=lo\n")?
     let _ = admin(h, up, [])?
     // A founder needs the worker credential to accept its first Place.
     let config = "[Service]\nExecStart=\nExecStart=\(root) host run --state /var/lib/hirsel --ports 18945 --external-controller --set host.bucket.cred=sealed:fleet_bucket --set host.operator_listen=127.0.0.1:18947\n"
-    let _ = admin(
-        h,
-        [
-            "/usr/bin/install",
-            "-D",
-            "-m",
-            "0644",
-            "/dev/stdin",
-            "/etc/systemd/system/hirsel.service.d/keld.conf",
-        ],
-        string.as_bytes(config),
-    )?
+    drop_in(h, "hirsel.service", "keld", config)?
     let _ = admin(h, ["/usr/bin/systemctl", "daemon-reload"], [])?
     let _ = admin(h, ["/usr/bin/systemctl", "restart", "hirsel.service"], [])?
     let _ = service(h, ["login", STATE, "--local"], [])?
