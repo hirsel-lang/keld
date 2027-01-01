@@ -35,26 +35,38 @@ fn execute(
     if operator {
         list.push(mut settings, ("XDG_CONFIG_HOME", string.into_bytes("\(h.home)/operator")))
     }
+    let interactive = program == "/usr/bin/systemd-ask-password"
+    let diagnostics = program == h.compiler && !list.is_empty(words) && words[0u64] == "vendor"
     let command = HostCommand(
         args: take argv,
         inherit_env: true,
         set: take settings,
         remove: [],
         cwd: "",
-        stdin: if list.is_empty(input) {
+        stdin: if interactive {
+            Inherited
+        } else if list.is_empty(input) {
             Null
         } else {
             Pipe
         },
-        stdout: Pipe,
-        stderr: Inherited,
-        foreground: false,
+        stdout: if diagnostics {
+            Null
+        } else {
+            Pipe
+        },
+        stderr: if diagnostics {
+            Pipe
+        } else {
+            Inherited
+        },
+        foreground: interactive,
     )
     let Spawned(
         take child,
         take writer,
         take output,
-        _,
+        take errors,
     ) = exec.host_path(h.tools, program, command) ?=> |_| "Cannot run \(program)"
     if let Some(mut pipe) = take writer {
         if (host.send_pair(mut pipe, input, b"", Never) ?=> |_| "Cannot send input")
@@ -62,7 +74,12 @@ fn execute(
             return Error("Incomplete input")
         }
     }
-    let Some(mut stream) = take output else {
+    let selected = if diagnostics {
+        take errors
+    } else {
+        take output
+    }
+    let Some(mut stream) = take selected else {
         return Error("Cannot read command output")
     }
     let mut result: Bytes = []
@@ -134,6 +151,7 @@ fn deploy(h: Host, source: String) -> Result[String, String] {
         String,
     ] = [
         "deploy", "\(source)/app.hirsel",
+        "--code-store", "\(source)/.hirsel/code",
         "--package-store",
         clone(target),
         "--set",
@@ -165,6 +183,7 @@ fn deploy(h: Host, source: String) -> Result[String, String] {
                 "build", "\(source)/\(path)",
                 "--emit",
                 "recipe",
+                "--code-store", "\(source)/.hirsel/code",
                 "--package-store",
                 clone(target),
                 "--json",
@@ -210,13 +229,13 @@ fn release(h: Host, n: u64) -> Result[String, String] {
 }
 
 fn perform(h: Host, argv: Args) -> Result[(), String] {
-    let mode = args.get(argv, 1) ?=> |_| "Use found, install, restore or sync"
+    let mode = args.get(argv, 0) ?=> |_| "Use found, install, restore or sync"
     if mode == "found" {
         return found(h)
     }
     if mode == "install" || mode == "restore" {
-        let archive = args.get(argv, 2) ?=> |_| "Expected source archive"
-        let sha = match args.get(argv, 3) {
+        let archive = args.get(argv, 1) ?=> |_| "Expected source archive"
+        let sha = match args.get(argv, 2) {
             Some(s) => string.from(s),
             None => ""
         }

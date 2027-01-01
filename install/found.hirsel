@@ -27,7 +27,7 @@ fn service(h: Host, args: List[String], input: Bytes) -> Result[String, String] 
 }
 
 fn prompt(h: Host, label: String, hidden: bool) -> Result[String, String] {
-    let mut args: List[String] = ["--no-agent"]
+    let mut args: List[String] = []
     if !hidden {
         list.push(mut args, "--echo=yes")
     }
