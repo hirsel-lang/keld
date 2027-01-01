@@ -1,4 +1,4 @@
-import {join} from 'node:path'
+import {join,dirname} from 'node:path'
 import {mkdirSync,cpSync,copyFileSync,mkdtempSync,rmSync,readdirSync} from 'node:fs'
 import {run,save,status,json,materialize} from './storage.mjs'
 
@@ -41,7 +41,7 @@ async function analyze(repo,binary,a) {
   const cwd=mkdtempSync('state/analysis-')
   try {
     materialize(join(cwd,'source'),await repo('export',{expected:a.rev??0}))
-    cpSync('packages',join(cwd,'packages'),{recursive:true})
+    cpSync(join(dirname(binary),'packages'),join(cwd,'packages'),{recursive:true})
     cpSync('kit/core-packages',join(cwd,'toolchain/core-packages'),{recursive:true})
     mkdirSync(join(cwd,'toolchain/toolchain'))
     for(const name of ['std@1.capture','std@1.sha256']) copyFileSync('kit/toolchain/'+name,join(cwd,'toolchain/toolchain',name))

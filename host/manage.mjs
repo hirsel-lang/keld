@@ -49,7 +49,7 @@ export async function integrate(repo,previous,sha,compile) {
 
 async function sync() {
   const previous=json('upstream')
-  if(!previous.sha || Number(text('next-sync'))>Date.now()) return
+  if(Number(text('next-sync'))>Date.now()) return
   save('next-sync',String(Date.now()+300000))
   const get=async url=>{
     const response=await fetch(url,{headers:{'user-agent':'Keld'},signal:AbortSignal.timeout(45000),redirect:'error'})
@@ -66,6 +66,15 @@ async function sync() {
   save('pending-upstream',sha)
   const temp='merged-'+sha
   try {
+    if(!previous.sha) {
+      const change='restore-base-'+sha.slice(0,12)
+      const start=await source('open',{change,author:'upstream'})
+      const base=await source('import',{change,author:'upstream',expected:start.edition})
+      save('upstream',{sha,edition:base.edition})
+      save('pending-upstream','')
+      report('Restored source preserved. Tracking future upstream changes from '+sha.slice(0,12))
+      return
+    }
     const next=await integrate(source,previous,sha,async edition=>build(await source('export',{expected:edition}),temp))
     if(next.landed && existsSync(temp)) renameSync(temp,release(next.landed))
     save('upstream',next)

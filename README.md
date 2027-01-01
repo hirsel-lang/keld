@@ -13,13 +13,13 @@ The [App](app.hirsel) builds the native [engine](engine/hirsel.hdata). The [web 
 
 ## Connect an MCP client
 
-Set `KELD_URL` to your HTTPS origin. On a device with the key file, connect Codex with one command.
+Set `KELD_URL` to your HTTPS origin. Start Codex with this one command on a device with the key file.
 
 ```sh
-codex mcp add keld --url "$KELD_URL/mcp" --bearer-token-env-var KELD_KEY
+KELD_KEY="$(< ~/.config/keld/key)" codex -c "mcp_servers.keld.url='$KELD_URL/mcp'" -c 'mcp_servers.keld.bearer_token_env_var="KELD_KEY"'
 ```
 
-Start that client with `KELD_KEY` populated from the key file. For example, `KELD_KEY="$(< ~/.config/keld/key)" codex`. Other Streamable HTTP clients can use the same endpoint and bearer key. Use `agents`, `talk` and `conversation` to work with an agent. For direct edits use `read_head`, `read_tree`, `read_file`, `open_change`, `apply_patch` and `land`. Use the saved edition as the next expected tip. A conflict leaves main intact. Call `deployment` to inspect activation. `analyze` runs the [semantic query engine](dev/analysis/API.md) against an exact edition.
+Other Streamable HTTP clients can use the same endpoint and bearer key. Use `agents`, `talk` and `conversation` to work with an agent. For direct edits use `read_head`, `read_tree`, `read_file`, `open_change`, `apply_patch` and `land`. Use the saved edition as the next expected tip. A conflict leaves main intact. Call `deployment` to inspect activation. `analyze` runs the [semantic query engine](dev/analysis/API.md) against an exact edition.
 
 ## Back up source to GitHub
 
@@ -63,7 +63,7 @@ For a new installation use an upstream source tarball with its exact commit SHA 
 node host/install.mjs backup.tar.gz "$KIT" .hirsel/install "$BUILD_POOL"
 ```
 
-Append the matching upstream SHA only for a new upstream installation. A restored backup has no verified upstream base, so automatic upstream import stays idle until a baseline is established. Restore creates fresh credentials and an empty conversation history. It will refuse to replace a Store. Publish the loopback service on one unused HTTPS port with `tailscale serve --bg --https=8944 http://127.0.0.1:18944`. Other routes stay untouched.
+Append the matching upstream SHA only for a new upstream installation. On restore, Keld imports current public upstream into a separate baseline change. All differences in the restored source count as local edits when it merges later updates. Restore creates fresh credentials and an empty conversation history. It will refuse to replace a Store. Publish the loopback service on one unused HTTPS port with `tailscale serve --bg --https=8944 http://127.0.0.1:18944`. Other routes stay untouched.
 
 ## Operation
 

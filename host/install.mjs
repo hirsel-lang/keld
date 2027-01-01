@@ -23,7 +23,7 @@ for(const name of ['engine','updater']) {
   copyFileSync(join(bin,name),name)
   chmodSync(name,0o700)
 }
-for(const name of ['store','state','objects','packages','releases','web/server']) mkdirSync(name,{recursive:true})
+for(const name of ['store','state','objects','releases','web/server']) mkdirSync(name,{recursive:true})
 cpSync(import.meta.dirname,'host',{recursive:true})
 copyFileSync(join(import.meta.dirname,'../web/server/storage.mjs'),'web/server/storage.mjs')
 await unpack(archive,'seed')

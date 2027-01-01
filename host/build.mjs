@@ -1,13 +1,12 @@
-import {join,resolve} from 'node:path'
+import {join} from 'node:path'
 import {copyFileSync,renameSync,rmSync,existsSync,mkdtempSync} from 'node:fs'
-import {run,root,config,text,save,hash,materialize} from '../web/server/storage.mjs'
+import {run,root,config,text,hash,materialize} from '../web/server/storage.mjs'
 
 const kit=join(root,'kit')
-const store=join(root,'packages')
 const compileKey=(files,part)=>hash(JSON.stringify(files.filter(([path])=>
   path.startsWith(part+'/') || ['hirsel.hdata','hirsel.lock','hirsel.rev','app.hirsel','vendor/keld.hpkg-set'].includes(path))))
 
-async function compile(src,part,target) {
+async function compile(src,part,target,store) {
   const selector=text(join(config,'build-pool')).trim()
   const box=(await run(selector,[])).toString().trim()
   if(!/^[a-z0-9][a-z0-9.-]+$/.test(box)) throw Error('Invalid builder')
@@ -23,27 +22,28 @@ async function compile(src,part,target) {
     await ssh('cd '+scratch+'/tree && HIRSEL_MAX_JOBS=8 HIRSEL_CACHE_DIR=$HOME/.cache/hirsel ../kit/hirsel build '+entry+' --frozen --package-store ../packages -o ../binary')
     await run('rsync',['-a',box+':'+scratch+'/binary'+(part==='engine'?'/keld/keld':''),target])
   } finally {
-    await ssh('rm -r -- '+scratch).catch(()=>{})
+    await ssh('chmod -R u+w -- '+scratch+' && rm -r -- '+scratch).catch(()=>{})
   }
 }
 
 export async function build(files,target) {
   const staging=mkdtempSync('stage-')
   const src=join(staging,'source')
+  const store=join(staging,'packages')
   try {
     materialize(src,files)
     if(text(join(src,'hirsel.rev')).trim()!==text(join(kit,'revision')).trim()) throw Error('Edition needs a different pinned compiler')
     for(const [path] of files) {
       if(/^web\/(server|site)\/.*\.m?js$/.test(path)) await run(process.execPath,['--check',join(src,path)])
     }
-    await run(join(kit,'hirsel'),['vendor','import','.', '--archive','vendor/keld.hpkg-set','--package-store',store],
-      {cwd:resolve(src),env:{...process.env,HIRSEL_MAX_JOBS:'4'}})
+    await run(join(kit,'hirsel'),['vendor','import',src,'--archive',join(src,'vendor/keld.hpkg-set'),'--package-store',store],
+      {cwd:root,env:{...process.env,HIRSEL_MAX_JOBS:'4'}})
     for(const [name,part] of [['engine','engine'],['analysis','dev/analysis']]) {
       const digest=compileKey(files,part)
       const binary=join(root,'objects',digest)
       if(!existsSync(binary)) {
         const output=join(staging,'compiled')
-        await compile(src,part,output)
+        await compile(src,part,output,store)
         renameSync(output,binary)
       }
       copyFileSync(binary,join(staging,name))
