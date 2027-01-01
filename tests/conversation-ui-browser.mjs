@@ -47,10 +47,11 @@ export async function page(title, mount) {
     manager.seed("search", {entries: [
       {tag: "User", value: "Make the app menu searchable"},
       use("o1", "open_change", {name: "menu-search", target: "main"}), done("o1", A + ":4"),
-      use("w1", "write_files", {change: "menu-search", expected: A + ":4", files: [{path:"menu.js", text:${JSON.stringify(source)}, executable:false}], delete: []}),
-      done("w1", "saved; the change tip is " + B + ":5"),
+      use("w1", "apply_patch", {patch: "*** Begin Patch\\n*** Delete File: x\\n*** End Patch"}),
+      done("w1", "saved; the change tip is " + B + ":5\\nchange: menu-search\\npaths:\\nmenu.js"),
       use("p1", "propose", {change: "menu-search", expected: B + ":5"}), done("p1", "proposal 12"),
-      use("w2", "write_files", {change: "menu-docs", expected: A + ":1", files: [], delete: ["x"]}),
+      use("o2", "open_change", {name: "menu-docs", target: "main"}), done("o2", A + ":1"),
+      use("w2", "apply_patch", {patch: "*** Begin Patch\\n*** Delete File: x\\n*** End Patch"}),
       {tag: "ToolResult", values: ["w2", {tag: "Failed", value: "change not found"}, {text: "change not found", error: true}]},
       {tag: "Inform", value: "Proposed menu-search. The docs change couldn't be written."},
     ]});

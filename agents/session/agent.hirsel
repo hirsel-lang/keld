@@ -1,11 +1,5 @@
 pub const PROFILE: String = "agents@1"
 
-const PLAN_STEPS: u64 = 32u64
-
-const STEP_BYTES: u64 = 512u64
-
-const PLAN_ARGS_BYTES: u64 = 32768u64
-
 pub const PAGE_MAX: u64 = 64u64
 
 pub type StepStatus: codec + send = Pending | Active | Done
@@ -15,12 +9,9 @@ pub type Step: codec + send {
     status: StepStatus
 }
 
-type PlanArgs: codec + buildable + send {
-    steps: List[Step]
-}
-
 pub type Tables: shareable + send {
-    plan: store.Table[u64, List[Step]]
+    repo: store.Table[u64, Attached],
+    current: store.Table[String, WorkingChange]
 }
 
 pub type Handles: shareable + send {
@@ -36,8 +27,11 @@ pub type Handles: shareable + send {
 
 pub fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
     let harness = lash.declare_tables(mut d)?
-    let plan: store.TableDecl[u64, List[Step]] = store.declare_table(mut d, "agents.plan")?
-    let plan_table = store.finish(mut d, take plan)?
+    let current: store.TableDecl[
+        String,
+        WorkingChange,
+    ] = store.declare_table(mut d, "agents.working")?
+    let working = store.finish(mut d, take current)?
     let turns: store.TableDecl[Bytes, Receipt] = store.declare_table(mut d, "agents.turns")?
     let turns_table = store.finish(mut d, take turns)?
     let repo: store.TableDecl[u64, Attached] = store.declare_table(mut d, "agents.repo")?
@@ -47,7 +41,7 @@ pub fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
     let mail: store.TableDecl[u64, Mail] = store.declare_table(mut d, "agents.mail")?
     Ok(Handles(
         harness: take harness,
-        tables: Tables(plan: take plan_table),
+        tables: Tables(repo: clone(repo_table), current: take working),
         apps: declare_apps(mut d)?,
         turns: take turns_table,
         repo: take repo_table,
@@ -60,71 +54,21 @@ pub fn harness_handles(h: Handles) -> lash.Handles {
     clone(h.harness)
 }
 
-pub fn read_plan(tx: store.Tx, t: Tables) -> Result[List[Step], store.Error] {
-    match store.fetch(tx, t.plan, 0u64)? {
-        Some(take steps) => Ok(take steps),
-        None => Ok(list.new()),
-    }
-}
-
-fn plan_args(raw: Bytes) -> Result[List[Step], lash.Fault] {
-    if list.len(raw) > PLAN_ARGS_BYTES {
-        return Error(TooLarge)
-    }
-    let format: std.json.Format[
-        PlanArgs,
-    ] = std.json.interop(RejectUnknown) ?=> |_| BadArgs("plan format")
-    let PlanArgs(
-        steps: take steps,
-    ) = std.json.decode_typed(format, clone(raw), PLAN_ARGS_BYTES)
-        ?=> |_| BadArgs(
-            "expected {\"steps\":[{\"text\":string,\"status\":\"Pending\"|\"Active\"|\"Done\"}]}",
-        )
-    if list.len(steps) > PLAN_STEPS {
-        return Error(BadArgs("a plan has at most 32 steps"))
-    }
-    for s in steps {
-        if string.byte_len(s.text) == 0u64 || string.byte_len(s.text) > STEP_BYTES {
-            return Error(BadArgs("each step text is 1 to 512 bytes"))
+fn steps(plan: Option[lash.TaskPlan]) -> List[Step] {
+    let mut out: List[Step] = []
+    if let Some(value) = view plan {
+        for row in value.plan {
+            let status: StepStatus = if row.status == "completed" {
+                Done
+            } else if row.status == "in_progress" {
+                Active
+            } else {
+                Pending
+            }
+            list.push(mut out, Step(text: clone(row.step), status))
         }
     }
-    Ok(take steps)
-}
-
-fn update_plan(
-    mut tx: store.Tx,
-    _h: lash.Handles,
-    t: Tables,
-    inv: lash.Invoke,
-) -> Result[lash.Reply, lash.Fault] {
-    let steps = plan_args(inv.args)?
-    let n = list.len(steps)
-    store.put(mut tx, t.plan, 0u64, steps) ?=> |_| Unavailable
-    Ok(Now(string.into_bytes("plan has \(n) steps")))
-}
-
-fn status_word(s: StepStatus) -> String {
-    match s {
-        Pending => "pending",
-        Active => "active",
-        Done => "done",
-    }
-}
-
-fn plan_section(tx: store.Tx, _h: lash.Handles, t: Tables) -> Result[Option[String], store.Error] {
-    let steps = read_plan(tx, t)?
-    if list.len(steps) == 0u64 {
-        return Ok(None)
-    }
-    let mut out = string.from("Plan:")
-    for i in 0u64 .. list.len(steps) {
-        let s = view steps[i]
-        string.push(mut out, "\n\(i + 1u64). [")
-        string.push(mut out, status_word(s.status))
-        string.push(mut out, "] ")
-        string.push(mut out, s.text)
-    }
-    Ok(Some(take out))
+    take out
 }
 
 pub type Grants: send {
@@ -153,18 +97,16 @@ fn for_effect(g: Grants, ctx: runner.TriggerContext, key: lash.EffectKey) -> Gra
 
 pub fn build(t: Tables, take backend: lash.Backend[Grants]) -> lash.Agent[Grants, Tables] {
     let mut a = lash.agent("agent", take backend, clone(t))
+    a
+        .base_prompt =
+        "Work within the tools offered for this turn. Read project files before editing. Open your own change, apply patches to that change and propose its saved tip for review."
+    lash.add_base_tools(mut a, Some(code.describe(apply_patch)), None, None, None)
     list.push(
-        mut a.tools,
-        lash.inside(
-            "update_plan",
-            "replaces your working plan; send every step each time",
-            "{\"type\":\"object\",\"properties\":{\"steps\":{\"type\":\"array\",\"maxItems\":32,\"items\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},\"status\":{\"enum\":[\"Pending\",\"Active\",\"Done\"]}},\"required\":[\"text\",\"status\"],\"additionalProperties\":false}}},\"required\":[\"steps\"],\"additionalProperties\":false}",
-            code.describe(update_plan),
-        ),
+        mut a.reactions,
+        lash.After(name: "working change", run: code.describe(remember_change)),
     )
     tools(mut a)
     lash.add_agent_tools(mut a, code.describe(call_agents), code.describe(deliver_reply))
-    list.push(mut a.sections, lash.Section(key: "plan", render: code.describe(plan_section)))
     a
 }
 
@@ -465,7 +407,7 @@ fn start(
         }
     }
     if m.access.scope == Propose {
-        for t in ["open_change", "write_files", "propose"] {
+        for t in ["open_change", "apply_patch", "propose"] {
             list.push(mut enabled, string.from(t))
         }
     }
@@ -592,7 +534,7 @@ pub fn status(mut tx: store.Tx, h: Handles, caller: store.Caller) -> Result[Stat
         active: s.active_run,
         waiting: mail_count(mut tx, h) ?=> |_| Storage,
         last: take last,
-        plan: read_plan(tx, h.tables) ?=> |_| Storage,
+        plan: steps(lash.current_plan(tx, h.harness) ?=> |_| Storage),
     ))
 }
 

@@ -516,28 +516,29 @@ test("Project work follows each change only through a call and its own result, a
     ...filler,
     call("o1", "open_change", {name: "menu-search", target: "main"}),   // position 63: its result is on page two
     result("o1", TIP(A) + "4"),
-    call("w1", "write_files", {change: "menu-search", expected: A + ":4", files: [], delete: ["x"]}),
-    result("w1", "saved; the change tip is " + B + ":5"),
+    call("w1", "apply_patch", {patch: "*** Begin Patch\n*** Delete File: x\n*** End Patch"}),
+    result("w1", "saved; the change tip is " + B + ":5\nchange: menu-search\npaths:\nx"),
     call("p1", "propose", {change: "menu-search", expected: B + ":5"}),
     result("p1", "proposal 0"),
     {tag: "Inform", value: "proposal 9"},                                // prose never counts
     result("ghost", "proposal 7"),                                       // a result with no call
-    call("w2", "write_files", {change: "other", expected: A + ":1", files: [], delete: ["y"]}),
-    result("w2", "not saved: another writer moved the change. conflict 3; the tip is " + C + ":2. Read it and write again against that tip."),
-    call("w3", "write_files", {change: "doubtful", expected: A + ":1", files: [], delete: ["y"]}),
+    call("w2", "apply_patch", {patch: "*** Begin Patch\n*** Delete File: x\n*** End Patch"}),
+    result("w2", "not saved: another writer moved the change. conflict 3; the tip is " + C + ":2. Read the change again.\nchange: other"),
+    call("o3", "open_change", {name: "doubtful", target: "main"}), result("o3", A + ":1"),
+    call("w3", "apply_patch", {patch: "*** Begin Patch\n*** Delete File: x\n*** End Patch"}),
     result("w3", "connection lost", "InDoubt"),
   ]}}});
   const row = agents.rows.get("worker");
   await agents.load(row);
   assert.deepEqual(row.work.map(({change, state, tip, proposal, target}) => ({change, state, tip, proposal, target})), [
-    {change: "doubtful", state: "doubt", tip: null, proposal: null, target: null},
+    {change: "doubtful", state: "doubt", tip: {rev: A, generation: "1"}, proposal: null, target: "main"},
     {change: "other", state: "conflict", tip: null, proposal: null, target: null},
     {change: "menu-search", state: "proposed", tip: {rev: B, generation: "5"}, proposal: 0, target: "main"},
   ]);
   // A later save moves the tip, so the earlier proposal no longer describes it.
   const s = manager.agents.get("worker");
-  s.entries.push(call("w4", "write_files", {change: "menu-search", expected: B + ":5", files: [], delete: ["z"]}),
-    result("w4", "saved; the change tip is " + C + ":6"));
+  s.entries.push(call("w4", "apply_patch", {patch: "*** Begin Patch\n*** Delete File: x\n*** End Patch"}),
+    result("w4", "saved; the change tip is " + C + ":6\nchange: menu-search\npaths:\nz"));
   await agents.load(row);
   const menu = row.work.find(c => c.change === "menu-search");
   assert.deepEqual([menu.state, menu.tip, menu.proposal], ["saved", {rev: C, generation: "6"}, null]);

@@ -1,14 +1,12 @@
 const PLAN_ARGS: String =
-    "{\"steps\":[{\"text\":\"read the tree\",\"status\":\"Done\"},{\"text\":\"write the change\",\"status\":\"Active\"}]}"
-
-const PLAN_SHOWN: String = "Plan:\n1. [done] read the tree\n2. [active] write the change"
+    "{\"plan\":[{\"step\":\"read the tree\",\"status\":\"completed\"},{\"step\":\"write the change\",\"status\":\"in_progress\"}]}"
 
 const SEEDED: String = "fn main() {}\n"
 
 const EDITED: String = "fn main() {}\nfn added() {}\n"
 
 // Each round asks for the next step only once the previous tools returned what the
-// Codebase and the plan section must show; any other request is refused.
+// Codebase and the plan receipt must show; any other request is refused.
 fn script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
     let mut prompt = string.new()
     for msg in r.messages {
@@ -34,10 +32,9 @@ fn script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
             }
         }
     }
-    let mut shown = false
     for s in r.system {
-        if s == PLAN_SHOWN {
-            shown = true
+        if string.contains(s, "read the tree") {
+            return Error("plan leaked into instructions")
         }
     }
     let mut calls: List[lash.Call] = list.new()
@@ -46,7 +43,25 @@ fn script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         list.push(mut calls, ask("h1", "read_head", "{\"target\":\"main\"}"))
         return Ok((take calls, ""))
     }
-    if returned(r, "p1") != Some("plan has 2 steps") || !shown {
+    for msg in r.messages {
+        if let ToolResult(id, Failed(why), _) = msg {
+            if id == "p1" || id == "w1" {
+                for cause in [
+                    "invalid arguments",
+                    "agent tool format",
+                    "inside tool exceeded its steps",
+                    "inside tool exceeded its bytes",
+                    "first open a change with open_change",
+                    "unavailable",
+                ] {
+                    if why == cause {
+                        return Error(clone(cause))
+                    }
+                }
+            }
+        }
+    }
+    if returned(r, "p1") != Some("Plan updated") {
         return Error("the plan did not reach the model")
     }
     let Some(opened) = returned(r, "o1") else {
@@ -61,19 +76,24 @@ fn script(r: lash.Request) -> Result[(List[lash.Call], String), String] {
         return Error("the seeded file or the change base did not come back")
     }
     let Some(saved) = returned(r, "w1") else {
-        let files =
-            "[{\"path\":\"src/main.hirsel\",\"text\":\"fn main() {}\\nfn added() {}\\n\",\"executable\":false}]"
         list.push(
             mut calls,
             ask(
                 "w1",
-                "write_files", "{\"change\":\"c1\",\"expected\":\"\(opened)\",\"files\":\(files),\"delete\":[]}",
+                "apply_patch",
+                "{\"patch\":\"*** Begin Patch\\n*** Update File: src/main.hirsel\\n@@\\n fn main() {}\\n+fn added() {}\\n*** End Patch\"}",
             ),
         )
         return Ok((take calls, ""))
     }
-    let Some(tip) = string.strip_prefix(saved, "saved; the change tip is ") else {
+    let Some(receipt) = string.strip_prefix(saved, "saved; the change tip is ") else {
         return Error("the write was not saved")
+    }
+    let Some((tip, detail)) = string.split_once(receipt, "\n") else {
+        return Error("missing edited paths")
+    }
+    if detail != "change: c1\npaths:\nsrc/main.hirsel" {
+        return Error("wrong edited paths")
     }
     let Some(proposal) = returned(r, "q1") else {
         list.push(mut calls, ask("q1", "propose", "{\"change\":\"c1\",\"expected\":\"\(tip)\"}"))
@@ -527,7 +547,7 @@ fn test_codebase_tool_round(
     let h = store.bind_declaration(mut db, Open, schema) ?=> |_| "reopen schema"
     let snap = store.snapshot(db)
     let r = store.reader(db) ?=> |_| "reader"
-    let plan = store.get(r, snap, h.tables.plan, 0u64) ?=> |_| "plan row"
+    let plan = store.get(r, snap, h.harness.task_plan, 0u64) ?=> |_| "plan row"
     let run = store.get(r, snap, h.harness.runs, 0u64) ?=> |_| "run row"
     let Some(done) = run else {
         return Error("no run row")
@@ -722,12 +742,14 @@ fn test_codebase_tool_round(
     let Some(stored) = plan else {
         return Error("no plan was stored")
     }
-    let mut shown = string.new()
-    for step in stored {
-        string.push(mut shown, "\(status_word(step.status)) \(step.text);")
-    }
-    if shown != "done read the tree;active write the change;" {
+    let saved_steps = steps(Some(take stored))
+    if list.len(saved_steps) != 2u64
+        || saved_steps[0].text != "read the tree"
+        || saved_steps[1].text != "write the change" {
         return Error("the stored plan is not the plan the model sent")
+    }
+    let (Done, Active) = (saved_steps[0].status, saved_steps[1].status) else {
+        return Error("wrong plan status")
     }
     if answered != "done: proposal \(proposal)" {
         return Error("the final answer is not the model's")
@@ -883,20 +905,27 @@ fn verify_compiler_inputs(mut repo: Repo) -> Result[(), String] {
     let Error(Refused(_)) = request_at(mut repo, tip.rev, ".", Diagnostics) else {
         return Error("a missing workspace lock was accepted")
     }
-    let w = WriteArgs(
-        change: "inputs",
-        expected: ref_text(tip),
-        files: [
-            FileText(path: "hirsel.hdata", text: clone(declared), executable: false),
-            FileText(path: "hirsel.lock", text: LOCK, executable: false),
-            FileText(path: "lib/hirsel.lock", text: "frozen", executable: false),
-            FileText(path: "notes/🙂", text: "memo", executable: false),
-        ],
-        delete: [],
-    )
-    let _ = write_text(mut repo, take w) ?=> |_| "save compiler inputs"
+    let files: List[
+        FileText,
+    ] = [
+        FileText(path: "hirsel.hdata", text: clone(declared), executable: false),
+        FileText(path: "hirsel.lock", text: LOCK, executable: false),
+        FileText(path: "lib/hirsel.lock", text: "frozen", executable: false),
+        FileText(path: "notes/🙂", text: "memo", executable: false),
+    ]
+    let _ = save_files(mut repo, "inputs", tip, files, []) ?=> |_| "save compiler inputs"
+    let before = read(mut repo, codebase.read_change_entry(), "inputs", "change")
+        ?=> |_| "read competing change"
+    let conflict = save_files(mut repo, "inputs", tip, [], ["src/main.hirsel"])
+        ?=> |_| "guarded conflict"
+    if !string.starts_with(conflict, "not saved: another writer moved the change. conflict ") {
+        return Error("a stale deletion succeeded")
+    }
     let change = read(mut repo, codebase.read_change_entry(), "inputs", "change")
         ?=> |_| "verify save"
+    if change.tip != before.tip {
+        return Error("conflict moved the tip")
+    }
     let rev = view change.tip.rev
     let memo = file_text(mut repo, hex(rev), "notes/🙂") ?=> |_| "UTF-8 lookup"
     assert(memo == "memo")
@@ -912,4 +941,13 @@ fn verify_compiler_inputs(mut repo: Repo) -> Result[(), String] {
         return Error("an invalid workspace lock produced a compiler request")
     }
     Ok(())
+}
+
+@test
+fn read_line_window() {
+    assert(
+        result.unwrap(page_text("a\nb\nc\n", Some(2), Some(2)))
+            == "2: b\nMore lines available. Continue at line 3.",
+    )
+    assert(result.unwrap(page_text("a\nb\nc\n", Some(3), None)) == "3: c\nEnd of file.")
 }

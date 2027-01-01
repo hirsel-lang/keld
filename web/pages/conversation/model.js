@@ -224,6 +224,7 @@ function callArgs(name, payload) {
     const value = JSON.parse(decoder.decode(payload.value));
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     // Keep only the fields needed to identify the result, never file contents.
+    if (name === "apply_patch") return typeof value.patch === "string" ? {} : null;
     if (name === "open_change") return {name: value.name, target: value.target};
     return {change: value.change, expected: value.expected};
   } catch { return null; }
@@ -250,8 +251,14 @@ export function project(position, entry, tools) {
       const ok = outcome?.tag === "Returned" && !shown?.error;
       const text = shown?.text ?? "";
       const row = {...base, role: "tool", name: known?.name ?? String(call ?? "tool"), text, ok};
+      if (known?.name === "apply_patch" && known.args) {
+        known.args.change = ok ? text.split("\n")[1]?.match(/^change: (.+)$/)?.[1] : tools.get(currentChange);
+      }
       const step = known && projectStep(known.name, known.args, outcome?.tag, ok, text);
-      if (step) row.step = step;
+      if (step) {
+        row.step = step;
+        if (step.result === "opened") tools.set(currentChange, step.change);
+      }
       return row;
     }
     case "Note": case "System": return null;
@@ -261,11 +268,12 @@ export function project(position, entry, tools) {
 
 // ---------- project work ----------
 // The session's Codebase tools (agents/session/repo.hirsel) answer fixed text:
-// open_change "REV:GEN", write_files "saved; the change tip is REV:GEN" or
+// open_change "REV:GEN", apply_patch "saved; the change tip is REV:GEN" or
 // "not saved: …", propose "proposal N". A step is read only from a call and its
 // own result, so text the model wrote elsewhere never names a change or tip.
 
-const PROJECT_TOOLS = new Set(["open_change", "write_files", "propose"]);
+const currentChange = Symbol("open change");
+const PROJECT_TOOLS = new Set(["open_change", "apply_patch", "propose"]);
 
 function refText(text) {
   const m = typeof text === "string" ? /^([0-9a-f]{64}):([0-9]+)$/.exec(text) : null;
@@ -285,8 +293,8 @@ export function projectStep(name, args, outcome, ok, text) {
     const tip = refText(text);
     return tip ? {change, kind: name, result: "opened", target: typeof args.target === "string" ? args.target : null, tip} : null;
   }
-  if (name === "write_files") {
-    const tip = refText(/^saved; the change tip is (\S+)$/.exec(text)?.[1]);
+  if (name === "apply_patch") {
+    const tip = refText(/^saved; the change tip is (\S+)\n/.exec(text)?.[1]);
     if (tip) return {change, kind: name, result: "saved", tip};
     return text.startsWith("not saved:") ? {change, kind: name, result: "conflict", detail: text} : null;
   }

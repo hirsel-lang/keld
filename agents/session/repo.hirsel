@@ -8,8 +8,6 @@ const TEXT_MAX: u64 = 262144u64
 
 const WRITE_FILES_MAX: u64 = 64u64
 
-const WRITE_ARGS_MAX: u64 = 1048576u64
-
 const SMALL_ARGS_MAX: u64 = 8192u64
 
 const LISTED_MAX: u64 = 200u64
@@ -161,7 +159,9 @@ type TreeArgs: codec + buildable + send {
 
 type FileArgs: codec + buildable + send {
     rev: String,
-    path: String
+    path: String,
+    start: Option[u64],
+    end: Option[u64]
 }
 
 type HeadArgs: codec + buildable + send {
@@ -183,11 +183,10 @@ type FileText: codec + readable + buildable + send {
     executable: bool
 }
 
-type WriteArgs: codec + readable + buildable + send {
-    change: String,
-    expected: String,
-    files: List[FileText],
-    delete: List[String]
+pub type WorkingChange: codec + send {
+    store: store.StoreId,
+    name: String,
+    tip: codebase.Ref
 }
 
 type ProposeArgs: codec + buildable + send {
@@ -427,11 +426,11 @@ fn before_path(path: String) -> Option[String] {
     }
 }
 
-fn find_entry(
+fn lookup_entry(
     mut r: Repo,
     rev: codebase.Digest,
     path: String,
-) -> Result[codebase.Entry, lash.Fault] {
+) -> Result[Option[codebase.Entry], lash.Fault] {
     let mut after = before_path(path)
     let mut seen = 0u64
     loop {
@@ -443,10 +442,10 @@ fn find_entry(
         )?
         for e in listing.entries {
             if e.path == path {
-                return Ok(clone(e))
+                return Ok(Some(clone(e)))
             }
             if string.as_bytes(e.path) > string.as_bytes(path) {
-                return Error(BadArgs("no such path: \(path)"))
+                return Ok(None)
             }
         }
         seen += list.len(listing.entries)
@@ -455,9 +454,20 @@ fn find_entry(
                 after = Some(take n)
             },
             Some(_) => return Error(TooLarge),
-            None => return Error(BadArgs("no such path: \(path)")),
+            None => return Ok(None),
         }
     }
+}
+
+fn find_entry(
+    mut r: Repo,
+    rev: codebase.Digest,
+    path: String,
+) -> Result[codebase.Entry, lash.Fault] {
+    let Some(take e) = lookup_entry(mut r, rev, path)? else {
+        return Error(BadArgs("no such path: \(path)"))
+    }
+    Ok(take e)
 }
 
 fn file_text(mut r: Repo, rev: String, path: String) -> Result[String, lash.Fault] {
@@ -489,13 +499,58 @@ fn entry_bytes(mut r: Repo, e: codebase.Entry) -> Result[Bytes, lash.Fault] {
     Ok(take data)
 }
 
+fn page_text(text: String, start: Option[u64], end: Option[u64]) -> Result[String, lash.Fault] {
+    if start == None && end == None && string.byte_len(text) <= lash.INLINE_LIMIT {
+        return Ok(clone(text))
+    }
+    let first = match start {
+        Some(n) => n,
+        None => 1u64
+    }
+    let last = match end {
+        Some(n) => n,
+        None => int.saturating_add(first, 199u64)
+    }
+    if first == 0u64 || last < first {
+        return Error(BadArgs("use a 1-based inclusive line range"))
+    }
+    let mut line = 1u64
+    let mut at = 0u64
+    let mut out = string.new()
+    while let Some((s, next)) = string.next_line(text, at) {
+        if line >= first {
+            if line > last
+                || string.byte_len(out) + string.byte_len(s) + 128u64 > lash.INLINE_LIMIT {
+                if line == first {
+                    return Error(TooLarge)
+                }
+                string.push(mut out, "More lines available. Continue at line \(line).")
+                return Ok(take out)
+            }
+            string.push(mut out, "\(line): \(s)\n")
+        }
+        line += 1u64
+        at = next
+    }
+    string.push(mut out, "End of file.")
+    Ok(take out)
+}
+
 fn read_file(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] {
-    let parsed: FileArgs = args(raw, SMALL_ARGS_MAX, "expected {\"rev\":hex,\"path\":string}")?
-    let FileArgs(rev: take rev, path: take path) = take parsed
+    let input: FileArgs = args(
+        raw,
+        SMALL_ARGS_MAX,
+        "expected rev, path and optional start/end lines",
+    )?
+    let rev = digest_arg(input.rev)?
     let mut r = connect(g)?
-    let text = file_text(mut r, rev, path)
+    let data = match find_entry(mut r, rev, input.path) {
+        Ok(e) => entry_bytes(mut r, e),
+        Error(take why) => Error(take why),
+    }
     close(take r)
-    Ok(string.into_bytes(text?))
+    let text = string.from_utf8(data?) ?=> |_| Refused("binary file")
+    Ok(string.into_bytes(page_text(text, input.start, input.end)?))
 }
 
 fn read_head(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] {
@@ -585,61 +640,223 @@ fn upload(mut r: Repo, files: List[FileText]) -> Result[List[codebase.Digest], l
     Ok(take digests)
 }
 
-fn write_text(mut r: Repo, take w: WriteArgs) -> Result[String, lash.Fault] {
-    let expected = ref_arg(w.expected)?
-    let digests = upload(mut r, w.files)?
-    let mut edits: List[codebase.Edit] = list.with_capacity(list.len(w.files) + list.len(w.delete))
-    for i in 0u64 .. list.len(w.files) {
-        let f = view w.files[i]
+fn remember_change(
+    mut tx: store.Tx,
+    h: lash.Handles,
+    t: Tables,
+    pos: u64,
+    entry: lash.Entry,
+) -> Result[(), lash.Fault] {
+    let ToolResult(id, Returned(Inline(raw)), _) = view entry else {
+        return Ok(())
+    }
+    let Some(s) = store.fetch(tx, h.session, 0u64) ?=> |_| Unavailable else {
+        return Ok(())
+    }
+    let Some(run) = s.active_run else {
+        return Ok(())
+    }
+    let Some(row) = store.fetch(tx, t.repo, run) ?=> |_| Unavailable else {
+        return Ok(())
+    }
+    let Some(project) = view row.access.project else {
+        return Ok(())
+    }
+    let mut at = pos
+    while at > s.frame {
+        at -= 1u64
+        let Some(Assistant(answer)) = lash.entry_in(tx, h, at) ?=> |_| Unavailable else {
+            continue
+        }
+        for c in answer.calls {
+            if c.id != id {
+                continue
+            }
+            let Inline(input) = view c.args else {
+                return Ok(())
+            }
+            let Some(text) = string.view_utf8(raw) else {
+                return Ok(())
+            }
+            let active = if c.name == "open_change" {
+                let open: OpenArgs = args(input, SMALL_ARGS_MAX, "open_change")?
+                WorkingChange(store: row.store, name: clone(open.name), tip: ref_arg(text)?)
+            } else if c.name == "apply_patch" || c.name == "read_change" {
+                let Some(
+                    take prev,
+                ) = store.fetch(tx, t.current, project.url) ?=> |_| Unavailable else {
+                    return Ok(())
+                }
+                if prev.store != row.store {
+                    return Ok(())
+                }
+                let mut next = take prev
+                if c.name == "apply_patch" {
+                    let Some(saved) = string.strip_prefix(text, "saved; the change tip is ") else {
+                        return Ok(())
+                    }
+                    let Some((tip, _)) = string.next_line(saved, 0u64) else {
+                        return Ok(())
+                    }
+                    next.tip = ref_arg(tip)?
+                } else {
+                    let request: ChangeArgs = args(input, SMALL_ARGS_MAX, "read_change")?
+                    if request.name != next.name {
+                        return Ok(())
+                    }
+                    let Some((_, rest)) = string.split_once(text, "\ntip: ") else {
+                        return Ok(())
+                    }
+                    let Some((tip, _)) = string.next_line(rest, 0u64) else {
+                        return Ok(())
+                    }
+                    next.tip = ref_arg(tip)?
+                }
+                take next
+            } else {
+                return Ok(())
+            }
+            store.put(mut tx, t.current, clone(project.url), active) ?=> |_| Unavailable
+            return Ok(())
+        }
+        break
+    }
+    Ok(())
+}
+
+fn source_file(
+    mut r: Repo,
+    rev: codebase.Digest,
+    path: String,
+) -> Result[Option[lash.FileContent], lash.Fault] {
+    if !codebase.valid_path(path) {
+        return Error(BadArgs("invalid path: \(path)"))
+    }
+    let Some(entry) = lookup_entry(mut r, rev, path)? else {
+        return Ok(None)
+    }
+    let executable = match entry.kind {
+        Regular => false,
+        Executable => true,
+        Symlink => return Error(Refused("cannot edit symlink \(path)")),
+    }
+    let text = string.from_utf8(entry_bytes(mut r, entry)?) ?=> |_| Refused("binary file: \(path)")
+    Ok(Some(lash.FileContent(text: take text, executable)))
+}
+
+fn save_files(
+    mut r: Repo,
+    name: String,
+    expected: codebase.Ref,
+    files: List[FileText],
+    delete: List[String],
+) -> Result[String, lash.Fault] {
+    if list.len(files) > WRITE_FILES_MAX
+        || list.len(files) + list.len(delete) > codebase.EDITS_MAX {
+        return Error(TooLarge)
+    }
+    let digests = upload(mut r, files)?
+    let mut edits: List[codebase.Edit] = []
+    let mut paths = string.new()
+    for i in 0u64 .. list.len(files) {
+        let f = view files[i]
         let kind: codebase.Kind = if f.executable {
             Executable
         } else {
             Regular
         }
         list.push(mut edits, Put(path: clone(f.path), kind, file: clone(digests[i])))
+        string.push(mut paths, "\n\(f.path)")
     }
-    for p in w.delete {
+    for p in delete {
         list.push(mut edits, Delete(path: clone(p)))
+        string.push(mut paths, "\n\(p)")
+    }
+    if string.byte_len(paths) > lash.INLINE_LIMIT - 512u64 {
+        return Error(TooLarge)
     }
     let wrote = call(
         mut r,
         codebase.write_entry(),
-        codebase.Write(change: clone(w.change), expected, onto: None, edits: take edits),
+        codebase.Write(
+            change: clone(name),
+            expected: clone(expected),
+            onto: None,
+            edits: take edits,
+        ),
     )?
     match take wrote {
-        Saved(tip) => Ok("saved; the change tip is \(ref_text(tip))"),
+        Saved(
+            tip,
+        ) => Ok("saved; the change tip is \(ref_text(tip))\nchange: \(name)\npaths:\(paths)"),
         Competing(
             c,
         ) => Ok(
-            "not saved: another writer moved the change. conflict \(c.id); the tip is \(ref_text(c.current)). Read it and write again against that tip.",
+            "not saved: another writer moved the change. conflict \(c.id); the tip is \(ref_text(c.current)). Read the change again.\nchange: \(name)",
         ),
     }
 }
 
-fn write_files(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] {
-    let w: WriteArgs = args(
-        raw,
-        WRITE_ARGS_MAX,
-        "expected {\"change\":string,\"expected\":\"REV:GEN\",\"files\":[{\"path\":string,\"text\":string,\"executable\":bool}],\"delete\":[path]}",
+fn patch_change(
+    mut r: Repo,
+    active: WorkingChange,
+    patch: lash.FilePatch,
+) -> Result[String, lash.Fault] {
+    let change = read(mut r, codebase.read_change_entry(), clone(active.name), "change")?
+    if change.tip != active.tip {
+        return Ok(
+            "not saved: conflict, the change moved to \(ref_text(change.tip)). Read the change again.\nchange: \(active.name)",
+        )
+    }
+    let edits = lash.apply_files(
+        patch,
+        fn(path: String) -> Result[Option[lash.FileContent], lash.Fault] {
+            source_file(mut r, change.tip.rev, path)
+        },
     )?
-    let edits = list.len(w.files) + list.len(w.delete)
-    if list.len(w.files) > WRITE_FILES_MAX || edits == 0u64 || edits > codebase.EDITS_MAX {
-        return Error(BadArgs("a write has 1 to 256 edits and at most 64 files"))
-    }
-    for f in w.files {
-        if !codebase.valid_path(f.path) {
-            return Error(BadArgs("invalid path: \(f.path)"))
+    let mut files: List[FileText] = []
+    let mut delete: List[String] = []
+    for edit in edits {
+        if let Some(content) = view edit.content {
+            list.push(
+                mut files,
+                FileText(
+                    path: clone(edit.path),
+                    text: clone(content.text),
+                    executable: content.executable,
+                ),
+            )
+        } else {
+            list.push(mut delete, clone(edit.path))
         }
     }
-    for p in w.delete {
-        if !codebase.valid_path(p) {
-            return Error(BadArgs("invalid path: \(p)"))
-        }
+    save_files(mut r, active.name, change.tip, files, delete)
+}
+
+fn apply_patch(g: Grants, take patch: lash.FilePatch) -> Result[Bytes, lash.Fault] {
+    let a = access(g)?
+    if a.scope != Propose {
+        return Error(Refused("proposal access required"))
     }
-    let mut r = connect(g)?
-    let saved = write_text(mut r, take w)
+    let Some(project) = view a.project else {
+        return Error(Refused("no project"))
+    }
+    let Some(ctx) = view g.context else {
+        return Error(Unavailable)
+    }
+    let (reader, snap) = runner.trigger_snapshot(ctx) ?=> |_| Unavailable
+    let Some(
+        active,
+    ) = store.get(reader, snap, g.handles.tables.current, project.url) ?=> |_| Unavailable else {
+        return Error(Refused("first open a change with open_change"))
+    }
+    if active.store != store.snapshot_identity(snap) {
+        return Error(Refused("first open your own change"))
+    }
+    let mut r = project_link(g, a)?
+    let result = patch_change(mut r, active, patch)
     close(take r)
-    Ok(string.into_bytes(saved?))
+    Ok(string.into_bytes(result?))
 }
 
 fn propose(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] {
@@ -689,7 +906,7 @@ pub fn tools(mut a: lash.Agent[Grants, Tables]) {
         mut a.tools,
         lash.outside(
             "read_file",
-            "returns the text of one file at a revision", "{\"type\":\"object\",\"properties\":{\"rev\":\(REV),\"path\":{\"type\":\"string\"}},\"required\":[\"rev\",\"path\"],\"additionalProperties\":false}",
+            "Read a file at a revision. Optional start and end are inclusive line numbers starting at 1. Large files return a page.", "{\"type\":\"object\",\"properties\":{\"rev\":\(REV),\"path\":{\"type\":\"string\"},\"start\":{\"type\":\"integer\",\"minimum\":1},\"end\":{\"type\":\"integer\",\"minimum\":1}},\"required\":[\"rev\",\"path\"],\"additionalProperties\":false}",
             Repeatable(3u64),
             code.describe(read_file),
         ),
@@ -712,15 +929,6 @@ pub fn tools(mut a: lash.Agent[Grants, Tables]) {
             "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"target\":{\"type\":\"string\"}},\"required\":[\"name\",\"target\"],\"additionalProperties\":false}",
             Once,
             code.describe(open_change),
-        ),
-    )
-    list.push(
-        mut a.tools,
-        lash.outside(
-            "write_files",
-            "writes whole files and deletes paths in your change, guarded on its current tip; returns the new tip", "{\"type\":\"object\",\"properties\":{\"change\":{\"type\":\"string\"},\"expected\":\(REF),\"files\":{\"type\":\"array\",\"maxItems\":64,\"items\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"text\":{\"type\":\"string\"},\"executable\":{\"type\":\"boolean\"}},\"required\":[\"path\",\"text\",\"executable\"],\"additionalProperties\":false}},\"delete\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"change\",\"expected\",\"files\",\"delete\"],\"additionalProperties\":false}",
-            Once,
-            code.describe(write_files),
         ),
     )
     list.push(

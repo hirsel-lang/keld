@@ -210,20 +210,20 @@ charge automatically.
 
 ## Agent tools
 
-- `update_plan` (Inside): replaces the session's plan with
-  `{"steps":[{"text": "...", "status": "Pending"|"Active"|"Done"}]}` (at most 32 steps,
-  512 bytes each). The plan is rendered into the system prompt before every request and
-  answered by `status`.
+- *update_plan* records an optional explanation and a list of steps in Lash.
+  Each step has text in *step* and a status of pending, in_progress or completed.
+  The status endpoint keeps the Pending, Active and Done representation. No plan section enters the prompt.
 
 - Codebase tools for a permitted project turn:
   - `read_head{target}` answers `REV:GEN` for a target such as `main`.
   - `read_tree{rev, after}` lists one page of a revision's paths. Pass the last path as
     `after` for the next page.
-  - `read_file{rev, path}` answers one file's text.
+  - `read_file{rev, path, start?, end?}` answers one file's text or a 1-based inclusive range. Large responses indicate the next line.
   - `read_change{name}` answers a change's target, base, tip and state.
   - `open_change{name, target}` opens a change and answers its starting tip.
-  - `write_files{change, expected, files, delete}` writes whole files (at most 64) and
-    deletes paths, guarded on the tip `expected`, and answers the new tip.
+  - *apply_patch* takes a single patch string and applies exact hunks to the agent's open change.
+    A patch can add, update, move and delete files in one guarded write. If the observed tip
+    moved or any hunk fails, nothing is saved. Read the change and its files before trying again.
   - `propose{change, expected}` proposes the change for the owner to land and answers
     the proposal id.
 
