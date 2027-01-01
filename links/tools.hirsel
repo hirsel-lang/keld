@@ -70,6 +70,7 @@ pub fn invoke(
     g: Link,
     codebase: places.Places,
     author: String,
+    draft: String,
     name: String,
     data: String,
 ) -> Result[String, String] {
@@ -124,8 +125,11 @@ pub fn invoke(
         } else if name == "deployment" {
             q.op = "deployment"
         } else if name != "read_head" {
-            q.op = "definition"
-            q.change = clone(name)
+            if draft == "" {
+                return Error("Open a change first")
+            }
+            q.op = "definition/\(name)"
+            q.change = clone(draft)
             q.text = clone(data)
         }
         source(g, codebase, take q)
@@ -174,33 +178,6 @@ fn patch_error(take e: lash.Fault) -> String {
         return string.from(clone(text))
     }
     string.from("Could not read the file at this tip")
-}
-
-pub fn patch_draft(
-    g: Link,
-    codebase: places.Places,
-    author: String,
-    patch: lash.FilePatch,
-) -> Result[String, String] {
-    let draft = source(
-        g,
-        codebase,
-        contract.main.Request(
-            op: "working",
-            author: clone(author),
-            change: "",
-            expected: 0,
-            base: 0,
-            text: "",
-            files: [],
-        ),
-    )?
-    region r {
-        let result = std.json.parse(r, draft) ?=> |_| "Invalid draft"
-        let name = std.json.text_field(result, "name") ?=> |_| "Missing draft name"
-        let tip = std.json.u64_field(result, "edition") ?=> |_| "Missing draft tip"
-        apply(g, codebase, author, name, tip, patch)
-    }
 }
 
 pub fn apply(

@@ -3,6 +3,7 @@ type Handles: shareable + send {
 }
 
 type HubApp: send {
+    draft: Latest[String],
     codebase: places.Places,
     net: Net,
     random: Random,
@@ -36,6 +37,7 @@ fn place(mut reg: runner.Registry[(), Handles]) -> Result[(), runner.RegisterErr
 
 fn hub_connect(seed: HubApp) -> HubApp {
     HubApp(
+        draft: latest.handle(seed.draft),
         agents: seed.agents,
         accounts: seed.accounts,
         codebase: seed.codebase,
@@ -335,6 +337,7 @@ fn serve(
         HubInputs(
             errors,
             app: HubApp(
+                draft: latest.new(arc.new(string.new())),
                 codebase,
                 net,
                 web,

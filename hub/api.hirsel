@@ -91,7 +91,7 @@ fn action(g: HubApp, name: String, data: String) -> Result[String, String] {
         return Ok(mcp.rpc.encode_object(fields))
     }
     let link = link(g)
-    links.main.invoke(link, g.codebase, "owner", name, data)
+    links.main.invoke(link, g.codebase, "owner", "", name, data)
 }
 
 fn api(g: HubApp, input: String) -> Result[String, String] {

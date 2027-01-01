@@ -1,6 +1,7 @@
 type Handles: shareable + send {
     harness: lash.Handles,
     feedback: store.Table[u64, String],
+    working: store.Table[u64, (String, u64)]
 }
 
 type Grants: send {
@@ -15,8 +16,13 @@ type Grants: send {
 
 fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
     let harness = lash.declare_tables(mut d)?
+    let saved: store.TableDecl[u64, (String, u64)] = store.declare_table(mut d, "agent.change")?
     let reports: store.TableDecl[u64, String] = store.declare_table(mut d, "agent.deploy")?
-    Ok(Handles(feedback: store.finish(mut d, take reports)?, harness: take harness))
+    Ok(Handles(
+        feedback: store.finish(mut d, take reports)?,
+        harness: take harness,
+        working: store.finish(mut d, take saved)?,
+    ))
 }
 
 fn harness(h: Handles) -> lash.Handles {
@@ -82,23 +88,119 @@ fn run_tool(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] {
     let data = string.from_utf8(take raw) ?=> |_| BadArgs("expected JSON")
     let identity = lash.launched_identity(g.child)
     let author = string.view_utf8(identity.session) ?=> |_| Unavailable
-    let value = links.main.invoke(link, source, "agent/\(author)", c.name, data)
+    let saved = store.get(reader, snap, g.h.working, 0u64) ?=> |_| Unavailable
+    let draft = match view saved {
+        Some((name, _)) => clone(name),
+        None => ""
+    }
+    let value = links.main.invoke(link, source, "agent/\(author)", draft, c.name, data)
         ?=> |why| BadArgs(clone(why))
     Ok(string.into_bytes(take value))
 }
 
 fn apply_patch(g: Grants, take patch: lash.FilePatch) -> Result[Bytes, lash.Fault] {
+    let Some(ctx) = view g.ctx else {
+        return Error(Unavailable)
+    }
     let Some(link) = view g.link else {
         return Error(Unavailable)
     }
     let Some(source) = g.codebase else {
         return Error(Unavailable)
     }
-    let identity = lash.launched_identity(g.child)
-    let author = string.view_utf8(identity.session) ?=> |_| Unavailable
-    let value = links.main.patch_draft(link, source, "agent/\(author)", patch)
+    let (reader, snap) = runner.trigger_snapshot(ctx) ?=> |_| Unavailable
+    let Some((name, tip)) = store.get(reader, snap, g.h.working, 0u64) ?=> |_| Unavailable else {
+        return Error(Refused("Open a change first"))
+    }
+    let value = links.main.apply(link, source, "agent", name, tip, patch)
         ?=> |why| BadArgs(clone(why))
     Ok(string.into_bytes(take value))
+}
+
+fn remember(
+    mut tx: store.Tx,
+    h: lash.Handles,
+    t: Handles,
+    pos: u64,
+    entry: lash.Entry,
+) -> Result[(), lash.Fault] {
+    let ToolResult(id, Returned(Inline(raw)), _) = view entry else {
+        return Ok(())
+    }
+    let Some(session) = store.fetch(tx, h.session, 0u64) ?=> |_| Unavailable else {
+        return Ok(())
+    }
+    let mut at = pos
+    while at > session.frame {
+        at -= 1u64
+        let Some(Assistant(answer)) = lash.entry_in(tx, h, at) ?=> |_| Unavailable else {
+            continue
+        }
+        for c in answer.calls {
+            if c.id != id {
+                continue
+            }
+            let Inline(args) = view c.args else {
+                return Ok(())
+            }
+            if c.name == "edit" {
+                let Some((name, _)) = store.fetch(tx, t.working, 0u64) ?=> |_| Unavailable else {
+                    return Ok(())
+                }
+                let Some(text) = string.view_utf8(raw) else {
+                    return Ok(())
+                }
+                let Some(saved) = string.strip_prefix(text, "Saved edition ") else {
+                    return Ok(())
+                }
+                let Some((number, _)) = string.split_once(saved, ".") else {
+                    return Ok(())
+                }
+                let Ok(tip) = std.int.parse_uint(number, 10u32) else {
+                    return Ok(())
+                }
+                store.put(mut tx, t.working, 0u64, (name, tip)) ?=> |_| Unavailable
+                return Ok(())
+            }
+            if c.name != "open_change" && c.name != "apply_patch" && c.name != "read_change" {
+                return Ok(())
+            }
+            region r {
+                let Some(text) = string.view_utf8(raw) else {
+                    return Ok(())
+                }
+                let data = std.json.parse(r, text) ?=> |_| Unavailable
+                let before = store.fetch(tx, t.working, 0u64) ?=> |_| Unavailable
+                let name = if c.name == "apply_patch" {
+                    let Some((name, _)) = view before else {
+                        return Ok(())
+                    }
+                    clone(name)
+                } else {
+                    let Some(input) = string.view_utf8(args) else {
+                        return Ok(())
+                    }
+                    let doc = std.json.parse(r, input) ?=> |_| Unavailable
+                    std.json.text_field(doc, "name") ?=> |_| Unavailable
+                }
+                let path = if c.name == "read_change" {
+                    "/tip/edition"
+                } else {
+                    "/edition"
+                }
+                let Some(value) = std.json.pointer(data, path) else {
+                    return Ok(())
+                }
+                let Some(tip) = std.json.as_u64(value) else {
+                    return Ok(())
+                }
+                store.put(mut tx, t.working, 0u64, (name, tip)) ?=> |_| Unavailable
+                return Ok(())
+            }
+        }
+        break
+    }
+    Ok(())
 }
 
 fn agent(
@@ -119,6 +221,7 @@ fn agent(
         ),
     )
     lash.add_base_tools(mut a, Some(code.describe(apply_patch)), None, None, None)
+    list.push(mut a.reactions, lash.After(name: "working change", run: code.describe(remember)))
     for tool in links.main.tools() {
         let retry: lash.Repeat = if tool.writes {
             Once
@@ -288,7 +391,7 @@ fn place(mut reg: runner.Registry[Grants, Handles]) -> Result[(), runner.Registe
         code.describe(settle),
         harness,
         8388608u64,
-        33554432u64,
+        134217728u64,
     )?
     runner.transact_recovered(mut reg, code.describe(initialize), 8388608u64, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut reg, code.describe(report), 8388608u64, runner.DEFAULT_STEPS)?

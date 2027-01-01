@@ -21,7 +21,7 @@ codex -c "mcp_servers.keld.url='$KELD_URL/mcp'"
 
 With a password, export its base64-encoded UTF-8 bytes as `KELD_PASSWORD` and add `-c 'mcp_servers.keld.bearer_token_env_var="KELD_PASSWORD"'`. Other Streamable HTTP clients use the same endpoint and optional bearer token. Use `agents`, `talk` and `conversation` to work with an agent. For direct edits use `read_head`, `read_tree`, `read_file`, `open_change`, `apply_patch` and `land`. Use the saved edition as the next expected tip.
 
-`open_change` and `read_change` select the draft for `find`, `read` and `edit`. Each agent has its own selection. MCP clients share one selection for the installation, separate from the page. Use `find` by name, exact text or regex, then `read` for current text and versions. Send those versions with the edits. An old version returns the current reading. File patches and definition edits save to the same draft. Use its edition as `rev` to read the saved file. A conflict leaves main intact. Call `deployment` to inspect activation.
+`open_change` and `read_change` select the draft for `find`, `read` and `edit`. Each agent has its own selection. MCP clients share a selection until the Hub restarts. Use `read_change` to resume after deployment. Use `find` by name, exact text or regex, then `read` for current text and versions. Send those versions with the edits. An old version returns the current reading. File patches and definition edits save to the same draft. Use its edition as `rev` to read the saved file. A conflict leaves main intact. Call `deployment` to inspect activation.
 
 ## Back up source to GitHub
 

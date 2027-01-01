@@ -56,7 +56,14 @@ fn invoke(g: HubApp, params: mcp.rpc.Fields) -> Result[String, String] {
     if name == "agents" || name == "talk" || name == "conversation" {
         return action(g, name, raw)
     }
-    links.main.invoke(link(g), g.codebase, "mcp", name, raw)
+    let draft = latest.read(g.draft)
+    let reply = links.main.invoke(link(g), g.codebase, "mcp", draft, name, raw)?
+    if name == "open_change" || name == "read_change" {
+        let fields = mcp.rpc.object(raw) ?=> |_| "expected arguments"
+        let selection = mcp.rpc.field_text(fields, "name") ?=> |_| "expected name"
+        latest.publish(g.draft, arc.new(take selection))
+    }
+    Ok(take reply)
 }
 
 fn rpc(g: HubApp, raw: String) -> Option[String] {
