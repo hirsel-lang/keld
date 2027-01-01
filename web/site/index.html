@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keld</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<body>
+<main id="login"><form id="unlock"><div class="brand"><b>K</b>Keld</div><h1>Open your workspace</h1>
+<label>Keld key<input name="key" type="password" autocomplete="current-password" required></label>
+<button class="primary">Sign in</button></form></main>
+<div id="workspace" hidden>
+<aside><div class="brand"><b>K</b>Keld</div>
+<nav><button data-show="agents">Agents</button><button data-show="source">Codebase</button><button data-show="analysis">Analysis</button><button data-show="deployments">Deployments</button><button data-show="accounts">Accounts</button></nav>
+<footer><span id="live"></span><button id="leave">Sign out</button></footer></aside>
+<main id="content">
+<section id="agents"><h1>Agents</h1>
+<div class="row"><input aria-label="Agent name" id="agent" list="agentsList" value="keld"><datalist id="agentsList"></datalist>
+<select id="models" aria-label="ChatGPT model"></select><button id="load">Open</button></div>
+<p id="connect" hidden>Connect ChatGPT in Accounts to start a conversation.</p>
+<ol id="plan"></ol><div id="events"></div>
+<form id="prompt"><textarea id="message" rows="3" placeholder="What should change?" required></textarea>
+<div class="row"><small>Changes land directly on main.</small><button class="primary" id="send">Send</button></div></form></section>
+<section id="source" hidden><h1>Codebase</h1>
+<div class="row"><strong id="tip"></strong><button id="reload">Refresh main</button></div>
+<label>Source file<select id="files"></select></label><pre id="file"></pre>
+<h2>Apply a change</h2><form id="edit"><label>Patch<textarea spellcheck="false" id="patch" rows="9" required placeholder="*** Begin Patch"></textarea></label>
+<label>Summary<input id="summary" required></label><button class="primary">Apply and land</button></form>
+<p id="landed"></p></section>
+<section id="analysis" hidden><h1>Analysis</h1><p>Inspect a snapshot of main using the installed compiler.</p>
+<form id="query"><div class="row"><select id="kind" aria-label="Query"><option>Diagnostics</option><option>References</option><option>Dependents</option><option>Authority</option></select>
+<input id="symbol" placeholder="Symbol name"><button class="primary">Run</button></div></form><pre id="result"></pre></section>
+<section id="deployments" hidden><div class="row"><h1>Deployments</h1><button id="refresh">Refresh</button></div>
+<article><h2>Installation</h2><pre id="release"></pre></article><article><h2>Upstream</h2><p id="upstream"></p></article><article><h2>Backup</h2><p id="backup"></p></article></section>
+<section id="accounts" hidden><h1>Accounts</h1><p>Connections are shared by all your agents.</p>
+<article><h2>ChatGPT</h2><p id="chatStatus"></p><div class="row"><button id="chat" class="primary">Continue with ChatGPT</button><button id="pause">Pause</button></div>
+<form id="paste" hidden><p><a id="signin" target="_blank" rel="noreferrer">Open ChatGPT sign-in ↗</a></p>
+<p>After signing in, your browser will try a local page. If it cannot connect, copy the complete address from that tab and paste it here within five minutes.</p>
+<label>Callback link<input id="link" type="password" autocomplete="off" required></label><button>Connect</button></form></article>
+<article><h2>GitHub backup</h2><p id="githubStatus"></p>
+<div id="githubSettings"><label>GitHub App client ID<input id="client" placeholder="Iv1.…"></label><button id="saveClient">Save client ID</button></div>
+<div class="row"><button id="github">Connect GitHub</button><button id="choose" hidden>Choose repository</button><button id="retry" hidden>Back up now</button></div>
+<div id="device" hidden><p>Enter <strong id="code"></strong> at <a href="https://github.com/login/device" target="_blank" rel="noreferrer">GitHub ↗</a></p><button id="finish">I’ve authorized Keld</button></div>
+<form id="repositories" hidden><label>Dedicated backup repository<select id="repos" required></select></label>
+<p>Each landing replaces the branch contents with the full source tree. Commit history stays intact.</p>
+<label id="publicLabel" hidden><input type="checkbox" id="public"> Publish my source in this public repository</label><button>Use this repository</button></form>
+</article></section>
+</main></div><div id="notice" role="alert" hidden></div></body></html>

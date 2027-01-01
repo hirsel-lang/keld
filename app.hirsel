@@ -1,24 +1,4 @@
 pub fn compose() -> List[app.Decl] {
-    let hub = app.program("hub", "os/hub")
-    let apps = app.configuration("apps")
-    let hub_site = http.serving(http.origin_site(app.origin("hub"), hub), app.HttpAndWire)
-    let apps_site = http.serving(http.suffix_site(app.suffix("apps"), apps), app.WireOnly)
-    [
-        app.host(hub),
-        http.publish(hub_site),
-        app.assets(hub, "web", "out/pages"),
-        app.memory(hub, 1610612736u64),
-        app.create(hub, apps, 8u64),
-        app.manage(
-            hub,
-            apps,
-            [app.List, app.Remove, app.Upgrade, app.Status, app.Control, app.Link],
-        ),
-        app.publish(hub, apps, 16u64),
-        app.rooms(apps, [app.Packed]),
-        app.memory(apps, 1610612736u64),
-        app.grants(apps, ["Dir(\".\")", "Clock", "Random", "Tasks", "Args", "Seed"]),
-        app.wake(apps),
-        http.publish(apps_site),
-    ]
+    let keld = app.program("keld", "engine")
+    [app.entry(keld), app.default(keld)]
 }

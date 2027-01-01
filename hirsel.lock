@@ -18,7 +18,7 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "dev/analysis/lib",
             ),
-            edges: ["runner@1", "std@1", "store@1"],
+            edges: ["std@1"],
         )),
         ("hirsel.ai/analysis_engine@1", LockRow(
             kind: Member(
@@ -26,14 +26,6 @@ pkg_v1.Lock(
                 dir: "dev/analysis/engine",
             ),
             edges: ["hirsel.ai/analysis@1", "std@1", "workspace_analysis@1"],
-        )),
-        ("hirsel.ai/assets@1", LockRow(
-            kind: Published(
-                version: "1.8.0",
-                root: "sha256:f5da0c519afbcc12c50f54996ca097aef4084dd4241a01f3c4681bb14fd367b4",
-                source: Git(url: "https://github.com/hirsel-lang/assets", rev: "d0043cefc27896cf1d28b21171475d5522896398"),
-            ),
-            edges: ["hirsel.ai/mime@1", "std@1"],
         )),
         ("hirsel.ai/aws_sigv4@1", LockRow(
             kind: Published(
@@ -91,13 +83,6 @@ pkg_v1.Lock(
             ),
             edges: ["std@1"],
         )),
-        ("hirsel.ai/inference@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "accounts/lib",
-            ),
-            edges: ["hirsel.ai/lash@2", "runner@1", "std@1", "store@1"],
-        )),
         ("hirsel.ai/json_value@1", LockRow(
             kind: Published(
                 version: "1.0.4",
@@ -117,8 +102,8 @@ pkg_v1.Lock(
         ("hirsel.ai/lash@2", LockRow(
             kind: Published(
                 version: "2.0.0",
-                root: "sha256:68e83ec500d8e1b1fd2af5f7c752e4f1dde9331977b0813cb319fce24c4360ab",
-                source: Git(url: "https://github.com/hirsel-lang/lash", rev: "a234d6bb4917c5ff86c36b37bc318dad4e2c061a", dir: Some("harness")),
+                root: "sha256:581b2dd5f24bc15c75d4f3146c7194d197d7c4073542d85e3b5e9b9321165d1a",
+                source: Git(url: "https://github.com/hirsel-lang/lash", rev: "94e6a0e704bd956ec1d2796f3a26d349798b92b6", dir: Some("harness")),
             ),
             edges: ["fleet_resources@1", "hirsel.ai/jsonschema@1", "hirsel.ai/mcp@2", "hirsel.ai/s3@2", "hirsel.ai/search@1", "platform@1", "runner@1", "std@1", "store@1"],
         )),
@@ -129,14 +114,6 @@ pkg_v1.Lock(
                 source: Via("hirsel.ai/lash@2"),
             ),
             edges: ["hirsel.ai/bitpack@1", "hirsel.ai/json_value@1", "runner@1", "std@1", "store@1"],
-        )),
-        ("hirsel.ai/mime@1", LockRow(
-            kind: Published(
-                version: "1.0.2",
-                root: "sha256:01014244059e875052fdc3eaf3bef9f38d8bdf22b3343affde7f6469bd6c1465",
-                source: Via("hirsel.ai/assets@1"),
-            ),
-            edges: ["std@1"],
         )),
         ("hirsel.ai/multipath@1", LockRow(
             kind: Published(
@@ -233,40 +210,12 @@ pkg_v1.Lock(
             ),
             edges: ["runner@1", "std@1", "store@1"],
         )),
-        ("keld.hirsel.ai/codebase@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "dev/codebase/lib",
-            ),
-            edges: ["hirsel.ai/codebase@0", "hirsel.ai/source_tree@1", "runner@1", "std@1", "store@1"],
-        )),
         ("keld.hirsel.ai/mosaic@1", LockRow(
             kind: Member(
                 version: "1.0.0",
                 dir: "mosaic/place",
             ),
             edges: ["keld.hirsel.ai/access@1", "runner@1", "std@1", "store@1"],
-        )),
-        ("local/accounts@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "accounts/place",
-            ),
-            edges: ["hirsel.ai/inference@1", "hirsel.ai/lash@2", "runner@1", "std@1", "store@1"],
-        )),
-        ("local/agent_manager@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "agents/manager",
-            ),
-            edges: ["hirsel.ai/inference@1", "hirsel.ai/lash@2", "local/agent_session@1", "local/offers@1", "platform@1", "runner@1", "std@1", "store@1"],
-        )),
-        ("local/agent_session@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "agents/session",
-            ),
-            edges: ["hirsel.ai/analysis@1", "hirsel.ai/inference@1", "hirsel.ai/lash@2", "keld.hirsel.ai/codebase@1", "local/offers@1", "runner@1", "source@1", "std@1", "store@1"],
         )),
         ("local/analysis_cli@1", LockRow(
             kind: Member(
@@ -275,40 +224,12 @@ pkg_v1.Lock(
             ),
             edges: ["hirsel.ai/analysis@1", "hirsel.ai/analysis_engine@1", "local/inventory@1", "source@1", "std@1"],
         )),
-        ("local/analysis_place@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "dev/analysis/place",
-            ),
-            edges: ["hirsel.ai/analysis@1", "hirsel.ai/analysis_engine@1", "local/inventory@1", "runner@1", "std@1", "store@1"],
-        )),
         ("local/calendar@1", LockRow(
             kind: Member(
                 version: "1.0.0",
                 dir: "calendar/place",
             ),
             edges: ["keld.hirsel.ai/access@1", "runner@1", "std@1", "store@1"],
-        )),
-        ("local/codebase_cli@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "dev/codebase/cli",
-            ),
-            edges: ["keld.hirsel.ai/codebase@1", "runner@1", "std@1"],
-        )),
-        ("local/codebase_place@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "dev/codebase/place",
-            ),
-            edges: ["keld.hirsel.ai/codebase@1", "runner@1", "std@1", "store@1"],
-        )),
-        ("local/codebase_served@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "dev/codebase/served",
-            ),
-            edges: ["keld.hirsel.ai/codebase@1", "local/codebase_place@1", "runner@1", "std@1", "store@1"],
         )),
         ("local/guestbook@1", LockRow(
             kind: Member(
@@ -317,20 +238,6 @@ pkg_v1.Lock(
             ),
             edges: ["keld.hirsel.ai/access@1", "runner@1", "std@1", "store@1"],
         )),
-        ("local/hub@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "os/hub",
-            ),
-            edges: ["hirsel.ai/assets@1", "keld.hirsel.ai/access@1", "runner@1", "std@1", "store@1"],
-        )),
-        ("local/installer@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "os/installer",
-            ),
-            edges: ["local/hub@1", "runner@1", "std@1"],
-        )),
         ("local/inventory@1", LockRow(
             kind: Member(
                 version: "1.0.0",
@@ -338,26 +245,19 @@ pkg_v1.Lock(
             ),
             edges: ["source@1", "std@1"],
         )),
-        ("local/offers@1", LockRow(
+        ("local/keld@1", LockRow(
             kind: Member(
                 version: "1.0.0",
-                dir: "agents/offers",
+                dir: "engine",
             ),
-            edges: ["platform@1", "runner@1", "std@1"],
+            edges: ["hirsel.ai/codebase@0", "hirsel.ai/lash@2", "hirsel.ai/source_tree@1", "std@1", "store@1"],
         )),
-        ("local/owner@1", LockRow(
+        ("local/keld_updater@1", LockRow(
             kind: Member(
                 version: "1.0.0",
-                dir: "owner",
+                dir: "updater",
             ),
             edges: ["std@1"],
-        )),
-        ("local/visitor@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "tests/visitor",
-            ),
-            edges: ["local/guestbook@1", "local/hub@1", "runner@1", "std@1"],
         )),
         ("platform@1", LockRow(
             kind: Toolchain,

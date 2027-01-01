@@ -4,10 +4,8 @@ pkg_v1.Package(
     min_hirsel: "0.7.0",
     description: Some("Workspace diagnostics and semantic queries for Keld Dev."),
     charge: ChargeV1,
-    sources: [("analysis.hirsel", "analysis"), ("service.hirsel", "main")],
+    sources: [("analysis.hirsel", "analysis")],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
-        ("store", Toolchain(package: "store", major: 1, authority: [])),
-        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
     ],
 )

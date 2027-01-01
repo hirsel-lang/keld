@@ -1,0 +1,10 @@
+[Unit]
+Description=Build and activate the latest Keld edition
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/keld
+ExecStart=%h/.local/share/keld/updater
+UMask=0077
+TimeoutStartSec=25min
+LimitCORE=0

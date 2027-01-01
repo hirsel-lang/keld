@@ -1,3 +1,5 @@
+> This is the sharing example. Its wildcard host and visitor clients are outside the single-user installation.
+
 # Hub
 
 The Hub keeps one list of keys and creates the apps those keys open. Use its

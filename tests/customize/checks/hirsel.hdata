@@ -1,9 +1,0 @@
-pkg_v1.Package(
-    name: "local/greeting_checks",
-    version: "1.0.0",
-    min_hirsel: "0.7.0",
-    charge: ChargeV1,
-    sources: [("checks.hirsel", "greeting_checks")],
-    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
-    tests: Some(Tests(sources: [("tests.hirsel", "greeting_checks")], grants: [], runs: [])),
-)

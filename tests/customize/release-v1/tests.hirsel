@@ -1,5 +1,0 @@
-@test
-fn a_blank_name_leaves_no_dangling_comma() {
-    assert(greeting("") == "Hello!")
-    assert(greeting("Ada") == "Hello, Ada!")
-}

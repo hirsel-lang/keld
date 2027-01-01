@@ -1,14 +1,14 @@
 # Frozen Keld packages
 
-[keld.hpkg-set](keld.hpkg-set) is a private Hirsel vendor archive for the
+[keld.hpkg-set](keld.hpkg-set) is a Hirsel vendor archive for the
 [workspace lock](../hirsel.lock). Import it into an empty package store
 using the [frozen setup](../README.md#run-it). It includes the
 Lash harness. Its embedded lock must match the workspace lock byte for byte. Keep all package frames out of web assets.
-The archive SHA-256 is `12b7f054841e4fc9695de5a3c4c10cc0c90b10b92de54247e8ef0e53b2c3f742`.
+The archive SHA-256 is `898b0f87a00b6af5fd16e61374503bcbdd6cba732d1ff6060cfa2e370f9b0b51`.
 
 ## Codebase
 
-The [Place library](../dev/codebase/lib/hirsel.hdata) pins standalone
+The [engine](../engine/hirsel.hdata) pins standalone
 `hirsel.ai/codebase@0` from `hirsel-lang/codebase` at
 `30f9264a653f0be2ec2db0dea53189267d8240d3` and its matching
 `hirsel.ai/source_tree@1` from `hirsel-lang/git` at
@@ -17,9 +17,9 @@ The [Place library](../dev/codebase/lib/hirsel.hdata) pins standalone
 ## Lash
 
 The workspace uses public Lash revision
-`a234d6bb4917c5ff86c36b37bc318dad4e2c061a` of `hirsel.ai/lash@2`, version
+`94e6a0e704bd956ec1d2796f3a26d349798b92b6` of `hirsel.ai/lash@2`, version
 2.0.0. The expected package root is
-`sha256:68e83ec500d8e1b1fd2af5f7c752e4f1dde9331977b0813cb319fce24c4360ab`.
+`sha256:581b2dd5f24bc15c75d4f3146c7194d197d7c4073542d85e3b5e9b9321165d1a`.
 The frame must match the canonical export from that revision.
 
 ## Updating
@@ -42,8 +42,7 @@ hirsel check --workspace --offline --package-store "$STORE"
 hirsel vendor . --archive vendor/keld.hpkg-set --package-store "$STORE"
 ```
 
-Check a fresh import with `node tests/acceptance.mjs frozen` and run the
-affected consumer tests. Rebuild deployment recipes with the selected kit.
+Run the installation fixture with the matching compiled engine.
 
 ## Licenses
 

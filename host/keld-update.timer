@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Keld releases
+
+[Timer]
+OnStartupSec=10
+OnUnitInactiveSec=15
+AccuracySec=2
+Unit=keld-update.service
+
+[Install]
+WantedBy=timers.target

@@ -1,8 +1,0 @@
-const UNNAMED: String = "Hello!"
-
-pub fn greeting(name: String) -> String {
-    if string.is_empty(name) {
-        return UNNAMED
-    }
-    "Hello, \(name)!"
-}

@@ -174,7 +174,7 @@ fn review_flow(mut page: web.Page) {
         web.Group(
             kind: Actions,
             label: "",
-            parts: [part(Primary, 14, "Land proposal…", false), part(Link, 15, "Discuss ↗", false)],
+            parts: [part(Primary, 14, "Open change…", false), part(Link, 15, "Discuss ↗", false)],
         ),
         web.Group(kind: Stack, label: "", parts: [part(Disclosure, 16, "Modified menu.js", false)]),
         web.Group(
@@ -205,7 +205,7 @@ fn review_flow(mut page: web.Page) {
         .main = [
         web.Group(
             kind: Card,
-            label: "Confirm proposal",
+            label: "Saved change",
             parts: [
                 part(Subheading, 0, "Land #12 by Ben on main?", false),
                 part(Button, 17, "Cancel", false),

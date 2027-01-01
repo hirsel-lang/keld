@@ -1,7 +1,0 @@
-@test
-fn surrounding_spaces_never_reach_the_card() {
-    assert(greeting("  Ada ") == "Hello, Ada!")
-    assert(greeting("   ") == "Hello!")
-    assert(farewell(" Ada") == "Goodbye, Ada!")
-    assert(farewell("  ") == "Goodbye!")
-}

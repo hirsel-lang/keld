@@ -1,0 +1,358 @@
+fn head(tx: store.Tx, s: backend.Schema) -> Result[backend.Ref, backend.Error] {
+    backend.resolve_target(tx, backend.reads(s), "keld", "main")
+}
+
+fn ref_json(tip: backend.Ref) -> String {
+    "{\"edition\":\(tip.edition),\"generation\":\(tip.generation),\"root\":\"\(std.digest.to_hex(tip.root))\"}"
+}
+
+fn seed(mut db: store.Db, s: backend.Schema, d: Dir, q: Request) -> Result[String, backend.Error] {
+    let dir = std.dir.narrow(d, q.op) ?=> |_| Failed("missing seed")
+    let mut walk = std.dir.walk(dir, None)
+    let mut files: List[backend.ImportFile] = []
+    while let Some(row) = std.dir.next(mut walk) ?=> |_| Failed("cannot list seed") {
+        if let Directory = row.kind {
+            continue
+        }
+        let File = row.kind else {
+            return Error(Failed("expected ordinary files"))
+        }
+        let mut data: Bytes = []
+        std.file.read(dir, mut data, row.name) ?=> |_| Failed("cannot read \(row.name)")
+        let b = backend.stage_blob(mut db, s, data, backend.default_limits())?
+        list.push(
+            mut files,
+            backend.ImportFile(
+                path: clone(row.name),
+                next: File(id: b.id, size: b.size, executable: false),
+            ),
+        )
+    }
+    if q.op == "import" {
+        return backend.commit(
+            mut db,
+            scoped fn(mut tx: store.Tx) -> Result[String, backend.Error] {
+                let reads = backend.reads(s)
+                let tip = backend.read_change(tx, reads, "keld", q.change)?.tip
+                if tip.edition != q.expected {
+                    return Error(StaleRef(current: tip))
+                }
+                let mut paths: Map[String, bool] = map.new()
+                let mut edits: List[source_tree.tree.Change] = []
+                let limits = backend.default_limits()
+                for f in files {
+                    map.insert(mut paths, clone(f.path), true)
+                    let old = backend.read_path(tx, reads, tip.root, f.path, limits)?
+                    if let Some(Leaf(id: prior, ..)) = view old {
+                        if let File(id: next, ..) = view f.next {
+                            if prior == next {
+                                continue
+                            }
+                        }
+                    }
+                    list.push(
+                        mut edits,
+                        Write(
+                            path: clone(string.as_bytes(f.path)),
+                            old: take old,
+                            next: clone(f.next),
+                        ),
+                    )
+                }
+                let mut after: Option[String] = None
+                loop {
+                    let page = backend.list_tree_page(tx, reads, tip.root, after, 256, limits)?
+                    for (path, entry) in page.entries {
+                        if !map.contains(paths, path) {
+                            list.push(
+                                mut edits,
+                                Write(
+                                    path: clone(string.as_bytes(path)),
+                                    old: Some(clone(entry)),
+                                    next: Remove,
+                                ),
+                            )
+                        }
+                    }
+                    after = clone(page.next_cursor)
+                    if option.is_none(after) {
+                        break
+                    }
+                }
+                if list.is_empty(edits) {
+                    return Ok(ref_json(tip))
+                }
+                save(mut tx, s, q, tip, edits)
+            },
+        )
+    }
+    let initial = backend.commit(
+        mut db,
+        scoped fn(mut tx: store.Tx) -> Result[backend.Ref, backend.Error] {
+            backend.create_project(
+                mut tx,
+                s,
+                backend.CreateProject(
+                    project: "keld",
+                    target: "main",
+                    author: "install",
+                    message: "Create Keld",
+                    request_key: Some("init"),
+                ),
+            )
+        },
+    )?
+    let request = backend.ImportTree(
+        project: "keld",
+        target: "main",
+        expected: initial,
+        files: take files,
+        author: "install",
+        message: "Install source",
+        request_key: None,
+    )
+    Ok(ref_json(backend.import_tree(mut db, s, request, backend.default_limits())?))
+}
+
+fn leaf(
+    tx: store.Tx,
+    s: backend.Reads,
+    e: source_tree.directory.Entry,
+) -> Result[Bytes, backend.Error] {
+    let Leaf(id: id, ..) = view e else {
+        return Error(Failed("expected a file"))
+    }
+    backend.read_blob_bytes(tx, s, id, backend.default_limits())
+}
+
+fn listing(
+    tx: store.Tx,
+    s: backend.Reads,
+    root: backend.Digest,
+    export: bool,
+) -> Result[String, backend.Error] {
+    let mut out = string.from("[")
+    let mut after: Option[String] = None
+    loop {
+        let page = backend.list_tree_page(tx, s, root, after, 256, backend.default_limits())?
+        for (path, entry) in page.entries {
+            if string.byte_len(out) > 1 {
+                string.push(mut out, ",")
+            }
+            if export {
+                string.push(mut out, "[\(std.json.quote(path)),\"")
+                std.base64.encode(mut out, leaf(tx, s, entry)?)
+                string.push(mut out, "\"]")
+            } else {
+                string.push(mut out, std.json.quote(path))
+            }
+        }
+        after = clone(page.next_cursor)
+        if option.is_none(after) {
+            break
+        }
+    }
+    string.push(mut out, "]")
+    Ok(take out)
+}
+
+fn patch_error(take e: lash.Fault) -> backend.Error {
+    if let BadArgs(text) = view e {
+        return Failed(clone(text))
+    }
+    Failed("Could not read the file at this tip")
+}
+
+fn edit(
+    mut tx: store.Tx,
+    s: backend.Schema,
+    q: Request,
+    tip: backend.Ref,
+) -> Result[String, backend.Error] {
+    let access = backend.reads(s)
+    let limits = backend.default_limits()
+    let patch = lash.parse_patch(q.text) ?=> patch_error
+    let edits = lash.apply_files(
+        patch,
+        scoped fn(path: String) -> Result[Option[lash.FileContent], lash.Fault] {
+            let Some(
+                e,
+            ) = backend.read_path(tx, access, tip.root, path, limits) ?=> |_| Unavailable else {
+                return Ok(None)
+            }
+            let data = leaf(tx, access, e) ?=> |_| Unavailable
+            let text = string.from_utf8(take data) ?=> |_| BadArgs("expected UTF-8")
+            Ok(Some(lash.FileContent(text: take text, executable: false)))
+        },
+    )
+        ?=> patch_error
+    let mut changes: List[source_tree.tree.Change] = []
+    for row in edits {
+        let old = backend.read_path(tx, access, tip.root, row.path, limits)?
+        let next: source_tree.tree.Next = match view row.content {
+            None => Remove,
+            Some(content) => {
+                let b = backend.put_blob(mut tx, s, string.as_bytes(content.text), limits)?
+                File(id: b.id, size: b.size, executable: false)
+            },
+        }
+        list.push(
+            mut changes,
+            Write(path: clone(string.as_bytes(row.path)), old: take old, next: take next),
+        )
+    }
+    save(mut tx, s, q, tip, changes)
+}
+
+fn save(
+    mut tx: store.Tx,
+    s: backend.Schema,
+    q: Request,
+    tip: backend.Ref,
+    edits: List[source_tree.tree.Change],
+) -> Result[String, backend.Error] {
+    let request = backend.EditChange(
+        project: "keld",
+        change: clone(q.change),
+        expected: tip,
+        edits: clone(edits),
+        author: clone(q.author),
+        message: "Edit source",
+        request_key: None,
+    )
+    match backend.edit_change(mut tx, s, request, backend.default_limits())? {
+        Saved(next) => Ok(ref_json(next)),
+        Stale(id) => Ok("{\"conflict\":\(id)}"),
+    }
+}
+
+fn update(mut tx: store.Tx, s: backend.Schema, q: Request) -> Result[String, backend.Error] {
+    let reads = backend.reads(s)
+    let main = head(tx, s)?
+    if q.op == "head" {
+        return Ok(ref_json(main))
+    }
+    if q.op == "history" {
+        let mut out = string.from("[")
+        let mut at = main.edition
+        while at > q.base {
+            let ed = backend.read_edition(tx, reads, at)?
+            if list.is_empty(ed.parents) {
+                break
+            }
+            if string.byte_len(out) > 1 {
+                string.push(mut out, ",")
+            }
+            string.push(
+                mut out, "{\"edition\":\(at),\"message\":\(std.json.quote(ed.message)),\"author\":\(std.json.quote(ed.author))}",
+            )
+            at = ed.parents[0u64]
+        }
+        string.push(mut out, "]")
+        return Ok(take out)
+    }
+    if q.op == "tree" || q.op == "export" || q.op == "file" {
+        let root = if q.expected == 0 {
+            main.root
+        } else {
+            backend.read_edition(tx, reads, q.expected)?.root
+        }
+        if q.op == "file" {
+            let Some(
+                entry,
+            ) = backend.read_path(tx, reads, root, q.text, backend.default_limits())? else {
+                return Error(Failed("File not found"))
+            }
+            let text = string.from_utf8(leaf(tx, reads, entry)?) ?=> |_| Failed("binary file")
+            return Ok(std.json.quote(text))
+        }
+        return listing(tx, reads, root, q.op == "export")
+    }
+    if q.op == "open" {
+        let request = backend.OpenChange(
+            project: "keld",
+            change: clone(q.change),
+            from: if q.base == 0 {
+                Target("main")
+            } else {
+                At(q.base)
+            },
+            author: clone(q.author),
+            request_key: None,
+        )
+        return Ok(ref_json(backend.open_change(mut tx, s, request)?))
+    }
+    let change = backend.read_change(tx, reads, "keld", q.change)?
+    let tip = change.tip
+    if q.op == "change" {
+        return Ok(
+            "{\"base\":\(change.base),\"tip\":\(ref_json(tip)),\"author\":\(std.json.quote(change.author))}",
+        )
+    }
+    if tip.edition != q.expected {
+        return Error(StaleRef(current: tip))
+    }
+    if q.op == "patch" {
+        return edit(mut tx, s, q, tip)
+    }
+    if q.op == "rebase" {
+        let request = backend.RebaseChange(
+            project: "keld",
+            change: clone(q.change),
+            expected: tip,
+            target: "main",
+            author: clone(q.author),
+            message: "Merge upstream with installation",
+            request_key: None,
+        )
+        return match backend.rebase_change(mut tx, s, request, backend.default_limits())? {
+            Rebased(next) => Ok(ref_json(next)),
+            Conflicted(id) => Ok("{\"conflict\":\(id)}"),
+        }
+    }
+    if q.op != "land" {
+        return Error(Failed("Unknown operation"))
+    }
+    if q.base != 0 && main.edition != q.base {
+        return Error(StaleRef(current: main))
+    }
+    let intent = backend.ProposeChange(
+        project: "keld",
+        change: clone(q.change),
+        expected: tip,
+        target: "main",
+        author: clone(q.author),
+        message: clone(q.text),
+        request_key: None,
+    )
+    let id = backend.propose_change(mut tx, s, intent)?
+    let request = backend.LandProposal(
+        project: "keld",
+        proposal: id,
+        expected: Some(main),
+        author: clone(q.author),
+        message: clone(q.text),
+        request_key: None,
+    )
+    match backend.land_proposal(mut tx, s, request, backend.default_limits())? {
+        Landed(next) => Ok(ref_json(next)),
+        Conflicted(conflict) => Ok("{\"conflict\":\(conflict)}"),
+    }
+}
+
+fn source(
+    mut db: store.Db,
+    s: backend.Schema,
+    d: Dir,
+    q: Request,
+) -> Result[String, backend.Error] {
+    if q.op == "seed" || q.op == "import" {
+        return seed(mut db, s, d, q)
+    }
+    backend.commit(
+        mut db,
+        scoped fn(mut tx: store.Tx) -> Result[String, backend.Error] {
+            update(mut tx, s, q)
+        },
+    )
+}
