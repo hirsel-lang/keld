@@ -6,7 +6,7 @@ fn account(g: HubApp, op: String, data: String) -> Result[String, String] {
     links.main.send(
         link(g),
         g.accounts,
-        links.main.ensure(g.accounts, b"accounts")?,
+        accounts.main.vault(g.accounts)?,
         b"keld",
         accounts.main.action_entry(),
         (string.from(op), string.from(data)),

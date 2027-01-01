@@ -1,3 +1,7 @@
+pub fn vault(service: places.Places) -> Result[places.Reach, String] {
+    links.main.ensure(service, b"vault")
+}
+
 fn config(
     data: Dir,
     clock: Clock,

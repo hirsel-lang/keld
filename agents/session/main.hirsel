@@ -170,13 +170,15 @@ fn config(
     tasks: Tasks,
     args: Args,
 ) -> Result[runner.HostedBase[Grants, Handles], Exit] {
+    let mut wire = runner.wire_defaults(4194304u64, std.http_origin.native_origin())
+    wire.n_pool = 33554432u64
     Ok(runner.HostedBase(
         directory: data,
         sizes: sizes(),
         selection: runner.launch_selection(args)?,
         place: code.describe(place),
         schema: code.describe(schema),
-        session: runner.wire_defaults(4194304u64, std.http_origin.native_origin()),
+        session: take wire,
         proxies: list.new(),
         tasks,
         clock,
