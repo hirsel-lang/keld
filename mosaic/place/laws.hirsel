@@ -39,7 +39,7 @@ fn stored(tx: store.Tx, h: Tables, id: u64) -> Option[Stroke] {
 fn strokes_are_guarded_replayed_once_and_undone_only_when_safe(
     clock: Clock,
     random: Random,
-) -> Result[(), store.Error] waits {
+) -> Result[(), store.Error] {
     let options = store.writer_opening(Memory, 268435456u64, store.default_settings())
     let mut db = result.unwrap(store.memory(clock, random, options))
     let mut declaration = store.declare(db, Migrate)?
@@ -172,7 +172,7 @@ fn strokes_are_guarded_replayed_once_and_undone_only_when_safe(
 // A reply can be lost before a different device undoes or repaints the
 // same cell. A retained request identifies the original operation exactly.
 @test
-fn stroke_receipts_under_power_cuts(tasks: Tasks) -> Result[(), String] waits {
+fn stroke_receipts_under_power_cuts(tasks: Tasks) -> Result[(), String] {
     let (clock, _) = provide.clock(0, 0)
     let random = provide.random(63)
     let mut image = std.sim.fs.new()
@@ -283,7 +283,7 @@ fn colour(n: u64) -> u8 {
 fn two_stale_artists_agree_with_a_plain_model(
     clock: Clock,
     random: Random,
-) -> Result[(), store.Error] waits {
+) -> Result[(), store.Error] {
     let options = store.writer_opening(Memory, 268435456u64, store.default_settings())
     let mut db = result.unwrap(store.memory(clock, random, options))
     let mut declaration = store.declare(db, Migrate)?
@@ -499,7 +499,7 @@ fn attempt(
     }
 }
 
-fn share(mut db: store.Db, h: Tables) -> Result[(), String] waits {
+fn share(mut db: store.Db, h: Tables) -> Result[(), String] {
     let outcome = store.run(
         mut db,
         None,
@@ -533,7 +533,7 @@ fn share(mut db: store.Db, h: Tables) -> Result[(), String] waits {
     Ok(())
 }
 
-fn visit(mut db: store.Db, t: Tables, actor: Bytes, take op: Attempt) -> Observed waits {
+fn visit(mut db: store.Db, t: Tables, actor: Bytes, take op: Attempt) -> Observed {
     let caller = store.Caller(issuer: 3u8, subject: access.digest(actor))
     let tried = result
         .unwrap(store.run(
@@ -568,7 +568,7 @@ fn strip(id: u64, n: u64) -> Paint {
 }
 
 @test
-fn sketches_stay_small_replay_once_and_copy_out(tasks: Tasks) -> Result[(), String] waits {
+fn sketches_stay_small_replay_once_and_copy_out(tasks: Tasks) -> Result[(), String] {
     let (clock, _) = provide.clock(1000, 0)
     let random = provide.random(83)
     let mut image = std.sim.fs.new()

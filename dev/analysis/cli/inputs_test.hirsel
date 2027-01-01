@@ -1,4 +1,4 @@
-fn verify(root: Dir, packages: Dir, kit: Dir, out: Stdout, label: String) -> u64 waits {
+fn verify(root: Dir, packages: Dir, kit: Dir, out: Stdout, label: String) -> u64 {
     let lock = result.unwrap(read_file(root, "hirsel.lock", 1048576))
     let Ok(scope) = source.lock_inventory.inventory(lock, inventory.limits()) else {
         fail("invalid lock in \(label)")
@@ -43,12 +43,12 @@ fn verify(root: Dir, packages: Dir, kit: Dir, out: Stdout, label: String) -> u64
 }
 
 @test
-fn frozen_workspaces(source: Dir, packages: Dir, toolchain: Dir, out: Stdout) waits {
+fn frozen_workspaces(source: Dir, packages: Dir, toolchain: Dir, out: Stdout) {
     let _ = verify(source, packages, toolchain, out, ".")
 }
 
 @test
-fn frozen_inputs(root: Dir, packages: Dir) waits {
+fn frozen_inputs(root: Dir, packages: Dir) {
     let lock = result.unwrap(read_file(root, "hirsel.lock", 1048576))
     let scope = result.unwrap(source.lock_inventory.inventory(lock, inventory.limits()))
     let inputs = result.unwrap(collect(root, packages, scope, lock))

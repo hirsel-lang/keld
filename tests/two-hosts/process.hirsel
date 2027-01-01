@@ -24,7 +24,7 @@ fn start(
     words: List[String],
     pipe: bool,
     credential: String,
-) -> Result[Child, String] waits {
+) -> Result[Child, String] {
     let mut argv: List[Bytes] = []
     for arg in words {
         list.push(mut argv, clone(string.as_bytes(arg)))
@@ -63,7 +63,7 @@ fn deadline(s: System, seconds: u64) -> Until {
     At(s.clock, host.mono_ns(s.clock) + seconds * 1000000000)
 }
 
-fn send(mut child: Child, data: Bytes, until: Until) -> Result[(), String] waits {
+fn send(mut child: Child, data: Bytes, until: Until) -> Result[(), String] {
     if let Some(mut input) = child.input {
         std.net.send_all(mut input, data, b"", until) ?=> |_| "host write"
         return Ok(())
@@ -71,7 +71,7 @@ fn send(mut child: Child, data: Bytes, until: Until) -> Result[(), String] waits
     Error("missing input pipe")
 }
 
-fn read_more(mut child: Child, until: Until, limit: u64) -> Result[bool, String] waits {
+fn read_more(mut child: Child, until: Until, limit: u64) -> Result[bool, String] {
     list.reserve(mut child.buffer, 16384)
     let n = host.recv_bounded(mut child.output, mut child.buffer, 16384, until)
         ?=> |_| "child read or timeout"
@@ -81,7 +81,7 @@ fn read_more(mut child: Child, until: Until, limit: u64) -> Result[bool, String]
     Ok(n != 0)
 }
 
-fn line(mut child: Child, until: Until) -> Result[String, String] waits {
+fn line(mut child: Child, until: Until) -> Result[String, String] {
     let mut from = 0u64
     loop {
         let n = list.len(child.buffer)
@@ -99,7 +99,7 @@ fn line(mut child: Child, until: Until) -> Result[String, String] waits {
     }
 }
 
-fn status(mut child: Child, until: Until) -> Result[u8, String] waits {
+fn status(mut child: Child, until: Until) -> Result[u8, String] {
     let Exited(code) = exec.wait(mut child.process, until) ?=> |_| "wait or timeout" else {
         return Error("child signal")
     }
@@ -112,11 +112,11 @@ fn capture(
     words: List[String],
     credential: String,
     limit: u64,
-) -> Result[(u8, Bytes), String] waits {
+) -> Result[(u8, Bytes), String] {
     collect(s, start(s, path, words, false, credential)?, limit)
 }
 
-fn collect(s: System, take child: Child, limit: u64) -> Result[(u8, Bytes), String] waits {
+fn collect(s: System, take child: Child, limit: u64) -> Result[(u8, Bytes), String] {
     let mut child = take child
     let until = deadline(s, 480)
     while read_more(mut child, until, limit)? {}
@@ -141,7 +141,7 @@ fn command(
     path: String,
     words: List[String],
     credential: String,
-) -> Result[Reply, String] waits {
+) -> Result[Reply, String] {
     answered(capture(s, path, words, credential, 4194304))
 }
 
@@ -150,7 +150,7 @@ fn feed(
     path: String,
     words: List[String],
     input: String,
-) -> Result[Reply, String] waits {
+) -> Result[Reply, String] {
     let mut child = start(s, path, words, true, "")?
     send(mut child, string.as_bytes(input), deadline(s, 30))?
     child.input = None

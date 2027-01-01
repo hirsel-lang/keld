@@ -10,7 +10,7 @@ type Engine: send {
 // A single analysis owner serializes updates. The wire task holds only the
 // bounded request and its response while the engine holds immutable contents.
 // The applied toolchain is kept until the installer replaces an input.
-fn work(take engine: Engine) -> () waits {
+fn work(take engine: Engine) -> () {
     let mut applied: Option[engine.Toolchain] = None
     while let Ok(take item) = channel.receive(engine.inbox) {
         match take item {
@@ -77,7 +77,7 @@ fn run_query(
     tools: engine.Toolchain,
     d: Dir,
     take input: analysis.main.Request,
-) -> Result[List[analysis.Answer], analysis.Failure] waits {
+) -> Result[List[analysis.Answer], analysis.Failure] {
     let analysis.main.Request(
         members: take members,
         roots: take roots,
@@ -108,7 +108,7 @@ fn inspect_lock(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: LockInput,
-) -> Result[Result[inventory.Layout, analysis.Failure], Capacity] waits {
+) -> Result[Result[inventory.Layout, analysis.Failure], Capacity] {
     let Query(_) = view grant else {
         return Ok(Error(Unavailable("No analysis grant.")))
     }
@@ -274,7 +274,7 @@ pub fn main(
     tasks: Tasks,
     args: Args,
     browser: places.Seed,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let Some(
         _,
     ) = runner.launch_factory(
@@ -300,7 +300,7 @@ fn serve(
     args: Args,
     browser: places.Seed,
     entry: places.ServingEntry,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let mut issuer = runner.jwtbind.issuer_defaults(
         "keld",
         "compiler",

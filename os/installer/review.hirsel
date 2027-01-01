@@ -40,7 +40,7 @@ fn unhex(value: String) -> Result[Bytes, String] {
     Ok(std.hex.decode_string(value) ?=> |_| "invalid hex in the publication review")
 }
 
-fn review(dir: Dir, path: String) -> Result[Review, String] waits {
+fn review(dir: Dir, path: String) -> Result[Review, String] {
     let mut raw: Bytes = list.new()
     std.file.read_bounded(dir, mut raw, path, REVIEW_MAX) ?=> |_| "unreadable or oversized review"
     let body = string.from_utf8(take raw) ?=> |_| "the review is not JSON"

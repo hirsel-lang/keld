@@ -11,7 +11,7 @@ type Catalog: codec + send {
 
 // Each listed birth is inspected as itself. One that was replaced or removed
 // during the walk makes the whole read stale, so no answer mixes births.
-fn rows_of(from: places.Places) -> Result[List[AppRow], Refusal] waits {
+fn rows_of(from: places.Places) -> Result[List[AppRow], Refusal] {
     let generation = places.generation(from)
     let mut apps: List[AppRow] = list.new()
     let mut after: Option[Bytes] = None
@@ -47,7 +47,7 @@ fn catalog(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take _input: (),
-) -> Result[Result[Catalog, Refusal], Capacity] waits {
+) -> Result[Result[Catalog, Refusal], Capacity] {
     let Some(hub) = operator(g, caller) else {
         return Ok(Error(Denied))
     }

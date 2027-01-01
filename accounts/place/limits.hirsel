@@ -50,7 +50,7 @@ fn review(
     snapshot: store.Snapshot,
     caller: runner.Caller,
     take change: inference.main.Change,
-) -> Result[Result[inference.main.Status, inference.main.Failure], Capacity] waits {
+) -> Result[Result[inference.main.Status, inference.main.Failure], Capacity] {
     if caller.issuer != inference.main.ISSUER || caller.subject != b"owner" {
         return Ok(Error(Unauthorized))
     }
@@ -123,7 +123,7 @@ fn step(mut row: Ledger, action: inference.main.Command) -> Result[(), inference
     Ok(())
 }
 
-fn load(d: Dir) -> Result[Ledger, inference.main.Failure] waits {
+fn load(d: Dir) -> Result[Ledger, inference.main.Failure] {
     let mut raw: Bytes = list.new()
     let found = std.file.read_bounded(d, mut raw, FILE, 65536)
     if let Error(ReadError(Io(NotFound))) = found {
@@ -146,7 +146,7 @@ fn load(d: Dir) -> Result[Ledger, inference.main.Failure] waits {
 fn decide(
     d: Dir,
     action: inference.main.Command,
-) -> Result[inference.main.Status, inference.main.Failure] waits {
+) -> Result[inference.main.Status, inference.main.Failure] {
     let mut row = load(d)?
     step(mut row, action)?
     if let Read | Probe(..) = action {
@@ -164,7 +164,7 @@ type Owner: send {
     inbox: Receiver[inference.main.Work],
 }
 
-fn control(take owner: Owner) waits {
+fn control(take owner: Owner) {
     while let Ok(take item) = channel.receive(owner.inbox) {
         let _ = channel.send(item.reply, decide(owner.dir, item.command))
     }

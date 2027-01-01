@@ -76,7 +76,7 @@ fn start_counter(
     random: Random,
     telemetry: Telemetry,
     keys: String,
-) -> Result[runner.fixture.Fixture, String] waits {
+) -> Result[runner.fixture.Fixture, String] {
     let mut issuer = runner.jwtbind.issuer_defaults(
         "keld-agents",
         "keld-app-counter",
@@ -420,7 +420,7 @@ fn app_permissions_round(
     net: Net,
     telemetry: Telemetry,
     seed: places.Seed,
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     let (keys, key) = test_key(random, Some("local"))
     let served = start_counter(net, tasks, clock, random, telemetry, keys)?
     let address = option.unwrap(runner.fixture.status(served).addr)

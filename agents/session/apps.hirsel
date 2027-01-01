@@ -408,7 +408,7 @@ pub fn work[F](
     take key: lash.EffectKey,
     take base: lash.Agent[Grants, Tables],
     settle: StaticFn[F],
-) -> Result[lash.Worked, Capacity] waits {
+) -> Result[lash.Worked, Capacity] {
     let Some(ctx) = view g.context else {
         return Ok(Skipped)
     }
@@ -552,7 +552,7 @@ pub fn external(
     _snapshot: store.Snapshot,
     _caller: store.Caller,
     take work: (Binding, Invocation),
-) -> Result[Outcome, Capacity] waits {
+) -> Result[Outcome, Capacity] {
     let Some(ctx) = view g.context else {
         return Ok(Denied("not a trigger"))
     }
@@ -577,7 +577,7 @@ pub fn external(
     Ok(dispatch(g, id, b, "external/\(call.request)", call.arguments))
 }
 
-fn app_action(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
+fn app_action(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] {
     let Some(ctx) = view g.context else {
         return Error(Unavailable)
     }
@@ -615,7 +615,7 @@ fn app_action(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
     Error(Refused("tool was not granted to this turn"))
 }
 
-fn live_grant(g: Grants, id: store.StoreId, b: Binding) -> bool waits {
+fn live_grant(g: Grants, id: store.StoreId, b: Binding) -> bool {
     let Some(ctx) = view g.context else {
         return false
     }
@@ -676,7 +676,7 @@ fn dispatch(
     b: Binding,
     request: String,
     args: String,
-) -> Outcome waits {
+) -> Outcome {
     if !live_grant(g, id, b) {
         return Denied("grant is inactive")
     }
@@ -693,7 +693,7 @@ fn dispatch(
                 selection,
                 operation,
                 args,
-                scoped fn(take frame: Bytes) -> Option[Bytes] waits {
+                scoped fn(take frame: Bytes) -> Option[Bytes] {
                     if !live_grant(g, id, b) {
                         return None
                     }

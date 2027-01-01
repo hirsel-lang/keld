@@ -47,7 +47,7 @@ fn attached(
     snap: store.Snapshot,
     h: Handles,
     run: u64,
-) -> Result[Option[Access], store.Error] waits {
+) -> Result[Option[Access], store.Error] {
     match store.get(r, snap, h.repo, run)? {
         Some(a) if a.store == store.snapshot_identity(snap) => Ok(Some(clone(a.access))),
         None | Some(..) => Ok(None),
@@ -85,7 +85,7 @@ fn subject(id: store.StoreId, writer: bool) -> String {
 
 // Each connection has a fresh, audience-specific ticket. A fork receives
 // a different Store identity even after a parent name has been reused.
-fn ticket(g: Grants, audience: String, writer: bool) -> Result[Bytes, lash.Fault] waits {
+fn ticket(g: Grants, audience: String, writer: bool) -> Result[Bytes, lash.Fault] {
     let Some(link) = view g.link else {
         return Error(Unavailable)
     }
@@ -249,7 +249,7 @@ fn refused(e: codebase.CodebaseError) -> lash.Fault {
     }
 }
 
-fn access(g: Grants) -> Result[Access, lash.Fault] waits {
+fn access(g: Grants) -> Result[Access, lash.Fault] {
     let Some(ctx) = view g.context else {
         return Error(Unavailable)
     }
@@ -269,7 +269,7 @@ fn access(g: Grants) -> Result[Access, lash.Fault] waits {
 }
 
 // A finished run keeps its access, to deliver the reply it owes.
-fn run_access(g: Grants, run: u64) -> Result[Access, lash.Fault] waits {
+fn run_access(g: Grants, run: u64) -> Result[Access, lash.Fault] {
     let Some(ctx) = view g.context else {
         return Error(Unavailable)
     }
@@ -304,12 +304,12 @@ fn service_endpoint(url: String) -> Option[std.websocket.Endpoint] {
     None
 }
 
-fn connect(g: Grants) -> Result[Repo, lash.Fault] waits {
+fn connect(g: Grants) -> Result[Repo, lash.Fault] {
     let a = access(g)?
     project_link(g, a)
 }
 
-fn project_link(g: Grants, a: Access) -> Result[Repo, lash.Fault] waits {
+fn project_link(g: Grants, a: Access) -> Result[Repo, lash.Fault] {
     let keys = runner.client.entry_keys(code.describe(codebase.register)) ?=> |_| Unavailable
     let Some(project) = view a.project else {
         return Error(Refused("no project for this turn"))
@@ -318,7 +318,7 @@ fn project_link(g: Grants, a: Access) -> Result[Repo, lash.Fault] waits {
     dial(g, project.url, token, keys)
 }
 
-fn dial(g: Grants, url: String, token: Bytes, keys: List[Bytes]) -> Result[Repo, lash.Fault] waits {
+fn dial(g: Grants, url: String, token: Bytes, keys: List[Bytes]) -> Result[Repo, lash.Fault] {
     let Some(link) = view g.link else {
         return Error(Unavailable)
     }
@@ -345,7 +345,7 @@ fn dial(g: Grants, url: String, token: Bytes, keys: List[Bytes]) -> Result[Repo,
     Ok(Repo(client: take client, tasks: link.tasks))
 }
 
-fn close(take r: Repo) waits {
+fn close(take r: Repo) {
     let Repo(client: take c, tasks: _) = take r
     runner.client.close(take c)
 }
@@ -354,7 +354,7 @@ fn call[A: codec, R: codec](
     mut r: Repo,
     e: runner.client.Callee[A, Result[R, codebase.CodebaseError]],
     take a: A,
-) -> Result[R, lash.Fault] waits {
+) -> Result[R, lash.Fault] {
     let replied = runner.client.call(mut r.client, e, take a, int.truncate(REPO_MS))
         ?=> |_| Unavailable
     match take replied {
@@ -372,7 +372,7 @@ fn read[A: codec, R: codec](
     e: runner.client.ViewEntry[A, codebase.Lookup[R]],
     take a: A,
     what: String,
-) -> Result[R, lash.Fault] waits {
+) -> Result[R, lash.Fault] {
     let seen = runner.client.fence(mut r.client, e, take a, r.tasks, REPO_MS) ?=> |_| Unavailable
     let runner.client.Seen(value: take value, ..) = take seen
     match take value {
@@ -391,7 +391,7 @@ fn kind_word(k: codebase.Kind) -> String {
     }
 }
 
-fn read_tree(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
+fn read_tree(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] {
     let parsed: TreeArgs = args(raw, SMALL_ARGS_MAX, "expected {\"rev\":hex,\"after\":path|null}")?
     let TreeArgs(rev: take rev, after: take after) = take parsed
     let page = codebase.Page(rev: digest_arg(rev)?, after: take after)
@@ -431,7 +431,7 @@ fn find_entry(
     mut r: Repo,
     rev: codebase.Digest,
     path: String,
-) -> Result[codebase.Entry, lash.Fault] waits {
+) -> Result[codebase.Entry, lash.Fault] {
     let mut after = before_path(path)
     let mut seen = 0u64
     loop {
@@ -460,7 +460,7 @@ fn find_entry(
     }
 }
 
-fn file_text(mut r: Repo, rev: String, path: String) -> Result[String, lash.Fault] waits {
+fn file_text(mut r: Repo, rev: String, path: String) -> Result[String, lash.Fault] {
     let e = find_entry(mut r, digest_arg(rev)?, path)?
     if e.size > TEXT_MAX {
         return Error(Refused("\(path) is \(e.size) bytes; at most 262144 are shown"))
@@ -472,7 +472,7 @@ fn file_text(mut r: Repo, rev: String, path: String) -> Result[String, lash.Faul
     }
 }
 
-fn entry_bytes(mut r: Repo, e: codebase.Entry) -> Result[Bytes, lash.Fault] waits {
+fn entry_bytes(mut r: Repo, e: codebase.Entry) -> Result[Bytes, lash.Fault] {
     let mut data: Bytes = list.with_capacity(e.size)
     for i in 0u64 .. codebase.part_count(e.size) {
         let part = read(
@@ -489,7 +489,7 @@ fn entry_bytes(mut r: Repo, e: codebase.Entry) -> Result[Bytes, lash.Fault] wait
     Ok(take data)
 }
 
-fn read_file(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
+fn read_file(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] {
     let parsed: FileArgs = args(raw, SMALL_ARGS_MAX, "expected {\"rev\":hex,\"path\":string}")?
     let FileArgs(rev: take rev, path: take path) = take parsed
     let mut r = connect(g)?
@@ -498,7 +498,7 @@ fn read_file(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
     Ok(string.into_bytes(text?))
 }
 
-fn read_head(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
+fn read_head(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] {
     let parsed: HeadArgs = args(raw, SMALL_ARGS_MAX, "expected {\"target\":string}")?
     let HeadArgs(target: take target) = take parsed
     let mut r = connect(g)?
@@ -515,7 +515,7 @@ fn state_text(s: codebase.ChangeState) -> String {
     }
 }
 
-fn read_change(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
+fn read_change(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] {
     let parsed: ChangeArgs = args(raw, SMALL_ARGS_MAX, "expected {\"name\":string}")?
     let ChangeArgs(name: take name) = take parsed
     let mut r = connect(g)?
@@ -526,7 +526,7 @@ fn read_change(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
     Ok(string.into_bytes(take text))
 }
 
-fn open_change(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
+fn open_change(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] {
     let parsed: OpenArgs = args(
         raw,
         SMALL_ARGS_MAX,
@@ -543,7 +543,7 @@ fn open_change(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
     Ok(string.into_bytes(ref_text(opened?)))
 }
 
-fn upload(mut r: Repo, files: List[FileText]) -> Result[List[codebase.Digest], lash.Fault] waits {
+fn upload(mut r: Repo, files: List[FileText]) -> Result[List[codebase.Digest], lash.Fault] {
     let mut digests: List[codebase.Digest] = list.with_capacity(list.len(files))
     let mut batch: List[codebase.PartBytes] = list.new()
     for f in files {
@@ -585,7 +585,7 @@ fn upload(mut r: Repo, files: List[FileText]) -> Result[List[codebase.Digest], l
     Ok(take digests)
 }
 
-fn write_text(mut r: Repo, take w: WriteArgs) -> Result[String, lash.Fault] waits {
+fn write_text(mut r: Repo, take w: WriteArgs) -> Result[String, lash.Fault] {
     let expected = ref_arg(w.expected)?
     let digests = upload(mut r, w.files)?
     let mut edits: List[codebase.Edit] = list.with_capacity(list.len(w.files) + list.len(w.delete))
@@ -616,7 +616,7 @@ fn write_text(mut r: Repo, take w: WriteArgs) -> Result[String, lash.Fault] wait
     }
 }
 
-fn write_files(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
+fn write_files(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] {
     let w: WriteArgs = args(
         raw,
         WRITE_ARGS_MAX,
@@ -642,7 +642,7 @@ fn write_files(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
     Ok(string.into_bytes(saved?))
 }
 
-fn propose(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
+fn propose(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] {
     let parsed: ProposeArgs = args(
         raw,
         SMALL_ARGS_MAX,

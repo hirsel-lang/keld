@@ -5,7 +5,7 @@ fn entry(path: String) -> codebase.Entry {
 }
 
 @test
-fn exact_snapshot_round_trip(dir: Dir) waits {
+fn exact_snapshot_round_trip(dir: Dir) {
     // The independently pinned T1 from the library laws.
     let rev = result
         .unwrap(digest("791beec5f534d6bee0fbaba546f08f08575463b3e539eebc7a147d82a3b7bc0e"))

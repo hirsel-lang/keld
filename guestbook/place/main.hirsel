@@ -175,7 +175,7 @@ pub fn main(
     tasks: Tasks,
     args: Args,
     seed: places.Seed,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let Some(
         _,
     ) = runner.launch_factory(
@@ -209,7 +209,7 @@ fn serve(
     args: Args,
     seed: places.Seed,
     entry: places.ServingEntry,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let site = access.installation(seed)?
     let own = std.http_origin.origin_policy([clone(site.hub)], false) ?=> |_| Exit(status: 2u8)
     let base = access.base(

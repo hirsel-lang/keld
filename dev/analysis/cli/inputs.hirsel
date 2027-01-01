@@ -1,4 +1,4 @@
-fn read_file(d: Dir, path: String, cap: u64) -> Result[Bytes, String] waits {
+fn read_file(d: Dir, path: String, cap: u64) -> Result[Bytes, String] {
     let mut body: Bytes = list.new()
     let Ok(()) = std.file.read_bounded(d, mut body, path, cap) else {
         return Error("missing or oversized input \(path)")
@@ -11,7 +11,7 @@ fn open_frozen(
     kit: Dir,
     workspace: analysis.Request,
     lock: Bytes,
-) -> Result[engine.Snapshot, analysis.Failure] waits {
+) -> Result[engine.Snapshot, analysis.Failure] {
     let mut raw: Bytes = list.new()
     let test_lock = match std.file.read_bounded(root, mut raw, "hirsel.test.lock", 1048576) {
         Ok(()) => Some(take raw),
@@ -112,7 +112,7 @@ fn read_pin(
     lock: Bytes,
     pin: source.lock_inventory.Pin,
     cap: u64,
-) -> Result[Bytes, String] waits {
+) -> Result[Bytes, String] {
     let path = "\(string.slice(pin.root, 0, 2))/\(string.slice(pin.root, 2, 64))"
     let mut content: Bytes = []
     match std.file.read_bounded(packages, mut content, path, cap) {
@@ -149,7 +149,7 @@ fn collect(
     packages: Dir,
     scope: source.lock_inventory.Inventory,
     lock: Bytes,
-) -> Result[analysis.Request, String] waits {
+) -> Result[analysis.Request, String] {
     let mut members = workspace_members(scope)
     let mut remaining = 33554432u64
     let mut walk = std.dir.walk(root, None)
@@ -201,7 +201,7 @@ fn toolchain_ids(raw: Bytes) -> Result[List[String], String] {
     Ok(take ids)
 }
 
-fn read_toolchain(kit: Dir, ids: List[String]) -> Result[engine.Toolchain, String] waits {
+fn read_toolchain(kit: Dir, ids: List[String]) -> Result[engine.Toolchain, String] {
     let capture = read_file(kit, "toolchain/std@1.capture", 67108864)?
     let digest = read_file(kit, "toolchain/std@1.sha256", 128)?
     let expected = string.trim_ascii(string.from_utf8(take digest) ?=> |_| "invalid std@1 digest")

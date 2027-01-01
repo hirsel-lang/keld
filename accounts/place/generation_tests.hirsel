@@ -2,7 +2,7 @@
 // The provider records a billable request before deciding whether to reply.
 type IssuerEvent: send = Rotate | Prepare | Deliver(inference.main.Offer, Bytes, Sender[String])
 
-fn synthetic_issuer(take inbox: Receiver[IssuerEvent]) -> List[Bytes] waits {
+fn synthetic_issuer(take inbox: Receiver[IssuerEvent]) -> List[Bytes] {
     let mut calls: List[Bytes] = []
     let mut rotated = false
     let mut prepared = false
@@ -42,7 +42,7 @@ fn synthetic_issuer(take inbox: Receiver[IssuerEvent]) -> List[Bytes] waits {
 fn issuer_ready(
     mut issuer: Sender[IssuerEvent],
     _offer: inference.main.Offer,
-) -> Result[(), lash.ModelFault] waits {
+) -> Result[(), lash.ModelFault] {
     result.unwrap(channel.send(issuer, Prepare))
     Ok(())
 }
@@ -51,7 +51,7 @@ fn synthetic_delivery(
     issuer: Sender[IssuerEvent],
     offer: inference.main.Offer,
     take request: lash.Request,
-) -> Result[lash.Answer, lash.ModelFault] waits {
+) -> Result[lash.Answer, lash.ModelFault] {
     let (take reply, take receive): (Sender[String], Receiver[String]) = channel.new(1u64)
     result.unwrap(channel.send(issuer, Deliver(clone(offer), clone(request.key), take reply)))
     let Ok(take text) = channel.receive(receive) else {
@@ -78,11 +78,11 @@ fn generation_owner() -> runner.Caller {
     store.Caller(issuer: inference.main.ISSUER, subject: b"owner")
 }
 
-fn generation_status(g: inference.main.Grant) -> inference.main.Status waits {
+fn generation_status(g: inference.main.Grant) -> inference.main.Status {
     result.unwrap(inference.main.ask(g, generation_owner(), Read))
 }
 
-fn allow_ten(g: inference.main.Grant) -> inference.main.Offer waits {
+fn allow_ten(g: inference.main.Grant) -> inference.main.Offer {
     let allow = inference.main.Change(expected: 0, action: Allow(model: "org/test", calls: 10))
     let enabled = result.unwrap(inference.main.ask(g, generation_owner(), Edit(take allow)))
     assert(enabled.state == Enabled && enabled.limit == 10 && enabled.used == 0)
@@ -95,7 +95,7 @@ fn generation(
     offer: inference.main.Offer,
     id: Bytes,
     warm: bool,
-) -> Result[lash.Answer, lash.ModelFault] waits {
+) -> Result[lash.Answer, lash.ModelFault] {
     let request = lash.Request(
         route: "accounts",
         system: [],
@@ -110,7 +110,7 @@ fn generation(
 }
 
 @test
-fn generation_rotation_preserves_allowance_and_lost_call(dir: Dir, tasks: Tasks) waits {
+fn generation_rotation_preserves_allowance_and_lost_call(dir: Dir, tasks: Tasks) {
     let (take issuer, take inbox): (Sender[IssuerEvent], Receiver[IssuerEvent]) = channel.new(1u64)
     let peer = task.spawn(tasks, bytes 1048576u64, take inbox, synthetic_issuer)
     let (
@@ -164,12 +164,12 @@ fn generation_rotation_preserves_allowance_and_lost_call(dir: Dir, tasks: Tasks)
 fn issuer_unavailable(
     mut _issuer: Sender[IssuerEvent],
     _offer: inference.main.Offer,
-) -> Result[(), lash.ModelFault] waits {
+) -> Result[(), lash.ModelFault] {
     Error(Rejected("source unavailable"))
 }
 
 @test
-fn generation_without_source_has_no_fallback(dir: Dir, tasks: Tasks) waits {
+fn generation_without_source_has_no_fallback(dir: Dir, tasks: Tasks) {
     let (take issuer, take inbox): (Sender[IssuerEvent], Receiver[IssuerEvent]) = channel.new(1u64)
     let peer = task.spawn(tasks, bytes 1048576u64, take inbox, synthetic_issuer)
     let (
@@ -188,7 +188,7 @@ fn generation_without_source_has_no_fallback(dir: Dir, tasks: Tasks) waits {
 }
 
 @test
-fn generation_refusals_never_reach_the_provider(dir: Dir, tasks: Tasks) waits {
+fn generation_refusals_never_reach_the_provider(dir: Dir, tasks: Tasks) {
     let (take issuer, take inbox): (Sender[IssuerEvent], Receiver[IssuerEvent]) = channel.new(1u64)
     let peer = task.spawn(tasks, bytes 1048576u64, take inbox, synthetic_issuer)
     let (

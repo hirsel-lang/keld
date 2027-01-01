@@ -20,7 +20,7 @@ pub type AgentsAsk: codec + send {
 // The manager depends on this package, so its entry is named here in full: kind, path,
 // parameters and result. A law in the manager's tests compares the two.
 const AGENTS_ENTRY: String =
-    "\x03local%2Fagent_manager@1/main/agents(local%2Fagent_manager@1/main/Grants,store@1/store/Reader,store@1/store/Snapshot,store@1/store/Caller,take local%2Fagent_session@1/agent/AgentsAsk)waits->core@1/core/Result[core@1/core/Result[core@1/core/List[u8],hirsel%2Eai%2Flash@2/lash/Fault],core@1/core/Capacity]"
+    "\x03local%2Fagent_manager@1/main/agents(local%2Fagent_manager@1/main/Grants,store@1/store/Reader,store@1/store/Snapshot,store@1/store/Caller,take local%2Fagent_session@1/agent/AgentsAsk)->core@1/core/Result[core@1/core/Result[core@1/core/List[u8],hirsel%2Eai%2Flash@2/lash/Fault],core@1/core/Capacity]"
 
 pub fn agents_entry() -> runner.client.Callee[AgentsAsk, Result[Bytes, lash.Fault]] {
     let ca: std.codec.Codec[AgentsAsk] = std.codec.of()
@@ -54,7 +54,7 @@ fn ask_manager(
     g: Grants,
     take key: String,
     take call: AgentsCall,
-) -> Result[Bytes, lash.Fault] waits {
+) -> Result[Bytes, lash.Fault] {
     let Some(effect) = g.effect else {
         return Error(Unavailable)
     }
@@ -86,11 +86,11 @@ fn call_agents(
     g: Grants,
     key: String,
     take call: lash.AgentCall,
-) -> Result[Bytes, lash.Fault] waits {
+) -> Result[Bytes, lash.Fault] {
     ask_manager(g, clone(key), Request(take call))
 }
 
-fn deliver_reply(g: Grants, take reply: lash.AgentReply) -> Result[(), lash.Fault] waits {
+fn deliver_reply(g: Grants, take reply: lash.AgentReply) -> Result[(), lash.Fault] {
     let key = clone(reply.to.ask)
     let _ = ask_manager(g, take key, Reply(take reply))?
     Ok(())

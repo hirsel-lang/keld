@@ -167,7 +167,7 @@ pub fn main(
     random: Random,
     tasks: Tasks,
     args: Args,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let Some(
         _,
     ) = runner.launch_factory(
@@ -192,7 +192,7 @@ fn serve(
     tasks: Tasks,
     args: Args,
     entry: places.ServingEntry,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let origin = std.http_origin.origin_policy(trust.trusted_origins(), false)
         ?=> |_| Exit(status: 2u8)
     runner.serve_checked(

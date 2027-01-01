@@ -40,8 +40,8 @@ fn issued_call(
     operation: Bytes,
     selected: platform.operator.AppHostedOffer,
     arguments: String,
-    exchange: scoped fn(take Bytes) -> Option[Bytes] waits,
-) -> Result[String, platform.hosted.Error] waits {
+    exchange: scoped fn(take Bytes) -> Option[Bytes] ,
+) -> Result[String, platform.hosted.Error] {
     let checked = platform.hosted.schema(selected, exchange)?
     let plan = input_plan(checked.args) ?=> |_| Invalid
     let mut args: Bytes = []
@@ -68,8 +68,8 @@ pub fn invoke(
     selection: Bytes,
     operation: Bytes,
     arguments: String,
-    exchange: scoped fn(take Bytes) -> Option[Bytes] waits,
-) -> Result[String, platform.hosted.Error] waits {
+    exchange: scoped fn(take Bytes) -> Option[Bytes] ,
+) -> Result[String, platform.hosted.Error] {
     let seen = platform.hosted.observe(exchange)?
     for selected in seen.offers {
         let current = encoded(selected.selection) ?=> |_| Invalid

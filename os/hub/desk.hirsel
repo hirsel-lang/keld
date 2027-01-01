@@ -119,7 +119,7 @@ fn bind(
     reader: store.Reader,
     snapshot: store.Snapshot,
     credential: Bytes,
-) -> Result[runner.BindAnswer[runner.WatchedCaller], runner.BindRefusal] waits {
+) -> Result[runner.BindAnswer[runner.WatchedCaller], runner.BindRefusal] {
     let Door(door) = view grant else {
         return Error(Rejected)
     }
@@ -189,7 +189,7 @@ fn projection(dir: Directory, app: Bytes, birth: places.PlaceKey, until: u64) ->
 
 // This call uses only the host's private link, never a public fallback.
 // Repeating a snapshot after a lost reply is safe. Older serials are refused.
-fn send_keys(hub: Hub, dir: Directory, app: places.Child, until: u64) -> Result[(), Refusal] waits {
+fn send_keys(hub: Hub, dir: Directory, app: places.Child, until: u64) -> Result[(), Refusal] {
     let source = runner.credential.fixed(control(dir.config, app.key))
     let route = runner.wire_client.private_route(hub.apps, hub.net, app.reach)
     let target = access.update_entry()
@@ -220,7 +220,7 @@ fn send_keys(hub: Hub, dir: Directory, app: places.Child, until: u64) -> Result[
 
 // Renew only published Places. Failed deliveries are retried and an expired
 // list stops authorizing requests even when the Hub cannot reach the Place.
-fn distribute(hub: Hub, dir: Directory, until: u64) -> bool waits {
+fn distribute(hub: Hub, dir: Directory, until: u64) -> bool {
     let generation = places.generation(hub.apps)
     let Ok(children) = places.list(hub.apps, generation, None, 64u32) else {
         return false
@@ -240,7 +240,7 @@ fn distribute(hub: Hub, dir: Directory, until: u64) -> bool waits {
     complete
 }
 
-fn attend(mut desk: Desk, stop: runner.WorkerStop, tx: runner.LocalTx) -> runner.WorkerPass waits {
+fn attend(mut desk: Desk, stop: runner.WorkerStop, tx: runner.LocalTx) -> runner.WorkerPass {
     if runner.worker_stopping(stop) {
         return Finished
     }
@@ -270,7 +270,7 @@ fn open_app(
     snap: store.Snapshot,
     caller: runner.Caller,
     take app: Bytes,
-) -> Result[Result[Opened, Refusal], Capacity] waits {
+) -> Result[Result[Opened, Refusal], Capacity] {
     Ok(opened(g, reader, snap, caller, app))
 }
 
@@ -282,7 +282,7 @@ fn app_schema(
     snap: store.Snapshot,
     caller: runner.Caller,
     take app: Bytes,
-) -> Result[Result[Bytes, Refusal], Capacity] waits {
+) -> Result[Result[Bytes, Refusal], Capacity] {
     let Some(hub) = operator(g, caller) else {
         return Ok(Error(Denied))
     }
@@ -303,7 +303,7 @@ fn installed_image(
     snap: store.Snapshot,
     h: Handles,
     app: Bytes,
-) -> Result[(places.Inspection, Bytes), Refusal] waits {
+) -> Result[(places.Inspection, Bytes), Refusal] {
     let current = clone(observe(hub.apps, app)?.current) ?=> |_| Registry(Gone)
     let template = clone(current.template) ?=> |_| Stale
     let describe = release(reader, snap, h, template)?
@@ -315,7 +315,7 @@ fn release(
     snap: store.Snapshot,
     h: Handles,
     template: places.Template,
-) -> Result[Bytes, Refusal] waits {
+) -> Result[Bytes, Refusal] {
     let mut rows = store.scan(reader, snap, h.requests, Unbounded, Unbounded) ?=> |_| Storage
     while let Some((_, row)) = store.next(reader, mut rows) ?=> |_| Storage {
         if let Some(
@@ -336,7 +336,7 @@ fn issued(
     p: places.Places,
     key: Bytes,
     expected: places.PlaceKey,
-) -> Result[places.Child, Refusal] waits {
+) -> Result[places.Child, Refusal] {
     let rows = places.list(p, places.generation(p), None, 64u32) ?=> Registry
     for child in rows {
         if child.key == key {
@@ -349,7 +349,7 @@ fn issued(
     Error(Registry(Gone))
 }
 
-fn publish_wire(p: places.Places, current: places.Inspection) -> Result[String, Refusal] waits {
+fn publish_wire(p: places.Places, current: places.Inspection) -> Result[String, Refusal] {
     let generation = places.generation(p)
     let mut endpoint = places.endpoint(p, generation, current.place) ?=> Registry
     if let Private = view endpoint {
@@ -373,7 +373,7 @@ fn opened(
     snap: store.Snapshot,
     caller: runner.Caller,
     app: Bytes,
-) -> Result[Opened, Refusal] waits {
+) -> Result[Opened, Refusal] {
     let Operate(hub) = view g else {
         return Error(Denied)
     }

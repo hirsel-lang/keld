@@ -54,7 +54,7 @@ fn call[A: codec, R: codec, E: codec](
     step: String,
     entry: runner.client.Callee[A, Result[R, E]],
     take arg: A,
-) -> Result[R, String] waits {
+) -> Result[R, String] {
     match answered(runner.client.call(mut s.client, entry, take arg, CALL_MS))? {
         Ok(take value) => Ok(take value),
         Error(why) => Error("\(step): \(json(why)?)"),
@@ -105,7 +105,7 @@ fn publish(
     take tree: places.Tree,
     generation: u64,
     attempt: u64,
-) -> Result[hub.main.Publication, String] waits {
+) -> Result[hub.main.Publication, String] {
     let id = operation([b"publish", encoded(tree)?], attempt)
     let intent = places.Intent(generation, operation: id)
     let build = hub.main.Build(intent: clone(intent), tree: take tree)
@@ -122,7 +122,7 @@ fn publish(
     Error(AGAIN)
 }
 
-fn submit(mut s: Session, build: hub.main.Build) -> Result[(), String] waits {
+fn submit(mut s: Session, build: hub.main.Build) -> Result[(), String] {
     for tried in 0u64 .. BUSY_TRIES {
         let reply = answered(runner.client.call(
             mut s.client,
@@ -145,7 +145,7 @@ fn built(
     mut s: Session,
     mut reader: Reader,
     intent: places.Intent,
-) -> Result[Result[hub.main.Publication, hub.main.Refusal], String] waits {
+) -> Result[Result[hub.main.Publication, hub.main.Refusal], String] {
     for _ in 0u64 .. BUILD_TRIES {
         match answered(runner.client.read_covered(mut reader, clone(intent), CALL_MS))? {
             Ok(Some(take done)) => return Ok(Ok(take done)),
@@ -156,7 +156,7 @@ fn built(
     Error("the build is still running; run the same command again")
 }
 
-fn describe(mut s: Session, key: Bytes) -> Result[hub.main.Description, String] waits {
+fn describe(mut s: Session, key: Bytes) -> Result[hub.main.Description, String] {
     call(mut s, "describe", hub.main.describe_entry(), hub.main.Lookup(key: clone(key)))
 }
 
@@ -170,7 +170,7 @@ fn place(
     req: Request,
     template: places.Template,
     seed: Bytes,
-) -> Result[places.Inspection, String] waits {
+) -> Result[places.Inspection, String] {
     let seen = describe(mut s, req.key)?
     let Some(live) = view seen.current else {
         let id = operation(
@@ -221,7 +221,7 @@ fn apply(
     mut reader: Reader,
     dir: Dir,
     req: Request,
-) -> Result[String, String] waits {
+) -> Result[String, String] {
     let Review(package, grants, files) = review(dir, req.review)?
     let mut seed: Bytes = list.new()
     if let Some(path) = view req.seed {

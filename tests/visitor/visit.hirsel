@@ -13,7 +13,7 @@ type Reach {
 
 const WITHIN_MS: u32 = 30000
 
-fn find_app(r: Reach, app: Bytes) -> Result[hub.main.Opened, String] waits {
+fn find_app(r: Reach, app: Bytes) -> Result[hub.main.Opened, String] {
     let source = runner.credential.fixed(clone(r.token))
     let socket = runner.wire_defaults(1048576u64, std.http_origin.native_origin()).socket
     let mut client = runner.client.client_at(
@@ -92,11 +92,11 @@ type Visit {
     tasks: Tasks
 }
 
-fn visit(r: Reach, app: hub.main.Opened) -> Result[Visit, String] waits {
+fn visit(r: Reach, app: hub.main.Opened) -> Result[Visit, String] {
     direct(r, app.origin, app.credential)
 }
 
-fn direct(r: Reach, origin: String, credential: Bytes) -> Result[Visit, String] waits {
+fn direct(r: Reach, origin: String, credential: Bytes) -> Result[Visit, String] {
     let keys = guestbook.main.client_keys() ?=> |_| "the app has no usable entries"
     let authority = string.strip_prefix(origin, "https://") ?=> |_| "invalid published origin"
     let source = runner.credential.fixed(clone(credential))
@@ -129,7 +129,7 @@ fn call[A: codec, R: codec](
     mut v: Visit,
     e: runner.client.Callee[A, Result[R, String]],
     take arg: A,
-) -> Result[R, String] waits {
+) -> Result[R, String] {
     let reply = runner.client.call(mut v.client, e, take arg, WITHIN_MS)
         ?=> |_| "the connection ended before the answer"
     match take reply {
@@ -141,7 +141,7 @@ fn call[A: codec, R: codec](
     }
 }
 
-fn read(mut v: Visit, after: u64) -> Result[guestbook.main.Page, String] waits {
+fn read(mut v: Visit, after: u64) -> Result[guestbook.main.Page, String] {
     let seen = runner.client.fence(
         mut v.client,
         guestbook.main.read_entry(),
@@ -161,7 +161,7 @@ fn read(mut v: Visit, after: u64) -> Result[guestbook.main.Page, String] waits {
     )
 }
 
-fn follow(r: Reach, app: hub.main.Opened, out: Stdout, start: u64) -> Result[String, String] waits {
+fn follow(r: Reach, app: hub.main.Opened, out: Stdout, start: u64) -> Result[String, String] {
     let Error("the app refused this key") = direct(r, app.origin, b"unissued") else {
         return Error("the app did not reject an unissued credential")
     }

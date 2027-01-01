@@ -97,7 +97,7 @@ fn app_host(host: String) -> bool {
     birth != "" && !string.contains(birth, ".") && suffix != ""
 }
 
-fn execute(mut s: Session, dir: Dir, take cmd: Command) -> Result[Output, String] waits {
+fn execute(mut s: Session, dir: Dir, take cmd: Command) -> Result[Output, String] {
     let line = match take cmd {
         Target(take a) => show(call(mut s, codebase.create_target_entry(), take a)?),
         Open(take a) => show(call(mut s, codebase.open_change_entry(), take a)?),
@@ -138,7 +138,7 @@ fn endpoint(url: String) -> Result[std.websocket.Endpoint, String] {
 
 // A short-lived, already issued Codebase JWT arrives on private stdin. No
 // environment fallback, issuer key, installation directory or agent token mint.
-fn credential(input: Stdin) -> Result[Bytes, String] waits {
+fn credential(input: Stdin) -> Result[Bytes, String] {
     if stdin.is_terminal(input) {
         return Error("supply the Codebase credential on private stdin")
     }
@@ -167,7 +167,7 @@ fn run(
     clock: Clock,
     random: Random,
     net: Net,
-) -> Result[Output, String] waits {
+) -> Result[Output, String] {
     let Some(first) = args.get(argv, 0) else {
         return Error(USAGE)
     }
@@ -223,7 +223,7 @@ pub fn main(
     clock: Clock,
     random: Random,
     net: Net,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     match run(dir, argv, input, tasks, clock, random, net) {
         Ok(Printed(line)) => Ok(stdout.write_line(out, line) ?=> |_| Exit(status: 74u8)),
         Ok(Lost(c)) => {

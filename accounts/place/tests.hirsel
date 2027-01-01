@@ -20,7 +20,7 @@ fn attempt(status: inference.main.Status, n: u8) -> inference.main.Command {
 }
 
 @test
-fn allowance_survives_reopen(dir: Dir) waits {
+fn allowance_survives_reopen(dir: Dir) {
     let initial = result.unwrap(decide(dir, Read))
     assert(initial.state == Disconnected)
     let Error(Disabled) = decide(dir, attempt(initial, 0)) else {
@@ -90,7 +90,7 @@ fn same_status(actual: inference.main.Status, expected: inference.main.Status) {
 // A reviewed replacement races a reservation, its lost-reply retry, and
 // another owner pausing the old generation. Cut power after each command.
 @test
-fn delayed_allowance_edits_under_power_cuts(tasks: Tasks) waits {
+fn delayed_allowance_edits_under_power_cuts(tasks: Tasks) {
     let (clock, _) = provide.clock(0, 0)
     for first in 0u64 .. 3u64 {
         for second in 0u64 .. 3u64 {
@@ -185,7 +185,7 @@ fn delayed_allowance_edits_under_power_cuts(tasks: Tasks) waits {
 }
 
 @test
-fn review_cannot_enable_replace_or_reset_usage(dir: Dir) waits {
+fn review_cannot_enable_replace_or_reset_usage(dir: Dir) {
     let initial = result.unwrap(decide(dir, Read))
     let selection = inference.main.Change(
         expected: 0,
@@ -227,7 +227,7 @@ fn review_cannot_enable_replace_or_reset_usage(dir: Dir) waits {
 }
 
 @test
-fn review_and_configuration_require_owner_and_provider(clock: Clock, random: Random) waits {
+fn review_and_configuration_require_owner_and_provider(clock: Clock, random: Random) {
     let db = result
         .unwrap(store.memory(
         clock,

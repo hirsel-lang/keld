@@ -12,7 +12,7 @@ pub type Authority[H]: send {
 
 const BIND_BYTES: u64 = 262144u64
 
-fn fresh(g: Grant, reader: store.Reader, snap: store.Snapshot) -> Result[bool, store.Error] waits {
+fn fresh(g: Grant, reader: store.Reader, snap: store.Snapshot) -> Result[bool, store.Error] {
     let Some(stamp) = store.get(reader, snap, g.book.stamp, 0u64)? else {
         return Ok(false)
     }
@@ -31,7 +31,7 @@ fn bind(
     reader: store.Reader,
     snap: store.Snapshot,
     credential: Bytes,
-) -> Result[runner.BindAnswer[runner.WatchedCaller], runner.BindRefusal] waits {
+) -> Result[runner.BindAnswer[runner.WatchedCaller], runner.BindRefusal] {
     let raw = presented(credential)
     if list.is_empty(raw) {
         return Error(Rejected)
@@ -57,7 +57,7 @@ fn live(
     reader: store.Reader,
     snap: store.Snapshot,
     seen: Bytes,
-) -> std.stream_watch.Verdict waits {
+) -> std.stream_watch.Verdict {
     if seen == b"hub" {
         return Live
     }

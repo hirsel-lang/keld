@@ -121,7 +121,7 @@ fn run(
     err: Stderr,
     clock: Clock,
     random: Random,
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     let mut words: List[String] = list.new()
     if args.len(argv) <= 3 {
         for i in 0u64 .. args.len(argv) {
@@ -164,7 +164,7 @@ pub fn main(
     err: Stderr,
     clock: Clock,
     random: Random,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     if let Error(message) = run(argv, input, out, err, clock, random) {
         let _ = stderr.write_line(err, message)
         return Error(Exit(status: 1))

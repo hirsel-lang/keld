@@ -52,7 +52,7 @@ fn scripted(
     _g: Grants,
     take r: lash.Request,
     mut _draft: Option[lash.preview.Source],
-) -> Result[lash.Answer, lash.ModelFault] waits {
+) -> Result[lash.Answer, lash.ModelFault] {
     let (calls, text) = script(r) ?=> |why| Rejected(why)
     let stop = if list.len(calls) == 0u64 {
         "end"
@@ -116,7 +116,7 @@ fn test_effect(
     _snapshot: store.Snapshot,
     _caller: store.Caller,
     take key: lash.EffectKey,
-) -> Result[lash.Worked, Capacity] waits {
+) -> Result[lash.Worked, Capacity] {
     work(g, take key, test_agent(g.handles.tables), code.describe(test_settle))
 }
 
@@ -166,7 +166,7 @@ fn test_mint(s: TestSeed, h: Handles, ctx: runner.TriggerContext) -> Result[Gran
     ))
 }
 
-fn live(take life: Life) -> Result[runner.Ended, runner.StartError] waits {
+fn live(take life: Life) -> Result[runner.Ended, runner.StartError] {
     let Life(config: take config, stop: take stop, status: take status) = take life
     runner.operate(take config, take stop, status, None)
 }
@@ -180,7 +180,7 @@ fn run_place(
     telemetry: Telemetry,
     child: lash.PlaceSession,
     take key: Secret[Bytes],
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     let grants: runner.Grants[
         Grants,
         Handles,

@@ -1,5 +1,5 @@
 @test
-fn staged_contents_are_verified_before_use(data: Dir) waits {
+fn staged_contents_are_verified_before_use(data: Dir) {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let tmp = result.unwrap(std.dir.create_temp(data, mut name))
     let d = result.unwrap(cache_dir(tmp))
@@ -93,7 +93,7 @@ fn input(id: String, digest: String, part: Bytes) -> analysis.main.ToolchainChun
 }
 
 @test
-fn toolchain_inputs_are_verified_before_use(data: Dir) waits {
+fn toolchain_inputs_are_verified_before_use(data: Dir) {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let tmp = result.unwrap(std.dir.create_temp(data, mut name))
     let d = result.unwrap(toolchain_dir(tmp))

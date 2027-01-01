@@ -16,7 +16,7 @@ fn serve_agent(
     g: Manager,
     caller: runner.Caller,
     take ask: session.agent.AgentsAsk,
-) -> Result[String, Failure] waits {
+) -> Result[String, Failure] {
     let tenant = tenant_of(auth.personal())?
     let from = string.from_utf8(clone(caller.subject)) ?=> |_| Unauthorized
     let session.agent.AgentsAsk(key: take key, offer: take offer, scope, call: take call) = take ask
@@ -129,7 +129,7 @@ fn tell(
     take offer: inference.main.Offer,
     scope: session.agent.Scope,
     take reply: Option[lash.ReplyTo],
-) -> Result[session.agent.Placed, Failure] waits {
+) -> Result[session.agent.Placed, Failure] {
     valid_name(name)?
     let Some(reach) = find(g, tenant, name)? else {
         return Error(NotFound)
@@ -152,7 +152,7 @@ fn deliver(
     tenant: Bytes,
     from: String,
     take reply: lash.AgentReply,
-) -> Result[(), Failure] waits {
+) -> Result[(), Failure] {
     let Some(dot) = string.find(reply.to.ask, 0u64, ".") else {
         return Error(Invalid("reply key"))
     }
@@ -174,7 +174,7 @@ fn read_agent(
     tenant: Bytes,
     name: String,
     before: Option[u64],
-) -> Result[String, Failure] waits {
+) -> Result[String, Failure] {
     valid_name(name)?
     let Some(reach) = find(g, tenant, name)? else {
         return Error(NotFound)

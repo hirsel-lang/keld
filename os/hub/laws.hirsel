@@ -179,7 +179,7 @@ fn one_list_decides_every_key(
     clock: Clock,
     random: Random,
     tasks: Tasks,
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     let mut name = string.with_capacity(32u64)
     let dir = host.mkdtemp(parent, mut name) ?=> |_| "directory"
     let mut db = store.open(tasks, dir, clock, random, runner.triggers.law_options()) ?=> |_| "open"
@@ -522,7 +522,7 @@ fn publication_survives_reopen(
     clock: Clock,
     random: Random,
     tasks: Tasks,
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     let mut name = string.with_capacity(32u64)
     let dir = host.mkdtemp(parent, mut name) ?=> |_| "directory"
     let mut last: Option[runner.triggers.Id] = None
@@ -602,7 +602,7 @@ fn pages_open_by_folder_and_never_leave_the_tree() {
 }
 
 @test
-fn lost_home_reply() waits {
+fn lost_home_reply() {
     let plan = UpgradePlan(
         key: b"home",
         current: sample_template(b"old"),
@@ -611,14 +611,14 @@ fn lost_home_reply() waits {
     )
     let saved = result.unwrap(prepare_upgrade(plan, sample_state()))
     let mut sent: List[Bytes] = list.new()
-    let mut host = scoped fn(request: Upgrade) -> Result[places.Moved, places.MoveRefused] waits {
+    let mut host = scoped fn(request: Upgrade) -> Result[places.Moved, places.MoveRefused] {
         list.push(mut sent, encoded(request))
         if list.len(sent) == 1u64 {
             return Error(InDoubt)
         }
         Ok(Moved)
     }
-    let mut read = scoped fn(key: Bytes) -> Result[Description, Refusal] waits {
+    let mut read = scoped fn(key: Bytes) -> Result[Description, Refusal] {
         assert(key == b"home")
         Ok(Description(
             generation: 7u64,
@@ -664,10 +664,10 @@ fn lost_home_reply() waits {
         ) = replay_upgrade(
             saved,
             7u64,
-            scoped fn(_request: Upgrade) -> Result[places.Moved, places.MoveRefused] waits {
+            scoped fn(_request: Upgrade) -> Result[places.Moved, places.MoveRefused] {
                 Ok(Moved)
             },
-            scoped fn(_key: Bytes) -> Result[Description, Refusal] waits {
+            scoped fn(_key: Bytes) -> Result[Description, Refusal] {
                 Ok(Description(generation: 7u64, current: Some(clone(observed))))
             },
         ) else {

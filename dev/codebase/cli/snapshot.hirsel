@@ -17,7 +17,7 @@ fn json[T: codec + readable](value: T) -> Result[String, String] {
     Ok(take line)
 }
 
-fn load(dir: Dir, path: String) -> Result[List[Source], String] waits {
+fn load(dir: Dir, path: String) -> Result[List[Source], String] {
     let Ok(Stat(kind: File, ..)) = std.dir.stat(dir, path) else {
         return Error("expected a regular snapshot file")
     }
@@ -40,7 +40,7 @@ fn store_snapshot(
     path: String,
     files: List[Source],
     rev: Bytes,
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     if codebase.tree_digest(index(files)?) != rev {
         return Error("snapshot differs from the requested tree")
     }

@@ -1,6 +1,6 @@
 // Only typed queries come from stdin. Read sources, pins and the toolchain
 // from separate read-only grants.
-fn read(input: Stdin) -> Result[List[analysis.Question], Exit] waits {
+fn read(input: Stdin) -> Result[List[analysis.Question], Exit] {
     let mut body: Bytes = list.new()
     loop {
         let mut block: Bytes = list.with_capacity(65536u64)
@@ -23,7 +23,7 @@ fn analyze(
     packages: Dir,
     kit: Dir,
     questions: List[analysis.Question],
-) -> Result[List[analysis.Answer], analysis.Failure] waits {
+) -> Result[List[analysis.Answer], analysis.Failure] {
     if list.is_empty(questions) || list.len(questions) > 16 {
         return Error(Invalid("Supply one to sixteen questions."))
     }
@@ -60,7 +60,7 @@ pub fn main(
     toolchain: Dir,
     input: Stdin,
     out: Stdout,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let mut clean = true
     let answers = analyze(mut clean, source, packages, toolchain, read(input)?)
     let mut line = string.new()

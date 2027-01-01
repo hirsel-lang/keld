@@ -97,7 +97,7 @@ pub type Grant: send =
 
 // Inspect and edit share the same authorization on Wire and in local calls.
 // Only the provider worker may reserve a request.
-pub fn ask(g: Grant, caller: runner.Caller, take action: Command) -> Result[Status, Failure] waits {
+pub fn ask(g: Grant, caller: runner.Caller, take action: Command) -> Result[Status, Failure] {
     if caller.issuer != ISSUER {
         return Error(Unauthorized)
     }
@@ -120,7 +120,7 @@ pub fn ask(g: Grant, caller: runner.Caller, take action: Command) -> Result[Stat
     command(queue, take action)
 }
 
-pub fn command(queue: Sender[Work], take action: Command) -> Result[Status, Failure] waits {
+pub fn command(queue: Sender[Work], take action: Command) -> Result[Status, Failure] {
     let (
         take send,
         take from,
@@ -140,7 +140,7 @@ pub fn status(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take _input: (),
-) -> Result[Result[Status, Failure], Capacity] waits {
+) -> Result[Result[Status, Failure], Capacity] {
     Ok(ask(g, caller, Read))
 }
 
@@ -150,7 +150,7 @@ pub fn configure(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take change: Change,
-) -> Result[Result[Status, Failure], Capacity] waits {
+) -> Result[Result[Status, Failure], Capacity] {
     Ok(ask(g, caller, Edit(take change)))
 }
 
@@ -158,7 +158,7 @@ pub fn run(
     g: Grant,
     caller: runner.Caller,
     take input: Generation,
-) -> Result[lash.Answer, lash.ModelFault] waits {
+) -> Result[lash.Answer, lash.ModelFault] {
     let Serve(_, calls) = view g else {
         return Error(Rejected("no provider grant"))
     }
@@ -223,7 +223,7 @@ pub fn generate(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: Generation,
-) -> Result[Result[lash.Answer, lash.ModelFault], Capacity] waits {
+) -> Result[Result[lash.Answer, lash.ModelFault], Capacity] {
     Ok(run(g, caller, take input))
 }
 

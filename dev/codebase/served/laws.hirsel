@@ -38,7 +38,7 @@ fn join(
     random: Random,
     address: Addr,
     take credential: Bytes,
-) -> Result[runner.client.Client, runner.client.CallError] waits {
+) -> Result[runner.client.Client, runner.client.CallError] {
     let Ok(keys) = runner.client.entry_keys(code.describe(codebase.register)) else {
         fail("the codebase entries did not describe")
     }
@@ -62,7 +62,7 @@ fn call[A: codec, R: codec](
     mut client: runner.client.Client,
     entry: runner.client.Callee[A, Result[R, codebase.CodebaseError]],
     take input: A,
-) -> Result[R, runner.client.CallError] waits {
+) -> Result[R, runner.client.CallError] {
     let reply = runner.client.call(mut client, entry, take input, 5000u32)?
     match take reply {
         runner.client.Replied(answer: Returned(Ok(take value)), ..) => Ok(take value),
@@ -76,7 +76,7 @@ fn call[A: codec, R: codec](
 fn upload(
     mut agent: runner.client.Client,
     data: Bytes,
-) -> Result[Bytes, runner.client.CallError] waits {
+) -> Result[Bytes, runner.client.CallError] {
     let digest = codebase.digest_of(data)
     let part = codebase.PartBytes(file: clone(digest), index: 0, chunk: clone(data))
     let _ = call(mut agent, codebase.put_parts_entry(), codebase.PutParts(parts: [part]))?
@@ -94,7 +94,7 @@ fn save(
     change: String,
     expected: codebase.Ref,
     file: Bytes,
-) -> Result[codebase.WriteResult, runner.client.CallError] waits {
+) -> Result[codebase.WriteResult, runner.client.CallError] {
     call(
         mut agent,
         codebase.write_entry(),
@@ -112,7 +112,7 @@ fn check_file(
     tasks: Tasks,
     rev: Bytes,
     expected: Bytes,
-) -> Result[(), runner.client.CallError] waits {
+) -> Result[(), runner.client.CallError] {
     let tree = runner.client.fence(
         mut reader,
         codebase.read_tree_entry(),
@@ -151,7 +151,7 @@ fn the_served_place_binds_roles_and_lands_through_the_owner(
     net: Net,
     tasks: Tasks,
     trace_sink: Telemetry,
-) -> Result[(), runner.client.CallError] waits {
+) -> Result[(), runner.client.CallError] {
     let (keys, signer) = test_keys(random)
     let verifier = result.unwrap(place.main.verifier(keys, clock))
     let wire = runner.wire(code.describe(place.main.bind), runner.jwtbind.BIND_BYTES, runner.jwtbind.BIND_STEPS)

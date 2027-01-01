@@ -53,7 +53,7 @@ fn click(mut page: web.Page, key: u64) {
 }
 
 @test
-fn rendered_edit_actions(fonts: Dir) waits {
+fn rendered_edit_actions(fonts: Dir) {
     for width in [390.0f32, 1280.0f32] {
         let mut page = web.open(width, 844.0, 2.0)
         for (face, slot) in [("Geist-Regular.ttf", 0u32), ("Geist-SemiBold.ttf", 1u32)] {

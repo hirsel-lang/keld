@@ -18,7 +18,7 @@ fn valid_root(root: String) -> bool {
     true
 }
 
-fn cache_dir(data: Dir) -> Result[Dir, Exit] waits {
+fn cache_dir(data: Dir) -> Result[Dir, Exit] {
     match std.dir.create_dir(data, "compiler-pins") {
         Ok(()) | Error(Exists) => (),
         Error(NotFound | Denied | Closed | Other(..) | NoSpace) => return Error(Exit(status: 2u8)),
@@ -35,7 +35,7 @@ fn write_chunk(
     pending: String,
     offset: u64,
     part: Bytes,
-) -> Result[(), analysis.Failure] waits {
+) -> Result[(), analysis.Failure] {
     let mode: OpenMode = if offset == 0 {
         Write
     } else {
@@ -47,7 +47,7 @@ fn write_chunk(
     Ok(())
 }
 
-fn accept_part(d: Dir, item: analysis.main.Chunk) -> Result[bool, analysis.Failure] waits {
+fn accept_part(d: Dir, item: analysis.main.Chunk) -> Result[bool, analysis.Failure] {
     if !valid_root(item.root)
         || item.total > ENTRY_LIMIT
         || !valid_chunk(item.offset, item.total, item.part) {
@@ -69,7 +69,7 @@ fn accept_part(d: Dir, item: analysis.main.Chunk) -> Result[bool, analysis.Failu
     Ok(true)
 }
 
-fn load_pins(d: Dir, roots: List[String]) -> Result[List[analysis.Pin], analysis.Failure] waits {
+fn load_pins(d: Dir, roots: List[String]) -> Result[List[analysis.Pin], analysis.Failure] {
     let mut room = SET_LIMIT
     let mut out: List[analysis.Pin] = list.new()
     for root in roots {

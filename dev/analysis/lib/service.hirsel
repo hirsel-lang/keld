@@ -40,7 +40,7 @@ pub type Request: codec + send {
 
 fn receive[T: send](
     reply: Receiver[Result[T, analysis.Failure]],
-) -> Result[T, analysis.Failure] waits {
+) -> Result[T, analysis.Failure] {
     match channel.receive(reply) {
         Ok(take output) => take output,
         Error(_) => Error(Unavailable("Analysis service closed.")),
@@ -75,7 +75,7 @@ pub fn deposit(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: Chunk,
-) -> Result[Result[bool, analysis.Failure], Capacity] waits {
+) -> Result[Result[bool, analysis.Failure], Capacity] {
     let Query(inbox) = view g else {
         return Ok(Error(Unavailable("No package directory.")))
     }
@@ -101,7 +101,7 @@ pub fn deposit_toolchain(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: ToolchainChunk,
-) -> Result[Result[bool, analysis.Failure], Capacity] waits {
+) -> Result[Result[bool, analysis.Failure], Capacity] {
     let Query(inbox) = view g else {
         return Ok(Error(Unavailable("No toolchain directory.")))
     }
@@ -127,7 +127,7 @@ pub fn analyze(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take input: Request,
-) -> Result[Result[List[analysis.Answer], analysis.Failure], Capacity] waits {
+) -> Result[Result[List[analysis.Answer], analysis.Failure], Capacity] {
     let Query(inbox) = view g else {
         return Ok(Error(Unavailable("No analysis grant.")))
     }

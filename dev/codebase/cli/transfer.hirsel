@@ -11,7 +11,7 @@ fn call[A: codec, R: codec](
     mut s: Session,
     entry: runner.client.Callee[A, Result[R, codebase.CodebaseError]],
     take arg: A,
-) -> Result[R, String] waits {
+) -> Result[R, String] {
     let reply = runner.client.call(mut s.client, entry, take arg, int.truncate(DEADLINE))
         ?=> |_| UNCONFIRMED
     match take reply {
@@ -28,7 +28,7 @@ fn lookup[A: codec, R: codec](
     mut s: Session,
     entry: runner.client.ViewEntry[A, codebase.Lookup[R]],
     take arg: A,
-) -> Result[codebase.Lookup[R], String] waits {
+) -> Result[codebase.Lookup[R], String] {
     let reply = runner.client.fence(mut s.client, entry, take arg, s.tasks, DEADLINE)
         ?=> |_| "query failed"
     let runner.client.Seen(value: take value, ..) = take reply
@@ -44,7 +44,7 @@ fn found[T](take row: codebase.Lookup[T]) -> Result[T, String] {
     }
 }
 
-fn listing(mut s: Session, rev: Bytes) -> Result[List[codebase.Entry], String] waits {
+fn listing(mut s: Session, rev: Bytes) -> Result[List[codebase.Entry], String] {
     let mut entries: List[codebase.Entry] = list.new()
     let mut after: Option[String] = None
     loop {
@@ -63,7 +63,7 @@ fn listing(mut s: Session, rev: Bytes) -> Result[List[codebase.Entry], String] w
     Ok(take entries)
 }
 
-fn fetch(mut s: Session, e: codebase.Entry) -> Result[Bytes, String] waits {
+fn fetch(mut s: Session, e: codebase.Entry) -> Result[Bytes, String] {
     let record = found(lookup(mut s, codebase.read_file_entry(), clone(e.file))?)?
     if record.size != e.size {
         return Error("file size mismatch")
@@ -88,7 +88,7 @@ fn export_snapshot(
     dir: Dir,
     rev: Bytes,
     path: String,
-) -> Result[String, String] waits {
+) -> Result[String, String] {
     let entries = listing(mut s, rev)?
     let mut files: List[Source] = list.new()
     for e in entries {
@@ -107,7 +107,7 @@ fn needs_upload(row: codebase.Lookup[codebase.FileRec], size: u64) -> Result[boo
     }
 }
 
-fn upload(mut s: Session, e: codebase.Entry, data: Bytes) -> Result[(), String] waits {
+fn upload(mut s: Session, e: codebase.Entry, data: Bytes) -> Result[(), String] {
     let row = lookup(mut s, codebase.read_file_entry(), clone(e.file))?
     if !needs_upload(row, e.size)? {
         return Ok(())
@@ -158,7 +158,7 @@ fn confirm_tip(
     Ok(())
 }
 
-fn unchanged(dir: Dir, path: String, rev: Bytes) -> Result[(), String] waits {
+fn unchanged(dir: Dir, path: String, rev: Bytes) -> Result[(), String] {
     if codebase.tree_digest(index(load(dir, path)?)?) != rev {
         return Error("source changed during capture, no tip written")
     }
@@ -200,7 +200,7 @@ fn capture(
     change: String,
     expected: codebase.Ref,
     onto: Option[codebase.Ref],
-) -> Result[codebase.WriteResult, String] waits {
+) -> Result[codebase.WriteResult, String] {
     let files = load(dir, path)?
     let want = index(files)?
     let mut current = match onto {

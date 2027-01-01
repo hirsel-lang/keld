@@ -1,4 +1,4 @@
-fn lock_refusal(c: Compiler, request: compiler.DependencyRequest, reason: String) waits {
+fn lock_refusal(c: Compiler, request: compiler.DependencyRequest, reason: String) {
     match frozen_dependencies(c, request) {
         Error(DependencyRefusal(Rejected(text))) => assert(string.contains(text, reason)),
         Ok(..)
@@ -20,13 +20,13 @@ const ASSETS_ROOT: String = "6ae0577cbf6aceef8a3c157735fa67a5669048a202b025b2881
 
 const MIME_ROOT: String = "01014244059e875052fdc3eaf3bef9f38d8bdf22b3343affde7f6469bd6c1465"
 
-fn pinned_frame(packages: Dir, root: String) -> compiler.LibraryEntry waits {
+fn pinned_frame(packages: Dir, root: String) -> compiler.LibraryEntry {
     let path = "\(string.slice(root, 0, 2))/\(string.slice(root, 2, 64))"
     let frame = result.unwrap(read_file(packages, path, 8388608))
     compiler.LibraryEntry(root: clone(root), content: take frame)
 }
 
-fn checked_review(c: Compiler, input: compiler.DependencyRequest) -> DependencyReview waits {
+fn checked_review(c: Compiler, input: compiler.DependencyRequest) -> DependencyReview {
     match review_dependencies(c, input) {
         Ok(take value) => take value,
         Error(DependencyDiagnostics(diagnostics_json: reason, ..)) => fail(take reason),
@@ -35,7 +35,7 @@ fn checked_review(c: Compiler, input: compiler.DependencyRequest) -> DependencyR
 }
 
 @test
-fn dependency_review(c: Compiler, _source: Dir, packages: Dir, toolchain: Dir) waits {
+fn dependency_review(c: Compiler, _source: Dir, packages: Dir, toolchain: Dir) {
     let manifest =
         b"pkg_v1.Package(name: \"local/notes\", version: \"1.0.0\", min_hirsel: \"0.6.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])"
     let mut input = compiler.DependencyRequest(
@@ -142,7 +142,7 @@ fn refusal_text(why: compiler.Refusal) -> String {
 }
 
 @test
-fn app_preview_after_test_edit(c: Compiler, _source: Dir, packages: Dir) waits {
+fn app_preview_after_test_edit(c: Compiler, _source: Dir, packages: Dir) {
     let mut input = compiler.DependencyRequest(
         member: "notes",
         files: [

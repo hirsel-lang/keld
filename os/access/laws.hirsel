@@ -8,7 +8,7 @@ fn update(serial: u64, until: u64, writer: bool) -> Update {
     Update(serial, valid_until: until, rules: take rules)
 }
 
-fn apply(mut db: store.Db, h: Book, take change: Update) -> Result[(), String] waits {
+fn apply(mut db: store.Db, h: Book, take change: Update) -> Result[(), String] {
     let result = store.run(
         mut db,
         None,
@@ -39,7 +39,7 @@ fn apply(mut db: store.Db, h: Book, take change: Update) -> Result[(), String] w
 @test
 fn withdrawn_key_loses_its_open_session_and_cannot_reenter(
     tasks: Tasks,
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     let (clock, mut hand) = provide.clock(0, 0)
     let random = provide.random(87)
     let (dir, server) = std.sim.fs.mount(tasks, clock, std.sim.fs.new(), 262144, bytes 16777216)

@@ -2,12 +2,12 @@
 // the source prepares a request. Only the durable Claim permits delivery.
 type Source[P: send]: send {
     state: P,
-    prepare: fn(mut P, inference.main.Offer) -> Result[(), lash.ModelFault] waits,
+    prepare: fn(mut P, inference.main.Offer) -> Result[(), lash.ModelFault] ,
     deliver: fn(
         P,
         inference.main.Offer,
         take lash.Request,
-    ) -> Result[lash.Answer, lash.ModelFault] waits,
+    ) -> Result[lash.Answer, lash.ModelFault] ,
 }
 
 fn refused(take reason: inference.main.Failure) -> lash.ModelFault {
@@ -27,7 +27,7 @@ fn process[P: send](
     take input: inference.main.Generation,
     take attempt: Bytes,
     cancelled: Receiver[()],
-) -> Result[lash.Answer, lash.ModelFault] waits {
+) -> Result[lash.Answer, lash.ModelFault] {
     let inference.main.Generation(offer: take offer, request: take request) = take input
     inference.main.command(queue, Probe(clone(offer), clone(attempt))) ?=> refused
     let Error(Empty) = channel.try_receive(cancelled) else {
@@ -51,7 +51,7 @@ type Service[P: send]: send {
     source: Source[P],
 }
 
-fn service[P: send](take job: Service[P]) waits {
+fn service[P: send](take job: Service[P]) {
     let Service(
         owner: take owner,
         tasks,
@@ -79,13 +79,13 @@ fn start_owner[P: send](
     d: Dir,
     tasks: Tasks,
     take provider: P,
-    prepare: fn(mut P, inference.main.Offer) -> Result[(), lash.ModelFault] waits,
+    prepare: fn(mut P, inference.main.Offer) -> Result[(), lash.ModelFault] ,
     deliver: fn(
         P,
         inference.main.Offer,
         take lash.Request,
-    ) -> Result[lash.Answer, lash.ModelFault] waits,
-) -> (inference.main.Grant, Task[()]) waits {
+    ) -> Result[lash.Answer, lash.ModelFault] ,
+) -> (inference.main.Grant, Task[()]) {
     let (
         take queue,
         take inbox,
@@ -114,7 +114,7 @@ type Configured: send {
     address: Option[Addr],
 }
 
-fn provider_address(net: Net, clock: Clock) -> Result[Addr, lash.ModelFault] waits {
+fn provider_address(net: Net, clock: Clock) -> Result[Addr, lash.ModelFault] {
     let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64))
     let mut ips: List[Ip] = list.new()
     std.net.lookup(net, mut ips, inference.main.PROVIDER, until)
@@ -130,7 +130,7 @@ fn provider_address(net: Net, clock: Clock) -> Result[Addr, lash.ModelFault] wai
 fn resolve(
     mut source: Configured,
     _offer: inference.main.Offer,
-) -> Result[(), lash.ModelFault] waits {
+) -> Result[(), lash.ModelFault] {
     source.address = None
     source.address = Some(provider_address(source.net, source.clock)?)
     Ok(())
@@ -140,7 +140,7 @@ fn issue(
     source: Configured,
     offer: inference.main.Offer,
     take request: lash.Request,
-) -> Result[lash.Answer, lash.ModelFault] waits {
+) -> Result[lash.Answer, lash.ModelFault] {
     let Some(address) = source.address else {
         return Error(Rejected("provider unavailable"))
     }

@@ -134,7 +134,7 @@ fn codebase_place(
     telemetry: Telemetry,
     owner_keys: String,
     session_keys: String,
-) -> Result[runner.fixture.Fixture, String] waits {
+) -> Result[runner.fixture.Fixture, String] {
     let mut issuer = runner.jwtbind.issuer_defaults(
         codebase.auth.ISSUER_URL,
         codebase.auth.AUDIENCE,
@@ -221,7 +221,7 @@ fn join(
     random: Random,
     address: Addr,
     take credential: Bytes,
-) -> Result[runner.client.Client, String] waits {
+) -> Result[runner.client.Client, String] {
     let keys = runner.client.entry_keys(code.describe(codebase.register)) ?=> |_| "codebase entries"
     Ok(
         runner.client.client_at(
@@ -247,7 +247,7 @@ fn owned[A: codec, R: codec](
     e: runner.client.Callee[A, Result[R, codebase.CodebaseError]],
     take a: A,
     what: String,
-) -> Result[R, String] waits {
+) -> Result[R, String] {
     let replied = runner.client.call(mut c, e, take a, 5000u32) ?=> |_| clone(what)
     match take replied {
         runner.client.Replied(answer: Returned(Ok(take v)), ..) => Ok(take v),
@@ -262,7 +262,7 @@ fn owned[A: codec, R: codec](
 }
 
 // The owner lands src/main.hirsel = SEEDED on target main, the agent's starting point.
-fn seed_codebase(mut owner: runner.client.Client) -> Result[(), String] waits {
+fn seed_codebase(mut owner: runner.client.Client) -> Result[(), String] {
     let base = owned(
         mut owner,
         codebase.create_target_entry(),
@@ -323,7 +323,7 @@ fn looked[A: codec, R: codec](
     e: runner.client.ViewEntry[A, codebase.Lookup[R]],
     take a: A,
     what: String,
-) -> Result[R, String] waits {
+) -> Result[R, String] {
     let seen = runner.client.fence(mut c, e, take a, tasks, 5000u64) ?=> |_| clone(what)
     let runner.client.Seen(value: take value, ..) = take seen
     match take value {
@@ -357,7 +357,7 @@ fn test_codebase_tool_round(
     net: Net,
     telemetry: Telemetry,
     seed: places.Seed,
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     let (owner_keys, owner_key) = test_key(random, None)
     let signer = std.jwt.signer(EdDsa, random, take owner_key)
     let (session_keys, session_key) = test_key(random, Some("local"))
@@ -875,7 +875,7 @@ fn accounts_reply_keeps_a_lost_answer_in_doubt() {
 
 // Exercise the exact tree read, lock inventory and compiler request used by
 // workspace_query. This is a new change on the same live Codebase fixture.
-fn verify_compiler_inputs(mut repo: Repo) -> Result[(), String] waits {
+fn verify_compiler_inputs(mut repo: Repo) -> Result[(), String] {
     let open = codebase.OpenChange(name: "inputs", target: "main")
     let tip = call(mut repo, codebase.open_change_entry(), take open) ?=> |_| "open compiler inputs"
     let declared =

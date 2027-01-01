@@ -20,7 +20,7 @@ fn valid_id(id: String) -> bool {
     true
 }
 
-fn toolchain_dir(data: Dir) -> Result[Dir, Exit] waits {
+fn toolchain_dir(data: Dir) -> Result[Dir, Exit] {
     match std.dir.create_dir(data, "toolchain") {
         Ok(()) | Error(Exists) => (),
         Error(NotFound | Denied | Closed | Other(..) | NoSpace) => return Error(Exit(status: 2u8)),
@@ -31,7 +31,7 @@ fn toolchain_dir(data: Dir) -> Result[Dir, Exit] waits {
 fn accept_toolchain(
     d: Dir,
     item: analysis.main.ToolchainChunk,
-) -> Result[bool, analysis.Failure] waits {
+) -> Result[bool, analysis.Failure] {
     if !valid_id(item.id)
         || !valid_root(item.digest)
         || item.total > TOOLCHAIN_LIMIT
@@ -57,7 +57,7 @@ fn accept_toolchain(
 }
 
 // Every stored input, verified again as it is applied.
-fn load_toolchain(d: Dir) -> Result[engine.Toolchain, analysis.Failure] waits {
+fn load_toolchain(d: Dir) -> Result[engine.Toolchain, analysis.Failure] {
     let mut room = TOOLCHAIN_SET_LIMIT
     let mut inputs: List[(String, Bytes)] = list.new()
     let mut walk = std.dir.walk(d, None)

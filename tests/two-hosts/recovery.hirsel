@@ -5,7 +5,7 @@ fn field(body: String, pointer: String) -> Result[String, String] {
     }
 }
 
-fn rows(s: System, state: String, group: String) -> Result[String, String] waits {
+fn rows(s: System, state: String, group: String) -> Result[String, String] {
     let live = checked(
         s, "read \(state) lines",
         H,
@@ -28,7 +28,7 @@ fn adopt(
     assembly: String,
     expected: String,
     receipt: String,
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     // The workspace assigns the guestbook key to this one composition path.
     let path = "guestbook/app.hirsel"
     let mut original: Bytes = []
@@ -47,7 +47,7 @@ fn admit_restore(
     assembly: String,
     expected: String,
     receipt: String,
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     emit(s, "+ host adopt")?
     let mut reply = command(
         s,
@@ -146,7 +146,7 @@ fn restore(
     port: u64,
     assembly: String,
     expected: String,
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     let source = "state/groups/\(place)"
     let _ = checked(s, "locate stopped guestbook", "/usr/bin/test", ["-d", clone(source)])?
     let _ = checked(

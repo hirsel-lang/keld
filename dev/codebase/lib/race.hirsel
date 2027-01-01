@@ -100,7 +100,7 @@ fn race_step(
 }
 
 @test
-fn competing_reviews_under_power_cuts(tasks: Tasks) -> Result[(), String] waits {
+fn competing_reviews_under_power_cuts(tasks: Tasks) -> Result[(), String] {
     let (clock, _) = provide.clock(0, 0)
     for first in 0u64 .. 3u64 {
         for second in 0u64 .. 3u64 {

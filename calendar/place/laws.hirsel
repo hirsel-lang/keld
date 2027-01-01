@@ -88,7 +88,7 @@ fn scene(mut tx: store.Tx, rows: Agenda, phase: u64) -> Result[(), String] {
 }
 
 @test
-fn read_only_until_withdrawal(tasks: Tasks) -> Result[(), String] waits {
+fn read_only_until_withdrawal(tasks: Tasks) -> Result[(), String] {
     let (clock, _) = provide.clock(0, 0)
     let random = provide.random(87)
     let mut image = std.sim.fs.new()

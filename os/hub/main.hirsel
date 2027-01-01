@@ -93,7 +93,7 @@ fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Regis
 fn allow[A: codec, R: codec](
     mut entries: runner.triggers.Entries,
     entry: StaticFn[
-        fn(Grant, store.Reader, store.Snapshot, runner.Caller, take A) -> Result[R, Capacity] waits,
+        fn(Grant, store.Reader, store.Snapshot, runner.Caller, take A) -> Result[R, Capacity] ,
     ],
 ) {
     result.unwrap(runner.triggers.allow(mut entries, result.unwrap(runner.triggers.granted(entry))))

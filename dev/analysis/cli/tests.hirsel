@@ -88,7 +88,7 @@ fn complete(tools: engine.Toolchain, request: analysis.Request) -> List[analysis
 }
 
 @test
-fn semantic_edits(_source: Dir, _packages: Dir, toolchain: Dir) waits {
+fn semantic_edits(_source: Dir, _packages: Dir, toolchain: Dir) {
     let c = result.unwrap(read_toolchain(toolchain, []))
     let mut before = fixture([library()], [])
     before.queries = [References("entry_point")]
@@ -206,7 +206,7 @@ fn incomplete(answer: analysis.Answer, damage: Damage) {
 }
 
 @test
-fn independent_reviews(_source: Dir, _packages: Dir, toolchain: Dir) waits {
+fn independent_reviews(_source: Dir, _packages: Dir, toolchain: Dir) {
     let c = result.unwrap(read_toolchain(toolchain, []))
     let source = consumer(client_source())
     let reviewed = fixture([library(), clone(source)], [])

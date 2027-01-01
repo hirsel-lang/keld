@@ -8,7 +8,7 @@ pub fn main(
     apps: places.Places,
     net: Net,
     errors: Stderr,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let Some(
         _,
     ) = runner.launch_factory(
@@ -37,7 +37,7 @@ fn serve(
     net: Net,
     errors: Stderr,
     entry: places.ServingEntry,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let first = launch(args)?
     let own = std.http_origin.origin_policy([string.from(first.address)], false)
         ?=> |_| Exit(status: 2u8)

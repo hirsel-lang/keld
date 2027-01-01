@@ -189,7 +189,7 @@ fn admit(
     ctx: runner.TriggerContext,
     _caller: runner.Caller,
     take build: Build,
-) -> Result[Result[Publication, Refusal], Capacity] waits {
+) -> Result[Result[Publication, Refusal], Capacity] {
     let Publisher(apps) = view g else {
         return Ok(Error(Denied))
     }

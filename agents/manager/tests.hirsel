@@ -27,7 +27,7 @@ fn denied[T](take reply: Result[Result[T, Failure], Capacity]) {
 }
 
 @test
-fn each_sign_in_reaches_only_its_own_entries(clock: Clock, random: Random) waits {
+fn each_sign_in_reaches_only_its_own_entries(clock: Clock, random: Random) {
     let db = result
         .unwrap(store.memory(
         clock,
@@ -487,7 +487,7 @@ fn app_request(tool: String) -> AppCall {
 }
 
 @test
-fn only_current_exact_permissions_reach_dispatch() waits {
+fn only_current_exact_permissions_reach_dispatch() {
     let s = fixture()
     let apps = installed(s)
     let mut state = session.agent.Permissions(
@@ -507,7 +507,7 @@ fn only_current_exact_permissions_reach_dispatch() waits {
     )
     let reject = scoped fn(
         take _call: session.agent.Invocation,
-    ) -> Result[session.agent.Outcome, Failure] waits {
+    ) -> Result[session.agent.Outcome, Failure] {
         fail("unauthorized invocation delivered")
     }
     for name in ["app_notes_large_append", "append", "small", "unknown"] {
@@ -520,7 +520,7 @@ fn only_current_exact_permissions_reach_dispatch() waits {
         app_request("app_notes_small_append"),
         scoped fn(
             take call: session.agent.Invocation,
-        ) -> Result[session.agent.Outcome, Failure] waits {
+        ) -> Result[session.agent.Outcome, Failure] {
             assert(
                 call.grant == 3
                     && call.request == "request-1"

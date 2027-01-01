@@ -19,7 +19,7 @@ fn overlay(mut files: List[compiler.WorkspaceFile], path: String, content: Bytes
 fn review_dependencies(
     c: Compiler,
     request: compiler.DependencyRequest,
-) -> Result[DependencyReview, compiler.DependencyError] waits {
+) -> Result[DependencyReview, compiler.DependencyError] {
     let plan = compiler.plan_dependencies(c, request)?
     let mut projected = clone(request)
     list.clear(mut projected.edits)
@@ -38,7 +38,7 @@ fn review_dependencies(
 fn frozen_dependencies(
     c: Compiler,
     request: compiler.DependencyRequest,
-) -> Result[(compiler.EffectiveLock, analysis.Request), compiler.DependencyError] waits {
+) -> Result[(compiler.EffectiveLock, analysis.Request), compiler.DependencyError] {
     let lock = compiler.effective_lock(c, request, true)?
     let scope = source.lock_inventory.inventory(lock.content, inventory.limits())
         ?=> |_| DependencyRefusal(Rejected("Cannot inspect the selected workspace lock."))
@@ -89,7 +89,7 @@ fn frozen_dependencies(
 fn app_preview(
     c: Compiler,
     sources: compiler.AppSources,
-) -> Result[compiler.PreparedApp, compiler.Refusal] waits {
+) -> Result[compiler.PreparedApp, compiler.Refusal] {
     let prepared = compiler.prepare_app(c, sources)?
     let checked = compiler.check_app(c, prepared.archive)?
     if checked.root != prepared.app.root

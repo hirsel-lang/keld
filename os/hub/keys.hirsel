@@ -268,7 +268,7 @@ fn authority(
     reader: store.Reader,
     snap: store.Snapshot,
     h: Handles,
-) -> Result[Authority, Refusal] waits {
+) -> Result[Authority, Refusal] {
     let found = store.get(reader, snap, h.authority, 0u64) ?=> |_| Storage
     Ok((take found) ?=> |_| Busy)
 }
@@ -280,7 +280,7 @@ fn still_listed(
     reader: store.Reader,
     snap: store.Snapshot,
     seen: Bytes,
-) -> std.stream_watch.Verdict waits {
+) -> std.stream_watch.Verdict {
     if seen == b"desk" {
         return Live
     }

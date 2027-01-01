@@ -78,7 +78,7 @@ type Peer {
     node: Child
 }
 
-fn join_fleet(s: System, mut remote: Child, box: String, port: u64) -> Result[Peer, String] waits {
+fn join_fleet(s: System, mut remote: Child, box: String, port: u64) -> Result[Peer, String] {
     let details = answer(s, mut remote)?
     let Some((bucket, token)) = string.split_once(details, " ") else {
         return Error("missing Fleet bucket")
@@ -116,7 +116,7 @@ fn join_fleet(s: System, mut remote: Child, box: String, port: u64) -> Result[Pe
         "",
     )?
     let mut peer = Peer(link: take link, node: take node)
-    let handshake = scoped fn() -> Result[(), String] waits {
+    let handshake = scoped fn() -> Result[(), String] {
         send(mut peer.node, string.as_bytes("\(token)\n"), deadline(s, 5))?
         if answer(s, mut peer.node)? != "joined" {
             return Error("second node failed to join")
@@ -130,14 +130,14 @@ fn join_fleet(s: System, mut remote: Child, box: String, port: u64) -> Result[Pe
     Ok(take peer)
 }
 
-fn close_peer(s: System, mut peer: Peer) -> bool waits {
+fn close_peer(s: System, mut peer: Peer) -> bool {
     peer.node.input = None
     let ended = status(mut peer.node, deadline(s, 30))
     peer.link.input = None
     status(mut peer.link, deadline(s, 10)) == Ok(0u8) && ended == Ok(0u8)
 }
 
-fn approve(s: System, hub: String) -> Result[(), String] waits {
+fn approve(s: System, hub: String) -> Result[(), String] {
     let mut words: List[
         String,
     ] = [
@@ -164,7 +164,7 @@ fn approve(s: System, hub: String) -> Result[(), String] waits {
     Ok(())
 }
 
-fn drain(s: System, place: String, reopen: bool) -> Result[(), String] waits {
+fn drain(s: System, place: String, reopen: bool) -> Result[(), String] {
     let _ = checked(
         s,
         "confirm source",
@@ -270,7 +270,7 @@ fn drain(s: System, place: String, reopen: bool) -> Result[(), String] waits {
 }
 
 // Carry Fleet's loopback datagrams over the same SSH connection as its bucket.
-fn relay(net: Net, clock: Clock, founder: bool, base: u64) -> Result[(), NetError] waits {
+fn relay(net: Net, clock: Clock, founder: bool, base: u64) -> Result[(), NetError] {
     let a = std.net.localhost(int.narrow(base + 3))
     let b = std.net.localhost(int.narrow(base + 4))
     let link = std.net.localhost(int.narrow(base + 6))

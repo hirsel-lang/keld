@@ -1,9 +1,9 @@
 // Guest entry for platform@1/platform/hosted_place_host. The Catalog approves
 // after the first refusal and withdraws as soon as the transaction completes.
-pub fn hosted_permission(clock: Clock, seed: places.Seed) -> Result[(), Exit] waits {
+pub fn hosted_permission(clock: Clock, seed: places.Seed) -> Result[(), Exit] {
     let _ = host.mono_ns(clock)
     assert(places.seed_key(seed) == b"session")
-    let exchange = scoped fn(take frame: Bytes) -> Option[Bytes] waits {
+    let exchange = scoped fn(take frame: Bytes) -> Option[Bytes] {
         places.seed_hosted_exchange(seed, frame)
     }
     let id = store.StoreId(hi: 1, lo: 2)
@@ -31,7 +31,7 @@ pub fn hosted_permission(clock: Clock, seed: places.Seed) -> Result[(), Exit] wa
         saved,
         op,
         args,
-        scoped fn(take frame: Bytes) -> Option[Bytes] waits {
+        scoped fn(take frame: Bytes) -> Option[Bytes] {
             let ask: platform.operator.AppHostedAsk = result
                 .unwrap(std.codec.decode_at(std.codec.of(), frame, 9))
             let answer = places.seed_hosted_exchange(seed, frame)

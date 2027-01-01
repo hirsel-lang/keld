@@ -83,7 +83,7 @@ fn question(q: QueryArgs) -> Result[analysis.Question, lash.Fault] {
 fn checked_tree(
     mut r: Repo,
     rev: codebase.Digest,
-) -> Result[List[codebase.Entry], lash.Fault] waits {
+) -> Result[List[codebase.Entry], lash.Fault] {
     let mut after: Option[String] = None
     let mut entries: List[codebase.Entry] = list.new()
     loop {
@@ -154,7 +154,7 @@ fn request_at(
     rev: codebase.Digest,
     directory: String,
     take query: analysis.Question,
-) -> Result[analysis.main.Request, lash.Fault] waits {
+) -> Result[analysis.main.Request, lash.Fault] {
     if directory != "." && !codebase.valid_path(directory) {
         return Error(BadArgs("choose a workspace directory or . for the root"))
     }
@@ -207,7 +207,7 @@ fn request_at(
     ))
 }
 
-fn ask_engine(mut r: Repo, take request: analysis.main.Request) -> Result[Bytes, lash.Fault] waits {
+fn ask_engine(mut r: Repo, take request: analysis.main.Request) -> Result[Bytes, lash.Fault] {
     let callee = analysis.main.analyze_entry()
     let replied = runner.client.call(mut r.client, callee, take request, int.truncate(REPO_MS))
         ?=> |_| Unavailable
@@ -225,7 +225,7 @@ fn ask_engine(mut r: Repo, take request: analysis.main.Request) -> Result[Bytes,
     Ok(string.into_bytes(take out))
 }
 
-fn workspace_query(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] waits {
+fn workspace_query(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] {
     let parsed: QueryArgs = args(raw, SMALL_ARGS_MAX, "expected rev, workspace and operation")?
     let rev = digest_arg(parsed.rev)?
     let q = question(parsed)?

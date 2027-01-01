@@ -65,7 +65,7 @@ type Visit {
     random: Random
 }
 
-fn join(v: Visit, take key: Bytes) -> Result[runner.client.Client, runner.client.CallError] waits {
+fn join(v: Visit, take key: Bytes) -> Result[runner.client.Client, runner.client.CallError] {
     let source = runner.credential.fixed(take key)
     runner.client.client_at(
         v.tasks,
@@ -97,7 +97,7 @@ fn directory(clock: Clock, serial: u64, guest: bool) -> access.Update {
 fn send_list(
     mut controller: runner.client.Client,
     take change: access.Update,
-) -> Result[(), runner.client.CallError] waits {
+) -> Result[(), runner.client.CallError] {
     let sent = runner.client.call(mut controller, access.update_entry(), take change, 5000u32)?
     let Returned(Ok(())) = view sent.answer else {
         fail("controller could not install the new key list")
@@ -113,7 +113,7 @@ fn direct_subscriptions_enforce_key_changes(
     net: Net,
     tasks: Tasks,
     telemetry: Telemetry,
-) -> Result[(), runner.client.CallError] waits {
+) -> Result[(), runner.client.CallError] {
     let (lease, mut hand) = provide.clock(0, 0)
     let config = test_place(parent, clock, lease, random, net, tasks, telemetry)
     let serving = match runner.fixture.start(take config, 5000u64) {

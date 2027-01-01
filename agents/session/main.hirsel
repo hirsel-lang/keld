@@ -47,7 +47,7 @@ fn effect(
     _snapshot: store.Snapshot,
     _caller: store.Caller,
     take key: lash.EffectKey,
-) -> Result[lash.Worked, Capacity] waits {
+) -> Result[lash.Worked, Capacity] {
     agent.work(g, take key, session(g.handles.tables), code.describe(settle))
 }
 
@@ -389,7 +389,7 @@ pub fn main(
     seed: places.Seed,
     net: Net,
     signing_seed: Secret[Bytes],
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let Some(
         _,
     ) = runner.launch_factory(
@@ -414,7 +414,7 @@ fn serve(
     net: Net,
     signing_seed: Secret[Bytes],
     entry: places.ServingEntry,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     runner.serve_checked(
         entry,
         args,

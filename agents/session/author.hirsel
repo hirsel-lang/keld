@@ -321,7 +321,7 @@ fn author_stop(
     harness: lash.Handles,
     run: u64,
     round: u64,
-) -> String waits {
+) -> String {
     let key = lash.EffectKey(run, round, kind: lash.MODEL, ordinal: 0u64)
     let effect = match lash.read_effect(r, snap, harness, key) {
         Ok(Some(take row)) => take row,
@@ -345,7 +345,7 @@ fn installed_author_round(
     seed: places.Seed,
     links: Dir,
     session_key: Secret[Bytes],
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     let mut value: Bytes = list.new()
     std.file.read_bounded(links, mut value, "links.json", 65536u64) ?=> |_| "fixture input"
     let format: std.json.Format[Links] = std.json.typed() ?=> |_| "fixture format"

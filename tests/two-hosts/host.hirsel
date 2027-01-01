@@ -48,7 +48,7 @@ fn checked(
     step: String,
     path: String,
     words: List[String],
-) -> Result[String, String] waits {
+) -> Result[String, String] {
     emit(s, "+ \(step)")?
     let answer = command(s, path, words, "")?
     if answer.code != 0 {
@@ -57,7 +57,7 @@ fn checked(
     Ok(clone(answer.body))
 }
 
-fn launch(s: System, state: String, port: u64) -> Result[Server, String] waits {
+fn launch(s: System, state: String, port: u64) -> Result[Server, String] {
     emit(s, "+ start \(state)")?
     let mut process = start(
         s,
@@ -77,7 +77,7 @@ fn launch(s: System, state: String, port: u64) -> Result[Server, String] waits {
     Error("local login failed")
 }
 
-fn stop(s: System, mut server: Server) -> Result[(), String] waits {
+fn stop(s: System, mut server: Server) -> Result[(), String] {
     if info(s, "/usr/bin/ps", ["-o", "comm=", "-p", clone(server.pid)])? != "host-run" {
         return Error("unexpected server process")
     }
@@ -88,7 +88,7 @@ fn stop(s: System, mut server: Server) -> Result[(), String] waits {
     Ok(())
 }
 
-fn deploy(s: System, port: u64, owner: String, fleet: bool) -> Result[String, String] waits {
+fn deploy(s: System, port: u64, owner: String, fleet: bool) -> Result[String, String] {
     let _ = checked(
         s,
         "build pages",
@@ -166,7 +166,7 @@ fn deploy(s: System, port: u64, owner: String, fleet: bool) -> Result[String, St
     Error("deploy still pending after four attempts")
 }
 
-fn install(s: System, url: String, owner: String, edition: String) -> Result[String, String] waits {
+fn install(s: System, url: String, owner: String, edition: String) -> Result[String, String] {
     let _ = checked(
         s, "review edition \(edition)",
         "/usr/bin/bash",
@@ -198,7 +198,7 @@ fn install(s: System, url: String, owner: String, edition: String) -> Result[Str
     }
 }
 
-fn grant(s: System, url: String, owner: String, request: String) -> Result[(), String] waits {
+fn grant(s: System, url: String, owner: String, request: String) -> Result[(), String] {
     let mut words: List[
         String,
     ] = ["call", "--url", clone(url), "--credential-env", "KELD_CREDENTIAL", "--"]
@@ -247,7 +247,7 @@ fn grant(s: System, url: String, owner: String, request: String) -> Result[(), S
     Ok(())
 }
 
-fn limit_reader(s: System, port: u64, owner: String, newest: String) -> Result[(), String] waits {
+fn limit_reader(s: System, port: u64, owner: String, newest: String) -> Result[(), String] {
     let reply = feed(
         s,
         "/job/visitor",
@@ -266,7 +266,7 @@ fn limit_reader(s: System, port: u64, owner: String, newest: String) -> Result[(
     Ok(())
 }
 
-fn ready(s: System, group: String) -> Result[(), String] waits {
+fn ready(s: System, group: String) -> Result[(), String] {
     for _ in 0u64 .. 100u64 {
         let reply = command(s, H, ["status", "--group", clone(group), "--json"], "")?
         region r {
@@ -282,7 +282,7 @@ fn ready(s: System, group: String) -> Result[(), String] waits {
     Error("Place did not recover")
 }
 
-fn initialize(s: System, state: String) -> Result[(), String] waits {
+fn initialize(s: System, state: String) -> Result[(), String] {
     let _ = checked(
         s,
         "create state",
@@ -303,7 +303,7 @@ fn initialize(s: System, state: String) -> Result[(), String] waits {
     Ok(())
 }
 
-fn disk_fork(s: System, url: String) -> Result[(), String] waits {
+fn disk_fork(s: System, url: String) -> Result[(), String] {
     let limits = checked(s, "read default fork quota", H, ["host", "quota", "default", "--json"])?
     let slots = field(limits, "/result/limits/forks/at_a_time")?
     if slots != "2" {
@@ -322,7 +322,7 @@ fn disk_fork(s: System, url: String) -> Result[(), String] waits {
     Error("review the new fork operation before using it")
 }
 
-fn serve(s: System, input: Stdin, port: u64) -> Result[(), String] waits {
+fn serve(s: System, input: Stdin, port: u64) -> Result[(), String] {
     let mut lines = std.io.lines(Stdin(input), 256)
     let mut request = ""
     if !(std.io.read_line(mut lines, mut request) ?=> |_| "control pipe") {

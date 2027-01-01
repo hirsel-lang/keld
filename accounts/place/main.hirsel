@@ -227,7 +227,7 @@ pub fn main(
     net: Net,
     api_key: Secret[Bytes],
     browser: places.Seed,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let Some(
         _,
     ) = runner.launch_factory(
@@ -274,7 +274,7 @@ fn serve(
     api_key: Secret[Bytes],
     browser: places.Seed,
     entry: places.ServingEntry,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let base = config(data, clock, random, tasks, args, trust.browser_origin(browser)?)?
     let source = Configured(net, clock, key: secret.share(api_key), address: None)
     let (take access, take worker) = start_owner(data, tasks, take source, resolve, issue)
@@ -298,7 +298,7 @@ pub fn disconnected(
     random: Random,
     tasks: Tasks,
     args: Args,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let Some(
         _,
     ) = runner.launch_factory(
@@ -323,7 +323,7 @@ fn serve_disconnected(
     tasks: Tasks,
     args: Args,
     entry: places.ServingEntry,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let origin = std.http_origin.origin_policy(trust.origins(), false) ?=> |_| Exit(status: 2u8)
     let base = config(data, clock, random, tasks, args, take origin)?
     let (take send, take worker) = ledger(data, tasks)
@@ -346,7 +346,7 @@ pub fn offline(
     tasks: Tasks,
     args: Args,
     browser: places.Seed,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let Some(
         _,
     ) = runner.launch_factory(
@@ -372,7 +372,7 @@ fn serve_offline(
     args: Args,
     browser: places.Seed,
     entry: places.ServingEntry,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let base = config(data, clock, random, tasks, args, trust.browser_origin(browser)?)?
     let (take send, take worker) = ledger(data, tasks)
     let ended = runner.serve_checked(
@@ -387,7 +387,7 @@ fn serve_offline(
     take ended
 }
 
-fn ledger(data: Dir, tasks: Tasks) -> (Sender[inference.main.Work], Task[()]) waits {
+fn ledger(data: Dir, tasks: Tasks) -> (Sender[inference.main.Work], Task[()]) {
     let (
         take send,
         take inbox,

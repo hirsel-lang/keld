@@ -54,12 +54,12 @@ fn random_text(s: System, n: u64) -> String {
     std.hex.encode(raw)
 }
 
-fn emit(s: System, text: String) -> Result[(), String] waits {
+fn emit(s: System, text: String) -> Result[(), String] {
     stdout.write_line(s.out, text) ?=> |_| "cannot write result"
     Ok(())
 }
 
-fn info(s: System, path: String, words: List[String]) -> Result[String, String] waits {
+fn info(s: System, path: String, words: List[String]) -> Result[String, String] {
     let answer = command(s, path, words, "")?
     if answer.code != 0 {
         return Error("cannot run \(path)")
@@ -67,7 +67,7 @@ fn info(s: System, path: String, words: List[String]) -> Result[String, String] 
     Ok(clone(string.trim(answer.body)))
 }
 
-fn log(s: System, text: String) -> Result[(), String] waits {
+fn log(s: System, text: String) -> Result[(), String] {
     let mut f = host.open(s.log, "out/keld-two-hosts.log", Append) ?=> |_| "log open"
     std.file.write_all(mut f, string.as_bytes("\(host.mono_ns(s.clock) / 1000000u64) \(text)\n"))
         ?=> |_| "log write"
@@ -75,7 +75,7 @@ fn log(s: System, text: String) -> Result[(), String] waits {
     Ok(())
 }
 
-fn answer(s: System, mut remote: Child) -> Result[String, String] waits {
+fn answer(s: System, mut remote: Child) -> Result[String, String] {
     loop {
         let reply = line(mut remote, deadline(s, 510))?
         if let Some(step) = string.strip_prefix(reply, "+ ") {
@@ -88,7 +88,7 @@ fn answer(s: System, mut remote: Child) -> Result[String, String] waits {
     }
 }
 
-fn ask(s: System, mut remote: Child, request: String) -> Result[(), String] waits {
+fn ask(s: System, mut remote: Child, request: String) -> Result[(), String] {
     send(mut remote, string.as_bytes("\(request)\n"), deadline(s, 5))?
     if answer(s, mut remote)? != "ok" {
         return Error("unexpected host answer")
@@ -96,7 +96,7 @@ fn ask(s: System, mut remote: Child, request: String) -> Result[(), String] wait
     Ok(())
 }
 
-fn machine(s: System, vars: Env, revision: String) -> Result[String, String] waits {
+fn machine(s: System, vars: Env, revision: String) -> Result[String, String] {
     let boxes = match env.get(vars, "KELD_HOSTS") {
         Ok(Some(name)) => clone(name),
         Ok(None) => info(s, PICK, ["4"])?,
@@ -134,7 +134,7 @@ fn machine(s: System, vars: Env, revision: String) -> Result[String, String] wai
     Error("no unreserved server with the pinned Hirsel revision")
 }
 
-fn connect(s: System, vars: Env, port: u64) -> Result[(String, Child), String] waits {
+fn connect(s: System, vars: Env, port: u64) -> Result[(String, Child), String] {
     let Ok(Some(cli)) = env.get(vars, "HIRSEL") else {
         return Error("set HIRSEL to the pinned kit executable")
     }
@@ -191,7 +191,7 @@ fn prepare(
     port: u64,
     fleet: bool,
     mut peer: Option[Peer],
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     let boot = line(mut remote, deadline(s, 15))?
     if boot == info(s, "/usr/bin/head", ["-1", "/proc/sys/kernel/random/boot_id"])?
         || string.byte_len(boot) != 36 {
@@ -237,7 +237,7 @@ fn report(
     name: String,
     result: Result[String, String],
     start_ns: u64,
-) -> Result[bool, String] waits {
+) -> Result[bool, String] {
     let elapsed = (host.mono_ns(s.clock) - start_ns) / 1000000u64
     let summary = match result {
         Ok(reason) => "pass \(elapsed)ms \(reason)",
@@ -254,7 +254,7 @@ fn report(
     Ok(core.result.is_ok(result))
 }
 
-fn run(s: System, vars: Env, check: String, seed: u64) -> Result[bool, String] waits {
+fn run(s: System, vars: Env, check: String, seed: u64) -> Result[bool, String] {
     let mut choices: List[
         String,
     ] = ["join", "rights", "lost-reply", "fork", "restore", "restart", "update"]
@@ -278,7 +278,7 @@ fn run(s: System, vars: Env, check: String, seed: u64) -> Result[bool, String] w
     Ok(green)
 }
 
-fn session(s: System, vars: Env, choices: List[String], seed: u64) -> Result[bool, String] waits {
+fn session(s: System, vars: Env, choices: List[String], seed: u64) -> Result[bool, String] {
     let started = host.mono_ns(s.clock)
     let port = 20000u64 + (int.parse_uint(random_text(s, 2), 16) ?=> |_| "invalid port") % 30000u64
     let (box, take connected) = match connect(s, vars, port) {
@@ -348,7 +348,7 @@ pub fn main(
     out: Stdout,
     dir: Dir,
     vars: Env,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let s = System(run: exec, clock, random, out, log: dir)
     let Some(check) = args.get(argv, 0) else {
         return Error(Exit(status: 64u8))

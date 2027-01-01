@@ -1,7 +1,7 @@
 const USAGE: String =
     "usage: guestbook-visit HUB_ADDR HUB_NAME EDGE_ADDR add|lose-answer ID_HEX TEXT | read AFTER | follow AFTER | limit KEY NEWEST|none < key"
 
-fn credential(input: Stdin) -> Result[Bytes, String] waits {
+fn credential(input: Stdin) -> Result[Bytes, String] {
     let mut token: Bytes = list.with_capacity(4097u64)
     while list.len(token) <= 4096u64 {
         if stdin.read(input, mut token, Never) ?=> |_| "cannot read the key" == 0u64 {
@@ -24,7 +24,7 @@ fn run(
     clock: Clock,
     random: Random,
     net: Net,
-) -> Result[String, String] waits {
+) -> Result[String, String] {
     let mut words: List[String] = []
     for i in 0u64 .. args.len(argv) {
         let word = args.get(argv, i) ?=> |_| clone(USAGE)
@@ -90,7 +90,7 @@ pub fn main(
     clock: Clock,
     random: Random,
     net: Net,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     match run(argv, input, out, tasks, clock, random, net) {
         Ok(line) => Ok(stdout.write_line(out, line) ?=> |_| Exit(status: 74u8)),
         Error(problem) => {

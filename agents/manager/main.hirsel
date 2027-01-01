@@ -223,7 +223,7 @@ fn session_name(tenant: Bytes, key: Bytes) -> Option[String] {
     }
 }
 
-fn find(g: Manager, tenant: Bytes, name: String) -> Result[Option[places.Reach], Failure] waits {
+fn find(g: Manager, tenant: Bytes, name: String) -> Result[Option[places.Reach], Failure] {
     let id = identity(tenant, name)
     let row = lash.find_session(g.sessions, places.generation(g.sessions), id) ?=> |e| refused(e)
     match take row {
@@ -284,7 +284,7 @@ fn connect(
     reach: places.Reach,
     take token: Bytes,
     take key: Bytes,
-) -> Result[runner.client.Client, Failure] waits {
+) -> Result[runner.client.Client, Failure] {
     // Each relay makes one call. Request only its typed entry so the manager
     // does not have to build every session registration for every connection.
     let source = runner.credential.fixed(take token)
@@ -314,7 +314,7 @@ fn open(
     reach: places.Reach,
     cred: Bytes,
     take opening: session.agent.Opening,
-) -> Result[(), Failure] waits {
+) -> Result[(), Failure] {
     let mut init: Bytes = b"init."
     list.append(mut init, lash.gateway.bearer_token(cred))
     let entry = session.main.open_entry()
@@ -348,7 +348,7 @@ fn relay[A: codec, R: codec](
     name: String,
     e: runner.client.Callee[A, Result[R, lash.Refused]],
     take a: A,
-) -> Result[R, Failure] waits {
+) -> Result[R, Failure] {
     valid_name(name)?
     let Some(reach) = find(g, tenant, name)? else {
         return Error(NotFound)
@@ -362,7 +362,7 @@ fn relay_at[A: codec, R: codec](
     reach: places.Reach,
     e: runner.client.Callee[A, Result[R, lash.Refused]],
     take a: A,
-) -> Result[R, Failure] waits {
+) -> Result[R, Failure] {
     let cred = credential(g, tenant)?
     let mut c = connect(g, reach, lash.gateway.bearer_token(cred), runner.client.entry_key(e))?
     let reply = runner.client.call(mut c, e, take a, int.truncate(CALL_MS))
@@ -400,7 +400,7 @@ fn make(
     take system: String,
     model: String,
     take maker: Maker,
-) -> Result[(), Failure] waits {
+) -> Result[(), Failure] {
     valid_name(name)?
     if string.byte_len(system) > SYSTEM_MAX {
         return Error(TooLarge)
@@ -429,7 +429,7 @@ fn branch(
     from: String,
     name: String,
     take maker: Maker,
-) -> Result[(), Failure] waits {
+) -> Result[(), Failure] {
     valid_name(from)?
     valid_name(name)?
     if from == name {
@@ -481,7 +481,7 @@ fn branch(
     open(g, reach, cred, session.agent.Opening(session: take opening, made: take made, made_by))
 }
 
-fn names(g: Manager, tenant: Bytes, after: Option[String]) -> Result[List[String], Failure] waits {
+fn names(g: Manager, tenant: Bytes, after: Option[String]) -> Result[List[String], Failure] {
     let from: Option[Bytes] = match after {
         Some(name) => {
             valid_name(name)?
@@ -501,7 +501,7 @@ fn names(g: Manager, tenant: Bytes, after: Option[String]) -> Result[List[String
     Ok(take out)
 }
 
-fn created(g: Manager, caller: runner.Caller, take ask: Create) -> Result[(), Failure] waits {
+fn created(g: Manager, caller: runner.Caller, take ask: Create) -> Result[(), Failure] {
     let tenant = tenant_of(caller)?
     let system = match ask.system {
         Some(s) => clone(s),
@@ -510,12 +510,12 @@ fn created(g: Manager, caller: runner.Caller, take ask: Create) -> Result[(), Fa
     make(g, tenant, ask.name, take system, ask.model, user_made(ask.key))
 }
 
-fn forked(g: Manager, caller: runner.Caller, take ask: Fork) -> Result[(), Failure] waits {
+fn forked(g: Manager, caller: runner.Caller, take ask: Fork) -> Result[(), Failure] {
     let tenant = tenant_of(caller)?
     branch(g, tenant, ask.from, ask.name, user_made(ask.key))
 }
 
-fn removed(g: Manager, caller: runner.Caller, take name: String) -> Result[(), Failure] waits {
+fn removed(g: Manager, caller: runner.Caller, take name: String) -> Result[(), Failure] {
     valid_name(name)?
     let tenant = tenant_of(caller)?
     let Some(reach) = find(g, tenant, name)? else {
@@ -536,7 +536,7 @@ fn listed(
     g: Manager,
     caller: runner.Caller,
     take ask: Listing,
-) -> Result[List[String], Failure] waits {
+) -> Result[List[String], Failure] {
     let tenant = tenant_of(caller)?
     names(g, tenant, ask.after)
 }
@@ -548,8 +548,8 @@ fn authorized[A, R](
     caller: runner.Caller,
     role: Role,
     take ask: A,
-    run: fn(Manager, runner.Caller, take A) -> Result[R, Failure] waits,
-) -> Result[Result[R, Failure], Capacity] waits {
+    run: fn(Manager, runner.Caller, take A) -> Result[R, Failure] ,
+) -> Result[Result[R, Failure], Capacity] {
     let admitted = match role {
         Tenant => auth.tenant(caller),
         Owner => caller == auth.personal(),
@@ -570,7 +570,7 @@ fn create(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: Create,
-) -> Result[Result[(), Failure], Capacity] waits {
+) -> Result[Result[(), Failure], Capacity] {
     authorized(g, caller, Tenant, take ask, created)
 }
 
@@ -580,7 +580,7 @@ fn fork(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: Fork,
-) -> Result[Result[(), Failure], Capacity] waits {
+) -> Result[Result[(), Failure], Capacity] {
     authorized(g, caller, Tenant, take ask, forked)
 }
 
@@ -590,7 +590,7 @@ fn remove(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: String,
-) -> Result[Result[(), Failure], Capacity] waits {
+) -> Result[Result[(), Failure], Capacity] {
     authorized(g, caller, Tenant, take ask, removed)
 }
 
@@ -600,7 +600,7 @@ fn sessions(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: Listing,
-) -> Result[Result[List[String], Failure], Capacity] waits {
+) -> Result[Result[List[String], Failure], Capacity] {
     authorized(g, caller, Tenant, take ask, listed)
 }
 
@@ -610,7 +610,7 @@ fn submit(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: Say,
-) -> Result[Result[session.agent.Placed, Failure], Capacity] waits {
+) -> Result[Result[session.agent.Placed, Failure], Capacity] {
     authorized(g, caller, Owner, take ask, submitted)
 }
 
@@ -620,7 +620,7 @@ fn permissions(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: String,
-) -> Result[Result[Catalog, Failure], Capacity] waits {
+) -> Result[Result[Catalog, Failure], Capacity] {
     authorized(g, caller, Owner, take ask, permissions_of)
 }
 
@@ -630,7 +630,7 @@ fn consent(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: Selection,
-) -> Result[Result[Catalog, Failure], Capacity] waits {
+) -> Result[Result[Catalog, Failure], Capacity] {
     authorized(g, caller, Owner, take ask, changed)
 }
 
@@ -640,7 +640,7 @@ fn app_tools(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: (),
-) -> Result[Result[List[AppTool], Failure], Capacity] waits {
+) -> Result[Result[List[AppTool], Failure], Capacity] {
     authorized(g, caller, External, take ask, external_tools)
 }
 
@@ -650,7 +650,7 @@ fn app_call(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: AppCall,
-) -> Result[Result[session.agent.Outcome, Failure], Capacity] waits {
+) -> Result[Result[session.agent.Outcome, Failure], Capacity] {
     authorized(g, caller, External, take ask, external_call)
 }
 
@@ -660,7 +660,7 @@ fn status(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: String,
-) -> Result[Result[session.agent.Status, Failure], Capacity] waits {
+) -> Result[Result[session.agent.Status, Failure], Capacity] {
     authorized(g, caller, Tenant, take ask, status_of)
 }
 
@@ -670,7 +670,7 @@ fn transcript(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: Read,
-) -> Result[Result[session.agent.Page, Failure], Capacity] waits {
+) -> Result[Result[session.agent.Page, Failure], Capacity] {
     authorized(g, caller, Tenant, take ask, transcript_of)
 }
 
@@ -680,7 +680,7 @@ fn cancel(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: Cancel,
-) -> Result[Result[Option[lash.Finish], Failure], Capacity] waits {
+) -> Result[Result[Option[lash.Finish], Failure], Capacity] {
     authorized(g, caller, Tenant, take ask, cancelled)
 }
 
@@ -691,7 +691,7 @@ fn agents(
     _snapshot: store.Snapshot,
     caller: runner.Caller,
     take ask: session.agent.AgentsAsk,
-) -> Result[Result[Bytes, lash.Fault], Capacity] waits {
+) -> Result[Result[Bytes, lash.Fault], Capacity] {
     if !auth.agent(caller) {
         return Ok(Error(Refused("unauthorized")))
     }
@@ -710,7 +710,7 @@ fn submitted(
     g: Manager,
     caller: runner.Caller,
     take ask: Say,
-) -> Result[session.agent.Placed, Failure] waits {
+) -> Result[session.agent.Placed, Failure] {
     let tenant = tenant_of(caller)?
     let Say(name: take name, key: take key, text: take text, offer: take offer, scope) = take ask
     let access = turn_access(g.services, take offer, scope)?
@@ -764,7 +764,7 @@ fn permissions_of(
     g: Manager,
     caller: runner.Caller,
     take name: String,
-) -> Result[Catalog, Failure] waits {
+) -> Result[Catalog, Failure] {
     let tenant = tenant_of(caller)?
     let state = relay(
         g,
@@ -799,7 +799,7 @@ fn changed(
     g: Manager,
     caller: runner.Caller,
     take ask: Selection,
-) -> Result[Catalog, Failure] waits {
+) -> Result[Catalog, Failure] {
     let tenant = tenant_of(caller)?
     let Selection(name: take name, choice: take choice) = take ask
     let edit = change(g.services, take choice)?
@@ -812,7 +812,7 @@ fn changed(
 fn external_session(
     g: Manager,
     caller: runner.Caller,
-) -> Result[(Bytes, places.Reach, session.agent.Permissions), Failure] waits {
+) -> Result[(Bytes, places.Reach, session.agent.Permissions), Failure] {
     let tenant = tenant_of(auth.personal())?
     let name = string.from_utf8(clone(caller.subject)) ?=> |_| Unauthorized
     let Some(take reach) = find(g, tenant, name)? else {
@@ -850,7 +850,7 @@ fn external_tools(
     g: Manager,
     caller: runner.Caller,
     take _ask: (),
-) -> Result[List[AppTool], Failure] waits {
+) -> Result[List[AppTool], Failure] {
     let (_, _, state) = external_session(g, caller)?
     Ok(tools(state))
 }
@@ -860,8 +860,8 @@ fn dispatch(
     take ask: AppCall,
     invoke: scoped fn(
         take session.agent.Invocation,
-    ) -> Result[session.agent.Outcome, Failure] waits,
-) -> Result[session.agent.Outcome, Failure] waits {
+    ) -> Result[session.agent.Outcome, Failure] ,
+) -> Result[session.agent.Outcome, Failure] {
     for row in state.allowed {
         if row.active && row.permission.tool == ask.tool {
             let AppCall(
@@ -884,14 +884,14 @@ fn external_call(
     g: Manager,
     caller: runner.Caller,
     take ask: AppCall,
-) -> Result[session.agent.Outcome, Failure] waits {
+) -> Result[session.agent.Outcome, Failure] {
     let (tenant, reach, state) = external_session(g, caller)?
     dispatch(
         state,
         take ask,
         scoped fn(
             take call: session.agent.Invocation,
-        ) -> Result[session.agent.Outcome, Failure] waits {
+        ) -> Result[session.agent.Outcome, Failure] {
             relay_at(
                 g,
                 tenant,
@@ -907,7 +907,7 @@ fn status_of(
     g: Manager,
     caller: runner.Caller,
     take name: String,
-) -> Result[session.agent.Status, Failure] waits {
+) -> Result[session.agent.Status, Failure] {
     let tenant = tenant_of(caller)?
     relay(g, tenant, name, session.main.status_entry(), ())
 }
@@ -916,7 +916,7 @@ fn transcript_of(
     g: Manager,
     caller: runner.Caller,
     take ask: Read,
-) -> Result[session.agent.Page, Failure] waits {
+) -> Result[session.agent.Page, Failure] {
     let tenant = tenant_of(caller)?
     let w = session.agent.Window(from: ask.from, limit: ask.limit)
     relay(g, tenant, ask.name, session.main.transcript_entry(), take w)
@@ -926,7 +926,7 @@ fn cancelled(
     g: Manager,
     caller: runner.Caller,
     take ask: Cancel,
-) -> Result[Option[lash.Finish], Failure] waits {
+) -> Result[Option[lash.Finish], Failure] {
     let tenant = tenant_of(caller)?
     relay(g, tenant, ask.name, session.main.cancel_entry(), ask.run)
 }
@@ -1201,7 +1201,7 @@ pub fn main(
     manager_key: Secret[Bytes],
     sessions: places.Places,
     browser: places.Seed,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let Some(
         _,
     ) = runner.launch_factory(
@@ -1230,7 +1230,7 @@ fn serve(
     sessions: places.Places,
     browser: places.Seed,
     entry: places.ServingEntry,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let services = trust.services(
         places.seed_bytes(browser),
         places.key_text(places.seed_place(browser)),

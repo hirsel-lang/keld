@@ -8,7 +8,7 @@ fn endpoint(url: String) -> Result[std.websocket.Endpoint, String] {
     Ok(take peer)
 }
 
-fn credential(input: Stdin) -> Result[Bytes, String] waits {
+fn credential(input: Stdin) -> Result[Bytes, String] {
     if stdin.is_terminal(input) {
         return Error("supply the Hub credential on private stdin")
     }
@@ -47,7 +47,7 @@ fn run(
     clock: Clock,
     random: Random,
     net: Net,
-) -> Result[String, String] waits {
+) -> Result[String, String] {
     let mut words: List[String] = list.new()
     for i in 0u64 .. args.len(argv) {
         let word = args.get(argv, i) ?=> |_| clone(USAGE)
@@ -112,7 +112,7 @@ pub fn main(
     clock: Clock,
     random: Random,
     net: Net,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     match run(dir, argv, input, tasks, clock, random, net) {
         Ok(line) => Ok(stdout.write_line(out, line) ?=> |_| Exit(status: 74u8)),
         Error(problem) => {

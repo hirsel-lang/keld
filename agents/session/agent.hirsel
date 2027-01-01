@@ -178,7 +178,7 @@ fn generate(
     g: Grants,
     take request: lash.Request,
     mut _draft: Option[lash.preview.Source],
-) -> Result[lash.Answer, lash.ModelFault] waits {
+) -> Result[lash.Answer, lash.ModelFault] {
     if uncertain(request) {
         return Error(Rejected("tool result in doubt, review before continuing"))
     }

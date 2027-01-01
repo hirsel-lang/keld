@@ -32,7 +32,7 @@ type Expiring: send {
     ready: Option[u64],
 }
 
-fn renew(mut source: Expiring, offer: inference.main.Offer) -> Result[(), lash.ModelFault] waits {
+fn renew(mut source: Expiring, offer: inference.main.Offer) -> Result[(), lash.ModelFault] {
     if source.ready == Some(offer.generation) {
         return Ok(())
     }
@@ -62,7 +62,7 @@ fn renewed_delivery(
     source: Expiring,
     offer: inference.main.Offer,
     take request: lash.Request,
-) -> Result[lash.Answer, lash.ModelFault] waits {
+) -> Result[lash.Answer, lash.ModelFault] {
     assert(source.ready == Some(offer.generation))
     result.unwrap(channel.send(source.issued, clone(request.key)))
     Ok(lash.Answer(
@@ -95,7 +95,7 @@ fn expiring() -> (Expiring, Receiver[()], Sender[Renewal], Receiver[Bytes]) {
 
 fn spend(
     take args: (inference.main.Grant, inference.main.Offer, Bytes),
-) -> Result[lash.Answer, lash.ModelFault] waits {
+) -> Result[lash.Answer, lash.ModelFault] {
     let (take g, take offer, take id) = take args
     generation(g, generation_agent(), offer, id, false)
 }
@@ -115,7 +115,7 @@ fn pending(
 }
 
 @test
-fn generation_concurrent_renewal(dir: Dir, tasks: Tasks) waits {
+fn generation_concurrent_renewal(dir: Dir, tasks: Tasks) {
     let (take source, take starts, take reply, take calls) = expiring()
     let (take g, take worker) = start_owner(dir, tasks, take source, renew, renewed_delivery)
     let offer = allow_ten(g)
@@ -141,7 +141,7 @@ fn generation_concurrent_renewal(dir: Dir, tasks: Tasks) waits {
 }
 
 @test
-fn generation_disconnect_during_renewal(dir: Dir, tasks: Tasks) waits {
+fn generation_disconnect_during_renewal(dir: Dir, tasks: Tasks) {
     let (take source, take starts, take reply, take calls) = expiring()
     let (take g, take worker) = start_owner(dir, tasks, take source, renew, renewed_delivery)
     let offer = allow_ten(g)
@@ -169,7 +169,7 @@ fn generation_disconnect_during_renewal(dir: Dir, tasks: Tasks) waits {
 }
 
 @test
-fn generation_cancel_during_renewal(dir: Dir, tasks: Tasks) waits {
+fn generation_cancel_during_renewal(dir: Dir, tasks: Tasks) {
     let (take source, take starts, take reply, take calls) = expiring()
     let (take g, take worker) = start_owner(dir, tasks, take source, renew, renewed_delivery)
     let offer = allow_ten(g)
@@ -195,7 +195,7 @@ fn generation_cancel_during_renewal(dir: Dir, tasks: Tasks) waits {
 }
 
 @test
-fn generation_lost_owner_requires_recovery(dir: Dir, tasks: Tasks) waits {
+fn generation_lost_owner_requires_recovery(dir: Dir, tasks: Tasks) {
     let (take source, take starts, take reply, take calls) = expiring()
     let (take g, take owner) = start_owner(dir, tasks, take source, renew, renewed_delivery)
     let mut worker = take owner
@@ -238,7 +238,7 @@ fn generation_lost_owner_requires_recovery(dir: Dir, tasks: Tasks) waits {
 }
 
 @test
-fn generation_refuses_substituted_and_missing_renewals(dir: Dir, tasks: Tasks) waits {
+fn generation_refuses_substituted_and_missing_renewals(dir: Dir, tasks: Tasks) {
     for n in 0u64 .. 9u64 {
         let (take source, take starts, take reply, take calls) = expiring()
         let (take g, take worker) = start_owner(dir, tasks, take source, renew, renewed_delivery)
