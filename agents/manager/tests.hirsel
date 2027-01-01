@@ -360,14 +360,18 @@ fn inventory(mut tx: store.Tx, trial: Trial) -> Result[(), lash.Refused] {
     ) = session.agent.submit(
         mut tx,
         h,
-        session.agent.session_agent(h.tables),
+        session.agent.session_agent(h.tables, lash.session_plan(trial.child)),
         session.main.wired()?,
         reader,
         take turn,
     )? else {
         fail("turn not started")
     }
-    let agent = session.agent.configured(tx, h, session.agent.session_agent(h.tables))
+    let agent = session.agent.configured(
+        tx,
+        h,
+        session.agent.session_agent(h.tables, lash.session_plan(trial.child)),
+    )
         ?=> |_| Storage
     let mut found = false
     for t in agent.tools {
@@ -518,9 +522,7 @@ fn only_current_exact_permissions_reach_dispatch() {
     let answer = dispatch(
         state,
         app_request("app_notes_small_append"),
-        scoped fn(
-            take call: session.agent.Invocation,
-        ) -> Result[session.agent.Outcome, Failure] {
+        scoped fn(take call: session.agent.Invocation) -> Result[session.agent.Outcome, Failure] {
             assert(
                 call.grant == 3
                     && call.request == "request-1"
@@ -587,4 +589,25 @@ fn app_access_needs_no_project_and_cannot_create_one() {
     }
     assert(p.url == "ws://code.localhost:31248/hirsel" && option.is_none(p.compiler))
     assert(option.is_none(result.unwrap(turn_access(dev, take offer, Chat)).project))
+}
+
+@test
+fn plan_enrollment_keeps_the_registration() {
+    let model = "chatgpt/000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f/gpt-test"
+    let seed = result.unwrap(seed_for(b"0123456789abcdef", model))
+    let Some(c) = view seed.plan else {
+        fail("subscription routed to a key")
+    }
+    assert(
+        c.account.owner == seed.reader
+            && c.tools
+            && seed.model == "gpt-test"
+            && c.slug == seed.model,
+    )
+    assert(list.len(c.account.reference) == 32u64 && c.account.reference[31u64] == 31u8)
+    let Error(Invalid(_)) = seed_for(b"0123456789abcdef", "chatgpt/gpt-test") else {
+        fail("missing registration routed to a key")
+    }
+    let project = result.unwrap(seed_for(b"0123456789abcdef", "openai/gpt-test"))
+    assert(option.is_none(project.plan) && project.model == "openai/gpt-test")
 }

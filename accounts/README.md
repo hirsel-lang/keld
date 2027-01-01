@@ -9,7 +9,7 @@ A reservation uses a slot even if the outcome is lost. No retry runs automatical
 
 | Caller | Operations |
 | --- | --- |
-| Operator, subject `owner` | Read status, review and change the allowance |
+| Operator, subject `owner` | Read status, review and change the allowance, register a completed plan grant and list its models |
 | Operator, subject `viewer` | Read status |
 | Session issuer, subject `agent:` followed by a 40-digit lowercase hex ID | Request a generation against an exact offer |
 
@@ -37,7 +37,7 @@ array of one or two reviewed origins as the seed. Issue `hex accounts viewer`
 with the [owner program](../owner/README.md#issue-one-credential) for a
 native status request. A Hub key cannot open this service.
 
-The provider entry requires a sealed OpenRouter key restricted to TLS at
+The OpenRouter entry requires a sealed OpenRouter key restricted to TLS at
 `openrouter.ai`. No browser page or agent session receives the key.
 
 ## How generation spends a slot
@@ -57,13 +57,12 @@ allowance. Changing the provider credential doesn't reset the counter.
 The [rotation](place/generation_tests.hirsel) and [renewal](place/renewal_tests.hirsel)
 tests use synthetic issuer replies and the real generation and allowance
 operations. They exercise cancellation, rejected issuer replies and lost
-responses. The configured source uses one static key. These tests do not
-establish support for live credential renewal or provider sign-in.
+responses. The subscription test uses simulated TLS peers for rotation,
+model discovery and a usage-limit refusal. No test needs a live account.
 
 ## Reviewing a model allowance
 
-An enabled Accounts Place serves one OpenRouter account. Review the
-requested model and limit against the current allowance before applying them.
+Review the requested model and limit against the current allowance before applying them.
 Review makes no provider request, checks no provider entitlement and grants
 no spending permission. Replacing an allowance starts a fresh count immediately.
 
@@ -85,5 +84,39 @@ before another change. While the generation is unchanged the edit may still
 apply. Once it moves, the edit can no longer apply. Matching settings alone
 do not identify the client that made the change.
 
-Keld sign-in does not authorize model use. ChatGPT sign-in and plan access
-are unavailable. There is no automatic provider selection or fallback.
+Keld sign-in does not authorize model use. There is no automatic provider selection or fallback.
+
+
+## ChatGPT plan service
+
+The separate `chatgpt` entry in [Accounts](place/main.hirsel) takes a 32-byte
+`Secret` scoped to `aead(aes256-gcm)` for storage. It needs no OpenRouter key.
+The default program stays offline. A service has one payer type. An agent
+receives only a model ID and allowance generation.
+
+A trusted owner must finish the [open-source sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
+outside this service. Verify the callback state, PKCE exchange and ID token
+signature, issuer, audience, expiry and nonce. Send the resulting
+[Registration](lib/subscription.hirsel) directly from that trusted process
+to `register_plan` over a protected connection. Never put it in browser
+storage, deployment seeds, a session, logs or command-line arguments.
+
+The record includes the verified issuer and subject, issued client ID,
+stable `ext_agent_host_id`, ID token, Bearer access token, rotating refresh
+token, space-separated granted `scope` and absolute `issued_ms` and
+`expires_ms` in Unix milliseconds. The service requires `openid profile
+email offline_access resource.invoke chatgpt.tokens.use.direct`. Reauthorization
+must preserve the client, host and verified identity and carry a newer issue time.
+The owner receives a 32-byte registration reference. Pass it to `plan_models`
+and use a returned `chatgpt/<reference hex>/<slug>` in `Allow`. Registration
+and listing grant no inference allowance.
+
+The worker encrypts each record with a fresh nonce and authenticates its
+reference. It serializes refresh and dispatch, records a pending rotation
+before exchange and saves the replacement before using it. An interrupted
+rotation requires reauthorization. A terminal refresh refusal clears the tokens.
+Lash supplies the model catalog and Responses transports. Accounts claims
+each effect before generation. A lost generation stays claimed. An interrupted
+claim is treated as paused on startup. A usage limit pauses all sessions on
+that registration, even across a model change. Use `Resume` on that registration
+and submit new input with the new offer. No earlier request is replayed.

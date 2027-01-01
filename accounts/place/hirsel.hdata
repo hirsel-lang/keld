@@ -7,6 +7,8 @@ pkg_v1.Package(
         ("main.hirsel", "main"),
         ("limits.hirsel", "main"),
         ("provider.hirsel", "main"),
+        ("subscription.hirsel", "main"),
+        ("registration.hirsel", "main"),
         ("trust.hirsel", "trust"),
     ],
     dependencies: [

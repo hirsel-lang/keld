@@ -84,6 +84,14 @@ fn subject(id: store.StoreId, writer: bool) -> String {
 // Each connection has a fresh, audience-specific ticket. A fork receives
 // a different Store identity even after a parent name has been reused.
 fn ticket(g: Grants, audience: String, writer: bool) -> Result[Bytes, lash.Fault] {
+    if audience == "accounts" {
+        let Some(key) = g.effect else {
+            return Error(Unavailable)
+        }
+        if key.kind == lash.TOOL {
+            return Error(Unavailable)
+        }
+    }
     let Some(link) = view g.link else {
         return Error(Unavailable)
     }

@@ -15,7 +15,11 @@ Model requests need a reviewed allowance in [Accounts](../accounts/README.md).
 The [workspace](../hirsel.hdata) pins [Lash 2](../vendor/README.md#lash),
 [Codebase](../dev/codebase/lib), [Analysis](../dev/analysis/lib) and
 [Inference](../accounts/lib). Enrollment uses the `agents@1` profile and no plan
-credential. Accounts owns the model transport.
+credential. Accounts owns the model transport. A ChatGPT model ID from
+[Accounts](../accounts/README.md#chatgpt-plan-service) enrolls the reader,
+registration and model with Lash. Status and forks retain the full ID.
+The session sends only a bound request to Accounts. A new message with the
+resumed offer releases a stopped queue. Queued work keeps its original offer.
 
 ## Calling the manager
 

@@ -4,7 +4,7 @@ pkg_v1.Package(
     min_hirsel: "0.7.0",
     description: Some("A bounded model request against an explicit Accounts allowance."),
     charge: ChargeV1,
-    sources: [("inference.hirsel", "main")],
+    sources: [("inference.hirsel", "main"), ("subscription.hirsel", "main")],
     dependencies: [
         ("lash", Inherit),
         ("std", Toolchain(package: "std", major: 1, authority: [])),

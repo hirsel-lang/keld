@@ -1,3 +1,5 @@
+import {provider, validModel} from "../lib/model.js";
+export {validModel};
 import {pages} from "../lib/keld.js";
 
 // Accounts holds the provider key. This page only reads the allowance and asks
@@ -10,11 +12,6 @@ const clock = new Intl.DateTimeFormat("en", {hour: "2-digit", minute: "2-digit",
 
 export function problem(code, message) {
   return Object.assign(new Error(message), {code});
-}
-
-// Mirrors inference.valid_model: one provider/model pair of plain ASCII.
-export function validModel(model) {
-  return typeof model === "string" && model.length <= 160 && /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(model);
 }
 
 export function requests(text) {
@@ -117,13 +114,15 @@ export class Accounts {
     this.form = who.owner ? this.allowForm() : null;
     const locked = !who.owner && h("p", {class: "locked"}, h("strong", {}, "View only. "), "Your key can read this allowance but not change it.");
 
+    this.provider = h("h2", {id: "acct-or"}, "Model access");
+    this.providerIcon = h("span", {class: "icon or", "aria-hidden": "true"}, "AI");
     this.allowance = h("section", {class: "card allowance", "aria-labelledby": "acct-or"},
       h("div", {class: "card-head"},
-        h("span", {class: "icon or", "aria-hidden": "true"}, "OR"),
-        h("div", {class: "title"}, h("p", {class: "eyebrow"}, "Model provider"), h("h2", {id: "acct-or"}, "OpenRouter")),
+        this.providerIcon,
+        h("div", {class: "title"}, h("p", {class: "eyebrow"}, "Model provider"), this.provider),
         this.badge),
       h("div", {class: "card-body"}, this.lede, this.facts, this.meter,
-        h("p", {class: "fine"}, "One message can use several requests. OpenRouter bills the account configured on this host."),
+        h("p", {class: "fine"}, "One message can use several requests. Each request uses the selected account."),
         this.controls, this.form, locked));
 
     const access = h("aside", {class: "card", "aria-labelledby": "acct-access"},
@@ -149,7 +148,7 @@ export class Accounts {
 
   allowForm() {
     const h = this.h.bind(this);
-    this.model = h("input", {id: "acct-model", name: "model", autocomplete: "off", spellcheck: "false", maxlength: 160,
+    this.model = h("input", {id: "acct-model", name: "model", autocomplete: "off", spellcheck: "false", maxlength: 273,
       placeholder: "provider/model", required: true, "aria-describedby": "acct-model-hint", oninput: () => this.edited()});
     this.calls = h("input", {id: "acct-calls", name: "calls", inputmode: "numeric", autocomplete: "off", maxlength: 4,
       placeholder: "1–1000", required: true, "aria-describedby": "acct-calls-hint", oninput: () => this.edited()});
@@ -161,7 +160,7 @@ export class Accounts {
       this.formTitle,
       h("div", {class: "fields"},
         h("label", {class: "field wide"}, h("span", {}, "Model"), this.model,
-          h("small", {id: "acct-model-hint"}, "OpenRouter ID, like vendor/model")),
+          h("small", {id: "acct-model-hint"}, "Enter a provider/model ID or a model ID from your ChatGPT plan catalog.")),
         h("label", {class: "field"}, h("span", {}, "Requests"), this.calls,
           h("small", {id: "acct-calls-hint"}, "1 to 1000"))),
       this.formHint,
@@ -309,7 +308,7 @@ export class Accounts {
     const bad = [];
     this.model.toggleAttribute("aria-invalid", !validModel(model));
     this.calls.toggleAttribute("aria-invalid", calls == null);
-    if (!validModel(model)) bad.push("a model ID with exactly one “/” and only letters, digits, “.”, “-” or “_”");
+    if (!validModel(model)) bad.push("a valid provider or plan model ID");
     if (calls == null) bad.push("a whole number of requests from 1 to 1000");
     if (bad.length || !this.status) {
       this.formHint.textContent = this.status ? "Enter " + bad.join(" and ") + "." : "Wait for the current status first.";
@@ -420,13 +419,15 @@ export class Accounts {
       if (this.form) this.form.hidden = true;
       return;
     }
+    this.provider.textContent = s.state === "Disconnected" ? "Model access" : provider(s.model);
+    this.providerIcon.textContent = s.state === "Disconnected" ? "AI" : s.model.startsWith("chatgpt/") ? "GPT" : "OR";
     const writable = this.who.owner && this.link === "open" && !this.busy;
     const remaining = s.limit - s.used;
     this.badge.textContent = {Enabled: remaining ? "Active" : "Used up", Paused: "Paused", Disconnected: "Off"}[s.state];
     this.badge.dataset.tone = remaining && this.link === "open" ? (s.state === "Enabled" ? "on" : "wait") : "off";
     this.lede.textContent = s.state === "Disconnected"
       ? (this.who.owner
-        ? "No allowance. Agents cannot reach OpenRouter through Accounts until you allow a model and a request cap."
+        ? "No allowance. Agents cannot use a provider through Accounts until you allow a model and a request cap."
         : "Sending is off. The owner hasn’t enabled a model for agents.")
       : s.state === "Paused"
         ? "Paused. Agents cannot spend requests until the allowance is resumed."
@@ -475,7 +476,7 @@ export class Accounts {
       if (r && r !== this.shownReview) {
         this.reviewBox.replaceChildren(
           this.h("p", {class: "confirm"}, "Allow up to ", this.h("strong", {}, number.format(r.calls) + (r.calls === 1 ? " request" : " requests")),
-            " to ", this.h("code", {}, r.model), " via OpenRouter."),
+            " to ", this.h("code", {}, r.model), " via " + provider(r.model) + "."),
           this.h("p", {class: "hint"}, replacing
             ? "This replaces " + r.saved.model + " (" + r.saved.state.toLowerCase() + ", " + number.format(r.saved.used) +
               " of " + number.format(r.saved.limit) + " used) and starts a new count at 0. Agents can start spending as soon as you confirm."

@@ -45,6 +45,24 @@ fn register(
     )?
     runner.granted(
         mut reg,
+        code.describe(inference.main.register_plan),
+        1048576u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.granted(
+        mut reg,
+        code.describe(inference.main.plan_models),
+        1048576u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.granted(
+        mut reg,
+        code.describe(inference.main.plan_generate),
+        12582912u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.granted(
+        mut reg,
         code.describe(inference.main.generate),
         8388608u64,
         runner.DEFAULT_STEPS,
@@ -62,6 +80,7 @@ fn share(seed: inference.main.Grant, _h: (), _input: ()) -> Result[inference.mai
             agent,
         ) => Ok(Verify(runner.jwtbind.share_public(operator), runner.jwtbind.share_public(agent))),
         Inspect(queue) => Ok(Inspect(channel.sender(queue))),
+        Subscriber(queue, calls) => Ok(Subscriber(channel.sender(queue), channel.sender(calls))),
         Serve(queue, calls) => Ok(Serve(channel.sender(queue), channel.sender(calls))),
     }
 }
@@ -81,7 +100,7 @@ fn mint_fact(take slots: List[u32]) -> runner.MintFact {
 
 // Header positions differ between the three entries. Only the connected
 // entry can supply the network and secret used for a generation.
-fn account_plan(connected: bool, browser: Option[u32]) -> FrozenBytes {
+fn account_plan(connected: bool, browser: Option[u32], plan_access: bool) -> FrozenBytes {
     let mut entries = runner.triggers.empty_entries()
     let status = result.unwrap(runner.triggers.granted(code.describe(inference.main.status)))
     result.unwrap(runner.triggers.allow(mut entries, status))
@@ -92,6 +111,14 @@ fn account_plan(connected: bool, browser: Option[u32]) -> FrozenBytes {
     let generate = result.unwrap(runner.triggers.granted(code.describe(inference.main.generate)))
     result.unwrap(runner.triggers.allow(mut entries, generate))
 
+    let install = result
+        .unwrap(runner.triggers.granted(code.describe(inference.main.register_plan)))
+    result.unwrap(runner.triggers.allow(mut entries, install))
+    let models = result.unwrap(runner.triggers.granted(code.describe(inference.main.plan_models)))
+    result.unwrap(runner.triggers.allow(mut entries, models))
+    let dispatch = result
+        .unwrap(runner.triggers.granted(code.describe(inference.main.plan_generate)))
+    result.unwrap(runner.triggers.allow(mut entries, dispatch))
     let mut plan = runner.empty_startup(1048576u64, 4u64, Some(1048576u64))
     let ledger_ops: List[String] = if connected {
         ["read", "replace"]
@@ -141,9 +168,25 @@ fn account_plan(connected: bool, browser: Option[u32]) -> FrozenBytes {
                 slot: 6u32,
                 kind: "Secret",
                 purpose: "call",
-                operations: ["share", "tls_send"],
+                operations: if plan_access {
+                    ["share", "aead_seal", "aead_open"]
+                } else {
+                    ["share", "tls_send"]
+                },
             ),
         )
+        if plan_access {
+            list.push(
+                mut plan.needs,
+                runner.ProviderNeed(
+                    slot: 2u32,
+                    kind: "Random",
+                    purpose: "call",
+                    operations: ["random"],
+                ),
+            )
+            list.push(mut wire_slots, 2u32)
+        }
         list.push(mut wire_slots, 5u32)
         list.push(mut wire_slots, 6u32)
         plan.calls = Some(runner.CallMintPlan(mint: mint_fact(clone(wire_slots)), hub: None))
@@ -179,15 +222,15 @@ fn account_plan(connected: bool, browser: Option[u32]) -> FrozenBytes {
 }
 
 fn startup() -> FrozenBytes {
-    account_plan(true, Some(7u32))
+    account_plan(true, Some(7u32), false)
 }
 
 fn disconnected_startup() -> FrozenBytes {
-    account_plan(false, None)
+    account_plan(false, None, false)
 }
 
 fn offline_startup() -> FrozenBytes {
-    account_plan(false, Some(5u32))
+    account_plan(false, Some(5u32), false)
 }
 
 fn config(
@@ -199,7 +242,7 @@ fn config(
     take origin: std.http_origin.OriginPolicy,
 ) -> Result[runner.HostedBase[inference.main.Grant, ()], Exit] {
     let mut wire = runner.wire_defaults(1048576u64, take origin)
-    wire.n_granted = 10485760u64
+    wire.n_granted = 16777216u64
     wire.n_pool = 134217728u64
     Ok(runner.HostedBase(
         directory: data,
@@ -422,4 +465,62 @@ fn provide(
         claim: None,
         call: Some(runner.LiveMint(seed: take access, mint: code.describe(share))),
     ))
+}
+
+fn plan_startup() -> FrozenBytes {
+    account_plan(true, Some(7u32), true)
+}
+
+pub fn chatgpt(
+    data: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    net: Net,
+    wrapping_key: Secret[Bytes],
+    browser: places.Seed,
+) -> Result[(), Exit] {
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        clock,
+        code.describe(place),
+        code.describe(schema),
+        code.describe(plan_startup),
+        code.describe(serve_plan),
+    )? else {
+        return Ok(())
+    }
+    runner.store_hosted(
+        config(data, clock, random, tasks, args, std.http_origin.native_origin())?,
+        args,
+    )
+}
+
+fn serve_plan(
+    data: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    net: Net,
+    wrapping_key: Secret[Bytes],
+    browser: places.Seed,
+    entry: places.ServingEntry,
+) -> Result[(), Exit] {
+    let base = config(data, clock, random, tasks, args, trust.browser_origin(browser)?)?
+    let keys = verify_keys(clock)?
+    let source = Vault(dir: data, net, clock, random, key: secret.share(wrapping_key))
+    let (take access, take worker) = start_subscription(take source, tasks)
+    let ended = runner.serve_checked(
+        entry,
+        args,
+        take base,
+        code.describe(provide),
+        (take keys, take access),
+        None,
+    )
+    let _ = task.join(take worker)
+    take ended
 }

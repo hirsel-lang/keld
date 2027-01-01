@@ -11,8 +11,17 @@ type Seed: send {
     link: Option[agent.Link]
 }
 
-fn session(t: agent.Tables) -> lash.Agent[agent.Grants, agent.Tables] {
-    agent.session_agent(t)
+fn session(
+    tx: store.Tx,
+    h: agent.Handles,
+) -> Result[lash.Agent[agent.Grants, agent.Tables], store.Error] {
+    let mut choice: Option[lash.provider.Choice] = None
+    if let Some(s) = store.fetch(tx, h.harness.session, 0u64)? {
+        if let Some(b) = view s.binding {
+            choice = Some(clone(b.selection))
+        }
+    }
+    Ok(agent.session_agent(h.tables, take choice))
 }
 
 pub fn wired() -> Result[agent.Wired, lash.Refused] {
@@ -25,7 +34,7 @@ fn advance(
     _caller: store.Caller,
     take wake: runner.park.ParkId,
 ) -> Result[(), lash.Refused] {
-    let a = agent.configured(tx, h, session(h.tables)) ?=> |_| Storage
+    let a = agent.configured(tx, h, session(tx, h) ?=> |_| Storage) ?=> |_| Storage
     let w = wired()?
     lash.advance_park(mut tx, h.harness, a, w.lash, wake)?
     agent.arm_next(mut tx, h, w) ?=> |_| Storage
@@ -38,7 +47,8 @@ fn next(
     _caller: store.Caller,
     take _ask: (),
 ) -> Result[(), lash.Refused] {
-    agent.start_next(mut tx, h, session(h.tables), wired()?)
+    let a = session(tx, h) ?=> |_| Storage
+    agent.start_next(mut tx, h, take a, wired()?)
 }
 
 fn effect(
@@ -48,7 +58,15 @@ fn effect(
     _caller: store.Caller,
     take key: lash.EffectKey,
 ) -> Result[lash.Worked, Capacity] {
-    agent.work(g, take key, session(g.handles.tables), code.describe(settle))
+    let Some(child) = view g.place_session else {
+        return Ok(Lost)
+    }
+    agent.work(
+        g,
+        take key,
+        agent.session_agent(g.handles.tables, lash.session_plan(child)),
+        code.describe(settle),
+    )
 }
 
 fn settle(
@@ -60,7 +78,7 @@ fn settle(
     let Ok(w) = wired() else {
         return Error(Missing("harness: wiring"))
     }
-    let configured = agent.configured(tx, h, session(h.tables))?
+    let configured = agent.configured(tx, h, session(tx, h)?)?
     let filed = lash.settle(mut tx, h.harness, configured, w.lash, a, take m)?
     agent.arm_next(mut tx, h, w)?
     Ok(take filed)
@@ -81,7 +99,8 @@ fn submit(
     caller: store.Caller,
     take m: agent.Message,
 ) -> Result[agent.Placed, lash.Refused] {
-    agent.submit(mut tx, h, session(h.tables), wired()?, caller, take m)
+    let a = session(tx, h) ?=> |_| Storage
+    agent.submit(mut tx, h, take a, wired()?, caller, take m)
 }
 
 fn cancel(
@@ -312,8 +331,16 @@ fn provide(
 ) -> Result[runner.StartupLive[agent.Grants, agent.Handles, Seed, ()], Exit] {
     let Inputs(clock, random, tasks, seed, net, signing_seed: take signing_seed) = take inputs
     let child = lash.place_session(seed) ?=> |_| Exit(status: 1u8)
-    if lash.session_profile(child) != agent.PROFILE
-        || !inference.main.valid_model(lash.session_model(child)) {
+    let valid = match lash.session_plan(child) {
+        Some(
+            c,
+        ) => c.slug == lash.session_model(child)
+            && list.len(c.account.reference) == 32u64
+            && c.tools,
+        None => inference.main.valid_model(lash.session_model(child))
+            && !string.starts_with(lash.session_model(child), "chatgpt/"),
+    }
+    if lash.session_profile(child) != agent.PROFILE || !valid {
         return Error(Exit(status: 1u8))
     }
     let mut public: Bytes = list.with_capacity(32u64)

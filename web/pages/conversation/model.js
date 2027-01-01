@@ -27,17 +27,7 @@ export function hex(data) {
   return Array.from(data, b => b.toString(16).padStart(2, "0")).join("");
 }
 
-// Mirrors accounts/lib/inference.hirsel `valid_model`: one slash, neither end,
-// ASCII letters, digits, '.', '-' and '_' otherwise, at most 160 bytes.
-export function validModel(model) {
-  if (typeof model !== "string" || bytes(model) > 160 || model.startsWith("/") || model.endsWith("/")) return false;
-  let slashes = 0;
-  for (const c of model) {
-    if (c === "/") slashes++;
-    else if (!/^[A-Za-z0-9._-]$/.test(c)) return false;
-  }
-  return slashes === 1;
-}
+export {validModel} from "../lib/model.js";
 
 // An agent's name is 1–64 bytes of [a-z0-9_-], and one owner uses it once.
 const NAME_MAX = 64;

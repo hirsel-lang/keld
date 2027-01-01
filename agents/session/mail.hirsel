@@ -66,6 +66,11 @@ pub fn arm_next(mut tx: store.Tx, h: Handles, w: Wired) -> Result[(), store.Erro
     let Some(s) = store.fetch(tx, h.harness.session, 0u64)? else {
         return Ok(())
     }
+    if let Some(binding) = view s.binding {
+        if option.is_some(binding.pause) {
+            return Ok(())
+        }
+    }
     if s.active_run != None || option.is_none(first_mail(mut tx, h)?) {
         return Ok(())
     }

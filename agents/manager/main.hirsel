@@ -156,12 +156,17 @@ fn seed_for(cred: Bytes, model: String) -> Result[lash.SessionSeed, Failure] {
         return Error(Invalid("expected a provider/model name"))
     }
     let reader = lash.gateway.local_identity(cred) ?=> |_| Unavailable("reader identity")
+    let plan = inference.main.selection(model, reader)
+    let selected = match view plan {
+        Some(c) => clone(c.slug),
+        None => clone(model),
+    }
     Ok(lash.SessionSeed(
-        model: clone(model),
+        model: take selected,
         narrow: All,
         reader: take reader,
         profile: session.agent.PROFILE,
-        plan: None,
+        plan: take plan,
     ))
 }
 

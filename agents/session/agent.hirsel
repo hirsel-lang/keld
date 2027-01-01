@@ -110,8 +110,54 @@ pub fn build(t: Tables, take backend: lash.Backend[Grants]) -> lash.Agent[Grants
     a
 }
 
-pub fn session_agent(t: Tables) -> lash.Agent[Grants, Tables] {
-    build(t, lash.custom("accounts", code.describe(generate)))
+pub fn session_agent(
+    t: Tables,
+    take choice: Option[lash.provider.Choice],
+) -> lash.Agent[Grants, Tables] {
+    let backend = match take choice {
+        Some(
+            take c,
+        ) => result
+            .unwrap(lash.hosted_chatgpt(
+            take c,
+            code.describe(send_plan),
+            code.describe(tool_access),
+        )),
+        None => lash.custom("accounts", code.describe(generate)),
+    }
+    build(t, take backend)
+}
+
+fn tool_access(g: Grants) -> Grants {
+    let Some(ctx) = view g.context else {
+        fail("missing tool context")
+    }
+    let Some(key) = g.effect else {
+        fail("missing tool effect")
+    }
+    for_effect(g, ctx, key)
+}
+
+fn model_name(s: lash.Session) -> String {
+    match view s.binding {
+        Some(b) => inference.main.plan_model(b.selection.account.reference, b.selection.slug),
+        None => clone(s.model),
+    }
+}
+
+fn send_plan(g: Grants, take request: lash.PlanRequest) -> Result[lash.Answer, lash.ModelFault] {
+    if g.effect != Some(request.key) || request.key.kind == lash.TOOL {
+        return Error(Rejected("wrong plan effect"))
+    }
+    let a = access(g) ?=> |_| Rejected("no allowance for this turn")
+    let entry = inference.main.plan_entry()
+    let keys: List[Bytes] = [runner.client.entry_key(entry)]
+    let token = ticket(g, "accounts", true) ?=> |_| Rejected("session credential unavailable")
+    let mut account = dial(g, a.accounts, token, keys) ?=> |_| Rejected("Accounts is unreachable")
+    let input = inference.main.PlanGeneration(offer: clone(a.offer), request: take request)
+    let reply = runner.client.call(mut account.client, entry, take input, 130000u32)
+    close(take account)
+    accounts_reply(take reply)
 }
 
 // This RPC is never retried. Accounts reserves exactly one request before
@@ -347,10 +393,22 @@ pub fn submit(
             None | Some(..) => return Error(NotAllowed),
         },
     }
-    if s.model != access.offer.model {
+    if model_name(s) != access.offer.model {
         return Error(Conflict)
     }
     validate(access)?
+    if let Some(binding) = view s.binding {
+        if let Some(key) = view binding.pause {
+            let Some(prior) = store.fetch(tx, h.repo, key.run) ?=> |_| Storage else {
+                return Error(Storage)
+            }
+            if access.offer.generation <= prior.access.offer.generation
+                || access.accounts != prior.access.accounts {
+                return Error(NotAllowed)
+            }
+            lash.resume_plan(mut tx, h.harness, w.lash, caller, binding.selection.account, key)?
+        }
+    }
     let mail = Mail(
         store: here,
         receipt: clone(key),
@@ -526,7 +584,7 @@ pub fn status(mut tx: store.Tx, h: Handles, caller: store.Caller) -> Result[Stat
         None | Some(..) => None,
     }
     Ok(Status(
-        model: clone(s.model),
+        model: model_name(s),
         made_by: take made_by,
         scope,
         version,
@@ -550,7 +608,7 @@ pub fn transcript(
     let start = order.min(w.from, end)
     for pos in start .. end {
         if let Some(take e) = lash.entry_in(tx, h.harness, pos) ?=> |_| Storage {
-            list.push(mut entries, (pos, take e))
+            list.push(mut entries, (pos, lash.portable(take e)))
         }
     }
     Ok(Page(entries: take entries, next_pos: s.next_pos))

@@ -8,7 +8,47 @@ pub const PROVIDER: String = "openrouter.ai"
 
 pub const DEFAULT_MODEL: String = "deepseek/deepseek-v4.1-flash-1214"
 
+// This namespace can only select a registration, never an API-key payer.
+pub fn plan_model(reference: Bytes, slug: String) -> String {
+    "chatgpt/\(reference:x)/\(slug)"
+}
+
+pub fn selection(model: String, owner: store.Caller) -> Option[lash.provider.Choice] {
+    let Some(rest) = string.strip_prefix(model, "chatgpt/") else {
+        return None
+    }
+    let Some(at) = string.find(rest, 0u64, "/") else {
+        return None
+    }
+    if at != 64u64 {
+        return None
+    }
+    let Ok(take reference) = std.hex.decode_string(string.from(string.slice(rest, 0u64, at))) else {
+        return None
+    }
+    let slug = string.from(string.slice(rest, at + 1u64, string.byte_len(rest)))
+    if !lash.provider.valid_plan_model(slug) || plan_model(reference, slug) != model {
+        return None
+    }
+    Some(lash.provider.Choice(
+        account: lash.provider.PlanAccount(owner: clone(owner), reference: take reference),
+        slug: take slug,
+        label: "",
+        tools: true,
+    ))
+}
+
+pub fn subscription(model: String) -> Option[Bytes] {
+    let Some(take c) = selection(model, store.Caller(issuer: ISSUER, subject: b"owner")) else {
+        return None
+    }
+    Some(clone(c.account.reference))
+}
+
 pub fn valid_model(model: String) -> bool {
+    if string.starts_with(model, "chatgpt/") {
+        return option.is_some(subscription(model))
+    }
     if string.byte_len(model) > 160
         || string.starts_with(model, "/")
         || string.ends_with(model, "/") {
@@ -75,7 +115,12 @@ pub type Failure: codec + send =
     | Exhausted
     | Duplicate
 
-pub type Command: send = Read | Edit(Change) | Probe(Offer, Bytes) | Claim(Offer, Bytes)
+pub type Command: send =
+    Read
+    | Edit(Change)
+    | Probe(Offer, Bytes)
+    | Claim(Offer, Bytes)
+    | CompletePlan(Bytes, bool)
 
 pub type Work: send {
     command: Command,
@@ -93,6 +138,7 @@ pub type Call: send {
 pub type Grant: send =
     Verify(runner.jwtbind.PublicGrant, runner.jwtbind.PublicGrant)
     | Inspect(Sender[Work])
+    | Subscriber(Sender[Work], Sender[PlanOp])
     | Serve(Sender[Work], Sender[Call])
 
 // Inspect and edit share the same authorization on Wire and in local calls.
@@ -104,10 +150,25 @@ pub fn ask(g: Grant, caller: runner.Caller, take action: Command) -> Result[Stat
     match view action {
         Read if caller.subject == b"viewer" || caller.subject == b"owner" => (),
         Edit(_) if caller.subject == b"owner" => (),
-        Read | Edit(_) | Probe(..) | Claim(..) => return Error(Unauthorized),
+        Read | Edit(_) | Probe(..) | Claim(..) | CompletePlan(..) => return Error(Unauthorized),
     }
     let queue = match view g {
-        Serve(sender, _) => channel.sender(sender),
+        Serve(sender, _) => {
+            if let Edit(Change(action: Allow(model, calls: _), ..)) = view action {
+                if string.starts_with(model, "chatgpt/") {
+                    return Error(Disabled)
+                }
+            }
+            channel.sender(sender)
+        },
+        Subscriber(sender, _) => {
+            if let Edit(Change(action: Allow(model, calls: _), ..)) = view action {
+                if option.is_none(subscription(model)) {
+                    return Error(Disabled)
+                }
+            }
+            channel.sender(sender)
+        },
         Inspect(sender) => {
             if let Read = action {
                 channel.sender(sender)
@@ -164,6 +225,7 @@ pub fn run(
     }
     if caller.issuer != SESSION_ISSUER
         || !session_subject(caller.subject, b"agent:")
+        || string.starts_with(input.offer.model, "chatgpt/")
         || input.request.warm
         || list.is_empty(input.request.key) {
         return Error(Rejected("this client cannot spend an allowance"))

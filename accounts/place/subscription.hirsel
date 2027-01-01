@@ -1,0 +1,127 @@
+fn catalog(v: Vault, reference: Bytes) -> Result[List[String], inference.main.Failure] {
+    let token = access_token(v, reference)?
+    let account = lash.provider.PlanAccount(
+        owner: store.Caller(issuer: inference.main.ISSUER, subject: b"owner"),
+        reference: clone(reference),
+    )
+    let models = lash.provider.models(v.net, v.clock, take token, account, 15000u64)
+        ?=> |_| unavailable()
+    let mut names: List[String] = []
+    for c in models {
+        list.push(mut names, inference.main.plan_model(reference, c.slug))
+    }
+    Ok(take names)
+}
+
+fn generate_plan(
+    v: Vault,
+    queue: Sender[inference.main.Work],
+    take input: inference.main.PlanGeneration,
+    take attempt: Bytes,
+    cancelled: Receiver[()],
+) -> Result[lash.Answer, lash.ModelFault] {
+    let inference.main.PlanGeneration(offer: take offer, request: take request) = take input
+    let Some(choice) = inference.main.selection(offer.model, request.selection.account.owner) else {
+        return Error(Rejected("no plan selection"))
+    }
+    if choice != request.selection || request.deadline <= host.wall_ms(v.clock) {
+        return Error(Rejected("invalid plan attempt"))
+    }
+    inference.main.command(queue, Probe(clone(offer), clone(attempt))) ?=> refused
+    let Error(Empty) = channel.try_receive(cancelled) else {
+        return Error(Rejected("request cancelled"))
+    }
+    let token = access_token(v, choice.account.reference) ?=> refused
+    let Error(Empty) = channel.try_receive(cancelled) else {
+        return Error(Rejected("request cancelled"))
+    }
+    if request.deadline <= host.wall_ms(v.clock) {
+        return Error(Rejected("plan deadline"))
+    }
+    inference.main.command(queue, Claim(take offer, take attempt)) ?=> refused
+    let answer = lash.provider.deliver_plan(v.net, v.clock, take token, choice, take request)
+    let mut limited = false
+    if let Error(Plan(f, _)) = view answer {
+        limited = f.recovery == PausePlan
+    }
+    if let Error(
+        _,
+    ) = inference.main.command(queue, CompletePlan(clone(choice.account.reference), limited)) {
+        return Error(lash.provider.plan_fault(
+            0u16,
+            "accounts",
+            "settlement_unconfirmed",
+            "",
+            "",
+            PausePlan,
+            Unresolved,
+        ))
+    }
+    take answer
+}
+
+type Subscription: send {
+    vault: Vault,
+    tasks: Tasks,
+    owner: Owner,
+    queue: Sender[inference.main.Work],
+    calls: Receiver[inference.main.PlanOp],
+}
+
+fn subscription(take job: Subscription) {
+    let Subscription(
+        vault: take v,
+        tasks,
+        owner: take owner,
+        queue: take queue,
+        calls: take calls,
+    ) = take job
+    // A previous owner may have died before it could record the limit.
+    // Keep that claim and require explicit resumption before spending again.
+    let Ok(ledger) = load(v.dir) else {
+        return ()
+    }
+    if let Some(reference) = ledger.pending {
+        let Ok(_) = decide(v.dir, CompletePlan(clone(reference), true)) else {
+            return ()
+        }
+    }
+    let worker = task.spawn(tasks, bytes 4194304u64, take owner, control)
+    while let Ok(take op) = channel.receive(calls) {
+        match take op {
+            Install(take r, take reply) => {
+                let _ = channel.send(reply, install_registration(v, take r))
+            },
+            ListModels(take id, take reply) => {
+                let _ = channel.send(reply, catalog(v, id))
+            },
+            Dispatch(take input, take attempt, take cancelled, take reply) => {
+                let answer = generate_plan(v, queue, take input, take attempt, cancelled)
+                let _ = channel.send(reply, take answer)
+            },
+        }
+    }
+    drop(take queue)
+    let _ = task.join(take worker)
+}
+
+fn start_subscription(take v: Vault, tasks: Tasks) -> (inference.main.Grant, Task[()]) {
+    let (
+        take queue,
+        take inbox,
+    ): (Sender[inference.main.Work], Receiver[inference.main.Work]) = channel.new(8u64)
+    let (
+        take send,
+        take calls,
+    ): (Sender[inference.main.PlanOp], Receiver[inference.main.PlanOp]) = channel.new(1u64)
+    let owner = Owner(dir: v.dir, inbox: take inbox)
+    let job = Subscription(
+        vault: take v,
+        tasks,
+        owner: take owner,
+        queue: channel.sender(queue),
+        calls: take calls,
+    )
+    let worker = task.spawn(tasks, bytes 67108864u64, take job, subscription)
+    (Subscriber(take queue, take send), take worker)
+}

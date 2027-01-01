@@ -309,3 +309,190 @@ fn generation_refuses_substituted_and_missing_renewals(dir: Dir, tasks: Tasks) {
         }
     }
 }
+
+type SimPlan: send {
+    tasks: Tasks,
+    net: Net,
+    port: Served[NetOp],
+    clock: Clock,
+    plan: std.sim.world.Plan,
+}
+
+fn timer(take initial: std.sim.world.World) {
+    let mut world = take initial
+    std.sim.world.run(mut world)
+}
+
+fn plan_link(take input: SimPlan) -> u64 {
+    let SimPlan(tasks, net, port: take port, clock, plan: take seed) = take input
+    let mut plan = take seed
+    let mut link = std.sim.net.new(std.sim.net.defaults())
+    for name in ["auth.openai.com", "api.openai.com"] {
+        std.sim.net.handshake_as(
+            mut link,
+            string.from(name),
+            Ok(Handshake(protocol: Some(0), peer: (0, 0, 0, 0))),
+        )
+        std.sim.net.resolve_as(mut link, string.from(name), [std.net.LOCALHOST_V4])
+    }
+    std.sim.net.serve(tasks, net, link, mut plan, clock, take port)
+}
+
+fn plan_peer(take state: (Listener, Clock)) {
+    let (take server, clock) = take state
+    let mut listener = take server
+    for (
+        ending,
+        status,
+        body,
+    ) in [
+        (
+            "&resource=https%3A%2F%2Fapi.openai.com%2Fv1",
+            "200 OK",
+            "{\"access_token\":\"second-test-access\",\"refresh_token\":\"second-test-refresh\",\"token_type\":\"Bearer\",\"expires_in\":3600}",
+        ),
+        (
+            "",
+            "200 OK",
+            "{\"models\":[{\"slug\":\"gpt-test\",\"display_name\":\"Test\",\"visibility\":\"list\"}]}",
+        ),
+        (
+            "\"hello\"}]}]}",
+            "429 Too Many Requests",
+            "{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\"}}",
+        ),
+    ] {
+        let until = At(clock, host.mono_ns(clock) + 30000000000u64)
+        let (take socket, _) = result.unwrap(host.accept(mut listener, until))
+        let (take read, take write) = net.split(take socket)
+        let mut r = take read
+        let mut w = take write
+        let mut received: Bytes = list.with_capacity(8192u64)
+        while !list.ends_with(received, string.as_bytes(ending)) {
+            assert(result.unwrap(host.recv_bounded(mut r, mut received, 8192u64, until)) > 0u64)
+        }
+        if string.starts_with(ending, "&") {
+            assert(list.ends_with(
+                received,
+                b"grant_type=refresh_token&client_id=test%2Bclient&refresh_token=first%26refresh&resource=https%3A%2F%2Fapi.openai.com%2Fv1",
+            ))
+        }
+        let response = "HTTP/1.1 \(status)\r\nContent-Type: application/json\r\nContent-Length: \(string.byte_len(body))\r\nConnection: close\r\n\r\n\(body)"
+        let mut at = 0u64
+        while at < string.byte_len(response) {
+            at += result
+                .unwrap(host.send_pair(
+                mut w,
+                list.slice(string.as_bytes(response), at, string.byte_len(response)),
+                b"",
+                until,
+            ))
+        }
+    }
+}
+
+fn plan_input(offer: inference.main.Offer, clock: Clock) -> inference.main.PlanGeneration {
+    let choice = option.unwrap(inference.main.selection(offer.model, generation_owner()))
+    let mut enc = lash.provider.plan_encoder()
+    lash.provider.plan_push(mut enc, User("hello"))
+    let body = result.unwrap(lash.provider.plan_finish(take enc, "gpt-test", true, [], []))
+    let request = lash.PlanRequest(
+        selection: take choice,
+        identity: lash.SessionIdentity(tenant: b"one", session: b"test"),
+        key: lash.EffectKey(run: 1u64, round: 0u64, kind: lash.MODEL, ordinal: 0u64),
+        deadline: host.wall_ms(clock) + 30000u64,
+        body: take body,
+    )
+    inference.main.PlanGeneration(offer: clone(offer), request: take request)
+}
+
+@test
+fn plan_refresh_claim_and_limit(dir: Dir, tasks: Tasks, random: Random) {
+    let (take initial, clock) = std.sim.world.new(101u64, 0u64, 0u64)
+    let mut world = take initial
+    let plan = std.sim.world.detach(mut world)
+    let time = task.spawn(tasks, bytes 65536u64, take world, timer)
+    let (n, port) = provide.net(bytes 4096u64)
+    let link = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        SimPlan(tasks, net: n, port: take port, clock, plan: take plan),
+        plan_link,
+    )
+    let (take listener, _) = result.unwrap(host.listen(n, std.net.localhost(443u16), 1u16))
+    let peer = task.spawn(tasks, bytes 1048576u64, (take listener, clock), plan_peer)
+    let key = result.unwrap(secret.seal([7u8; 32], "aead(aes256-gcm)"))
+    let vault = Vault(dir, clock, random, net: n, key: secret.share(key))
+    let (take g, take worker) = start_subscription(take vault, tasks)
+    let r = inference.main.Registration(
+        issuer: "https://auth.openai.com",
+        subject: "owner",
+        client_id: "test+client",
+        ext_agent_host_id: "host",
+        token_type: "Bearer",
+        id_token: "test-id",
+        scope: "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
+        access_token: "first-access",
+        refresh_token: "first&refresh",
+        issued_ms: 0u64,
+        expires_ms: 30000u64,
+    )
+    let Error(Unauthorized) = inference.main.install(g, generation_agent(), clone(r)) else {
+        fail("agent installed a registration")
+    }
+    let id = result.unwrap(inference.main.install(g, generation_owner(), take r))
+    let names = result.unwrap(inference.main.list_models(g, generation_owner(), clone(id)))
+    assert(list.len(names) == 1u64 && names[0u64] == "chatgpt/\(id:x)/gpt-test")
+    let enabled = result
+        .unwrap(inference.main.ask(
+        g,
+        generation_owner(),
+        change(0, Allow(model: clone(names[0u64]), calls: 5)),
+    ))
+    let Error(
+        Plan(reason, NoCharge),
+    ) = inference.main.run_plan(g, generation_agent(), plan_input(enabled.offer, clock)) else {
+        fail("expected usage limit")
+    }
+    assert(reason.recovery == PausePlan)
+    drop(take g)
+    result.unwrap(task.join(take worker))
+    result.unwrap(task.join(take peer))
+    let reopened = Vault(dir, clock, random, net: n, key: take key)
+    let row = option.unwrap(result.unwrap(lookup(reopened, id)))
+    assert(
+        !row.refreshing
+            && row.registration.refresh_token == "second-test-refresh"
+            && row.registration.access_token == "second-test-access",
+    )
+    let mut raw: Bytes = []
+    result.unwrap(std.file.read_bounded(dir, mut raw, "plan-\(id:x)", RECORD_BYTES))
+    assert(list.find_bytes(raw, 0u64, b"second-test-refresh") == None)
+    let (take again, take worker2) = start_subscription(take reopened, tasks)
+    let paused = generation_status(again)
+    assert(paused.state == Paused && paused.used == 1)
+    let mut other = generation_agent()
+    other.subject = b"agent:ff11223344556677889900112233445566778899"
+    let Error(
+        Rejected(_),
+    ) = inference.main.run_plan(again, other, plan_input(paused.offer, clock)) else {
+        fail("another agent spent through the pause")
+    }
+    let resumed = result
+        .unwrap(inference.main.ask(
+        again,
+        generation_owner(),
+        change(paused.offer.generation, Resume),
+    ))
+    let Error(
+        Rejected(why),
+    ) = inference.main.run_plan(again, generation_agent(), plan_input(resumed.offer, clock)) else {
+        fail("repeated a claimed generation")
+    }
+    assert(why == "request already reserved" && generation_status(again).used == 1)
+    drop(take again)
+    result.unwrap(task.join(take worker2))
+    drop(take n)
+    assert(result.unwrap(task.join(take link)) == 2u64)
+    result.unwrap(task.join(take time))
+}

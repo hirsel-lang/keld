@@ -65,6 +65,9 @@ async function setup(t, owner, initial) {
 }
 
 test("model IDs follow the Place rule and request caps stay within 1 to 1000", () => {
+  const plan = "chatgpt/" + "ab".repeat(32) + "/gpt-test";
+  assert.equal(decodeStatus(status("Enabled", 3, plan, 10)).model, plan);
+  assert.ok(!validModel("chatgpt/gpt-test"));
   for (const m of ["deepseek/deepseek-v4.1-flash-1214", "a/b", "x_y/z.9-q"]) assert.ok(validModel(m), m);
   for (const m of ["ab", "/a", "a/", "a/b/c", "a b/c", "a/b?", "é/x", "a/" + "b".repeat(159)]) assert.ok(!validModel(m), m);
   assert.deepEqual(["1", " 1000 ", "0", "1001", "1.5", "-3", "1e3", ""].map(requests), [1, 1000, null, null, null, null, null, null]);
