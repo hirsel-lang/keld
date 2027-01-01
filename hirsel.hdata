@@ -1,22 +1,6 @@
 pkg_v1.Workspace(
-    apps: [
-        ("app.hirsel", "keld"),
-        ("guestbook/app.hirsel", "guestbook"),
-        ("mosaic/app.hirsel", "mosaic"),
-        ("calendar/app.hirsel", "calendar"),
-    ],
-    members: [
-        "os/access",
-        "hub",
-        "links",
-        "accounts/place",
-        "agents/session",
-        "dev/codebase/place",
-        "install",
-        "calendar/place",
-        "mosaic/place",
-        "guestbook/place",
-    ],
+    apps: [("app.hirsel", "keld")],
+    members: ["hub", "links", "accounts/place", "agents/session", "dev/codebase/place", "install"],
     dependencies: Some([
         (
             "accounts",
@@ -116,15 +100,6 @@ pkg_v1.Workspace(
             ),
         ),
 
-        (
-            "access",
-            Path(
-                package: "keld.hirsel.ai/access",
-                major: 1,
-                path: "os/access",
-                authority: [Dir, Args, Clock, Seed],
-            ),
-        ),
         (
             "lash",
             Published(

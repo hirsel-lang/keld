@@ -185,26 +185,12 @@ pkg_v1.Lock(
             ),
             edges: [],
         )),
-        ("keld.hirsel.ai/access@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "os/access",
-            ),
-            edges: ["runner@1", "std@1", "store@1"],
-        )),
         ("keld.hirsel.ai/links@1", LockRow(
             kind: Member(
                 version: "1.0.0",
                 dir: "links",
             ),
             edges: ["hirsel.ai/lash@2", "hirsel.ai/mcp@2", "local/keld_source@1", "runner@1", "std@1"],
-        )),
-        ("keld.hirsel.ai/mosaic@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "mosaic/place",
-            ),
-            edges: ["keld.hirsel.ai/access@1", "runner@1", "std@1", "store@1"],
         )),
         ("local/accounts@1", LockRow(
             kind: Member(
@@ -219,20 +205,6 @@ pkg_v1.Lock(
                 dir: "agents/session",
             ),
             edges: ["hirsel.ai/lash@2", "keld.hirsel.ai/links@1", "local/accounts@1", "runner@1", "std@1", "store@1"],
-        )),
-        ("local/calendar@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "calendar/place",
-            ),
-            edges: ["keld.hirsel.ai/access@1", "runner@1", "std@1", "store@1"],
-        )),
-        ("local/guestbook@1", LockRow(
-            kind: Member(
-                version: "1.0.0",
-                dir: "guestbook/place",
-            ),
-            edges: ["keld.hirsel.ai/access@1", "runner@1", "std@1", "store@1"],
         )),
         ("local/keld_hub@1", LockRow(
             kind: Member(

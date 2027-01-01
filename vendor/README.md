@@ -4,7 +4,7 @@
 [workspace lock](../hirsel.lock). Import it into an empty package store
 using the [frozen setup](../README.md#run-it). It includes the
 Lash harness. Its embedded lock must match the workspace lock byte for byte. Keep all package frames out of web assets.
-The archive SHA-256 is `e46fe9024b8b65f4a85622fcfdc66c0aa5e1d1145f33830f475f2a7e4b9704a2`.
+The archive SHA-256 is `d060f6b93e96bb668f258eef1e9cae307814b095f9ffe825e7c371b2b491cdb6`.
 
 ## Codebase
 
