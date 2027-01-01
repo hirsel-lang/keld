@@ -5,7 +5,7 @@ pub opaque type Grant: send {
 }
 
 pub type Authority[H]: send {
-    book: StaticFn[fn(H) -> Book],
+    book: StaticFn[fn(H) -> Book nowait],
     controller: Bytes,
     clock: Clock
 }
@@ -81,12 +81,14 @@ fn mint[H: shareable + inert + send](a: Authority[H], h: H, _input: ()) -> Resul
 
 // Apps use (Dir, Clock, Random, Tasks, Args, Seed) in this order.
 pub fn startup[H: shareable + inert + send](
-    _schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    _schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error] nowait],
     budget: u64,
     sessions: u64,
     room: u64,
 ) -> FrozenBytes {
-    let issue: StaticFn[fn(Authority[H], H, ()) -> Result[Grant, Capacity]] = code.describe(mint)
+    let issue: StaticFn[
+        fn(Authority[H], H, ()) -> Result[Grant, Capacity] nowait,
+    ] = code.describe(mint)
     let mut plan = runner.empty_startup(budget, sessions, Some(room))
     plan
         .needs = [
@@ -149,8 +151,8 @@ pub fn base[H: shareable + inert + send](
     random: Random,
     tasks: Tasks,
     args: Args,
-    place: StaticFn[fn(mut runner.Registry[Grant, H]) -> Result[(), runner.RegisterError]],
-    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    place: StaticFn[fn(mut runner.Registry[Grant, H]) -> Result[(), runner.RegisterError] nowait],
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error] nowait],
     take origin: std.http_origin.OriginPolicy,
 ) -> Result[runner.HostedBase[Grant, H], Exit] {
     Ok(runner.HostedBase(

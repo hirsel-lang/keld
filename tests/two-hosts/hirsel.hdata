@@ -3,7 +3,7 @@ pkg_v1.Workspace(
     root_package: Some(Package(
         name: "local/keld_two_hosts",
         version: "1.0.0",
-        min_hirsel: "0.6.0",
+        min_hirsel: "0.7.0",
         charge: ChargeV1,
         sources: [("main.hirsel", "main"), ("process.hirsel", "main"), ("host.hirsel", "main"), ("checks.hirsel", "main"), ("recovery.hirsel", "main"), ("fleet.hirsel", "main")],
         dependencies: [

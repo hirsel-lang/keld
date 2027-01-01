@@ -276,6 +276,7 @@ fn serve(
     entry: places.ServingEntry,
 ) -> Result[(), Exit] {
     let base = config(data, clock, random, tasks, args, trust.browser_origin(browser)?)?
+    let keys = verify_keys(clock)?
     let source = Configured(net, clock, key: secret.share(api_key), address: None)
     let (take access, take worker) = start_owner(data, tasks, take source, resolve, issue)
     let ended = runner.serve_checked(
@@ -283,7 +284,7 @@ fn serve(
         args,
         take base,
         code.describe(provide),
-        (clock, take access),
+        (take keys, take access),
         None,
     )
     let _ = task.join(take worker)
@@ -326,13 +327,14 @@ fn serve_disconnected(
 ) -> Result[(), Exit] {
     let origin = std.http_origin.origin_policy(trust.origins(), false) ?=> |_| Exit(status: 2u8)
     let base = config(data, clock, random, tasks, args, take origin)?
+    let keys = verify_keys(clock)?
     let (take send, take worker) = ledger(data, tasks)
     let ended = runner.serve_checked(
         entry,
         args,
         take base,
         code.describe(provide),
-        (clock, Inspect(take send)),
+        (take keys, Inspect(take send)),
         None,
     )
     let _ = task.join(take worker)
@@ -374,13 +376,14 @@ fn serve_offline(
     entry: places.ServingEntry,
 ) -> Result[(), Exit] {
     let base = config(data, clock, random, tasks, args, trust.browser_origin(browser)?)?
+    let keys = verify_keys(clock)?
     let (take send, take worker) = ledger(data, tasks)
     let ended = runner.serve_checked(
         entry,
         args,
         take base,
         code.describe(provide),
-        (clock, Inspect(take send)),
+        (take keys, Inspect(take send)),
         None,
     )
     let _ = task.join(take worker)
@@ -396,17 +399,18 @@ fn ledger(data: Dir, tasks: Tasks) -> (Sender[inference.main.Work], Task[()]) {
     (take send, take worker)
 }
 
-fn provide(
-    _plan: runner.Closed,
-    take inputs: (Clock, inference.main.Grant),
-) -> Result[runner.StartupLive[inference.main.Grant, (), inference.main.Grant, ()], Exit] {
-    let (clock, take access) = take inputs
+// A verifier can own a refresh task, which ends outside startup. Startup gets its public keys.
+fn verify_keys(clock: Clock) -> Result[inference.main.Grant, Exit] {
     let owner = verifier(clock, "keld", inference.main.ISSUER, trust.ISSUER_JWKS)?
     let session = verifier(clock, "keld-agents", inference.main.SESSION_ISSUER, trust.SESSION_JWKS)?
-    let keys: inference.main.Grant = Verify(
-        runner.jwtbind.public_grant(owner),
-        runner.jwtbind.public_grant(session),
-    )
+    Ok(Verify(runner.jwtbind.public_grant(owner), runner.jwtbind.public_grant(session)))
+}
+
+fn provide(
+    _plan: runner.Closed,
+    take inputs: (inference.main.Grant, inference.main.Grant),
+) -> Result[runner.StartupLive[inference.main.Grant, (), inference.main.Grant, ()], Exit] nowait {
+    let (take keys, take access) = take inputs
     Ok(runner.StartupLive(
         wire: Some(LiveBound(
             runner.wire(code.describe(verify), BIND_BYTES, BIND_STEPS),

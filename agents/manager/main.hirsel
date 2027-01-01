@@ -410,7 +410,7 @@ fn make(
     let id = identity(tenant, name)
     let context = lash.SessionContext(system: take system, parent: None)
     let intent = operation(g, tenant, ["name", clone(name)])
-    let ensured = lash.ensure_session(g.sessions, id, seed, context, Packed, None, intent)
+    let ensured = lash.ensure_session(g.sessions, id, seed, context, None, intent)
     if let Error(Conflict | Gone) = ensured {
         return Error(Taken)
     }
@@ -532,11 +532,7 @@ fn removed(g: Manager, caller: runner.Caller, take name: String) -> Result[(), F
 
 // A page of names, in the platform's key order: the shorter first. Fewer than a full page
 // is the last.
-fn listed(
-    g: Manager,
-    caller: runner.Caller,
-    take ask: Listing,
-) -> Result[List[String], Failure] {
+fn listed(g: Manager, caller: runner.Caller, take ask: Listing) -> Result[List[String], Failure] {
     let tenant = tenant_of(caller)?
     names(g, tenant, ask.after)
 }
@@ -548,7 +544,7 @@ fn authorized[A, R](
     caller: runner.Caller,
     role: Role,
     take ask: A,
-    run: fn(Manager, runner.Caller, take A) -> Result[R, Failure] ,
+    run: fn(Manager, runner.Caller, take A) -> Result[R, Failure],
 ) -> Result[Result[R, Failure], Capacity] {
     let admitted = match role {
         Tenant => auth.tenant(caller),
@@ -795,11 +791,7 @@ fn change(
     Ok(session.agent.Change(choice: take choice, installed: clone(installed(s))))
 }
 
-fn changed(
-    g: Manager,
-    caller: runner.Caller,
-    take ask: Selection,
-) -> Result[Catalog, Failure] {
+fn changed(g: Manager, caller: runner.Caller, take ask: Selection) -> Result[Catalog, Failure] {
     let tenant = tenant_of(caller)?
     let Selection(name: take name, choice: take choice) = take ask
     let edit = change(g.services, take choice)?
@@ -858,9 +850,7 @@ fn external_tools(
 fn dispatch(
     state: session.agent.Permissions,
     take ask: AppCall,
-    invoke: scoped fn(
-        take session.agent.Invocation,
-    ) -> Result[session.agent.Outcome, Failure] ,
+    invoke: scoped fn(take session.agent.Invocation) -> Result[session.agent.Outcome, Failure],
 ) -> Result[session.agent.Outcome, Failure] {
     for row in state.allowed {
         if row.active && row.permission.tool == ask.tool {
@@ -889,9 +879,7 @@ fn external_call(
     dispatch(
         state,
         take ask,
-        scoped fn(
-            take call: session.agent.Invocation,
-        ) -> Result[session.agent.Outcome, Failure] {
+        scoped fn(take call: session.agent.Invocation) -> Result[session.agent.Outcome, Failure] {
             relay_at(
                 g,
                 tenant,
@@ -1134,25 +1122,28 @@ fn startup() -> FrozenBytes {
     runner.freeze_startup(Fixed(take closed))
 }
 
+// A verifier can own a refresh task, which ends outside startup. Startup gets its public keys.
+fn verify_keys(clock: Clock) -> Result[auth.Keys, Exit] {
+    let refused = Exit(status: 2u8)
+    let users = auth.verifier(trust.ISSUER_JWKS, clock, User) ?=> |_| refused
+    let clients = auth.verifier(trust.ISSUER_JWKS, clock, Client) ?=> |_| refused
+    let sessions = auth.verifier(trust.SESSION_JWKS, clock, Agent) ?=> |_| refused
+    Ok(auth.Keys(
+        users: runner.jwtbind.public_grant(users),
+        clients: runner.jwtbind.public_grant(clients),
+        agents: runner.jwtbind.public_grant(sessions),
+    ))
+}
+
 fn provide(
     _plan: runner.Closed,
-    take manager: Manager,
-) -> Result[runner.StartupLive[Grants, (), Grants, ()], Exit] {
-    let refused = Exit(status: 2u8)
-    let users = auth.verifier(trust.ISSUER_JWKS, manager.clock, User) ?=> |_| refused
-    let clients = auth.verifier(trust.ISSUER_JWKS, manager.clock, Client) ?=> |_| refused
-    let sessions = auth.verifier(trust.SESSION_JWKS, manager.clock, Agent) ?=> |_| refused
+    take inputs: (auth.Keys, Manager),
+) -> Result[runner.StartupLive[Grants, (), Grants, ()], Exit] nowait {
+    let (take keys, take manager) = take inputs
     Ok(runner.StartupLive(
         wire: Some(LiveBound(
             runner.wire(code.describe(bind), BIND_BYTES, BIND_STEPS),
-            runner.LiveMint(
-                seed: Verify(auth.Keys(
-                    users: runner.jwtbind.public_grant(users),
-                    clients: runner.jwtbind.public_grant(clients),
-                    agents: runner.jwtbind.public_grant(sessions),
-                )),
-                mint: code.describe(mint),
-            ),
+            runner.LiveMint(seed: Verify(take keys), mint: code.describe(mint)),
         )),
         http: None,
         triggers: None,
@@ -1236,20 +1227,21 @@ fn serve(
         places.key_text(places.seed_place(browser)),
     )?
     let origin = trust.browser_origin(services)?
+    let manager = Manager(
+        sessions,
+        net,
+        tasks,
+        clock,
+        random,
+        key: secret.share(manager_key),
+        services: take services,
+    )
     runner.serve_checked(
         entry,
         args,
         hosted(data, clock, random, tasks, args, take origin)?,
         code.describe(provide),
-        Manager(
-            sessions,
-            net,
-            tasks,
-            clock,
-            random,
-            key: secret.share(manager_key),
-            services: take services,
-        ),
+        (verify_keys(clock)?, take manager),
         None,
     )
 }

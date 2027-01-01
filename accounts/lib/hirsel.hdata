@@ -1,7 +1,7 @@
 pkg_v1.Package(
     name: "hirsel.ai/inference",
     version: "1.0.0",
-    min_hirsel: "0.6.0",
+    min_hirsel: "0.7.0",
     description: Some("A bounded model request against an explicit Accounts allowance."),
     charge: ChargeV1,
     sources: [("inference.hirsel", "main")],

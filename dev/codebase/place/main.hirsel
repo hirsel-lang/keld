@@ -92,10 +92,8 @@ fn startup() -> FrozenBytes {
     runner.freeze_startup(Fixed(take plan))
 }
 
-fn provide(
-    _plan: runner.Closed,
-    take clock: Clock,
-) -> Result[runner.StartupLive[codebase.auth.Keys, codebase.Tables, codebase.auth.Keys, ()], Exit] {
+// A verifier can own a refresh task, which ends outside startup. Startup gets its public keys.
+fn verify_keys(clock: Clock) -> Result[codebase.auth.Keys, Exit] {
     let refused = Exit(status: 2u8)
     let verifier = verifier(trust.ISSUER_JWKS, clock) ?=> |_| refused
     let agents: Option[runner.jwtbind.PublicGrant] = if trust.SESSION_JWKS == "" {
@@ -113,6 +111,16 @@ fn provide(
             ?=> |_| refused
         Some(runner.jwtbind.public_grant(v))
     }
+    Ok(codebase.auth.Keys(owner: runner.jwtbind.public_grant(verifier), agents: take agents))
+}
+
+fn provide(
+    _plan: runner.Closed,
+    take keys: codebase.auth.Keys,
+) -> Result[
+    runner.StartupLive[codebase.auth.Keys, codebase.Tables, codebase.auth.Keys, ()],
+    Exit,
+] nowait {
     Ok(runner.StartupLive(
         wire: Some(LiveBound(
             runner.wire(
@@ -120,13 +128,7 @@ fn provide(
                 2u64 * runner.jwtbind.BIND_BYTES,
                 2u64 * runner.jwtbind.BIND_STEPS,
             ),
-            runner.LiveMint(
-                seed: codebase.auth.Keys(
-                    owner: runner.jwtbind.public_grant(verifier),
-                    agents: take agents,
-                ),
-                mint: code.describe(mint),
-            ),
+            runner.LiveMint(seed: take keys, mint: code.describe(mint)),
         )),
         http: None,
         triggers: None,
@@ -161,13 +163,7 @@ fn hosted(
     ))
 }
 
-pub fn main(
-    dir: Dir,
-    clock: Clock,
-    random: Random,
-    tasks: Tasks,
-    args: Args,
-) -> Result[(), Exit] {
+pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Result[(), Exit] {
     let Some(
         _,
     ) = runner.launch_factory(
@@ -200,7 +196,7 @@ fn serve(
         args,
         hosted(dir, clock, random, tasks, args, take origin)?,
         code.describe(provide),
-        clock,
+        verify_keys(clock)?,
         None,
     )
 }

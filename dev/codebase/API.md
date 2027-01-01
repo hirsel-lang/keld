@@ -2,7 +2,7 @@
 
 Codebase runs as a standalone Place with project credentials. A Keld Hub key
 cannot open it.
-[Standalone Codebase](https://github.com/hirsel-lang/codebase/tree/7ba984bfa252b17e4be1ed7557c76b81280a24da/core)
+[Standalone Codebase](https://github.com/hirsel-lang/codebase/tree/30f9264a653f0be2ec2db0dea53189267d8240d3/core)
 owns content, immutable editions, changes, guarded writes, proposals, conflicts
 and landing. The Place authenticates callers and enforces project access and
 review policy in the same Store transaction. Web clients,

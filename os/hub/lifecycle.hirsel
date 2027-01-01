@@ -175,11 +175,7 @@ fn validate_upgrade(input: Upgrade) -> Result[(), Refusal] {
     Ok(())
 }
 
-fn review_upgrade(
-    g: Grant,
-    caller: runner.Caller,
-    input: UpgradePlan,
-) -> Result[Upgrade, Refusal] {
+fn review_upgrade(g: Grant, caller: runner.Caller, input: UpgradePlan) -> Result[Upgrade, Refusal] {
     prepare_upgrade(input, observe(installed(g, caller)?, input.key)?)
 }
 
@@ -206,7 +202,7 @@ fn create(
     let codec: std.codec.Codec[access.Installation] = std.codec.of()
     std.codec.encode(codec, mut raw, installation) ?=> |_| Invalid
     Ok(
-        places.ensure(hub.apps, input.key, raw, Packed, Some(clone(input.template)), input.intent)
+        places.ensure(hub.apps, input.key, raw, Some(clone(input.template)), input.intent)
             ?=> Registry,
     )
 }
@@ -219,8 +215,8 @@ pub type UpgradeReceipt: codec + send {
 fn replay_upgrade(
     input: Upgrade,
     generation: u64,
-    apply: scoped fn(Upgrade) -> Result[places.Moved, places.MoveRefused] ,
-    read: scoped fn(Bytes) -> Result[Description, Refusal] ,
+    apply: scoped fn(Upgrade) -> Result[places.Moved, places.MoveRefused],
+    read: scoped fn(Bytes) -> Result[Description, Refusal],
 ) -> Result[UpgradeReceipt, Refusal] {
     validate_upgrade(input)?
     if input.intent.generation != generation {
@@ -247,11 +243,7 @@ fn replay_upgrade(
     Ok(UpgradeReceipt(receipt, serving: clone(current)))
 }
 
-fn move_app(
-    g: Grant,
-    caller: runner.Caller,
-    input: Upgrade,
-) -> Result[UpgradeReceipt, Refusal] {
+fn move_app(g: Grant, caller: runner.Caller, input: Upgrade) -> Result[UpgradeReceipt, Refusal] {
     let apps = installed(g, caller)?
     replay_upgrade(
         input,

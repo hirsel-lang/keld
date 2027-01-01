@@ -143,7 +143,7 @@ pub fn update_book[H: shareable + inert + send](
     h: H,
     caller: runner.Caller,
     take update: Update,
-    book: StaticFn[fn(H) -> Book],
+    book: StaticFn[fn(H) -> Book nowait],
 ) -> Result[(), String] {
     synchronize(mut tx, (code.callable(book))(h), caller, take update)
 }

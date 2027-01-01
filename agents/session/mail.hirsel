@@ -18,7 +18,7 @@ pub type Wired {
 
 pub fn wired[R, E](
     w: Result[lash.Wiring, lash.Refused],
-    next: StaticFn[fn(mut store.Tx, Handles, store.Caller, take ()) -> Result[R, E]],
+    next: StaticFn[fn(mut store.Tx, Handles, store.Caller, take ()) -> Result[R, E] nowait],
 ) -> Result[Wired, lash.Refused] {
     Ok(Wired(lash: w?, next: runner.triggers.transact(next) ?=> |_| Storage))
 }
