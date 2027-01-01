@@ -1,0 +1,97 @@
+fn definitions() -> String {
+    let mut items: List[String] = []
+    let mut tools = links.main.tools()
+    list.push(
+        mut tools,
+        links.main.Tool(
+            name: "apply_patch",
+            description: "Apply a Begin Patch block to an exact change tip.",
+            schema: "{\"type\":\"object\",\"properties\":{\"change\":{\"type\":\"string\"},\"expected\":{\"type\":\"integer\",\"minimum\":1},\"patch\":{\"type\":\"string\"}},\"required\":[\"change\",\"expected\",\"patch\"],\"additionalProperties\":false}",
+            writes: true,
+        ),
+    )
+    list.push(
+        mut tools,
+        links.main.Tool(
+            name: "talk",
+            description: "Send a message to an agent.",
+            schema: "{\"type\":\"object\",\"properties\":{\"agent\":{\"type\":\"string\"},\"message\":{\"type\":\"string\"},\"model\":{\"type\":\"string\"}},\"required\":[\"agent\",\"message\"]}",
+            writes: true,
+        ),
+    )
+    list.push(
+        mut tools,
+        links.main.Tool(
+            name: "conversation",
+            description: "Read an agent's messages, plan and run state.",
+            schema: "{\"type\":\"object\",\"properties\":{\"agent\":{\"type\":\"string\"}},\"required\":[\"agent\"]}",
+            writes: false,
+        ),
+    )
+    list.push(
+        mut tools,
+        links.main.Tool(
+            name: "agents",
+            description: "List agents.",
+            schema: "{\"type\":\"object\",\"properties\":{}}",
+            writes: false,
+        ),
+    )
+    for t in tools {
+        list.push(
+            mut items, "{\"name\":\(std.json.quote(t.name)),\"description\":\(std.json.quote(t.description)),\"inputSchema\":\(t.schema)}",
+        )
+    }
+    let mut body = string.new()
+    string.join(mut body, items, ",")
+    "[\(body)]"
+}
+
+fn invoke(g: HubApp, params: mcp.rpc.Fields) -> Result[String, String] {
+    let name = mcp.rpc.field_text(params, "name") ?=> |_| "Tool name required"
+    let raw = match map.get(params, "arguments") {
+        Some(args) => string.from(args),
+        None => "{}"
+    }
+    action(g, name, raw)
+}
+
+fn rpc(g: HubApp, raw: String) -> Option[String] {
+    let request = match mcp.rpc.request(raw) {
+        Ok(take r) => take r,
+        Error(e) => return Some(mcp.rpc.encode_fault(e))
+    }
+    let Some(id) = view request.id else {
+        return None
+    }
+    let mut fields: mcp.rpc.Fields = map.new()
+    if request.method == "initialize" {
+        let v = option.unwrap_or(mcp.rpc.field_text(request.params, "protocolVersion"), "")
+        let version = if v == "2025-03-26" || v == "2025-06-18" {
+            clone(v)
+        } else {
+            "2025-11-25"
+        }
+        map.insert(mut fields, "protocolVersion", std.json.quote(version))
+        map.insert(mut fields, "capabilities", "{\"tools\":{}}")
+        map.insert(mut fields, "serverInfo", "{\"name\":\"Keld\",\"version\":\"1.0.0\"}")
+        return Some(mcp.rpc.encode_initialize_result(id, fields))
+    }
+    if request.method == "tools/list" {
+        map.insert(mut fields, "tools", definitions())
+    } else if request.method == "tools/call" {
+        let msg = match invoke(g, request.params) {
+            Ok(take output) => take output,
+            Error(take why) => {
+                map.insert(mut fields, "isError", "true")
+                take why
+            }
+        }
+        map.insert(mut fields, "content", "[{\"type\":\"text\",\"text\":\(std.json.quote(msg))}]")
+    } else if request.method != "ping" {
+        return Some(mcp
+            .rpc
+            .encode_fault(mcp.rpc.fault(Some(clone(id)), -32601, "Method not found")))
+    }
+    Some(mcp.rpc.encode_result(id, fields))
+}

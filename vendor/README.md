@@ -4,11 +4,11 @@
 [workspace lock](../hirsel.lock). Import it into an empty package store
 using the [frozen setup](../README.md#run-it). It includes the
 Lash harness. Its embedded lock must match the workspace lock byte for byte. Keep all package frames out of web assets.
-The archive SHA-256 is `898b0f87a00b6af5fd16e61374503bcbdd6cba732d1ff6060cfa2e370f9b0b51`.
+The archive SHA-256 is `e46fe9024b8b65f4a85622fcfdc66c0aa5e1d1145f33830f475f2a7e4b9704a2`.
 
 ## Codebase
 
-The [engine](../engine/hirsel.hdata) pins standalone
+The [Codebase Place](../dev/codebase/place/hirsel.hdata) pins standalone
 `hirsel.ai/codebase@0` from `hirsel-lang/codebase` at
 `30f9264a653f0be2ec2db0dea53189267d8240d3` and its matching
 `hirsel.ai/source_tree@1` from `hirsel-lang/git` at
@@ -38,7 +38,6 @@ if its bundled libraries are missing.
 ```sh
 hirsel fetch . --package-store "$STORE"
 hirsel lock . --offline --package-store "$STORE"
-hirsel check --workspace --offline --package-store "$STORE"
 hirsel vendor . --archive vendor/keld.hpkg-set --package-store "$STORE"
 ```
 

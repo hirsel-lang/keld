@@ -1,4 +1,30 @@
 pub fn compose() -> List[app.Decl] {
-    let keld = app.program("keld", "engine")
-    [app.entry(keld), app.default(keld)]
+    let hub = app.program("hub", "hub")
+    let agents = app.program("sessions", "agents/session")
+    let accounts = app.program("accounts", "accounts/place")
+    let source = app.program("codebase", "dev/codebase/place")
+    [
+        app.host(hub),
+        app.assets(hub, "web", "web/site"),
+        http.publish(http.origin_site(app.origin("hub"), hub)),
+        app.memory(hub, 2147483648u64),
+        app.create(hub, agents, 256u64),
+        app.manage(hub, agents, [app.Link, app.List, app.Status]),
+        app.rooms(agents, [app.Process]),
+        app.memory(agents, 1073741824u64),
+        app.create(hub, accounts, 1u64),
+        app.manage(hub, accounts, [app.Link]),
+        app.create(agents, accounts, 1u64),
+        app.manage(agents, accounts, [app.Link]),
+        app.rooms(accounts, [app.Process]),
+        app.memory(accounts, 1073741824u64),
+        app.create(accounts, source, 1u64),
+        app.manage(accounts, source, [app.Link]),
+        app.create(agents, source, 1u64),
+        app.manage(agents, source, [app.Link]),
+        app.create(hub, source, 1u64),
+        app.manage(hub, source, [app.Link]),
+        app.rooms(source, [app.Process]),
+        app.memory(source, 1610612736u64),
+    ]
 }

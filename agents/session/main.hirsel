@@ -1,0 +1,235 @@
+type Seed: send {
+    child: lash.PlaceSession,
+    link: Option[links.main.Link],
+    codebase: Option[places.Places],
+    accounts: Option[places.Places]
+}
+
+fn grants(s: Seed, h: Handles, take ctx: Option[runner.TriggerContext]) -> Grants {
+    let link = match view s.link {
+        Some(l) => Some(links.main.share(l)),
+        None => None
+    }
+    Grants(
+        h: clone(h),
+        child: clone(s.child),
+        ctx: take ctx,
+        link: take link,
+        codebase: s.codebase,
+        accounts: s.accounts,
+        key: None,
+    )
+}
+
+fn mint(s: Seed, h: Handles, ctx: runner.TriggerContext) -> Result[Grants, Capacity] {
+    Ok(grants(s, h, Some(runner.share_trigger_context(ctx))))
+}
+
+fn mint_bind(s: Seed, h: Handles, _arg: ()) -> Result[Grants, Capacity] {
+    Ok(grants(s, h, None))
+}
+
+fn bind(
+    g: Grants,
+    header: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
+    lash.bind_session(g.child, header)
+}
+
+const BIND_BYTES: u64 = 16384u64
+
+fn startup() -> FrozenBytes {
+    let mut plan = runner.empty_startup(1048576u64, 8u64, Some(4194304u64))
+    plan
+        .needs = [
+        runner.ProviderNeed(
+            slot: 1u32,
+            kind: "Clock",
+            purpose: "bind_and_attempt",
+            operations: ["wall_ms", "mono_ns"],
+        ),
+        runner.ProviderNeed(slot: 2u32, kind: "Random", purpose: "attempt", operations: ["random"]),
+        runner.ProviderNeed(
+            slot: 3u32,
+            kind: "Tasks",
+            purpose: "attempt",
+            operations: ["try_spawn"],
+        ),
+        runner.ProviderNeed(
+            slot: 5u32,
+            kind: "Seed",
+            purpose: "bind_and_attempt",
+            operations: ["seed_key", "seed_bytes"],
+        ),
+        runner.ProviderNeed(slot: 6u32, kind: "Net", purpose: "attempt", operations: ["connect"]),
+        runner.ProviderNeed(
+            slot: 7u32,
+            kind: "Places",
+            purpose: "attempt",
+            operations: ["ensure", "wire"],
+        ),
+        runner.ProviderNeed(
+            slot: 8u32,
+            kind: "Places",
+            purpose: "attempt",
+            operations: ["ensure", "wire"],
+        ),
+    ]
+    plan
+        .wire = Some(runner.WirePlan(
+        mode: DeadlineWire(
+            clone(code.identity(code.describe(bind))),
+            BIND_BYTES,
+            runner.DEFAULT_STEPS,
+            runner.MintFact(
+                identity: clone(code.identity(code.describe(mint_bind))),
+                mint_bytes: 65536u64,
+                mint_steps: runner.DEFAULT_STEPS,
+                slots: [1u32, 5u32],
+            ),
+        ),
+        group: runner.GroupFact(entries: list.new(), slots: list.new()),
+    ))
+    let attempt: List[u32] = [1u32, 2u32, 3u32, 5u32, 6u32, 7u32, 8u32]
+    plan
+        .triggers = Some(runner.TriggerPlan(
+        group: runner.GroupFact(
+            entries: runner.triggers.entry_facts(lash.entries(result.unwrap(wired()))),
+            slots: clone(attempt),
+        ),
+        attempt: Some(runner.MintFact(
+            identity: clone(code.identity(code.describe(mint))),
+            mint_bytes: 1048576u64,
+            mint_steps: runner.DEFAULT_STEPS,
+            slots: take attempt,
+        )),
+    ))
+    runner.freeze_startup(Fixed(take plan))
+}
+
+type Inputs: send {
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    seed: places.Seed,
+    net: Net,
+    codebase: places.Places,
+    accounts: places.Places
+}
+
+fn provide(
+    _plan: runner.Closed,
+    take inputs: Inputs,
+) -> Result[runner.StartupLive[Grants, Handles, Seed, ()], Exit] {
+    let Inputs(clock, random, tasks, seed, net, codebase, accounts) = take inputs
+    let child = lash.place_session(seed) ?=> |_| Exit(status: 1u8)
+    let link = links.main.Link(clock, net, random, tasks)
+    let bind_seed = Seed(child: clone(child), link: None, codebase: None, accounts: None)
+    let attempt = Seed(
+        child: take child,
+        link: Some(take link),
+        codebase: Some(codebase),
+        accounts: Some(accounts),
+    )
+    Ok(runner.StartupLive(
+        wire: Some(LiveBound(
+            runner.wire(code.describe(bind), BIND_BYTES, runner.DEFAULT_STEPS),
+            runner.LiveMint(seed: take bind_seed, mint: code.describe(mint_bind)),
+        )),
+        http: None,
+        triggers: Some(runner.LiveTriggers(
+            author: store.Caller(issuer: 0u8, subject: list.new()),
+            attempt: Some(runner.LiveMint(seed: take attempt, mint: code.describe(mint))),
+        )),
+        members: None,
+        claim: None,
+        call: None,
+    ))
+}
+
+// Runner lends spare memory to background tools only when the Store names its limits and a
+// resident cap; otherwise it runs them one at a time. The limits are Store's defaults, so
+// a session that recorded them automatically reopens unchanged. The Store then takes about
+// 200 MiB of the session's 512 MiB, and each running tool reserves EFFECT_BYTES of the rest.
+fn sizes() -> store.Settings {
+    let mut tuned = store.default_settings()
+    let limits = store.StoreLimits(
+        frame: store.FRAME_LIMIT,
+        value: store.VALUE_LIMIT,
+        meta: 16777216u64,
+    )
+    tuned.limits = Some(limits)
+    tuned.resident_limit = Some(134217728u64)
+    take tuned
+}
+
+fn config(
+    data: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+) -> Result[runner.HostedBase[Grants, Handles], Exit] {
+    Ok(runner.HostedBase(
+        directory: data,
+        sizes: sizes(),
+        selection: runner.launch_selection(args)?,
+        place: code.describe(place),
+        schema: code.describe(schema),
+        session: runner.wire_defaults(4194304u64, std.http_origin.native_origin()),
+        proxies: list.new(),
+        tasks,
+        clock,
+        random,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
+        idle: Some(10000u64),
+        errors: None,
+    ))
+}
+
+pub fn main(
+    data: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    seed: places.Seed,
+    net: Net,
+    codebase: places.Places,
+    accounts: places.Places,
+) -> Result[(), Exit] {
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        clock,
+        code.describe(place),
+        code.describe(schema),
+        code.describe(startup),
+        code.describe(serve),
+    )? else {
+        return Ok(())
+    }
+    runner.store_hosted(config(data, clock, random, tasks, args)?, args)
+}
+
+fn serve(
+    data: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    seed: places.Seed,
+    net: Net,
+    codebase: places.Places,
+    accounts: places.Places,
+    entry: places.ServingEntry,
+) -> Result[(), Exit] {
+    runner.serve_checked(
+        entry,
+        args,
+        config(data, clock, random, tasks, args)?,
+        code.describe(provide),
+        Inputs(clock, random, tasks, seed, net, codebase, accounts),
+        None,
+    )
+}

@@ -1,0 +1,418 @@
+type Handles: shareable + send {
+    harness: lash.Handles,
+    feedback: store.Table[u64, String],
+    working: store.Table[u64, (String, u64)]
+}
+
+type Grants: send {
+    child: lash.PlaceSession,
+    h: Handles,
+    ctx: Option[runner.TriggerContext],
+    link: Option[links.main.Link],
+    accounts: Option[places.Places],
+    codebase: Option[places.Places],
+    key: Option[lash.EffectKey]
+}
+
+fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
+    let harness = lash.declare_tables(mut d)?
+    let saved: store.TableDecl[u64, (String, u64)] = store.declare_table(mut d, "agent.change")?
+    let reports: store.TableDecl[u64, String] = store.declare_table(mut d, "agent.deploy")?
+    Ok(Handles(
+        feedback: store.finish(mut d, take reports)?,
+        harness: take harness,
+        working: store.finish(mut d, take saved)?,
+    ))
+}
+
+fn harness(h: Handles) -> lash.Handles {
+    clone(h.harness)
+}
+
+fn project(g: Grants) -> Grants {
+    let Some(ctx) = view g.ctx else {
+        fail("missing trigger")
+    }
+    let Some(link) = view g.link else {
+        fail("missing link")
+    }
+    Grants(
+        child: clone(g.child),
+        h: clone(g.h),
+        ctx: Some(runner.share_trigger_context(ctx)),
+        link: Some(links.main.share(link)),
+        accounts: None,
+        codebase: g.codebase,
+        key: g.key,
+    )
+}
+
+fn deliver(g: Grants, take r: lash.PlanRequest) -> Result[lash.Answer, lash.ModelFault] {
+    let Some(a) = g.accounts else {
+        return Error(Rejected("no account"))
+    }
+    let Some(link) = view g.link else {
+        return Error(Rejected("no connection"))
+    }
+    let reach = links.main.ensure(a) ?=> |_| Rejected("Accounts unavailable")
+    let Some(ctx) = view g.ctx else {
+        return Error(Rejected("missing trigger"))
+    }
+    let (_, snap) = runner.trigger_snapshot(ctx) ?=> |_| Rejected("missing snapshot")
+    let id = store.snapshot_identity(snap)
+    let work = accounts.main.Generation(session: id, request: take r)
+    links.main.send(link, a, reach, b"keld", accounts.main.generate_entry(), take work)
+        ?=> |_| lash.provider.plan_fault(0u16, "accounts", "unknown", "", "", PausePlan, Unresolved)
+}
+
+fn run_tool(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] {
+    let Some(ctx) = view g.ctx else {
+        return Error(Unavailable)
+    }
+    let Some(key) = g.key else {
+        return Error(Unavailable)
+    }
+    let Some(link) = view g.link else {
+        return Error(Unavailable)
+    }
+    let Some(source) = g.codebase else {
+        return Error(Unavailable)
+    }
+    let (reader, snap) = runner.trigger_snapshot(ctx) ?=> |_| Unavailable
+    let Some(row) = store.get(reader, snap, g.h.harness.effects, key) ?=> |_| Unavailable else {
+        return Error(Unavailable)
+    }
+    let Some(c) = view row.call else {
+        return Error(Unavailable)
+    }
+    let data = string.from_utf8(take raw) ?=> |_| BadArgs("expected JSON")
+    let identity = lash.launched_identity(g.child)
+    let author = string.view_utf8(identity.session) ?=> |_| Unavailable
+    let value = links.main.invoke(link, source, "agent/\(author)", c.name, data)
+        ?=> |why| BadArgs(clone(why))
+    Ok(string.into_bytes(take value))
+}
+
+fn apply_patch(g: Grants, take patch: lash.FilePatch) -> Result[Bytes, lash.Fault] {
+    let Some(ctx) = view g.ctx else {
+        return Error(Unavailable)
+    }
+    let Some(link) = view g.link else {
+        return Error(Unavailable)
+    }
+    let Some(source) = g.codebase else {
+        return Error(Unavailable)
+    }
+    let (reader, snap) = runner.trigger_snapshot(ctx) ?=> |_| Unavailable
+    let Some((name, tip)) = store.get(reader, snap, g.h.working, 0u64) ?=> |_| Unavailable else {
+        return Error(Refused("Open a change first"))
+    }
+    let value = links.main.apply(link, source, "agent", name, tip, patch)
+        ?=> |why| BadArgs(clone(why))
+    Ok(string.into_bytes(take value))
+}
+
+fn remember(
+    mut tx: store.Tx,
+    h: lash.Handles,
+    t: Handles,
+    pos: u64,
+    entry: lash.Entry,
+) -> Result[(), lash.Fault] {
+    let ToolResult(id, Returned(Inline(raw)), _) = view entry else {
+        return Ok(())
+    }
+    let Some(session) = store.fetch(tx, h.session, 0u64) ?=> |_| Unavailable else {
+        return Ok(())
+    }
+    let mut at = pos
+    while at > session.frame {
+        at -= 1u64
+        let Some(Assistant(answer)) = lash.entry_in(tx, h, at) ?=> |_| Unavailable else {
+            continue
+        }
+        for c in answer.calls {
+            if c.id != id {
+                continue
+            }
+            let Inline(args) = view c.args else {
+                return Ok(())
+            }
+            if c.name != "open_change" && c.name != "apply_patch" && c.name != "read_change" {
+                return Ok(())
+            }
+            region r {
+                let Some(text) = string.view_utf8(raw) else {
+                    return Ok(())
+                }
+                let data = std.json.parse(r, text) ?=> |_| Unavailable
+                let before = store.fetch(tx, t.working, 0u64) ?=> |_| Unavailable
+                let name = if c.name == "apply_patch" {
+                    let Some((name, _)) = view before else {
+                        return Ok(())
+                    }
+                    clone(name)
+                } else {
+                    let Some(input) = string.view_utf8(args) else {
+                        return Ok(())
+                    }
+                    let doc = std.json.parse(r, input) ?=> |_| Unavailable
+                    std.json.text_field(doc, "name") ?=> |_| Unavailable
+                }
+                let path = if c.name == "read_change" {
+                    let Some((prior, _)) = view before else {
+                        return Ok(())
+                    }
+                    if prior != name {
+                        return Ok(())
+                    }
+                    "/tip/edition"
+                } else {
+                    "/edition"
+                }
+                let Some(value) = std.json.pointer(data, path) else {
+                    return Ok(())
+                }
+                let Some(tip) = std.json.as_u64(value) else {
+                    return Ok(())
+                }
+                store.put(mut tx, t.working, 0u64, (name, tip)) ?=> |_| Unavailable
+                return Ok(())
+            }
+        }
+        break
+    }
+    Ok(())
+}
+
+fn agent(
+    h: Handles,
+    take choice: lash.provider.Choice,
+) -> Result[lash.Agent[Grants, Handles], lash.Refused] {
+    let backend = lash.hosted_chatgpt(take choice, code.describe(deliver), code.describe(project))?
+    let mut a = lash.agent("keld", take backend, clone(h))
+    a
+        .base_prompt =
+        "Work on this installation. Read the files at a specific edition, open a change, apply patches and land the saved tip. Hirsel deploys each landing. Use deployment to read its answer."
+    list.push(
+        mut a.sections,
+        lash.Section(
+            placement: Environment,
+            key: "deployment",
+            render: code.describe(deploy_context),
+        ),
+    )
+    lash.add_base_tools(mut a, Some(code.describe(apply_patch)), None, None, None)
+    list.push(mut a.reactions, lash.After(name: "working change", run: code.describe(remember)))
+    for tool in links.main.tools() {
+        let retry: lash.Repeat = if tool.writes {
+            Once
+        } else {
+            Repeatable(3u64)
+        }
+        list.push(
+            mut a.tools,
+            lash.outside(
+                clone(tool.name),
+                clone(tool.description),
+                clone(tool.schema),
+                retry,
+                code.describe(run_tool),
+            ),
+        )
+    }
+    Ok(take a)
+}
+
+fn configured(tx: store.Tx, h: Handles) -> Result[lash.Agent[Grants, Handles], lash.Refused] {
+    let Some(s) = store.fetch(tx, h.harness.session, 0u64) ?=> |_| Storage else {
+        return Error(Storage)
+    }
+    let Some(b) = view s.binding else {
+        return Error(NotAllowed)
+    }
+    agent(h, clone(b.selection))
+}
+
+fn wired() -> Result[lash.Wiring, lash.Refused] {
+    lash.wiring(code.describe(advance), code.describe(effect))
+}
+
+fn advance(
+    mut tx: store.Tx,
+    h: Handles,
+    _caller: store.Caller,
+    take wake: runner.park.ParkId,
+) -> Result[(), lash.Refused] {
+    let a = configured(tx, h)?
+    lash.advance_park(mut tx, h.harness, a, wired()?, wake)?
+    Ok(())
+}
+
+fn effect(
+    g: Grants,
+    _reader: store.Reader,
+    _snapshot: store.Snapshot,
+    _caller: store.Caller,
+    take key: lash.EffectKey,
+) -> Result[lash.Worked, Capacity] {
+    let Some(ctx) = view g.ctx else {
+        return Ok(Lost)
+    }
+    let Some(choice) = lash.session_plan(g.child) else {
+        return Ok(Lost)
+    }
+    let Ok(a) = agent(g.h, take choice) else {
+        return Ok(Lost)
+    }
+    let mut port = project(g)
+    port.accounts = g.accounts
+    port.key = Some(key)
+    lash.effect(ctx, g.h.harness, port, take key, a, code.describe(settle), None)
+}
+
+fn settle(
+    mut tx: store.Tx,
+    h: Handles,
+    a: runner.triggers.Attempt,
+    take m: lash.Settle,
+) -> Result[lash.Filed, store.Error] {
+    let configured = configured(tx, h) ?=> |_| Missing("session")
+    let w = wired() ?=> |_| Missing("wiring")
+    lash.settle(mut tx, h.harness, configured, w, a, take m)
+}
+
+fn initialize(
+    mut tx: store.Tx,
+    h: Handles,
+    caller: store.Caller,
+    take opening: lash.SessionOpening,
+) -> Result[(), lash.Refused] {
+    lash.initialize_session(mut tx, h.harness, caller, take opening)
+}
+
+fn submit(
+    mut tx: store.Tx,
+    h: Handles,
+    caller: store.Caller,
+    take m: lash.Submit,
+) -> Result[(), lash.Refused] {
+    if let Some(session) = store.fetch(tx, h.harness.session, 0u64) ?=> |_| Storage {
+        if let Some(b) = view session.binding {
+            if let Some(key) = view b.pause {
+                lash.resume_plan(mut tx, h.harness, wired()?, caller, b.selection.account, key)?
+            }
+        }
+    }
+    let a = configured(tx, h)?
+    let _ = lash.submit(mut tx, h.harness, a, wired()?, caller, NextTurn, take m)?
+    Ok(())
+}
+
+fn conversation(
+    mut tx: store.Tx,
+    h: Handles,
+    caller: store.Caller,
+    take _ask: (),
+) -> Result[String, lash.Refused] {
+    if !(lash.reader_allowed(tx, h.harness, caller) ?=> |_| Storage) {
+        return Error(NotAllowed)
+    }
+    let Some(s) = store.fetch(tx, h.harness.session, 0u64) ?=> |_| Storage else {
+        return Error(Storage)
+    }
+    let mut rows: List[String] = []
+    for pos in int.saturating_sub(s.next_pos, 128u64) .. s.next_pos {
+        let Some(row) = lash.entry_in(tx, h.harness, pos) ?=> |_| Storage else {
+            continue
+        }
+        if let User(text) = view row {
+            list.push(mut rows, "{\"role\":\"user\",\"text\":\(std.json.quote(text))}")
+        } else if let Assistant(answer) = view row {
+            list.push(mut rows, "{\"role\":\"assistant\",\"text\":\(std.json.quote(answer.text))}")
+        }
+    }
+    if let Some(text) = deploy_context(tx, h.harness, h) ?=> |_| Storage {
+        list.push(mut rows, "{\"role\":\"deployment\",\"text\":\(std.json.quote(text))}")
+    }
+    let mut events = string.new()
+    string.join(mut events, rows, ",")
+    let mut steps: List[String] = []
+    if let Some(plan) = lash.current_plan(tx, h.harness) ?=> |_| Storage {
+        for item in plan.plan {
+            list.push(
+                mut steps, "{\"step\":\(std.json.quote(item.step)),\"status\":\(std.json.quote(item.status))}",
+            )
+        }
+    }
+    let mut plan = string.new()
+    string.join(mut plan, steps, ",")
+    let running = option.is_some(s.active_run)
+    Ok(
+        "{\"model\":\(std.json.quote(s.model)),\"events\":[\(events)],\"plan\":{\"plan\":[\(plan)]},\"running\":\(running)}",
+    )
+}
+
+pub fn open_entry() -> runner.client.Callee[lash.SessionOpening, Result[(), lash.Refused]] {
+    runner.client.transact_entry(code.describe(initialize))
+}
+
+pub fn talk_entry() -> runner.client.Callee[lash.Submit, Result[(), lash.Refused]] {
+    runner.client.transact_entry(code.describe(submit))
+}
+
+pub fn read_entry() -> runner.client.Callee[(), Result[String, lash.Refused]] {
+    runner.client.unrecovered_entry(code.describe(conversation))
+}
+
+fn place(mut reg: runner.Registry[Grants, Handles]) -> Result[(), runner.RegisterError] {
+    lash.register_standard(
+        mut reg,
+        code.describe(advance),
+        code.describe(effect),
+        code.describe(settle),
+        harness,
+        8388608u64,
+        33554432u64,
+    )?
+    runner.transact_recovered(mut reg, code.describe(initialize), 8388608u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut reg, code.describe(report), 8388608u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut reg, code.describe(submit), 8388608u64, runner.DEFAULT_STEPS)?
+    runner.with_reply_max(
+        mut reg,
+        runner.REPLY_CEILING,
+        scoped fn(mut reg) {
+            runner.transact_unrecovered(
+                mut reg,
+                code.describe(conversation),
+                16777216u64,
+                runner.DEFAULT_STEPS,
+            )
+        },
+    )
+}
+
+fn deploy_context(
+    tx: store.Tx,
+    _h: lash.Handles,
+    t: Handles,
+) -> Result[Option[String], store.Error] {
+    store.fetch(tx, t.feedback, 0u64)
+}
+
+fn report(
+    mut tx: store.Tx,
+    h: Handles,
+    caller: store.Caller,
+    take text: String,
+) -> Result[(), lash.Refused] {
+    if !(lash.reader_allowed(tx, h.harness, caller) ?=> |_| Storage) {
+        return Error(NotAllowed)
+    }
+    store.put(mut tx, h.feedback, 0u64, text) ?=> |_| Storage
+    Ok(())
+}
+
+pub fn report_entry() -> runner.client.Callee[String, Result[(), lash.Refused]] {
+    runner.client.transact_entry(code.describe(report))
+}

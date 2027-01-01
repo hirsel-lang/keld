@@ -1,0 +1,109 @@
+pub type Link: send {
+    net: Net,
+    random: Random,
+    clock: Clock,
+    tasks: Tasks
+}
+
+pub fn intent(codebase: places.Places, key: Bytes) -> places.Intent {
+    let digest = std.sha256.hash(key)
+    let mut operation = [0u8; 16]
+    for i in 0u64 .. 16u64 {
+        operation[i] = digest[i]
+    }
+    places.Intent(generation: places.generation(codebase), operation)
+}
+
+pub fn share(link: Link) -> Link {
+    Link(net: link.net, random: link.random, clock: link.clock, tasks: link.tasks)
+}
+
+pub fn ensure(service: places.Places) -> Result[places.Reach, String] {
+    let result = places.ensure(service, b"keld", b"", None, intent(service, b"keld"))
+        ?=> |_| "cannot open service"
+    match take result {
+        Created(take r) | Exists(take r) => Ok(take r)
+    }
+}
+
+pub fn send[A: codec, R: codec](
+    g: Link,
+    service: places.Places,
+    reach: places.Reach,
+    take token: Bytes,
+    entry: runner.client.Callee[A, R],
+    take input: A,
+) -> Result[R, String] {
+    let route = runner.wire_client.private_route(service, g.net, reach)
+    let auth = runner.credential.fixed(take token)
+    let mut c = runner.client.open(
+        g.tasks,
+        runner.client.client_cost(auth),
+        take route,
+        1u32,
+        g.clock,
+        g.random,
+        [runner.client.entry_key(entry)],
+        contract.main.session_config().socket,
+        take auth,
+        None,
+        15000u64,
+    )
+        ?=> |_| "service unavailable"
+    let response = runner.client.call(mut c, entry, take input, 130000u32)
+    runner.client.close(take c)
+    match take response {
+        Ok(runner.client.Replied(answer: Returned(take r), ..)) => Ok(take r),
+        Ok(
+            Replied(
+                answer: runner.client.Failed(..)
+                    | runner.client.Refused(..)
+                    | runner.client.Abandoned,
+                ..,
+            ),
+        )
+            | Error(..) => Error("No answer. Inspect the result before retrying.")
+    }
+}
+
+pub fn source(
+    g: Link,
+    codebase: places.Places,
+    take q: contract.main.Request,
+) -> Result[String, String] {
+    let file = q.op == "file"
+    let raw = send(g, codebase, ensure(codebase)?, b"keld", contract.main.entry(), take q)??
+    if !file || raw == "null" {
+        return Ok(take raw)
+    }
+    region r {
+        let doc = std.json.parse(r, raw) ?=> |_| "invalid file"
+        let id = std.json.text_field(doc, "id") ?=> |_| "missing digest"
+        let size = std.json.u64_field(doc, "size") ?=> |_| "missing size"
+        let data = blob(g, codebase, id, size)?
+        let text = string.from_utf8(take data) ?=> |_| "binary file"
+        Ok(std.json.quote(text))
+    }
+}
+
+pub fn blob(g: Link, codebase: places.Places, id: String, size: u64) -> Result[Bytes, String] {
+    let mut data: Bytes = list.with_capacity(size)
+    let reach = ensure(codebase)?
+    while list.len(data) < size {
+        let q = contract.main.Request(
+            op: "blob",
+            change: clone(id),
+            expected: list.len(data),
+            base: 0,
+            text: "",
+            author: "",
+            files: [],
+        )
+        let reply = send(g, codebase, reach, b"keld", contract.main.entry(), take q)??
+        let part = mcp.rpc.text(reply) ?=> |_| "invalid part"
+        if part == "" || !std.base64.decode(mut data, string.as_bytes(part)) {
+            return Error("incomplete blob")
+        }
+    }
+    Ok(take data)
+}

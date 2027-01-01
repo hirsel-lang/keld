@@ -1,0 +1,123 @@
+fn link(g: HubApp) -> links.main.Link {
+    links.main.Link(net: g.net, clock: g.clock, random: g.random, tasks: g.tasks)
+}
+
+fn account(g: HubApp, op: String, data: String) -> Result[String, String] {
+    links.main.send(
+        link(g),
+        g.accounts,
+        links.main.ensure(g.accounts)?,
+        b"keld",
+        accounts.main.action_entry(),
+        (string.from(op), string.from(data)),
+    )?
+}
+
+fn names(g: HubApp) -> Result[String, String] {
+    let rows = lash.list_sessions(g.agents, places.generation(g.agents), b"keld", None, 256u32)
+        ?=> |_| "Cannot list sessions"
+    let mut items: List[String] = []
+    for row in rows {
+        let id = lash.session_identity(b"keld", row.key) ?=> |_| "Invalid session"
+        let text = string.view_utf8(id.session) ?=> |_| "Invalid agent name"
+        list.push(mut items, std.json.quote(text))
+    }
+    let mut out = string.new()
+    string.join(mut out, items, ",")
+    Ok("[\(out)]")
+}
+
+fn create(
+    g: HubApp,
+    id: lash.SessionIdentity,
+    reader: Bytes,
+    params: mcp.rpc.Fields,
+) -> Result[places.Reach, String] {
+    let status = mcp.rpc.object(account(g, "status", "{}")?) ?=> |_| "Accounts unavailable"
+    let reference = std
+        .hex
+        .decode_string(option.unwrap_or(mcp.rpc.field_text(status, "reference"), ""))
+        ?=> |_| "Invalid registration"
+    if list.len(reference) != 32u64 {
+        return Error("Connect ChatGPT in Accounts")
+    }
+    let mut slug = option.unwrap_or(mcp.rpc.field_text(params, "model"), "")
+    if slug == "" {
+        let models = account(g, "models", "{}")?
+        region r {
+            let doc = std.json.parse(r, models) ?=> |_| "Cannot read models"
+            let first = std.json.pointer(doc, "/0") ?=> |_| "No tool-capable model available"
+            slug = string.from(std.json.as_text(first) ?=> |_| "No model available")
+        }
+    }
+    let owner = lash.gateway.local_identity(reader) ?=> |_| "Cannot bind session"
+    let plan = lash.provider.Choice(
+        account: lash.provider.PlanAccount(owner: clone(owner), reference: take reference),
+        slug: clone(slug),
+        label: "",
+        tools: true,
+    )
+    let seed = lash.SessionSeed(
+        model: take slug,
+        narrow: All,
+        reader: take owner,
+        profile: "keld",
+        plan: Some(take plan),
+    )
+    let context = lash.SessionContext(system: "", parent: None)
+    let intent = links.main.intent(g.agents, lash.session_key(id))
+    let made = lash.ensure_session(g.agents, id, seed, context, None, intent)
+        ?=> |_| "Cannot create agent"
+    let reach = match take made {
+        Created(take r) | Exists(take r) => take r
+    }
+    let mut token: Bytes = b"init."
+    list.append(mut token, lash.gateway.bearer_token(reader))
+    let opening = lash.SessionOpening(identity: clone(id), seed: take seed, context: take context)
+    links.main.send(link(g), g.agents, reach, take token, sessions.main.open_entry(), take opening)?
+        ?=> |_| "Session initialization failed"
+    Ok(take reach)
+}
+
+fn conversation(g: HubApp, op: String, data: String) -> Result[String, String] {
+    let params = mcp.rpc.object(data) ?=> |_| "Expected arguments"
+    let name = mcp.rpc.field_text(params, "agent") ?=> |_| "Expected agent"
+    let id = lash.SessionIdentity(tenant: b"keld", session: clone(string.as_bytes(name)))
+    let digest = std.sha256.hash(string.as_bytes(g.digest))
+    let reader = bytebuf.view_inline(digest, 0, 16)
+    let prior = lash.find_session(g.agents, places.generation(g.agents), id)
+        ?=> |_| "Cannot inspect session"
+    let reach = match take prior {
+        Some(child) => clone(child.reach),
+        None if op == "conversation"
+            || op == "report" => return Ok("{\"events\":[],\"running\":false}"),
+        None => create(g, id, reader, params)?
+    }
+    let token = lash.gateway.bearer_token(reader)
+    if op == "report" {
+        let message = mcp.rpc.field_text(params, "message") ?=> |_| "Missing report"
+        links.main.send(
+            link(g),
+            g.agents,
+            reach,
+            take token,
+            sessions.main.report_entry(),
+            take message,
+        )?
+            ?=> |_| "Failed to attach deploy result"
+        return Ok("true")
+    }
+    if op == "conversation" {
+        return Ok(
+            links.main.send(link(g), g.agents, reach, take token, sessions.main.read_entry(), ())?
+                ?=> |_| "Cannot read session",
+        )
+    }
+    let message = mcp.rpc.field_text(params, "message") ?=> |_| "Expected message"
+    let mut key: Bytes = list.with_capacity(16u64)
+    host.random(g.random, mut key)
+    let submit = lash.Submit(client_key: std.hex.encode(key), text: take message)
+    links.main.send(link(g), g.agents, reach, take token, sessions.main.talk_entry(), take submit)?
+        ?=> |_| "Cannot submit message"
+    Ok("true")
+}

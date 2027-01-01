@@ -1,0 +1,338 @@
+type Handles: shareable + send {
+    unused: store.Table[u32, String],
+}
+
+type HubApp: send {
+    codebase: places.Places,
+    net: Net,
+    random: Random,
+    clock: Clock,
+    tasks: Tasks,
+    web: Dir,
+    agents: places.Places,
+    accounts: places.Places,
+    digest: String
+}
+
+fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
+    let mut unused = store.declare_table_with(
+        mut d,
+        "unused",
+        std.codec.key_u32(),
+        std.codec.of_string(),
+    )?
+    Ok(Handles(unused: store.finish(mut d, take unused)?))
+}
+
+fn count(_tx: store.Tx, _h: Handles, take _arg: ()) -> Result[runner.Answer[u64], Capacity] {
+    Ok(runner.Answer(value: 0u64, covers: runner.covers()))
+}
+
+fn place(mut reg: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
+    runner.query(mut reg, code.describe(count), runner.slots(), 16u64, runner.DEFAULT_STEPS)
+}
+
+fn hub_connect(seed: HubApp) -> HubApp {
+    HubApp(
+        agents: seed.agents,
+        accounts: seed.accounts,
+        codebase: seed.codebase,
+        net: seed.net,
+        random: seed.random,
+        clock: seed.clock,
+        tasks: seed.tasks,
+        web: seed.web,
+        digest: clone(seed.digest),
+    )
+}
+
+const SERVER_BYTES: u64 = 1073741824
+
+const STATE_BYTES: u64 = 65536
+
+const REQUEST_BYTES: u64 = 134217728
+
+const FRAME_BYTES: u64 = 8388608
+
+const STREAM_QUEUE: u64 = 4
+
+fn hub_limits() -> std.http.Config {
+    std.http.Config(
+        sockets_max: 16u64,
+        http_max: 4u64,
+        upgrades_max: 0u64,
+        conns_max: 4u64,
+        ip_sockets_max: 16u64,
+        refuse_max: 64u64,
+        refuse_ms: 1000u64,
+        retry_after_s: Some(1u64),
+        inbox_cap: 512u64,
+        head_max: 8192u64,
+        fields_max: 64u64,
+        pipeline_max: 8192u64,
+        body_inline: 4194304u64,
+        body_max: 4194304u64,
+        out_cap: 1024u64,
+        handler_bytes: REQUEST_BYTES,
+        first_head_ms: 5000u64,
+        idle_ms: 30000u64,
+        head_ms: 5000u64,
+        body_ms: 5000u64,
+        handler_ms: 150000u64,
+        write_ms: 5000u64,
+        drain_ms: 500u64,
+        linger_ms: 5u64,
+        drain_max: 1024u64,
+        streams_max: 0u64,
+        state_max: 0u64,
+        reads_max: 0u64,
+        heartbeat_ms: 0u64,
+        lease: std.stream.DEFAULT_LEASE,
+    )
+}
+
+fn hub_relay() -> runner.RelayConfig {
+    runner.RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64, arg_max: 16u64)
+}
+
+fn hub_startup_limits() -> runner.HttpStartupLimits {
+    let l = hub_limits()
+    let r = hub_relay()
+    runner.HttpStartupLimits(
+        sockets_max: l.sockets_max,
+        http_max: l.http_max,
+        upgrades_max: l.upgrades_max,
+        conns_max: l.conns_max,
+        ip_sockets_max: l.ip_sockets_max,
+        refuse_max: l.refuse_max,
+        refuse_ms: l.refuse_ms,
+        retry_after_s: l.retry_after_s,
+        inbox_cap: l.inbox_cap,
+        head_max: l.head_max,
+        fields_max: l.fields_max,
+        pipeline_max: l.pipeline_max,
+        body_inline: l.body_inline,
+        body_max: l.body_max,
+        out_cap: l.out_cap,
+        handler_bytes: l.handler_bytes,
+        first_head_ms: l.first_head_ms,
+        idle_ms: l.idle_ms,
+        head_ms: l.head_ms,
+        body_ms: l.body_ms,
+        handler_ms: l.handler_ms,
+        write_ms: l.write_ms,
+        drain_ms: l.drain_ms,
+        linger_ms: l.linger_ms,
+        drain_max: l.drain_max,
+        streams_max: l.streams_max,
+        state_max: l.state_max,
+        reads_max: l.reads_max,
+        heartbeat_ms: l.heartbeat_ms,
+        relay_http_max: r.http_max,
+        relay_sends_max: r.sends_max,
+        relay_positions_max: r.positions_max,
+        relay_arg_max: r.arg_max,
+        server_bytes: Some(SERVER_BYTES),
+        state_bytes: Some(STATE_BYTES),
+        request_bytes: Some(REQUEST_BYTES),
+        subscription_read_bytes: None,
+        frame_bytes: Some(FRAME_BYTES),
+        stream_queue: Some(STREAM_QUEUE),
+    )
+}
+
+fn hub_http(errors: Stderr, take app: HubApp) -> runner.PlaceHttp[(), Handles, HubApp] {
+    let mut raw: std.router.Builder[
+        runner.HttpConnection[(), Handles, HubApp],
+    ] = std.router.builder()
+    result.unwrap(std.router.add(mut raw, "GET", "/", std.router.raw(route)))
+    result.unwrap(std.router.add(mut raw, "GET", "/app.js", std.router.raw(route)))
+    result.unwrap(std.router.add(mut raw, "GET", "/style.css", std.router.raw(route)))
+    result.unwrap(std.router.add(mut raw, "POST", "/api", std.router.raw(route)))
+    result.unwrap(std.router.add(mut raw, "POST", "/mcp", std.router.raw(route)))
+    runner.PlaceHttp(
+        settings: runner.DriverHttp(
+            raw: take raw,
+            app: runner.HttpApp(seed: take app, connect: hub_connect, drive: None),
+            managed: list.new(),
+            fallback: None,
+            http: hub_limits(),
+            relay: hub_relay(),
+            server_bytes: Some(SERVER_BYTES),
+            state_bytes: Some(STATE_BYTES),
+            request_bytes: Some(REQUEST_BYTES),
+            subscription_read_bytes: None,
+            frame_bytes: Some(FRAME_BYTES),
+            stream_queue: Some(STREAM_QUEUE),
+            services: runner.no_services(),
+        ),
+        err: errors,
+    )
+}
+
+type HubInputs: send {
+    errors: Stderr,
+    app: HubApp,
+}
+
+fn startup() -> FrozenBytes {
+    let mut plan = runner.empty_startup(1048576u64, 4u64, Some(8388608u64))
+    plan
+        .needs = [
+        runner.ProviderNeed(
+            slot: 1u32,
+            kind: "Clock",
+            purpose: "http",
+            operations: ["wall_ms", "mono_ns"],
+        ),
+        runner.ProviderNeed(slot: 2u32, kind: "Random", purpose: "http", operations: ["random"]),
+        runner.ProviderNeed(slot: 3u32, kind: "Tasks", purpose: "http", operations: ["try_spawn"]),
+        runner.ProviderNeed(slot: 7u32, kind: "Net", purpose: "http", operations: ["connect"]),
+        runner.ProviderNeed(slot: 8u32, kind: "Dir", purpose: "http", operations: ["read"]),
+        runner.ProviderNeed(
+            slot: 9u32,
+            kind: "Places",
+            purpose: "http",
+            operations: ["ensure", "wire", "list", "within", "inspect"],
+        ),
+        runner.ProviderNeed(
+            slot: 10u32,
+            kind: "Places",
+            purpose: "http",
+            operations: ["ensure", "wire"],
+        ),
+        runner.ProviderNeed(slot: 5u32, kind: "Stderr", purpose: "http", operations: ["write"]),
+        runner.ProviderNeed(
+            slot: 6u32,
+            kind: "Places",
+            purpose: "http",
+            operations: ["ensure", "wire"],
+        ),
+    ]
+    plan
+        .http = Some(runner.HttpFact(
+        identities: [clone(code.identity(code.describe(hub_connect)))],
+        routes: [
+            ("GET", "/", clone(code.identity(code.describe(route)))),
+            ("GET", "/app.js", clone(code.identity(code.describe(route)))),
+            ("GET", "/style.css", clone(code.identity(code.describe(route)))),
+            ("POST", "/api", clone(code.identity(code.describe(route)))),
+            ("POST", "/mcp", clone(code.identity(code.describe(route)))),
+        ],
+        slots: [1u32, 2u32, 3u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32],
+        limits: hub_startup_limits(),
+    ))
+    runner.freeze_startup(Fixed(take plan))
+}
+
+fn provide(
+    _plan: runner.Closed,
+    take inputs: HubInputs,
+) -> Result[runner.StartupLive[(), Handles, (), HubApp], Exit] {
+    let HubInputs(errors, app: take app) = take inputs
+    Ok(runner.StartupLive(
+        wire: None,
+        http: Some(hub_http(errors, take app)),
+        triggers: None,
+        members: None,
+        claim: None,
+        call: None,
+    ))
+}
+
+fn session_config() -> runner.WireConfig {
+    let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
+    session.n_pool = 33554432u64
+    take session
+}
+
+fn place_setup(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    errors: Stderr,
+) -> Result[runner.HostedBase[(), Handles], Exit] {
+    Ok(runner.HostedBase(
+        directory: dir,
+        sizes: store.default_settings(),
+        selection: runner.launch_selection(args)?,
+        place: code.describe(place),
+        schema: code.describe(schema),
+        session: session_config(),
+        proxies: list.new(),
+        tasks,
+        clock,
+        random,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
+        idle: None,
+        errors: Some(errors),
+    ))
+}
+
+pub fn main(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    errors: Stderr,
+    codebase: places.Places,
+    net: Net,
+    web: Dir,
+    agents: places.Places,
+    accounts: places.Places,
+) -> Result[(), Exit] {
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        clock,
+        code.describe(place),
+        code.describe(schema),
+        code.describe(startup),
+        code.describe(serve),
+    )? else {
+        return Ok(())
+    }
+    let _ = (codebase, net, web, agents, accounts)
+    runner.store_hosted(place_setup(dir, clock, random, tasks, args, errors)?, args)
+}
+
+fn serve(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    errors: Stderr,
+    codebase: places.Places,
+    net: Net,
+    web: Dir,
+    agents: places.Places,
+    accounts: places.Places,
+    entry: places.ServingEntry,
+) -> Result[(), Exit] {
+    let digest = key_digest(args)?
+    runner.serve_checked(
+        entry,
+        args,
+        place_setup(dir, clock, random, tasks, args, errors)?,
+        code.describe(provide),
+        HubInputs(
+            errors,
+            app: HubApp(
+                codebase,
+                net,
+                web,
+                accounts,
+                agents,
+                clock,
+                tasks,
+                random,
+                digest: take digest,
+            ),
+        ),
+        None,
+    )
+}

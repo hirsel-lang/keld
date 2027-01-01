@@ -1,0 +1,235 @@
+pub type Request: codec + send {
+    op: String,
+    change: String,
+    expected: u64,
+    base: u64,
+    text: String,
+    author: String,
+    files: List[(String, Option[String])]
+}
+
+fn explain(take e: backend.Error) -> String {
+    if let Failed(s) = view e {
+        return clone(s)
+    }
+    if let NoChange(s) = view e {
+        return "Unknown change \(s)"
+    }
+    if let StaleRef(current: head) = view e {
+        return "Conflict. Current edition \(head.edition). No edit saved."
+    }
+    if let Exists(_) = view e {
+        return "Name already in use"
+    }
+    if let Store(_) = view e {
+        return "Cannot access Codebase Store"
+    }
+    "Codebase refused this operation"
+}
+
+type Handles: shareable + send {
+    schema: backend.Schema,
+    uploads: store.Table[String, backend.Upload],
+    deployment: store.Table[u64, String]
+}
+
+fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
+    let source = backend.declare_chunked(mut d, 131072u32)?
+    let messages: store.TableDecl[u64, String] = store.declare_table(mut d, "keld.deployment")?
+    let uploads: store.TableDecl[
+        String,
+        backend.Upload,
+    ] = store.declare_table(mut d, "keld.uploads")?
+    Ok(Handles(
+        schema: take source,
+        uploads: store.finish(mut d, take uploads)?,
+        deployment: store.finish(mut d, take messages)?,
+    ))
+}
+
+fn command(
+    mut tx: store.Tx,
+    h: Handles,
+    _caller: store.Caller,
+    take q: Request,
+) -> Result[String, String] {
+    if q.op == "part" || q.op == "blob" {
+        return Ok(transfer(mut tx, h, q) ?=> explain)
+    }
+    if q.op == "create" {
+        return Ok(ref_json(
+            backend.create_project(
+                mut tx,
+                h.schema,
+                backend.CreateProject(
+                    project: "keld",
+                    target: "main",
+                    author: "install",
+                    message: "Create Keld",
+                    request_key: Some("init"),
+                ),
+            )
+                ?=> explain,
+        ))
+    }
+    if q.op == "upstream" {
+        if q.text != "" {
+            store.put(mut tx, h.deployment, 0u64, q.text) ?=> |_| "cannot record import"
+        }
+        return Ok(std
+            .json
+            .quote(option.unwrap_or(
+            store.fetch(tx, h.deployment, 0u64) ?=> |_| "cannot read import",
+            "",
+        )))
+    }
+    if q.op == "report" {
+        store.put(mut tx, h.deployment, q.expected, q.text) ?=> |_| "cannot record deployment"
+        let edition = backend.read_edition(tx, backend.reads(h.schema), q.expected) ?=> explain
+        return Ok(std.json.quote(edition.author))
+    }
+    if q.op == "deployment" {
+        let id = if q.expected == 0 {
+            head(tx, h.schema) ?=> explain
+        } else {
+            return Ok(std
+                .json
+                .quote(option.unwrap_or(
+                store.fetch(tx, h.deployment, q.expected) ?=> |_| "cannot read result",
+                "Waiting for deploy",
+            )))
+        }
+        return Ok(std
+            .json
+            .quote(option.unwrap_or(
+            store.fetch(tx, h.deployment, id.edition) ?=> |_| "cannot read result",
+            "Waiting for deploy",
+        )))
+    }
+    Ok(update(mut tx, h.schema, q) ?=> explain)
+}
+
+pub fn entry() -> runner.client.Callee[Request, Result[String, String]] {
+    runner.client.transact_entry(code.describe(command))
+}
+
+fn place(mut reg: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
+    runner.with_reply_max(
+        mut reg,
+        runner.REPLY_CEILING,
+        scoped fn(mut reg) {
+            runner.transact_recovered(
+                mut reg,
+                code.describe(command),
+                134217728u64,
+                runner.DEFAULT_STEPS,
+            )
+        },
+    )
+}
+
+pub fn session_config() -> runner.WireConfig {
+    result
+        .unwrap(runner.wire_for_root(
+        1610612736u64,
+        4u64,
+        4194304u64,
+        std.http_origin.native_origin(),
+    ))
+}
+
+fn caller(offered: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
+    if offered != b"Bearer keld" {
+        return Error(Rejected)
+    }
+    Ok(Named(runner.BoundCaller(
+        origin: None,
+        caller: store.Caller(issuer: 3u8, subject: b"keld"),
+        expires_at_ms: None,
+    )))
+}
+
+fn wire_plan() -> runner.WirePlan {
+    runner.WirePlan(
+        mode: PlainWire(clone(code.identity(code.describe(caller))), 4096u64, 65536u64),
+        group: runner.GroupFact(entries: list.new(), slots: list.new()),
+    )
+}
+
+fn startup() -> FrozenBytes {
+    let mut plan = runner.empty_startup(67108864u64, 4u64, Some(134217728u64))
+    plan.wire = Some(wire_plan())
+    runner.freeze_startup(Fixed(take plan))
+}
+
+fn provide(
+    _plan: runner.Closed,
+    take inputs: (),
+) -> Result[runner.StartupLive[(), Handles, (), ()], Exit] {
+    let _ = inputs
+    Ok(runner.StartupLive(
+        wire: Some(LivePlain(runner.wire_plain(code.describe(caller), 4096u64, 65536u64))),
+        http: None,
+        triggers: None,
+        members: None,
+        claim: None,
+        call: None,
+    ))
+}
+
+fn place_setup(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+) -> Result[runner.HostedBase[(), Handles], Exit] {
+    Ok(runner.HostedBase(
+        directory: dir,
+        sizes: store.default_settings(),
+        selection: runner.launch_selection(args)?,
+        place: code.describe(place),
+        schema: code.describe(schema),
+        session: session_config(),
+        proxies: list.new(),
+        tasks,
+        clock,
+        random,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
+        idle: None,
+        errors: None,
+    ))
+}
+
+pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Result[(), Exit] {
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        clock,
+        code.describe(place),
+        code.describe(schema),
+        code.describe(startup),
+        code.describe(serve),
+    )? else {
+        return Ok(())
+    }
+    runner.store_hosted(place_setup(dir, clock, random, tasks, args)?, args)
+}
+
+fn serve(
+    dir: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    entry: places.ServingEntry,
+) -> Result[(), Exit] {
+    runner.serve_checked(
+        entry,
+        args,
+        place_setup(dir, clock, random, tasks, args)?,
+        code.describe(provide),
+        (),
+        None,
+    )
+}

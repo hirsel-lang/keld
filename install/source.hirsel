@@ -1,0 +1,188 @@
+fn call(h: Host, name: String, data: String) -> Result[String, String] {
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(h.clock), 150000)
+    let addr = Addr(ip: V4(127, 0, 0, 1), port: 18946)
+    let mut c = std.http_client.open(h.net, addr, "127.0.0.1:18946", h.clock, deadline)
+        ?=> |_| "Cannot reach Hub"
+    let body = "{\"op\":\(std.json.quote(name)),\"args\":\(data)}"
+    let key = read(h.d, "key")?
+    let req = std.http_client.Request(
+        method: "POST",
+        target: "/api",
+        body: Fixed(string.byte_len(body)),
+        headers: [
+            std.http_client.Header(
+                name: "Authorization",
+                value: Public(string.into_bytes("Bearer \(key)")),
+            ),
+            std.http_client.Header(name: "Content-Type", value: Public(b"application/json")),
+        ],
+    )
+    std.http_client.start(mut c, req, deadline) ?=> |_| "Cannot send request"
+    std.http_client.write(mut c, string.as_bytes(body)) ?=> |_| "Cannot send request"
+    std.http_client.finish_request(mut c, 16777216) ?=> |_| "No reply from Hub"
+    let mut payload: Bytes = []
+    loop {
+        list.reserve(mut payload, 16384)
+        if (std.http_client.read(mut c, mut payload) ?=> |_| "Incomplete reply") == 0 {
+            break
+        }
+    }
+    let raw = string.from_utf8(take payload) ?=> |_| "Invalid reply"
+    let fields = mcp.rpc.object(raw) ?=> |_| "Invalid reply from Hub"
+    if let Some(reason) = mcp.rpc.field_text(fields, "error") {
+        return Error(take reason)
+    }
+    let Some(value) = map.get(fields, "value") else {
+        return Error("Missing answer for \(name)")
+    }
+    Ok(clone(value))
+}
+
+fn number(text: String, key: String) -> Result[u64, String] {
+    region r {
+        let doc = std.json.parse(r, text) ?=> |_| "Invalid reply"
+        if let Ok(id) = std.json.u64_field(doc, "conflict") {
+            return Error("Codebase conflict \(id)")
+        }
+        Ok(std.json.u64_field(doc, key) ?=> |_| "Expected \(key)")
+    }
+}
+
+fn materialize(h: Host, root: Dir, edition: u64) -> Result[(), String] {
+    let raw = call(h, "export", "{\"expected\":\(edition)}")?
+    region r {
+        let doc = std.json.parse(r, raw) ?=> |_| "Invalid manifest"
+        for i in 0u64 .. (std.json.array_len(doc) ?=> |_| "Expected manifest") {
+            let item = option.unwrap(std.json.array_get(doc, i))
+            let path = std.json.text_field(item, "path") ?=> |_| "Missing path"
+            let id = std.json.text_field(item, "id") ?=> |_| "Missing digest"
+            let size = std.json.u64_field(item, "size") ?=> |_| "Missing size"
+            if let Some(dir) = std.path.parent(path) {
+                if dir != "" {
+                    let _ = std.dir.create_dir_all(root, dir) ?=> |_| "Cannot create \(dir)"
+                }
+            }
+            let mut data: Bytes = list.with_capacity(size)
+            while list.len(data) < size {
+                let part = call(h, "blob", "{\"change\":\"\(id)\",\"expected\":\(list.len(data))}")?
+                let content = mcp.rpc.text(part) ?=> |_| "Invalid blob"
+                if content == "" || !std.base64.decode(mut data, string.as_bytes(content)) {
+                    return Error("Incomplete \(path)")
+                }
+            }
+            std.file.write(root, path, data) ?=> |_| "Cannot write \(path)"
+        }
+    }
+    Ok(())
+}
+
+fn upload(h: Host, root: Dir) -> Result[String, String] {
+    let mut paths: mcp.rpc.Fields = map.new()
+    let mut walk = std.dir.walk(root, None)
+    while let Some(file) = std.dir.next(mut walk) ?=> |_| "Cannot walk source" {
+        if let Directory = file.kind {
+            continue
+        }
+        let mut data: Bytes = []
+        std.file.read(root, mut data, file.name) ?=> |_| "Cannot read \(file.name)"
+        let id = std.digest.to_hex(std.sha256.hash(data))
+        let size = list.len(data)
+        let mut i = 0u64
+        loop {
+            let end = order.min(i + 131072, size)
+            let part = std.base64.encode_string(list.slice(data, i, end))
+            let _ = call(
+                h,
+                "part", "{\"change\":\"\(id)\",\"expected\":\(i/131072),\"base\":\(size),\"text\":\"\(part)\"}",
+            )?
+            if end == size {
+                break
+            }
+            i = end
+        }
+        map.insert(mut paths, clone(file.name), std.json.quote(id))
+    }
+    Ok(mcp.rpc.encode_object(paths))
+}
+
+fn unpack(h: Host, archive: String, path: String) -> Result[Dir, String] {
+    cleanup(h.d, path)?
+    let root = std.dir.create_dir_all(h.d, path) ?=> |_| "Cannot prepare archive"
+    let _ = run(
+        h,
+        "/usr/bin/tar",
+        ["-xf", clone(archive), "-C", clone(path), "--strip-components=1"],
+    )?
+    Ok(root)
+}
+
+fn import_source(h: Host, root: Dir, sha: String, base: u64, mode: String) -> Result[u64, String] {
+    let name = "\(mode)-\(sha)"
+    let files = upload(h, root)?
+    let identity = "\"author\":\"\(mode)\",\"change\":\(std.json.quote(name))"
+    let _ = call(h, "open", "{\(identity),\"base\":\(base)}")?
+    let incoming = number(
+        call(h, "import", "{\(identity),\"expected\":\(base),\"files\":\(files)}")?,
+        "edition",
+    )?
+    let mut edition = base
+    if incoming != base && mode != "restore-base" {
+        let tip = number(call(h, "rebase", "{\(identity),\"expected\":\(incoming)}")?, "edition")?
+        let landed = call(
+            h,
+            "land", "{\(identity),\"expected\":\(tip),\"message\":\"\(mode) \(sha)\"}",
+        )?
+        edition = number(landed, "edition")?
+    }
+    write(h.d, "upstream", "{\"sha\":\"\(sha)\",\"edition\":\(incoming)}")?
+    Ok(edition)
+}
+
+fn sync_upstream(h: Host) -> Result[(), String] {
+    let now = host.wall_ms(h.clock)
+    let last = read(h.d, "upstream")?
+    let previous = field(last, "/sha")?
+    let base = number(last, "edition")?
+    if let Ok(text) = read(h.d, "sync-time") {
+        if now < number(text, "next")? {
+            return Ok(())
+        }
+    }
+    write(h.d, "sync-time", "{\"next\":\(now+300000)}")?
+    let raw = run(
+        h,
+        "/usr/bin/curl",
+        ["-fsS", "https://api.github.com/repos/hirsel-lang/keld/commits/main"],
+    )?
+    let sha = field(raw, "/sha")?
+    if sha == previous {
+        return Ok(())
+    }
+    let _ = run(
+        h,
+        "/usr/bin/curl",
+        [
+            "-fsS",
+            "-o",
+            "incoming.tgz", "https://codeload.github.com/hirsel-lang/keld/tar.gz/\(sha)",
+        ],
+    )?
+    let root = unpack(h, "incoming.tgz", "upstream-tree")?
+    let mode = if previous == "" {
+        "restore-base"
+    } else {
+        "upstream"
+    }
+    let result = import_source(h, root, sha, base, mode)
+    cleanup(h.d, "upstream-tree")?
+    std.file.remove(h.d, "incoming.tgz") ?=> |_| "cannot remove archive"
+    let text = match result {
+        Ok(_) => "Imported \(sha)",
+        Error(why) => {
+            write(h.d, "upstream", "{\"sha\":\"\(sha)\",\"edition\":\(base)}")?
+            "\(mode)-\(sha) needs attention. \(why)"
+        }
+    }
+    let _ = call(h, "upstream", "{\"text\":\(std.json.quote(text))}")?
+    Ok(())
+}

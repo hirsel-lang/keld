@@ -1,0 +1,33 @@
+pkg_v1.Package(
+    name: "local/agent_session",
+    version: "1.0.0",
+    min_hirsel: "0.7.0",
+    charge: ChargeV1,
+    sources: [("agent.hirsel", "main"), ("main.hirsel", "main")],
+    dependencies: [
+        ("lash", Inherit),
+        ("links", Inherit),
+        ("accounts", Inherit),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("store", Toolchain(package: "store", major: 1, authority: [])),
+        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+    ],
+    build: Some(Build(root_limit: Some(536870912))),
+    program: Some(Program(
+        module: Some("main"),
+        function: Some("main"),
+        grants: Some([
+            Dir("."),
+            Clock,
+            Random,
+            Tasks,
+            Args,
+            Seed,
+            Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+            Net(Connect(cidr: "127.0.0.0/8", first_port: 1, last_port: 65535)),
+            Places(parameter: "codebase", class: "codebase"),
+            Places(parameter: "accounts", class: "accounts"),
+        ]),
+    )),
+    place: Some(Place(n_place: Some(1048576))),
+)

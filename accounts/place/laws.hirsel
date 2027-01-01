@@ -1,0 +1,26 @@
+@test
+fn test_paste_is_bound_to_one_live_login() -> Result[(), String] {
+    let login = Login(state: "request A", verifier: "example", nonce: "test", expires: 300000)
+    let link =
+        "http://127.0.0.1:41487/auth/callback?state=request+A&code=x%2By&client_id=oaiapp_demo"
+    let mut slot = Some(clone(login))
+    let pending = consume_login(mut slot)?
+    let (client, code) = callback(link, pending, None, 299999)?
+    if client != "oaiapp_demo" || code != "x+y" {
+        return Error("wrong callback fields")
+    }
+    if let Ok(_) = consume_login(mut slot) {
+        return Error("callback replay")
+    }
+    if let Ok(_) = callback(link, login, None, 300000) {
+        return Error("expired login")
+    }
+    let other = Login(state: "request B", verifier: "example", nonce: "test", expires: 300000)
+    if let Ok(_) = callback(link, other, None, 1) {
+        return Error("wrong browser flow")
+    }
+    if let Ok(_) = callback("\(link)&state=request+B", login, None, 1) {
+        return Error("ambiguous state")
+    }
+    Ok(())
+}

@@ -1,0 +1,57 @@
+fn example(op: String, expected: u64) -> Request {
+    Request(op: clone(op), change: "task", expected, base: 0, text: "", author: "owner", files: [])
+}
+
+fn invoke(mut tx: store.Tx, h: Handles, take ask: Request) -> Result[String, String] {
+    command(mut tx, h, store.Caller(issuer: 3u8, subject: b"keld"), take ask)
+}
+
+@test
+fn test_import_conflict_and_land(clock: Clock, random: Random) -> Result[(), String] {
+    let opening = store.writer_opening(Memory, 268435456u64, store.default_settings())
+    let mut db = result.unwrap(store.memory(clock, random, opening))
+    let tables = result.unwrap(store.bind_declaration(mut db, Migrate, schema))
+    let result = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        store.copy_env(tables),
+        fn(mut tx, h) -> Result[(), String] {
+            let _ = invoke(mut tx, h, example("create", 0))?
+            let _ = invoke(mut tx, h, example("open", 0))?
+            let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            let mut part = example("part", 0)
+            part.change = clone(digest)
+            part.base = 3
+            part.text = "YWJj"
+            let _ = invoke(mut tx, h, take part)?
+            let mut snapshot = example("import", 1)
+            snapshot.files = [("a", Some(clone(digest)))]
+            let _ = invoke(mut tx, h, take snapshot)?
+            let mut edit = example("patch", 2)
+            edit.files = [("a", Some("new")), ("b", Some("added"))]
+            let _ = invoke(mut tx, h, take edit)?
+            let mut late = example("patch", 2)
+            late.files = [("a", None), ("c", Some("stale"))]
+            if invoke(mut tx, h, take late)
+                != Error("Conflict. Current edition 3. No edit saved.") {
+                return Error("missing stale-tip refusal")
+            }
+            let _ = invoke(mut tx, h, example("land", 3))?
+            if invoke(mut tx, h, example("tree", 0))? != "[\"a\",\"b\"]" {
+                return Error("partial writes to main")
+            }
+            let mut file = example("file", 2)
+            file.text = "a"
+            if invoke(mut tx, h, take file)? != "{\"id\":\"\(digest)\",\"size\":3}" {
+                return Error("original edition changed")
+            }
+            Ok(())
+        },
+    ))
+    let Committed(_) = result else {
+        return Error("import and edit did not commit")
+    }
+    store.close(take db) ?=> |_| "cannot close"
+    Ok(())
+}

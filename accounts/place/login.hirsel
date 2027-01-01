@@ -1,0 +1,533 @@
+fn http(
+    v: Vault,
+    site: String,
+    path: String,
+    method: String,
+    form: Bytes,
+    auth: Option[Secret[Bytes]],
+) -> Result[(u16, Bytes), String] {
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(v.clock), 15000u64)
+    let mut ips: List[Ip] = []
+    std.net.lookup(v.net, mut ips, site, At(v.clock, deadline)) ?=> |_| "Cannot reach \(site)"
+    for ip in ips {
+        let Ok(
+            take connection,
+        ) = std.http_client.open_tls(
+            v.net,
+            Addr(ip: ip, port: 443u16),
+            site,
+            site,
+            System,
+            PublicWeb1,
+            v.clock,
+            deadline,
+        ) else {
+            continue
+        }
+        let mut c = take connection
+        let mut headers: List[
+            std.http_client.Header,
+        ] = [
+            std.http_client.Header(name: "Accept", value: Public(b"application/json")),
+            std.http_client.Header(name: "User-Agent", value: Public(b"Keld")),
+        ]
+        if let Some(token) = view auth {
+            list.push(
+                mut headers,
+                std.http_client.Header(
+                    name: "Authorization",
+                    value: Protected(b"Bearer ", secret.share(token)),
+                ),
+            )
+        }
+        let mime: Bytes = if site == "api.github.com" {
+            b"application/json"
+        } else {
+            b"application/x-www-form-urlencoded"
+        }
+        list.push(
+            mut headers,
+            std.http_client.Header(name: "Content-Type", value: Public(take mime)),
+        )
+        let request = std.http_client.Request(
+            method: clone(method),
+            target: clone(path),
+            headers: take headers,
+            body: Fixed(list.len(form)),
+        )
+        std.http_client.start(mut c, request, deadline) ?=> |_| "Cannot reach \(site)"
+        if !list.is_empty(form) {
+            std.http_client.write(mut c, form) ?=> |_| "Cannot reach \(site)"
+        }
+        std.http_client.finish_request(mut c, 16777216u64) ?=> |_| "Cannot reach \(site)"
+        let status = std.http_client.status(std.http_client.head(c))
+        let mut raw: Bytes = []
+        loop {
+            list.reserve(mut raw, 8192u64)
+            let got = std.http_client.read(mut c, mut raw) ?=> |_| "Cannot reach \(site)"
+            if got == 0u64 {
+                return Ok((status, take raw))
+            }
+        }
+    }
+    Error("Cannot reach \(site)")
+}
+
+fn token_field(x: std.json.Json, path: String) -> Option[String] {
+    Some(string.from(std.json.as_text(std.json.pointer(x, path)?)?))
+}
+
+const CALLBACK: String = "http://127.0.0.1:41487/auth/callback"
+
+const RESOURCE: String = "https://api.openai.com/v1"
+
+const SCOPES: String =
+    "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
+
+const GITHUB: String = "github.com"
+
+const DEVICE_TOKEN: String = "/login/oauth/access_token"
+
+fn encode(fields: List[(String, String)]) -> Bytes {
+    let mut out: Bytes = []
+    let mut writer = std.uri.form_writer()
+    for (name, value) in fields {
+        std.uri.write_form_pair(mut writer, mut out, string.as_bytes(name), string.as_bytes(value))
+    }
+    take out
+}
+
+fn start_login(v: Vault, mut l: Ledger) -> Result[String, String] {
+    let pending = Login(
+        state: random_text(v.random),
+        nonce: random_text(v.random),
+        verifier: random_text(v.random),
+        expires: host.wall_ms(v.clock) + 300000u64,
+    )
+    let digest = std.sha256.hash(string.as_bytes(pending.verifier))
+    let mut challenge = string.new()
+    std.base64.encode_url_unpadded(mut challenge, bytebuf.view_inline(digest, 0, 32))
+    let mut fields: List[
+        (String, String),
+    ] = [
+        ("response_type", "code"),
+        ("ext_agent_host_id", clone(l.host_id)),
+        ("redirect_uri", CALLBACK),
+        ("scope", SCOPES),
+        ("resource", RESOURCE),
+        ("state", clone(pending.state)),
+        ("nonce", clone(pending.nonce)),
+        ("code_challenge_method", "S256"),
+        ("code_challenge", take challenge),
+    ]
+    if let Some(t) = view l.chat {
+        list.push(mut fields, ("client_id", clone(t.client)))
+    } else {
+        list.push(mut fields, ("client_id", "dynamic_agent_client"))
+        list.push(mut fields, ("agent_name_hint", "Keld"))
+    }
+    l.pending = Some(take pending)
+    save(v, l)?
+    let query = string.from_utf8(encode(fields)) ?=> |_| "cannot create authorization link"
+    Ok(std.json.quote("https://auth.openai.com/api/accounts/authorize?\(query)"))
+}
+
+fn consume_login(mut pending: Option[Login]) -> Result[Login, String] {
+    let Some(take login) = replace(mut pending, None) else {
+        return Error("Callback already used. Start again.")
+    }
+    Ok(take login)
+}
+
+fn callback(
+    link: String,
+    pending: Login,
+    prior: Option[Token],
+    now: u64,
+) -> Result[(String, String), String] {
+    if now >= pending.expires {
+        return Error("The callback expired. Start again.")
+    }
+    let Some(query) = string.strip_prefix(link, "\(CALLBACK)?") else {
+        return Error("Paste the full callback address.")
+    }
+    if string.contains(query, "#") {
+        return Error("Unexpected fragment in callback")
+    }
+    let mut fields: Map[String, String] = map.new()
+    let mut k: Bytes = []
+    let mut v: Bytes = []
+    let mut at = 0u64
+    while let Some(
+        next,
+    ) = std.uri.read_form_pair(string.as_bytes(query), at, mut k, mut v)
+        ?=> |_| "Malformed callback" {
+        let name = string.from_utf8(clone(k)) ?=> |_| "Malformed callback"
+        if map.contains(fields, name) {
+            return Error("Repeated field in callback")
+        }
+        map.insert(mut fields, take name, string.from_utf8(clone(v)) ?=> |_| "Malformed callback")
+        at = next
+    }
+    let Some(state) = map.get(fields, "state") else {
+        return Error("Missing callback state")
+    }
+    if state != pending.state {
+        return Error("Wrong callback state. Start again.")
+    }
+    if map.contains(fields, "error") {
+        return Error("ChatGPT declined access")
+    }
+    let Some(code) = map.get(fields, "code") else {
+        return Error("Missing authorization code")
+    }
+    let mut client = match view prior {
+        Some(t) => clone(t.client),
+        None => ""
+    }
+    if let Some(issued) = map.get(fields, "client_id") {
+        if client != "" && client != issued {
+            return Error("Wrong client ID")
+        }
+        client = string.from(issued)
+    }
+    if !string.starts_with(client, "oaiapp_") || code == "" {
+        return Error("Missing issued client ID or code")
+    }
+    Ok((take client, string.from(code)))
+}
+
+fn request(
+    v: Vault,
+    site: String,
+    path: String,
+    fields: List[(String, String)],
+) -> Result[String, String] {
+    let verb = if list.is_empty(fields) {
+        "GET"
+    } else {
+        "POST"
+    }
+    let (status, take raw) = http(v, site, path, verb, encode(fields), None)?
+    if status != 200u16 {
+        return Error("\(site) returned HTTP \(status)")
+    }
+    Ok(string.from_utf8(take raw) ?=> |_| "Malformed provider reply")
+}
+
+fn verified(v: Vault, id: String, client: String, nonce: String) -> Result[String, String] {
+    let jwks = request(v, AUTH, "/.well-known/jwks.json", [])?
+    let keys = std.jwt.jwks_public(jwks) ?=> |_| "Cannot read issuer keys"
+    let rules = std.jwt.Rules(
+        allow: std.jwt.allow(Rs256),
+        now_secs: host.wall_ms(v.clock) / 1000u64,
+        leeway_secs: 0u64,
+        iss: Some("https://auth.openai.com"),
+        aud: Some(clone(client)),
+        require_exp: true,
+    )
+    let token = std.jwt.verify_jwt_public(id, rules, keys) ?=> |_| "ChatGPT identity did not verify"
+    region r {
+        let doc = std.json.parse(r, token.claims.json) ?=> |_| "Invalid identity"
+        if token_field(doc, "/nonce") != Some(clone(nonce)) {
+            return Error("Wrong identity nonce")
+        }
+        let azp = token_field(doc, "/azp")
+        if (option.is_some(azp) || list.len(token.claims.aud) > 1) && azp != Some(clone(client)) {
+            return Error("Wrong identity audience")
+        }
+    }
+    let Some(subject) = view token.claims.sub else {
+        return Error("Missing subject")
+    }
+    Ok(clone(subject))
+}
+
+fn install(
+    v: Vault,
+    mut l: Ledger,
+    github: bool,
+    raw: String,
+    client: String,
+    nonce: Option[String],
+) -> Result[(), String] {
+    region r {
+        let d = std.json.parse(r, raw) ?=> |_| "Invalid token reply"
+        if let Some(code) = token_field(d, "/error") {
+            if code == "authorization_pending" {
+                return Error("Finish authorizing at GitHub first.")
+            }
+            if code == "slow_down" {
+                if let Some(mut pending) = replace(mut l.device, None) {
+                    pending.interval += 5000
+                    pending.next = host.wall_ms(v.clock) + pending.interval
+                    l.device = Some(take pending)
+                    save(v, l)?
+                }
+                return Error("GitHub asked to wait before trying again.")
+            }
+            return Error("Authorization refused. Start again.")
+        }
+        let access = std.json.text_field(d, "access_token") ?=> |_| "Missing access token"
+        let refresh = std.json.text_field(d, "refresh_token") ?=> |_| "Missing refresh token"
+        let secs = std.json.u64_field(d, "expires_in") ?=> |_| "Missing expiry"
+        let kind = std.json.text_field(d, "token_type") ?=> |_| "Missing token type"
+        if (kind != "Bearer" && kind != "bearer")
+            || secs == 0
+            || secs > 31536000
+            || access == ""
+            || refresh == "" {
+            return Error("Expected expiring bearer tokens")
+        }
+        let mut subject = ""
+        if !github {
+            if let Some(t) = view l.chat {
+                subject = clone(t.subject)
+            }
+            if let Some(challenge) = view nonce {
+                let id = std.json.text_field(d, "id_token") ?=> |_| "Missing ID token"
+                let found = verified(v, id, client, challenge)?
+                if subject != "" && found != subject {
+                    return Error("Wrong ChatGPT account")
+                }
+                subject = take found
+            }
+            if option.is_some(nonce) || option.is_some(std.json.field(d, "scope")) {
+                let scopes = std.json.text_field(d, "scope") ?=> |_| "Missing scopes"
+                for required in [
+                    "openid",
+                    "profile",
+                    "email",
+                    "offline_access",
+                    "resource.invoke",
+                    "chatgpt.tokens.use.direct",
+                ] {
+                    if !string.contains(" \(scopes) ", " \(required) ") {
+                        return Error("ChatGPT did not grant plan use")
+                    }
+                }
+            }
+        }
+        let token = Token(
+            client: clone(client),
+            subject: take subject,
+            access: take access,
+            refresh: take refresh,
+            until: host.wall_ms(v.clock) + secs * 1000u64,
+            rotating: false,
+        )
+        if github {
+            l.github = Some(take token)
+            l.device = None
+        } else {
+            l.chat = Some(take token)
+        }
+        save(v, l)
+    }
+}
+
+fn access(v: Vault, mut l: Ledger, github: bool) -> Result[Token, String] {
+    let mut token = if github {
+        clone(l.github)
+    } else {
+        clone(l.chat)
+    }
+        ?=> |_| "Connect the account first"
+    if token.rotating {
+        return Error("Refresh interrupted. Reconnect the account.")
+    }
+    if token.until > host.wall_ms(v.clock) + 120000u64 {
+        return Ok(take token)
+    }
+    token.rotating = true
+    if github {
+        l.github = Some(clone(token))
+    } else {
+        l.chat = Some(clone(token))
+    }
+    save(v, l)?
+    let mut fields: List[
+        (String, String),
+    ] = [
+        ("client_id", clone(token.client)),
+        ("grant_type", "refresh_token"),
+        ("refresh_token", clone(token.refresh)),
+    ]
+    if !github {
+        list.push(mut fields, ("resource", RESOURCE))
+    }
+    let raw = request(
+        v,
+        if github {
+            GITHUB
+        } else {
+            AUTH
+        },
+        if github {
+            DEVICE_TOKEN
+        } else {
+            TOKEN_PATH
+        },
+        fields,
+    )?
+    install(v, mut l, github, raw, token.client, None)?
+    Ok(option.unwrap(
+        if github {
+            clone(l.github)
+        } else {
+            clone(l.chat)
+        },
+    ))
+}
+
+fn models(v: Vault, mut l: Ledger) -> Result[String, String] {
+    if l.paused {
+        return Error("ChatGPT is paused")
+    }
+    let token = access(v, mut l, false)?
+    let account = lash.provider.PlanAccount(
+        owner: store.Caller(issuer: 3u8, subject: b"keld"),
+        reference: reference(token),
+    )
+    let bearer = secret.seal(string.into_bytes(clone(token.access)), "tls_send(api.openai.com)")
+        ?=> |_| "No access token"
+    let found = lash.provider.models(v.net, v.clock, take bearer, account, 15000u64)
+        ?=> |_| "Cannot list ChatGPT models"
+    let mut names: List[String] = []
+    for model in found {
+        if model.tools {
+            list.push(mut names, std.json.quote(model.slug))
+        }
+    }
+    let mut out = string.new()
+    string.join(mut out, names, ",")
+    Ok("[\(out)]")
+}
+
+fn handle(v: Vault, mut l: Ledger, op: String, data: String) -> Result[String, String] {
+    if op == "status" {
+        let chat = option.is_some(l.chat)
+        let github = option.is_some(l.github)
+        let configured = l.client != ""
+        let id = match view l.chat {
+            Some(t) => std.hex.encode(reference(t)),
+            None => ""
+        }
+        return Ok(
+            "{\"backup\":\(std.json.quote(l.backup)),\"chat\":\(chat),\"paused\":\(l.paused),\"reference\":\"\(id)\",\"github\":\(github),\"githubConfigured\":\(configured),\"repository\":\(std.json.quote(l.repository))}",
+        )
+    }
+    if op == "repositories" {
+        return repositories(v, mut l)
+    }
+    if op == "backup" {
+        if l.repository == "" {
+            return Ok("false")
+        }
+        let answer = backup(v, mut l)
+        if let Error(why) = view answer {
+            l.backup = clone(why)
+        }
+        save(v, l)?
+        return take answer
+    }
+    if op == "models" {
+        return models(v, mut l)
+    }
+    if op == "begin-chat" {
+        return start_login(v, mut l)
+    }
+    region r {
+        let args = std.json.parse(r, data) ?=> |_| "Expected arguments"
+        if op == "pause" {
+            l.paused = std.json.bool_field(args, "paused") ?=> |_| "Expected pause setting"
+            save(v, l)?
+            return Ok("true")
+        }
+        if op == "finish-chat" {
+            let pending = consume_login(mut l.pending)?
+            save(v, l)?
+            let link = std.json.text_field(args, "link") ?=> |_| "Paste the callback address"
+            let (client, code) = callback(link, pending, l.chat, host.wall_ms(v.clock))?
+            let raw = request(
+                v,
+                AUTH,
+                TOKEN_PATH,
+                [
+                    ("client_id", clone(client)),
+                    ("grant_type", "authorization_code"),
+                    ("code", clone(code)),
+                    ("code_verifier", clone(pending.verifier)),
+                    ("redirect_uri", CALLBACK),
+                    ("resource", RESOURCE),
+                ],
+            )?
+            l.paused = false
+            install(v, mut l, false, raw, client, Some(clone(pending.nonce)))?
+            return models(v, mut l)
+        }
+        if op == "select" {
+            let name = std.json.text_field(args, "name") ?=> |_| "Choose an installed repository"
+            return select_repo(v, mut l, name)
+        }
+        if op == "client" {
+            l.client = std.json.text_field(args, "id") ?=> |_| "Expected client ID"
+            save(v, l)?
+            return Ok("true")
+        }
+        if op == "begin-github" {
+            let raw = request(v, GITHUB, "/login/device/code", [("client_id", clone(l.client))])?
+            let device = std.json.parse(r, raw) ?=> |_| "Invalid device reply"
+            let code = std.json.text_field(device, "device_code")
+                ?=> |_| "Enable GitHub Device Flow"
+            let user = std.json.text_field(device, "user_code") ?=> |_| "Missing user code"
+            let ttl = std.json.u64_field(device, "expires_in") ?=> |_| "Missing device expiry"
+            let interval = option.unwrap_or(
+                std.json.opt_u64_field(device, "interval") ?=> |_| "Invalid interval",
+                5u64,
+            )
+                * 1000u64
+            let now = host.wall_ms(v.clock)
+            l
+                .device = Some(Device(
+                code: take code,
+                expires: now + ttl * 1000u64,
+                next: now + interval,
+                interval,
+            ))
+            save(v, l)?
+            return Ok(
+                "{\"code\":\(std.json.quote(user)),\"url\":\"https://github.com/login/device\"}",
+            )
+        }
+        if op == "finish-github" {
+            let Some(mut d) = replace(mut l.device, None) else {
+                return Error("Start GitHub authorization first")
+            }
+            let now = host.wall_ms(v.clock)
+            if d.expires <= now {
+                return Error("Device code expired")
+            }
+            if d.next > now {
+                return Error("Wait a few seconds before trying again")
+            }
+            d.next = now + d.interval
+            l.device = Some(clone(d))
+            save(v, l)?
+            let raw = request(
+                v,
+                GITHUB,
+                DEVICE_TOKEN,
+                [
+                    ("client_id", clone(l.client)),
+                    ("device_code", clone(d.code)),
+                    ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                ],
+            )?
+            let client = clone(l.client)
+            install(v, mut l, true, raw, client, None)?
+            return repositories(v, mut l)
+        }
+        Error("Unknown account operation")
+    }
+}

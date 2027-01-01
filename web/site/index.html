@@ -7,7 +7,7 @@
 <button class="primary">Sign in</button></form></main>
 <div id="workspace" hidden>
 <aside><div class="brand"><b>K</b>Keld</div>
-<nav><button data-show="agents">Agents</button><button data-show="source">Codebase</button><button data-show="analysis">Analysis</button><button data-show="deployments">Deployments</button><button data-show="accounts">Accounts</button></nav>
+<nav><button data-show="agents">Agents</button><button data-show="source">Codebase</button><button data-show="deployments">Deployments</button><button data-show="accounts">Accounts</button></nav>
 <footer><span id="live"></span><button id="leave">Sign out</button></footer></aside>
 <main id="content">
 <section id="agents"><h1>Agents</h1>
@@ -23,9 +23,6 @@
 <h2>Apply a change</h2><form id="edit"><label>Patch<textarea spellcheck="false" id="patch" rows="9" required placeholder="*** Begin Patch"></textarea></label>
 <label>Summary<input id="summary" required></label><button class="primary">Apply and land</button></form>
 <p id="landed"></p></section>
-<section id="analysis" hidden><h1>Analysis</h1><p>Inspect a snapshot of main using the installed compiler.</p>
-<form id="query"><div class="row"><select id="kind" aria-label="Query"><option>Diagnostics</option><option>References</option><option>Dependents</option><option>Authority</option></select>
-<input id="symbol" placeholder="Symbol name"><button class="primary">Run</button></div></form><pre id="result"></pre></section>
 <section id="deployments" hidden><div class="row"><h1>Deployments</h1><button id="refresh">Refresh</button></div>
 <article><h2>Installation</h2><pre id="release"></pre></article><article><h2>Upstream</h2><p id="upstream"></p></article><article><h2>Backup</h2><p id="backup"></p></article></section>
 <section id="accounts" hidden><h1>Accounts</h1><p>Connections are shared by all your agents.</p>
@@ -39,6 +36,6 @@
 <div id="device" hidden><p>Enter <strong id="code"></strong> at <a href="https://github.com/login/device" target="_blank" rel="noreferrer">GitHub ↗</a></p><button id="finish">I’ve authorized Keld</button></div>
 <form id="repositories" hidden><label>Dedicated backup repository<select id="repos" required></select></label>
 <p>Each landing replaces the branch contents with the full source tree. Commit history stays intact.</p>
-<label id="publicLabel" hidden><input type="checkbox" id="public"> Publish my source in this public repository</label><button>Use this repository</button></form>
+<button>Use this repository</button></form>
 </article></section>
 </main></div><div id="notice" role="alert" hidden></div></body></html>

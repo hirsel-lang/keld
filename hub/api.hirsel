@@ -1,0 +1,208 @@
+fn key_digest(argv: Args) -> Result[String, Exit] {
+    for i in 1u64 .. args.len(argv) {
+        if args.get(argv, i - 1u64) == Some("--key-digest") {
+            let text = string.from(option.unwrap(args.get(argv, i)))
+            if string.byte_len(text) == 64 {
+                return Ok(take text)
+            }
+        }
+    }
+    Error(Exit(status: 2u8))
+}
+
+fn source(g: HubApp, take q: contract.main.Request) -> Result[String, String] {
+    let link = links.main.Link(net: g.net, random: g.random, clock: g.clock, tasks: g.tasks)
+    links.main.source(link, g.codebase, take q)
+}
+
+fn action(g: HubApp, name: String, data: String) -> Result[String, String] {
+    if list.contains(
+        [
+            "blob",
+            "export",
+            "part",
+            "import",
+            "open",
+            "create",
+            "history",
+            "report",
+            "upstream",
+            "rebase",
+        ],
+        name,
+    ) {
+        return edition(g, name, data)
+    }
+    if name == "talk" || name == "conversation" {
+        return conversation(g, name, data)
+    }
+    if name == "agents" {
+        return Ok("{\"agents\":\(names(g)?)}")
+    }
+    if list.contains(
+        [
+            "begin-chat",
+            "finish-chat",
+            "client",
+            "models",
+            "pause",
+            "begin-github",
+            "finish-github",
+            "repositories",
+            "select",
+            "backup",
+        ],
+        name,
+    ) {
+        return account(g, name, data)
+    }
+    let mut q = contract.main.Request(
+        files: [],
+        op: "head",
+        change: "",
+        expected: 0,
+        base: 0,
+        text: "",
+        author: "owner",
+    )
+    if name == "status" {
+        let value = source(g, clone(q))?
+        q.op = "deployment"
+        let report = source(g, clone(q))?
+        q.op = "upstream"
+        let upstream = source(g, take q)?
+        let mut fields = mcp.rpc.object(account(g, "status", "{}")?) ?=> |_| "cannot read Accounts"
+        let _ = map.remove(mut fields, "reference")
+        map.insert(mut fields, "head", take value)
+        map.insert(mut fields, "upstream", take upstream)
+        map.insert(mut fields, "deployment", take report)
+        map.insert(mut fields, "agents", names(g)?)
+        map.insert(mut fields, "models", "[]")
+        return Ok(mcp.rpc.encode_object(fields))
+    }
+    let link = links.main.Link(net: g.net, random: g.random, clock: g.clock, tasks: g.tasks)
+    links.main.invoke(link, g.codebase, "owner", name, data)
+}
+
+fn api(g: HubApp, input: String) -> Result[String, String] {
+    let request = mcp.rpc.object(input) ?=> |_| "invalid request"
+    let name = mcp.rpc.field_text(request, "op") ?=> |_| "expected operation"
+    let Some(a) = map.get(request, "args") else {
+        return Error("missing args")
+    }
+    Ok("{\"value\":\(action(g,name,a)?)}")
+}
+
+fn response(
+    status: u16,
+    mime: String,
+    take body: Bytes,
+) -> Result[std.http.Outcome, std.http.HandlerError] {
+    let mut r = std.http.response(status, take body, false)?
+    std.http.header(mut r, b"Content-Type", string.as_bytes(mime))?
+    std.http.header(mut r, b"Cache-Control", b"no-store")?
+    std.http.header(
+        mut r,
+        b"Content-Security-Policy",
+        b"default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+    )?
+    std.http.header(mut r, b"Referrer-Policy", b"no-referrer")?
+    Ok(Reply(take r))
+}
+
+fn route(
+    req: std.http.Request,
+    _scratch: Region,
+    mut _out: std.http.Responder,
+    state: runner.HttpConnection[(), Handles, HubApp],
+) -> Result[std.http.Outcome, std.http.HandlerError] {
+    let g = runner.http_app(state)
+    let path = std.http.target(req)
+    if std.http.method(req) == b"GET" {
+        let (file, mime) = if path == b"/" {
+            ("index.html", "text/html; charset=utf-8")
+        } else if path == b"/app.js" {
+            ("app.js", "text/javascript; charset=utf-8")
+        } else {
+            ("style.css", "text/css; charset=utf-8")
+        }
+        let mut body: Bytes = []
+        if let Error(_) = std.file.read(g.web, mut body, file) {
+            return response(404, "text/plain", b"Missing asset")
+        }
+        return response(200, mime, take body)
+    }
+    let Ok(Some(key)) = std.http.bearer_token(req) else {
+        return response(401, "application/json", b"{\"error\":\"Enter your Keld key\"}")
+    }
+    if std.digest.to_hex(std.sha256.hash(key)) != g.digest {
+        return response(401, "application/json", b"{\"error\":\"Invalid key\"}")
+    }
+    let mut data: Bytes = []
+    if let Error(_) = std.http.read_body(mut _out, mut data) {
+        return response(400, "application/json", b"{}")
+    }
+    let Ok(input) = string.from_utf8(take data) else {
+        return response(400, "application/json", b"{}")
+    }
+    if path == b"/mcp" {
+        let Some(take output) = rpc(g, input) else {
+            return response(202, "application/json", [])
+        }
+        return response(200, "application/json", string.into_bytes(take output))
+    }
+    match api(g, input) {
+        Ok(take answer) => response(200, "application/json", string.into_bytes(take answer)),
+        Error(
+            reason,
+        ) => response(
+            400,
+            "application/json",
+            string.into_bytes("{\"error\":\(std.json.quote(reason))}"),
+        )
+    }
+}
+
+fn edition(g: HubApp, name: String, data: String) -> Result[String, String] {
+    let fields = mcp.rpc.object(data) ?=> |_| "expected source request"
+    let mut files: List[(String, Option[String])] = []
+    if let Some(raw) = map.get(fields, "files") {
+        let manifest = mcp.rpc.object(raw) ?=> |_| "invalid manifest"
+        for (path, value) in manifest {
+            let hash = mcp.rpc.text(value) ?=> |_| "expected digest"
+            list.push(mut files, (clone(path), Some(take hash)))
+        }
+    }
+    region r {
+        let doc = std.json.parse(r, data) ?=> |_| "invalid source request"
+        let q = contract.main.Request(
+            op: clone(name),
+            expected: option.unwrap_or(
+                std.json.opt_u64_field(doc, "expected") ?=> |_| "expected edition",
+                0u64,
+            ),
+            base: option.unwrap_or(
+                std.json.opt_u64_field(doc, "base") ?=> |_| "expected base",
+                0u64,
+            ),
+            change: option.unwrap_or(mcp.rpc.field_text(fields, "change"), ""),
+            author: option.unwrap_or(mcp.rpc.field_text(fields, "author"), "install"),
+            text: option.unwrap_or(mcp.rpc.field_text(fields, "text"), ""),
+            files: take files,
+        )
+        if name == "report" {
+            let text = std.json.quote(q.text)
+            let raw = source(g, take q)?
+            if let Some(author) = mcp.rpc.text(raw) {
+                if let Some(agent) = string.strip_prefix(author, "agent/") {
+                    return conversation(
+                        g,
+                        "report", "{\"agent\":\(std.json.quote(agent)),\"message\":\(text)}",
+                    )
+                }
+            }
+            return Ok("true")
+        }
+        source(g, take q)
+    }
+}

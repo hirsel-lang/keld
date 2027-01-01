@@ -32,7 +32,7 @@ function options(id,values) {
 }
 async function refresh() {
   state=await call('status')
-  display('live','Live · '+(state.live||'starting'))
+  display('live','Connected')
   display('tip','main · edition '+state.head.edition)
   display('release',state.deployment||'Waiting for first release')
   display('backup',state.backup||'No backup recorded')
@@ -55,7 +55,6 @@ async function open() {
   $('unlock').reset()
   show('workspace',true)
   show('login',false)
-  changes().catch(notice)
   await go(page)
 }
 on('unlock',async()=>{key=$('unlock').elements.key.value.trim();await open()})
@@ -87,7 +86,7 @@ async function conversation() {
   }))
   display('send',c.running?'Working…':'Send')
   $('send').disabled=!!c.running
-  if(state.chat&&!state.paused&&!state.models.length) options('models',await call('models'))
+  if(state.chat&&!state.paused&&!state.models.length) {state.models=await call('models');options('models',state.models)}
   if(c.model&&[...$('models').options].some(o=>o.value===c.model)) $('models').value=c.model
 }
 on('load',conversation)
@@ -121,11 +120,6 @@ on('edit',async()=>{
   $('edit').reset()
   await tree()
 })
-on('query',async()=>{
-  display('result','Analyzing…')
-  const result=await call('analyze',{query:$('kind').value,name:$('symbol').value})
-  try { display('result',JSON.stringify(JSON.parse(result),null,2)) } catch { display('result',result) }
-})
 on('chat',async()=>{$('signin').href=await call('begin-chat');show('paste',true)})
 on('paste',async()=>{
   const link=$('link').value
@@ -141,33 +135,26 @@ on('github',async()=>{const r=await call('begin-github');display('code',r.code);
 function choices(items) {
   $('repos').replaceChildren(new Option('Choose a repository',''),...items.map(item=>{
     const option=new Option(item.name+(item.public?' (public)':''),item.name)
-    option.dataset.public=String(item.public)
     return option
   }))
-  $('repos').onchange=()=>{show('publicLabel',$('repos').selectedOptions[0].dataset.public==='true');$('public').checked=false}
   show('repositories',true)
   show('device',false)
 }
 on('finish',async()=>choices(await call('finish-github')))
 on('choose',async()=>choices(await call('repositories')))
 on('repositories',async()=>{
-  await call('select',{name:$('repos').value,allowPublic:$('public').checked})
+  await call('select',{name:$('repos').value})
   show('repositories',false)
   await refresh()
 })
 on('retry',async()=>{await call('backup');await go('deployments')})
-async function changes() {
-  const response=await fetch('/events',{method:'POST',headers:{authorization:'Bearer '+key}})
-  if(!response.ok) return
-  const reader=response.body.getReader()
+let following=false
+setInterval(async()=>{
+  if(following||!key||$('workspace').hidden||document.hidden) return
+  following=true
   try {
-    for(;;) {
-      const {done}=await reader.read()
-      if(done) break
-      if(page==='agents') await conversation()
-      if(page==='deployments') await refresh()
-    }
-  } catch {}
-  notice('Connection closed. Reload to reconnect.')
-}
+    if(page==='deployments') await refresh()
+    if(page==='agents'&&$('send').disabled) await conversation()
+  } catch(e) {notice(e)} finally {following=false}
+},3000)
 if(key) open().catch(notice)

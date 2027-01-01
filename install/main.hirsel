@@ -1,0 +1,276 @@
+type Host {
+    d: Dir,
+    clock: Clock,
+    tools: HostExec,
+    net: Net,
+    random: Random,
+    log: Stderr,
+    home: String,
+    compiler: String
+}
+
+fn read(d: Dir, path: String) -> Result[String, String] {
+    let mut raw = string.new()
+    std.file.read_string(d, mut raw, path) ?=> |_| "cannot read \(path)"
+    Ok(string.from(string.trim(raw)))
+}
+
+fn write(d: Dir, path: String, value: String) -> Result[(), String] {
+    std.file.replace(d, path, string.as_bytes(value)) ?=> |_| "cannot write \(path)"
+    Ok(())
+}
+
+fn execute(
+    h: Host,
+    program: String,
+    words: List[String],
+    input: Bytes,
+    operator: bool,
+) -> Result[String, String] {
+    let mut argv: List[Bytes] = []
+    for word in words {
+        list.push(mut argv, clone(string.as_bytes(word)))
+    }
+    let mut settings: List[(String, Bytes)] = []
+    if operator {
+        list.push(mut settings, ("XDG_CONFIG_HOME", string.into_bytes("\(h.home)/operator")))
+    }
+    let command = HostCommand(
+        args: take argv,
+        inherit_env: true,
+        set: take settings,
+        remove: [],
+        cwd: "",
+        stdin: if list.is_empty(input) {
+            Null
+        } else {
+            Pipe
+        },
+        stdout: Pipe,
+        stderr: Inherited,
+        foreground: false,
+    )
+    let Spawned(
+        take child,
+        take writer,
+        take output,
+        _,
+    ) = exec.host_path(h.tools, program, command) ?=> |_| "Cannot run \(program)"
+    if let Some(mut pipe) = take writer {
+        if (host.send_pair(mut pipe, input, b"", Never) ?=> |_| "Cannot send input")
+            != list.len(input) {
+            return Error("Incomplete input")
+        }
+    }
+    let Some(mut stream) = take output else {
+        return Error("Cannot read command output")
+    }
+    let mut result: Bytes = []
+    loop {
+        list.reserve(mut result, 65536)
+        if (
+            host.recv_bounded(mut stream, mut result, 65536, Never)
+                ?=> |_| "Cannot read command output"
+        )
+            == 0 {
+            break
+        }
+    }
+    let mut p = take child
+    let status = exec.wait(mut p, Never) ?=> |_| "Cannot await command"
+    let text = string.from_utf8(take result) ?=> |_| "Invalid command output"
+    if let Exited(0) = status {
+        return Ok(string.from(string.trim(text)))
+    }
+    if text == "" {
+        return Error("\(program) failed")
+    }
+    region r {
+        if let Ok(doc) = std.json.parse(r, text) {
+            if let Some(message) = std.json.pointer(doc, "/error/message") {
+                if let Some(s) = std.json.as_text(message) {
+                    return Error(string.from(s))
+                }
+            }
+        }
+    }
+    Error(take text)
+}
+
+fn run(h: Host, program: String, words: List[String]) -> Result[String, String] {
+    execute(h, program, words, b"", false)
+}
+
+fn operator(h: Host, words: List[String]) -> Result[String, String] {
+    execute(h, h.compiler, words, b"", true)
+}
+
+fn field(text: String, path: String) -> Result[String, String] {
+    region r {
+        let doc = std.json.parse(r, text) ?=> |_| "Expected JSON"
+        let value = std.json.pointer(doc, path) ?=> |_| "Missing \(path)"
+        Ok(string.from(std.json.as_text(value) ?=> |_| "Expected \(path)"))
+    }
+}
+
+fn deploy(h: Host, source: String) -> Result[String, String] {
+    let key = read(h.d, "key")?
+    let origin = read(h.d, "origin")?
+    let hash = std.digest.to_hex(std.sha256.hash(string.as_bytes(key)))
+    let target = "\(source)/.hirsel/packages"
+    let _ = run(
+        h,
+        h.compiler,
+        [
+            "vendor",
+            "import",
+            clone(source),
+            "--archive", "\(source)/vendor/keld.hpkg-set",
+            "--package-store",
+            clone(target),
+        ],
+    )?
+    let mut args: List[
+        String,
+    ] = [
+        "deploy", "\(source)/app.hirsel",
+        "--package-store",
+        clone(target),
+        "--set",
+        "deploy.trusted=true",
+        "--set", "deploy.origin.hub=\(origin)",
+        "--set",
+        "deploy.listen.hub=127.0.0.1:18946",
+        "--set", "deploy.arguments.hub=[\"--key-digest\",\"\(hash)\"]",
+        "--context",
+        "127.0.0.1:18947",
+        "--yes",
+        "--wait",
+        "--json",
+    ]
+    let start = host.mono_ns(h.clock)
+    for (
+        name,
+        path,
+    ) in [
+        ("hub", "hub"),
+        ("accounts", "accounts/place"),
+        ("sessions", "agents/session"),
+        ("codebase", "dev/codebase/place"),
+    ] {
+        let raw = run(
+            h,
+            h.compiler,
+            [
+                "build", "\(source)/\(path)",
+                "--emit",
+                "recipe",
+                "--package-store",
+                clone(target),
+                "--json",
+            ],
+        )?
+        let id = field(raw, "/result/recipe")?
+        list.push(mut args, "--recipe")
+        list.push(mut args, "\(name)=\(id)")
+    }
+    let built = host.mono_ns(h.clock)
+    let _ = operator(h, args)?
+    let ms = (host.mono_ns(h.clock) - built) / 1000000
+    let limits: List[
+        String,
+    ] = [
+        "fleet",
+        "places-approve",
+        "--group",
+        "hub",
+        "--tenant-limit",
+        "1024",
+        "--operation-limit",
+        "65536",
+        "--json",
+    ]
+    let review = operator(h, limits)?
+    let digest = field(review, "/result/digest")?
+    let mut approve = clone(limits)
+    list.push(mut approve, "--approve")
+    list.push(mut approve, take digest)
+    let _ = operator(h, approve)?
+    Ok("Serving. Build \((built-start)/1000000) ms, deploy \(ms) ms.")
+}
+
+fn release(h: Host, n: u64) -> Result[String, String] {
+    let dir = "edition-\(n)"
+    cleanup(h.d, dir)?
+    let dest = std.dir.create_dir_all(h.d, dir) ?=> |_| "Cannot stage source"
+    materialize(h, dest, n)?
+    let answer = deploy(h, dir)
+    cleanup(h.d, dir)?
+    take answer
+}
+
+fn perform(h: Host, argv: Args) -> Result[(), String] {
+    let mode = args.get(argv, 1) ?=> |_| "Use found, install, restore or sync"
+    if mode == "found" {
+        return found(h)
+    }
+    if mode == "install" || mode == "restore" {
+        let archive = args.get(argv, 2) ?=> |_| "Expected source archive"
+        let sha = match args.get(argv, 3) {
+            Some(s) => string.from(s),
+            None => ""
+        }
+        let root = unpack(h, archive, "initial")?
+        let answer = deploy(h, "initial")?
+        let _ = stderr.write_line(h.log, answer)
+        cleanup(root, ".hirsel")?
+        let _ = call(h, "create", "{}")?
+        let n = import_source(h, root, sha, 1u64, "install")?
+        let _ = call(h, "report", "{\"expected\":\(n),\"text\":\(std.json.quote(answer))}")?
+        cleanup(h.d, "initial")?
+        return Ok(())
+    }
+    if mode != "sync" {
+        return Error("Unknown command")
+    }
+    let head = number(call(h, "read_head", "{}")?, "edition")?
+    if call(h, "deployment", "{}")? == "\"Waiting for deploy\"" {
+        let answer = match release(h, head) {
+            Ok(msg) => "Edition \(head). \(msg)",
+            Error(msg) => "Edition \(head) failed. \(msg)"
+        }
+        let _ = call(h, "report", "{\"expected\":\(head),\"text\":\(std.json.quote(answer))}")?
+    }
+    if let Error(why) = sync_upstream(h) {
+        let _ = call(h, "upstream", "{\"text\":\(std.json.quote(why))}")
+    }
+    let _ = call(h, "backup", "{}")
+    Ok(())
+}
+
+pub fn main(
+    d: Dir,
+    tools: HostExec,
+    log: Stderr,
+    argv: Args,
+    clock: Clock,
+    random: Random,
+    net: Net,
+) -> Result[(), Exit] {
+    let mut h = Host(d, tools, log, clock, random, net, home: "", compiler: "")
+    let home = run(h, "/usr/bin/pwd", []) ?=> |_| Exit(status: 1)
+    h.home = take home
+    h.compiler = read(d, "compiler") ?=> |_| Exit(status: 1)
+    if let Error(message) = perform(h, argv) {
+        let _ = stderr.write_line(log, message)
+        return Error(Exit(status: 1))
+    }
+    Ok(())
+}
+
+fn cleanup(d: Dir, name: String) -> Result[(), String] {
+    match std.dir.remove_all(d, name) {
+        Ok(()) | Error(NotFound) => Ok(()),
+        Error(Denied | Exists | Closed | Other(..) | NoSpace) => Error("cannot remove \(name)")
+    }
+}

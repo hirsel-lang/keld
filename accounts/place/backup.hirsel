@@ -1,0 +1,217 @@
+fn github(
+    v: Vault,
+    mut l: Ledger,
+    method: String,
+    path: String,
+    body: String,
+) -> Result[String, String] {
+    let token = access(v, mut l, true)?
+    let key = secret.seal(string.into_bytes(clone(token.access)), "tls_send(api.github.com)")
+        ?=> |_| "Cannot use GitHub login"
+    let (
+        status,
+        take raw,
+    ) = http(v, "api.github.com", path, method, string.as_bytes(body), Some(take key))?
+    if status < 200 || status >= 300 {
+        return Error("GitHub returned HTTP \(status) for \(path)")
+    }
+    Ok(string.from_utf8(take raw) ?=> |_| "Invalid GitHub reply")
+}
+
+fn repositories(v: Vault, mut l: Ledger) -> Result[String, String] {
+    let mut choices: List[String] = []
+    let mut page = 1u64
+    loop {
+        let raw = github(v, mut l, "GET", "/user/installations?per_page=100&page=\(page)", "")?
+        region r {
+            let doc = std.json.parse(r, raw) ?=> |_| "Invalid installations"
+            let installations = std.json.array_field(doc, "installations")
+                ?=> |_| "No installations"
+            let count = option.unwrap(std.json.array_len(installations))
+            for i in 0u64 .. count {
+                let item = option.unwrap(std.json.array_get(installations, i))
+                let id = std.json.u64_field(item, "id") ?=> |_| "Missing installation ID"
+                let mut next = 1u64
+                loop {
+                    let source = github(
+                        v,
+                        mut l,
+                        "GET", "/user/installations/\(id)/repositories?per_page=100&page=\(next)",
+                        "",
+                    )?
+                    region rows {
+                        let found = std.json.parse(rows, source) ?=> |_| "Invalid repositories"
+                        let repos = std.json.array_field(found, "repositories")
+                            ?=> |_| "Missing repositories"
+                        let n = option.unwrap(std.json.array_len(repos))
+                        for j in 0u64 .. n {
+                            let repo = option.unwrap(std.json.array_get(repos, j))
+                            let name = std.json.text_field(repo, "full_name")
+                                ?=> |_| "Missing repository name"
+                            let private_repo = std.json.bool_field(repo, "private")
+                                ?=> |_| "Missing visibility"
+                            let branch = std.json.text_field(repo, "default_branch")
+                                ?=> |_| "No default branch"
+                            list.push(
+                                mut choices, "{\"name\":\(std.json.quote(name)),\"branch\":\(std.json.quote(branch)),\"public\":\(!private_repo)}",
+                            )
+                        }
+                        if n < 100 {
+                            break
+                        }
+                    }
+                    next += 1
+                }
+            }
+            if count < 100 {
+                break
+            }
+        }
+        page += 1
+    }
+    let mut out = string.new()
+    string.join(mut out, choices, ",")
+    Ok("[\(out)]")
+}
+
+fn sha(raw: String, path: String) -> Result[String, String] {
+    region r {
+        let doc = std.json.parse(r, raw) ?=> |_| "Invalid GitHub reply"
+        Ok(token_field(doc, path) ?=> |_| "Missing GitHub object ID")
+    }
+}
+
+fn remote_head(v: Vault, mut l: Ledger) -> Result[String, String] {
+    let path = "/repos/\(l.repository)/git/ref/heads/\(l.branch)"
+    sha(github(v, mut l, "GET", path, "")?, "/object/sha")
+}
+
+fn select_repo(v: Vault, mut l: Ledger, name: String) -> Result[String, String] {
+    if name == l.repository {
+        return Ok("true")
+    }
+    let raw = repositories(v, mut l)?
+    region r {
+        let items = std.json.parse(r, raw) ?=> |_| "Invalid repositories"
+        for i in 0u64 .. option.unwrap(std.json.array_len(items)) {
+            let row = option.unwrap(std.json.array_get(items, i))
+            if token_field(row, "/name") == Some(clone(name)) {
+                l.repository = clone(name)
+                l.branch = token_field(row, "/branch") ?=> |_| "Missing branch"
+                let remote = remote_head(v, mut l)?
+                l.remote = take remote
+                l.backed = 0
+                l.pending_commit = None
+                l.backup = "Waiting for first backup"
+                save(v, l)?
+                return Ok("true")
+            }
+        }
+    }
+    Error("Choose a repository with the app installed")
+}
+
+fn push_edition(
+    v: Vault,
+    mut l: Ledger,
+    g: links.main.Link,
+    edition: u64,
+    message: String,
+) -> Result[(), String] {
+    let now = remote_head(v, mut l)?
+    if let Some((id, pending)) = view l.pending_commit {
+        if id == edition && pending == now {
+            l.remote = clone(now)
+            return Ok(())
+        }
+    }
+    if now != l.remote {
+        return Error("Remote branch moved. Nothing overwritten.")
+    }
+    let repo = "/repos/\(l.repository)/git"
+    let manifest = links.main.source(
+        g,
+        v.codebase,
+        contract.main.Request(
+            op: "export",
+            expected: edition,
+            base: 0,
+            text: "",
+            change: "",
+            files: [],
+            author: "",
+        ),
+    )?
+    let mut tree: List[String] = []
+    region r {
+        let doc = std.json.parse(r, manifest) ?=> |_| "Invalid manifest"
+        for i in 0u64 .. option.unwrap(std.json.array_len(doc)) {
+            let file = option.unwrap(std.json.array_get(doc, i))
+            let path = std.json.text_field(file, "path") ?=> |_| "Missing file name"
+            let id = std.json.text_field(file, "id") ?=> |_| "Missing digest"
+            let size = std.json.u64_field(file, "size") ?=> |_| "Missing size"
+            let data = links.main.blob(g, v.codebase, id, size)?
+            let mut field = string.new()
+            if size < 262144 {
+                if let Some(text) = string.view_utf8(data) {
+                    field = "\"content\":\(std.json.quote(text))"
+                }
+            }
+            if field == "" {
+                let body = "{\"encoding\":\"base64\",\"content\":\"\(std.base64.encode_string(data))\"}"
+                let digest = sha(github(v, mut l, "POST", "\(repo)/blobs", body)?, "/sha")?
+                field = "\"sha\":\"\(digest)\""
+            }
+            list.push(
+                mut tree, "{\"path\":\(std.json.quote(path)),\"mode\":\"100644\",\"type\":\"blob\",\(field)}",
+            )
+        }
+    }
+    let mut payload = string.new()
+    string.join(mut payload, tree, ",")
+    let root = sha(github(v, mut l, "POST", "\(repo)/trees", "{\"tree\":[\(payload)]}")?, "/sha")?
+    let body = "{\"tree\":\"\(root)\",\"parents\":[\"\(now)\"],\"message\":\(std.json.quote(message))}"
+    let commit = sha(github(v, mut l, "POST", "\(repo)/commits", body)?, "/sha")?
+    l.pending_commit = Some((edition, clone(commit)))
+    save(v, l)?
+    if remote_head(v, mut l)? != now {
+        return Error("Remote branch moved. Nothing overwritten.")
+    }
+    let path = "\(repo)/refs/heads/\(l.branch)"
+    let _ = github(v, mut l, "PATCH", path, "{\"sha\":\"\(commit)\",\"force\":false}")?
+    l.remote = take commit
+    Ok(())
+}
+
+fn backup(v: Vault, mut l: Ledger) -> Result[String, String] {
+    let g = links.main.Link(net: v.net, clock: v.clock, tasks: v.tasks, random: v.random)
+    let history = links.main.source(
+        g,
+        v.codebase,
+        contract.main.Request(
+            op: "history",
+            base: l.backed,
+            expected: 0,
+            text: "",
+            change: "",
+            files: [],
+            author: "",
+        ),
+    )?
+    region r {
+        let rows = std.json.parse(r, history) ?=> |_| "Invalid history"
+        let mut i = std.json.array_len(rows) ?=> |_| "Invalid history"
+        while i > 0 {
+            i -= 1
+            let row = option.unwrap(std.json.array_get(rows, i))
+            let edition = std.json.u64_field(row, "edition") ?=> |_| "Missing edition"
+            let message = std.json.text_field(row, "message") ?=> |_| "Missing message"
+            push_edition(v, mut l, g, edition, "Keld edition \(edition)\n\n\(message)")?
+            l.pending_commit = None
+            l.backed = edition
+            l.backup = "Backed up edition \(edition) to \(l.repository)"
+            save(v, l)?
+        }
+    }
+    Ok("true")
+}

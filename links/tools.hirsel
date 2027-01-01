@@ -1,0 +1,213 @@
+pub type Tool: send {
+    name: String,
+    description: String,
+    schema: String,
+    writes: bool
+}
+
+pub fn tools() -> List[Tool] {
+    [
+        Tool(
+            name: "read_head",
+            description: "Read the current main edition.",
+            schema: "{\"type\":\"object\",\"properties\":{},\"required\":[],\"additionalProperties\":false}",
+            writes: false,
+        ),
+        Tool(
+            name: "read_tree",
+            description: "List paths in an edition. Omit rev for main.",
+            schema: "{\"type\":\"object\",\"properties\":{\"rev\":{\"type\":\"integer\",\"minimum\":1}},\"required\":[],\"additionalProperties\":false}",
+            writes: false,
+        ),
+        Tool(
+            name: "read_file",
+            description: "Read a file by inclusive line range, starting at line 1.",
+            schema: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"rev\":{\"type\":\"integer\",\"minimum\":1},\"start\":{\"type\":\"integer\",\"minimum\":1},\"end\":{\"type\":\"integer\",\"minimum\":1}},\"required\":[\"path\"],\"additionalProperties\":false}",
+            writes: false,
+        ),
+        Tool(
+            name: "open_change",
+            description: "Start an independent change on main.",
+            schema: "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"],\"additionalProperties\":false}",
+            writes: true,
+        ),
+        Tool(
+            name: "read_change",
+            description: "Read the base and saved tip of a change.",
+            schema: "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"],\"additionalProperties\":false}",
+            writes: false,
+        ),
+        Tool(
+            name: "land",
+            description: "Land the saved change on main. Hirsel deploys this edition.",
+            schema: "{\"type\":\"object\",\"properties\":{\"change\":{\"type\":\"string\"},\"expected\":{\"type\":\"integer\",\"minimum\":1},\"message\":{\"type\":\"string\"}},\"required\":[\"change\",\"expected\",\"message\"],\"additionalProperties\":false}",
+            writes: true,
+        ),
+        Tool(
+            name: "deployment",
+            description: "Read the outcome of deploying main.",
+            schema: "{\"type\":\"object\",\"properties\":{},\"required\":[],\"additionalProperties\":false}",
+            writes: false,
+        ),
+    ]
+}
+
+pub fn invoke(
+    g: Link,
+    codebase: places.Places,
+    author: String,
+    name: String,
+    data: String,
+) -> Result[String, String] {
+    region r {
+        let a = std.json.parse(r, data) ?=> |_| "expected object"
+        let mut q = contract.main.Request(
+            files: [],
+            op: "head",
+            change: "",
+            expected: 0,
+            base: 0,
+            text: "",
+            author: string.from(author),
+        )
+        if name == "read_tree" || name == "read_file" {
+            q
+                .expected = option.unwrap_or(
+                std.json.opt_u64_field(a, "rev") ?=> |_| "invalid revision",
+                0u64,
+            )
+            if name == "read_file" {
+                q.op = "file"
+                q.text = std.json.text_field(a, "path") ?=> |_| "expected path"
+                let raw = source(g, codebase, take q)?
+                if raw == "null" {
+                    return Error("File not found")
+                }
+                let content = mcp.rpc.text(raw) ?=> |_| "cannot read file"
+                let start = std.json.opt_u64_field(a, "start") ?=> |_| "expected starting line"
+                let end = std.json.opt_u64_field(a, "end") ?=> |_| "expected last line"
+                let text = std.json.quote(page_text(content, start, end)?)
+                return Ok("{\"text\":\(text)}")
+            }
+            q.op = "tree"
+        } else if name == "read_change" || name == "open_change" {
+            q.op = if name == "open_change" {
+                "open"
+            } else {
+                "change"
+            }
+            q.change = std.json.text_field(a, "name") ?=> |_| "expected name"
+        } else if name == "apply_patch" || name == "land" {
+            q.op = "land"
+            q.change = std.json.text_field(a, "change") ?=> |_| "expected change"
+            q.expected = std.json.u64_field(a, "expected") ?=> |_| "expected tip required"
+            if name == "apply_patch" {
+                let text = std.json.text_field(a, "patch") ?=> |_| "expected patch"
+                let patch = lash.parse_patch(text) ?=> patch_error
+                return apply(g, codebase, author, q.change, q.expected, patch)
+            }
+            q.text = std.json.text_field(a, "message") ?=> |_| "expected message"
+        } else if name == "deployment" {
+            q.op = "deployment"
+        } else if name != "read_head" {
+            return Error("Unknown operation")
+        }
+        source(g, codebase, take q)
+    }
+}
+
+fn page_text(text: String, start: Option[u64], end: Option[u64]) -> Result[String, String] {
+    if start == None && end == None && string.byte_len(text) <= lash.INLINE_LIMIT {
+        return Ok(clone(text))
+    }
+    let first = match start {
+        Some(n) => n,
+        None => 1u64
+    }
+    let last = match end {
+        Some(n) => n,
+        None => int.saturating_add(first, 199u64)
+    }
+    if first == 0u64 || last < first {
+        return Error("use a 1-based inclusive line range")
+    }
+    let mut line = 1u64
+    let mut at = 0u64
+    let mut out = string.new()
+    while let Some((s, next)) = string.next_line(text, at) {
+        if line >= first {
+            if line > last
+                || string.byte_len(out) + string.byte_len(s) + 128u64 > lash.INLINE_LIMIT {
+                if line == first {
+                    return Error("line too long")
+                }
+                string.push(mut out, "More lines available. Continue at line \(line).")
+                return Ok(take out)
+            }
+            string.push(mut out, "\(line): \(s)\n")
+        }
+        line += 1u64
+        at = next
+    }
+    string.push(mut out, "End of file.")
+    Ok(take out)
+}
+
+fn patch_error(take e: lash.Fault) -> String {
+    if let BadArgs(text) = view e {
+        return string.from(clone(text))
+    }
+    string.from("Could not read the file at this tip")
+}
+
+pub fn apply(
+    g: Link,
+    codebase: places.Places,
+    author: String,
+    change: String,
+    tip: u64,
+    patch: lash.FilePatch,
+) -> Result[String, String] {
+    let mut q = contract.main.Request(
+        files: [],
+        op: "patch",
+        change: clone(change),
+        expected: tip,
+        base: 0,
+        text: "",
+        author: clone(author),
+    )
+    let edits = lash.apply_files(
+        patch,
+        scoped fn(path: String) -> Result[Option[lash.FileContent], lash.Fault] {
+            let data = source(
+                g,
+                codebase,
+                contract.main.Request(
+                    files: [],
+                    op: "file",
+                    change: "",
+                    expected: tip,
+                    base: 0,
+                    text: clone(path),
+                    author: clone(author),
+                ),
+            )
+                ?=> |_| Unavailable
+            if data == "null" {
+                return Ok(None)
+            }
+            let text = mcp.rpc.text(data) ?=> |_| BadArgs("expected UTF-8")
+            Ok(Some(lash.FileContent(text: take text, executable: false)))
+        },
+    )
+        ?=> patch_error
+    for edit in edits {
+        let value = match view edit.content {
+            Some(c) => Some(clone(c.text)),
+            None => None
+        }
+        list.push(mut q.files, (clone(edit.path), take value))
+    }
+    source(g, codebase, take q)
+}

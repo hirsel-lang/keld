@@ -1,0 +1,154 @@
+const STATE: String = "/var/lib/hirsel"
+
+fn sudo(h: Host, args: List[String], input: Bytes) -> Result[String, String] {
+    let mut command: List[String] = ["-n"]
+    for arg in args {
+        list.push(mut command, clone(arg))
+    }
+    execute(h, "/usr/bin/sudo", command, input, false)
+}
+
+fn service(h: Host, args: List[String], input: Bytes) -> Result[String, String] {
+    let mut command: List[
+        String,
+    ] = [
+        "-u",
+        "hirsel",
+        "/usr/bin/env",
+        "-C",
+        STATE,
+        "HOME=/var/lib/hirsel",
+        read(h.d, "host-compiler")?,
+    ]
+    for arg in args {
+        list.push(mut command, clone(arg))
+    }
+    sudo(h, command, input)
+}
+
+fn prompt(h: Host, label: String, hidden: bool) -> Result[String, String] {
+    let mut args: List[String] = ["--no-agent"]
+    if !hidden {
+        list.push(mut args, "--echo=yes")
+    }
+    list.push(mut args, clone(label))
+    run(h, "/usr/bin/systemd-ask-password", args)
+}
+
+fn random_key(h: Host) -> Bytes {
+    let mut value: Bytes = list.with_capacity(32u64)
+    host.random(h.random, mut value)
+    take value
+}
+
+fn prepare_bucket(h: Host) -> Result[(), String] {
+    let endpoint = prompt(h, "S3 endpoint", false)?
+    let region_name = prompt(h, "Region", false)?
+    let bucket = prompt(h, "Bucket", false)?
+    if let Error(_) = run(h, "/usr/bin/id", ["-u", "hirsel"]) {
+        let _ = sudo(
+            h,
+            [
+                "/usr/sbin/useradd",
+                "--system",
+                "--user-group",
+                "--home-dir",
+                STATE,
+                "--shell",
+                "/usr/sbin/nologin",
+                "hirsel",
+            ],
+            [],
+        )?
+    }
+    let _ = sudo(
+        h,
+        ["/usr/bin/install", "-d", "-m", "0700", "-o", "hirsel", "-g", "hirsel", STATE],
+        [],
+    )?
+    let _ = sudo(h, ["/usr/bin/install", "-d", "-m", "0700", "/etc/hirsel"], [])?
+    let recovery = random_key(h)
+    let recipient = execute(h, h.compiler, ["secret", "recovery-public"], recovery, false)?
+    let _ = sudo(
+        h,
+        ["/usr/bin/dd", "of=/etc/hirsel/recovery.key", "conv=excl", "status=none"],
+        recovery,
+    )?
+    let _ = sudo(h, ["/usr/bin/chmod", "0400", "/etc/hirsel/recovery.key"], [])?
+    let _ = service(
+        h,
+        ["secret", "init", "--state", STATE, "--recovery-recipient", take recipient],
+        [],
+    )?
+    for name in ["fleet_control_write", "fleet_bucket"] {
+        let id = prompt(h, "\(name) access key ID", true)?
+        let key = prompt(h, "\(name) secret access key", true)?
+        let data = "{\"AccessKeyId\":\(std.json.quote(id)),\"SecretAccessKey\":\(std.json.quote(key)),\"Token\":\"\",\"Expiration\":\"never\"}"
+        let _ = service(h, ["secret", "set", clone(name), "--state", STATE], string.as_bytes(data))?
+    }
+    let environment = "[Service]\nEnvironment=\"HIRSEL_FLEET_BUCKET_ENDPOINT=\(endpoint)\" \"HIRSEL_FLEET_BUCKET_REGION=\(region_name)\" \"HIRSEL_FLEET_BUCKET_NAME=\(bucket)\"\n"
+    for unit in ["hirsel", "hirsel-fleet-control"] {
+        let _ = sudo(
+            h,
+            [
+                "/usr/bin/install",
+                "-D",
+                "-m",
+                "0644",
+                "/dev/stdin", "/etc/systemd/system/\(unit).service.d/bucket.conf",
+            ],
+            string.as_bytes(environment),
+        )?
+    }
+    Ok(())
+}
+
+fn found(h: Host) -> Result[(), String] {
+    let root = read(h.d, "host-compiler")?
+    let choice = prompt(
+        h,
+        "1. S3. Other machines can join and data survives losing this one.\n2. This disk. Losing the disk loses the data. A second machine cannot join. Moving to S3 requires starting a new Fleet.\nStorage (1 or 2)",
+        false,
+    )?
+    let mut up: List[String] = [clone(root), "up", "--ports", "18945"]
+    if choice == "1" {
+        prepare_bucket(h)?
+        list.push(mut up, "--fleet-listen")
+        list.push(mut up, "127.0.0.1:7443")
+    } else if choice != "2" {
+        return Error("Choose 1 or 2")
+    }
+    let config = "[Service]\nExecStart=\nExecStart=\(root) host run --state /var/lib/hirsel --ports 18945 --external-controller --set host.bucket.cred=sealed:fleet_bucket --set host.operator_listen=127.0.0.1:18947\n"
+    let _ = sudo(
+        h,
+        [
+            "/usr/bin/install",
+            "-D",
+            "-m",
+            "0644",
+            "/dev/stdin",
+            "/etc/systemd/system/hirsel.service.d/keld.conf",
+        ],
+        string.as_bytes(config),
+    )?
+    let _ = sudo(h, up, [])?
+    let _ = service(h, ["login", STATE, "--local"], [])?
+    let _ = service(h, ["secret", "set", "keld_accounts", "--context", "local"], random_key(h))?
+    let path = "/var/lib/hirsel/keld.invitation"
+    let _ = service(h, ["host", "pair", clone(path), "--context", "local"], [])?
+    let uid = run(h, "/usr/bin/id", ["-u"])?
+    let _ = sudo(
+        h,
+        ["/usr/bin/install", "-m", "0600", "-o", take uid, clone(path), "\(h.home)/invite"],
+        [],
+    )?
+    let _ = sudo(h, ["/usr/bin/rm", clone(path)], [])?
+    let _ = operator(h, ["login", "127.0.0.1:18947", "--invitation", "invite"])?
+    if let Error(_) = read(h.d, "key") {
+        let path = std.dir.component(b"key") ?=> |_| "Invalid key path"
+        let mut f = std.file.create_mode(h.d, path, 384u16) ?=> |_| "Cannot create key"
+        std.file.write_all(mut f, string.as_bytes(std.hex.encode(random_key(h))))
+            ?=> |_| "Cannot write key"
+    }
+    Ok(())
+}

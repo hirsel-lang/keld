@@ -1,0 +1,211 @@
+type Vault: send {
+    dir: Dir,
+    tasks: Tasks,
+    codebase: places.Places,
+    key: Secret[Bytes],
+    random: Random,
+    net: Net,
+    clock: Clock,
+}
+
+type Envelope: codec + send {
+    nonce: Bytes,
+    sealed: Bytes,
+}
+
+const AUTH: String = "auth.openai.com"
+
+const TOKEN_PATH: String = "/api/accounts/oauth/token"
+
+const RECORD_BYTES: u64 = 131072u64
+
+type Token: codec + send {
+    client: String,
+    subject: String,
+    access: String,
+    refresh: String,
+    until: u64,
+    rotating: bool
+}
+
+type Login: codec + send {
+    state: String,
+    verifier: String,
+    nonce: String,
+    expires: u64
+}
+
+type Device: codec + send {
+    code: String,
+    expires: u64,
+    next: u64,
+    interval: u64
+}
+
+type Ledger: codec + send {
+    host_id: String,
+    chat: Option[Token],
+    github: Option[Token],
+    client: String,
+    pending: Option[Login],
+    device: Option[Device],
+    paused: bool,
+    claims: List[(store.StoreId, lash.EffectKey)],
+    sending: bool,
+    repository: String,
+    branch: String,
+    remote: String,
+    pending_commit: Option[(u64, String)],
+    backup: String,
+    backed: u64
+}
+
+fn random_text(r: Random) -> String {
+    let mut b: Bytes = list.with_capacity(32u64)
+    host.random(r, mut b)
+    let mut s = string.new()
+    std.base64.encode_url_unpadded(mut s, b)
+    take s
+}
+
+fn host_id(r: Random) -> String {
+    let mut b: Bytes = list.with_capacity(16u64)
+    host.random(r, mut b)
+    b[6] = (b[6] & 15u8) | 64u8
+    b[8] = (b[8] & 63u8) | 128u8
+    let s = std.hex.encode(b)
+    "urn:uuid:\(string.slice(s,0,8))-\(string.slice(s,8,12))-\(string.slice(s,12,16))-\(string.slice(s,16,20))-\(string.slice(s,20,32))"
+}
+
+fn load(v: Vault) -> Result[Ledger, String] {
+    let mut data: Bytes = []
+    let read = std.file.read_bounded(v.dir, mut data, "accounts", 16777216u64)
+    if let Error(ReadError(Io(NotFound))) = read {
+        return Ok(Ledger(
+            host_id: host_id(v.random),
+            chat: None,
+            github: None,
+            client: "",
+            pending: None,
+            device: None,
+            paused: false,
+            claims: [],
+            sending: false,
+            repository: "",
+            branch: "",
+            remote: "",
+            pending_commit: None,
+            backup: "",
+            backed: 0,
+        ))
+    }
+    read ?=> |_| "cannot open Accounts"
+    let codec: std.codec.Codec[Envelope] = std.codec.of()
+    let row = std.codec.decode(codec, data) ?=> |_| "cannot decode Accounts"
+    let mut plain: Bytes = list.with_capacity(list.len(row.sealed))
+    let _ = secret.aead_open(
+        v.key,
+        Aes256Gcm,
+        Public(clone(row.nonce)),
+        b"keld",
+        row.sealed,
+        mut plain,
+    )
+        ?=> |_| "cannot decrypt Accounts"
+    let format: std.codec.Codec[Ledger] = std.codec.of()
+    Ok(std.codec.decode(format, plain) ?=> |_| "cannot decode ledger")
+}
+
+fn save(v: Vault, row: Ledger) -> Result[(), String] {
+    let mut nonce: Bytes = list.with_capacity(12u64)
+    host.random(v.random, mut nonce)
+    let mut plain: Bytes = []
+    let format: std.codec.Codec[Ledger] = std.codec.of()
+    std.codec.encode(format, mut plain, row) ?=> |_| "cannot save Accounts"
+    let mut sealed: Bytes = list.with_capacity(list.len(plain) + 16u64)
+    let _ = secret.aead_seal(v.key, Aes256Gcm, Public(clone(nonce)), b"keld", plain, mut sealed)
+        ?=> |_| "cannot seal Accounts"
+    let codec: std.codec.Codec[Envelope] = std.codec.of()
+    let mut data: Bytes = []
+    std.codec.encode(codec, mut data, Envelope(nonce: take nonce, sealed: take sealed))
+        ?=> |_| "cannot encode Accounts"
+    std.file.replace(v.dir, "accounts", data) ?=> |_| "cannot persist Accounts"
+    Ok(())
+}
+
+fn reference(token: Token) -> Bytes {
+    let hash = std.sha256.hash(string.as_bytes(token.client))
+    clone(bytebuf.view_inline(hash, 0, 32))
+}
+
+fn unknown() -> lash.ModelFault {
+    lash.provider.plan_fault(
+        0u16,
+        "accounts",
+        "settlement_unconfirmed",
+        "",
+        "",
+        PausePlan,
+        Unresolved,
+    )
+}
+
+fn deliver(v: Vault, mut l: Ledger, take job: Generation) -> Result[lash.Answer, lash.ModelFault] {
+    let Generation(session: session, request: take ask) = take job
+    let key = (session, ask.key)
+    if l.paused
+        || l.sending
+        || list.contains(l.claims, key)
+        || ask.deadline <= host.wall_ms(v.clock) {
+        return Error(Rejected("paused, expired or previously claimed"))
+    }
+    let choice = clone(ask.selection)
+    let token = access(v, mut l, false) ?=> |_| Rejected("Reconnect ChatGPT")
+    if choice.account.reference != reference(token) || ask.deadline <= host.wall_ms(v.clock) {
+        return Error(Rejected("wrong registration or expired request"))
+    }
+    let bearer = secret.seal(string.into_bytes(clone(token.access)), "tls_send(api.openai.com)")
+        ?=> |_| Rejected("invalid token")
+    list.push(mut l.claims, key)
+    l.sending = true
+    save(v, l) ?=> |_| Rejected("cannot record claim")
+    let answer = lash.provider.deliver_plan(v.net, v.clock, take bearer, choice, take ask)
+    if let Error(Plan(reason, _)) = view answer {
+        if reason.recovery == PausePlan {
+            l.paused = true
+        }
+    }
+    l.sending = false
+    save(v, l) ?=> |_| unknown()
+    take answer
+}
+
+fn serve_accounts(take job: (Vault, Receiver[Job])) {
+    let (take v, take calls) = take job
+    while let Ok(take call) = channel.receive(calls) {
+        let Ok(mut l) = load(v) else {
+            return
+        }
+        if l.sending {
+            l.sending = false
+            l.paused = true
+            if let Error(_) = save(v, l) {
+                return
+            }
+        }
+        match take call {
+            Action(op, data, take to) => {
+                let _ = channel.send(to, handle(v, mut l, op, data))
+            },
+            Generate(take work, take to) => {
+                let _ = channel.send(to, deliver(v, mut l, take work))
+            }
+        }
+    }
+}
+
+fn start_subscription(take v: Vault, tasks: Tasks) -> (Grant, Task[()]) {
+    let (take queue, take calls): (Sender[Job], Receiver[Job]) = channel.new(8u64)
+    let worker = task.spawn(tasks, bytes 268435456u64, (take v, take calls), serve_accounts)
+    (Grant(queue: take queue), take worker)
+}
