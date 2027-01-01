@@ -67,10 +67,10 @@ pkg_v1.Workspace(
             Published(
                 package: "hirsel.ai/lash",
                 major: 2,
-                root: "sha256:cba60f13a0c6e9a5d0f925997f20d6a142af5b2bb0280185055a3caccafbef54",
+                root: "sha256:14e36724b6620a02f05d42ec523b4649994e8e38a9ffd2585270e765759edd6c",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/lash",
-                    rev: "62a9275c1f2d0c34118f6ef72142fd3de23ef2fd",
+                    rev: "e200cbd38d8a6b245da41350de26b5645a54743d",
                     dir: Some("harness"),
                 ),
                 authority: [Dir, Net, Clock, Random, Telemetry, Tasks, Secret, Cred, Places, Seed],
