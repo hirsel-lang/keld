@@ -79,7 +79,7 @@ fn run_tool(g: Grants, take raw: Bytes) -> Result[Bytes, lash.Fault] {
         return Error(Unavailable)
     }
     let (reader, snap) = runner.trigger_snapshot(ctx) ?=> |_| Unavailable
-    let Some(row) = store.get(reader, snap, g.h.harness.effects, key) ?=> |_| Unavailable else {
+    let Some(row) = lash.read_effect(reader, snap, g.h.harness, key) ?=> |_| Unavailable else {
         return Error(Unavailable)
     }
     let Some(c) = view row.call else {
