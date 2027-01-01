@@ -19,8 +19,8 @@ async function compile(src,part,target,store) {
     await send(store,'packages')
     await send(kit,'kit')
     const entry=part==='engine'?'app.hirsel --member keld':'dev/analysis/cli'
-    await ssh('cd '+scratch+'/tree && HIRSEL_MAX_JOBS=8 HIRSEL_CACHE_DIR=$HOME/.cache/hirsel ../kit/hirsel build '+entry+' --frozen --package-store ../packages -o ../binary')
-    await run('rsync',['-a',box+':'+scratch+'/binary'+(part==='engine'?'/keld/keld':''),target])
+    await ssh('cd '+scratch+'/tree && HIRSEL_MAX_JOBS=8 HIRSEL_CACHE_DIR=$HOME/.cache/hirsel ../kit/hirsel build '+entry+' --frozen --package-store ../packages -o .hirsel-build')
+    await run('rsync',['-a',box+':'+scratch+'/tree/.hirsel-build'+(part==='engine'?'/keld/keld':''),target])
   } finally {
     await ssh('chmod -R u+w -- '+scratch+' && rm -r -- '+scratch).catch(()=>{})
   }

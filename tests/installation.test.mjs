@@ -59,7 +59,7 @@ test('real editions, a stale writer, a three-way import, one-way backup and arch
   t.after(()=>{process.chdir(original);rmSync(dir,{recursive:true})})
   mkdirSync('state')
   mkdirSync('store')
-  const initial=[['app.hirsel','QQo='],['mine','Ygo=']]
+  const initial=[['app.hirsel','QQo='],['mine','Ygo='],['raw','/w==']]
   materialize('seed',initial)
   writeFileSync('key','outside')
   const source=repository(binary)
@@ -74,12 +74,12 @@ test('real editions, a stale writer, a three-way import, one-way backup and arch
   await hub.tool('land',{change:'work',expected:saved.edition,message:'Change mine'},s)
   const rpcResult=await rpc(hub,{id:5,method:'tools/call',params:{name:'read_file',arguments:{path:'mine',start:1,end:1}}})
   assert.equal(JSON.parse(rpcResult.result.content[0].text).text,'local')
-  materialize('import',[['app.hirsel','Qg=='],initial[1]])
+  materialize('import',[['app.hirsel','Qg=='],initial[1],initial[2]])
   const upstream=await integrate(source,base,'abcde1234567',async edition=>{
     assert.equal(await source('file',{text:'mine',expected:edition}),'local\n')
     assert.equal(await source('file',{text:'app.hirsel',expected:edition}),'B')
   })
-  const expected=[['app.hirsel','Qg=='],['mine','bG9jYWwK']]
+  const expected=[['app.hirsel','Qg=='],['mine','bG9jYWwK'],['raw','/w==']]
   assert.deepEqual(await source('export'),expected)
   const r={name:'test/save',branch:'main',edition:0,sha:'start'}
   const blobs=new Map(),trees=[],commits=[]
@@ -92,7 +92,14 @@ test('real editions, a stale writer, a three-way import, one-way backup and arch
       blobs.set(sha,body.content)
       return {sha}
     }
-    if(path.endsWith('/trees')) return {sha:trees.push(body.tree)}
+    if(path.endsWith('/trees')) {
+      for(const row of body.tree) if(row.content!==undefined) {
+        const data=Buffer.from(row.content)
+        row.sha=createHash('sha1').update('blob '+data.length+'\0').update(data).digest('hex')
+        blobs.set(row.sha,data.toString('base64'))
+      }
+      return {sha:trees.push(body.tree)}
+    }
     if(path.endsWith('/commits')) {
       assert.deepEqual(body.parents,[head])
       return {sha:String(commits.push(body))}
@@ -120,4 +127,30 @@ test('real editions, a stale writer, a three-way import, one-way backup and arch
   materialize('seed',inventory('.'))
   await source('seed')
   assert.deepEqual(await source('export'),expected)
+})
+
+test('rotating device tokens have one durable owner and an interrupted grant is never replayed',async()=>{
+  let now=1000000,refreshes=0
+  let durable
+  const store={data:{},commit(){durable=structuredClone(this.data)}}
+  const a=new Accounts(store,null,'fixture-client',async(url,{body})=>{
+    if(url.endsWith('device/code')) return {device_code:'device',user_code:'TEST',expires_in:900,interval:5}
+    assert.equal(body.has('client_secret'),false)
+    if(body.has('device_code')) return {access_token:'one',refresh_token:'first',expires_in:28800,token_type:'bearer'}
+    refreshes++
+    assert.equal(durable.github.rotating,true)
+    if(refreshes===2) throw Error('Lost reply')
+    assert.equal(body.get('refresh_token'),'first')
+    return {access_token:'two',refresh_token:'next',expires_in:28800,token_type:'bearer'}
+  },()=>now)
+  await a.beginGithub()
+  now+=5000
+  await a.finishGithub()
+  now+=28800000
+  assert.deepEqual(await Promise.all([a.token('github'),a.token('github')]),['two','two'])
+  assert.equal(durable.github.refresh,'next')
+  now+=28800000
+  await assert.rejects(a.token('github'),/Lost reply/)
+  await assert.rejects(a.token('github'),/Reconnect/)
+  assert.equal(refreshes,2)
 })

@@ -65,17 +65,24 @@ export class Backup {
     const tree=[]
     const previous=new Set(r.blobs||[])
     for(const [path,content] of files) {
-      const digest=gitHash(Buffer.from(content,'base64'))
+      const bytes=Buffer.from(content,'base64')
+      const digest=gitHash(bytes)
+      const entry={path:safePath(path),mode:'100644',type:'blob'}
+      const plain=bytes.toString('utf8')
+      if(!previous.has(digest)&&bytes.length<512000&&Buffer.from(plain).equals(bytes)) {
+        tree.push({...entry,content:plain})
+        continue
+      }
       if(!previous.has(digest)) {
         const blob=await api('blobs',{encoding:'base64',content})
         if(blob.sha!==digest) throw Error('GitHub returned an unexpected blob ID')
         previous.add(digest)
       }
-      tree.push({path:safePath(path),mode:'100644',type:'blob',sha:digest})
+      tree.push({...entry,sha:digest})
     }
     const snapshot=await api('trees',{tree})
     const commit=await api('commits',{tree:snapshot.sha,parents:[r.sha],message:'Keld edition '+row.edition+'\n\n'+row.message})
-    r.pending={sha:commit.sha,edition:row.edition,blobs:tree.map(b=>b.sha)}
+    r.pending={sha:commit.sha,edition:row.edition,blobs:tree.map(b=>b.sha||gitHash(Buffer.from(b.content)))}
     this.accounts.store.commit()
     if(await head()!==r.sha) throw Error('Remote branch moved. Nothing overwritten.')
     await this.accounts.github(ref(r).replace('/git/ref/','/git/refs/'),'PATCH',{sha:commit.sha,force:false})
