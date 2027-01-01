@@ -47,6 +47,8 @@ try {
   await cp(join(root, "web/pages"), join(stage, "pages"), {recursive: true});
   await cp(join(root, "web/fonts"), join(stage, "pages/fonts"), {recursive: true});
   await mkdir(join(stage, "pages/ui"));
+  // `assets export` does not fetch, so the UI packages must be in the store before the parallel steps.
+  await hirsel(ui, "fetch", ".", "--locked");
   const built = await Promise.allSettled([view("page"), view("mosaic"), host(), client()]);
   for (const {status, reason} of built) if (status === "rejected") throw reason;
   await rm(target, {recursive: true, force: true});
