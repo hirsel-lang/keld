@@ -10,7 +10,7 @@ Pin the current shared kit before building the runner. The same executable must
 be available on both machines for the duration of a run.
 
 ```bash
-export HIRSEL=$(readlink -f "$HOME/.cache/hirsel/self-host/hirsel")
+export HIRSEL=$(readlink -f "$HOME/.cache/hirsel/live/hirsel")
 export HIRSEL_CACHE_DIR="$HOME/.cache/hirsel"
 mkdir -p out
 (cd tests/two-hosts && "$HIRSEL" build . --frozen --grant Exec=host -o "$OLDPWD/out/keld-two-hosts")

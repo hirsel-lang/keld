@@ -21,7 +21,7 @@ const BOOT: String =
     #|test "$(stat -c %s input.tar)" = "$size"
     #|tar -xf input.tar
     #|rm input.tar
-    #|for kit in "$HOME/.cache/hirsel/self-host" "$HOME"/.cache/hirsel/self-host-kits/*; do
+    #|for kit in "$HOME/.cache/hirsel/live" "$HOME/.cache/hirsel/self-host" "$HOME"/.cache/hirsel/self-host-kits/*; do
     #|  [ -r "$kit/revision" ] && [ "$(head -1 "$kit/revision")" = "$revision" ] && break
     #|done
     #|kit=$(realpath "$kit")
@@ -123,7 +123,7 @@ fn machine(s: System, vars: Env, revision: String) -> Result[String, String] {
                 "ConnectTimeout=12",
                 clone(
                     box,
-                ), "grep -qsx \(revision) .cache/hirsel/self-host/revision .cache/hirsel/self-host-kits/*/revision",
+                ), "grep -qsx \(revision) .cache/hirsel/live/revision .cache/hirsel/self-host/revision .cache/hirsel/self-host-kits/*/revision",
             ],
             "",
         )?
