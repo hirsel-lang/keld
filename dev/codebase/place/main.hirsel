@@ -29,12 +29,14 @@ fn explain(take e: backend.Error) -> String {
 
 type Handles: shareable + send {
     schema: backend.Schema,
+    working: store.Table[String, (String, u64)],
     uploads: store.Table[String, backend.Upload],
     deployment: store.Table[u64, String]
 }
 
 fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
     let source = backend.declare_chunked(mut d, 131072u32)?
+    let drafts: store.TableDecl[String, (String, u64)] = store.declare_table(mut d, "keld.working")?
     let messages: store.TableDecl[u64, String] = store.declare_table(mut d, "keld.deployment")?
     let uploads: store.TableDecl[
         String,
@@ -42,6 +44,7 @@ fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
     ] = store.declare_table(mut d, "keld.uploads")?
     Ok(Handles(
         schema: take source,
+        working: store.finish(mut d, take drafts)?,
         uploads: store.finish(mut d, take uploads)?,
         deployment: store.finish(mut d, take messages)?,
     ))
@@ -106,7 +109,80 @@ fn command(
             "Waiting for deploy",
         )))
     }
-    Ok(update(mut tx, h.schema, q) ?=> explain)
+    if q.op == "working" || q.op == "definition" {
+        let Some(
+            (name, edition),
+        ) = store.fetch(tx, h.working, q.author) ?=> |_| "Cannot read draft" else {
+            return Error("Open a change first")
+        }
+        if q.op == "working" {
+            return Ok("{\"name\":\(std.json.quote(name)),\"edition\":\(edition)}")
+        }
+        return definition(mut tx, h, name, q)
+    }
+    let reply = update(mut tx, h.schema, q) ?=> explain
+    if q.op == "open" || q.op == "change" || q.op == "patch" {
+        select_draft(mut tx, h, q.author, q.change)?
+    }
+    Ok(take reply)
+}
+
+fn select_draft(mut tx: store.Tx, h: Handles, author: String, name: String) -> Result[(), String] {
+    let draft = backend.read_change(tx, backend.reads(h.schema), "keld", name) ?=> explain
+    store.put(mut tx, h.working, clone(author), (clone(name), draft.tip.edition))
+        ?=> |_| "Cannot select draft"
+    Ok(())
+}
+
+pub type DefinitionTool: send {
+    name: String,
+    description: String,
+    schema: String,
+    writes: bool
+}
+
+pub fn definitions() -> List[DefinitionTool] {
+    let mut result: List[DefinitionTool] = []
+    for take t in source.definitions.tools() {
+        let writes = match view t.call {
+            Write(_) => true,
+            Query(_) => false,
+            Explain(_) => continue,
+        }
+        list.push(
+            mut result,
+            DefinitionTool(
+                name: clone(t.name),
+                description: clone(t.description),
+                schema: clone(t.input_schema),
+                writes,
+            ),
+        )
+    }
+    take result
+}
+
+fn definition(mut tx: store.Tx, h: Handles, name: String, q: Request) -> Result[String, String] {
+    let access = backend.reads(h.schema)
+    for take t in source.definitions.tools() {
+        if t.name != q.change {
+            continue
+        }
+        match view t.call {
+            Query(run) => return Ok(run(tx, access, "keld", name, q.text)),
+            Write(run) => {
+                let prior = backend.read_change(tx, access, "keld", name) ?=> explain
+                let reply = run(mut tx, h.schema, "keld", name, q.author, q.text)
+                let saved = backend.read_change(tx, access, "keld", name) ?=> explain
+                if prior.tip.edition != saved.tip.edition {
+                    select_draft(mut tx, h, q.author, name)?
+                }
+                return Ok(take reply)
+            },
+            Explain(_) => break,
+        }
+    }
+    Error("Unknown definition tool")
 }
 
 pub fn entry() -> runner.client.Callee[Request, Result[String, String]] {

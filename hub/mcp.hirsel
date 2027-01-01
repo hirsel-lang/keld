@@ -53,7 +53,10 @@ fn invoke(g: HubApp, params: mcp.rpc.Fields) -> Result[String, String] {
         Some(args) => string.from(args),
         None => "{}"
     }
-    action(g, name, raw)
+    if name == "agents" || name == "talk" || name == "conversation" {
+        return action(g, name, raw)
+    }
+    links.main.invoke(link(g), g.codebase, "mcp", name, raw)
 }
 
 fn rpc(g: HubApp, raw: String) -> Option[String] {

@@ -4,13 +4,13 @@
 [workspace lock](../hirsel.lock). Import it into an empty package store
 using the [frozen setup](../README.md#run-it). It includes the
 Lash harness. Its embedded lock must match the workspace lock byte for byte. Keep all package frames out of web assets.
-The archive SHA-256 is `d060f6b93e96bb668f258eef1e9cae307814b095f9ffe825e7c371b2b491cdb6`.
+The archive SHA-256 is `01190bfcb76093fe9cb75dae4c6d8b271319ce3fbbc99492e6ad2e63708f4763`.
 
 ## Codebase
 
-The [Codebase Place](../dev/codebase/place/hirsel.hdata) pins standalone
-`hirsel.ai/codebase@0` from `hirsel-lang/codebase` at
-`30f9264a653f0be2ec2db0dea53189267d8240d3` and its matching
+The [Codebase Place](../dev/codebase/place/hirsel.hdata) pins
+`hirsel.ai/codebase@0` and `hirsel.ai/codebase_definitions@0` from `hirsel-lang/codebase` at
+`0c3e2c215e3c297a00ca399882d79ac5a4860740` and its matching
 `hirsel.ai/source_tree@1` from `hirsel-lang/git` at
 `76d040208792bfe2336a5cd05fd3270ba7dc0472`.
 
