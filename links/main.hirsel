@@ -117,14 +117,9 @@ pub fn source(
     take q: contract.main.Request,
 ) -> Result[String, String] {
     let file = q.op == "file"
-    let raw = send(
-        g,
-        codebase,
-        ensure(g, codebase, b"keld")?,
-        b"keld",
-        contract.main.entry(),
-        take q,
-    )??
+    let raw = (
+        send(g, codebase, ensure(g, codebase, b"keld")?, b"keld", contract.main.entry(), take q)?
+    )?
     if !file || raw == "null" {
         return Ok(take raw)
     }
@@ -151,7 +146,7 @@ pub fn blob(g: Link, codebase: places.Places, id: String, size: u64) -> Result[B
             author: "",
             files: [],
         )
-        let reply = send(g, codebase, reach, b"keld", contract.main.entry(), take q)??
+        let reply = (send(g, codebase, reach, b"keld", contract.main.entry(), take q)?)?
         let part = mcp.rpc.text(reply) ?=> |_| "invalid part"
         if part == "" || !std.base64.decode(mut data, string.as_bytes(part)) {
             return Error("incomplete blob")
