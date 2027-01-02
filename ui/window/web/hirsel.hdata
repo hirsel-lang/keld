@@ -1,0 +1,69 @@
+pkg_v1.Package(
+    name: "local/window_web",
+    version: "0.1.0",
+    min_hirsel: "0.6.0",
+    charge: ChargeV1,
+    sources: [("web.hirsel", "web")],
+    dependencies: [
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("window", Path(package: "local/window", major: 0, path: "..", authority: [])),
+        (
+            "ui",
+            Published(
+                package: "hirsel.ai/ui_app",
+                major: 0,
+                root: "sha256:828096c74dd95e708673e4af774e114d87b7a7fffe4d597adde943acac90942e",
+                locator: Store,
+                authority: [],
+            ),
+        ),
+        (
+            "ui_core",
+            Published(
+                package: "hirsel.ai/ui_core",
+                major: 0,
+                root: "sha256:59c6c147cc16e85494908b969c70153b4b738d4f030ef89b68f10e69117f2aa1",
+                locator: Store,
+                authority: [],
+            ),
+        ),
+        (
+            "ui_text",
+            Published(
+                package: "hirsel.ai/ui_text",
+                major: 0,
+                root: "sha256:d72c94351033300a408815269ccd660faf516e69b8786fd268f4e49d55cc757b",
+                locator: Store,
+                authority: [],
+            ),
+        ),
+        (
+            "platform",
+            Published(
+                package: "hirsel.ai/ui_host_web",
+                major: 0,
+                root: "sha256:adae4df73d81af48929edd1cca2ae80b54a5203cb2d666e89c9efcbbd58907e1",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/ui",
+                    rev: "3c58865247d97e6c88d9d024e052883740a63deb",
+                    dir: Some("ui_host_web"),
+                ),
+                authority: [],
+            ),
+        ),
+    ],
+    compute_state: Some("web.Window"),
+    compute_exports: Some([
+        "web.open",
+        "web.at_night",
+        "web.step",
+        "web.stage_font_chunk",
+        "web.commit_font",
+    ]),
+    compute: Some(Compute(
+        memory_pages: 1024,
+        wire_bytes: 4194304,
+        stack_bytes: 1048576,
+        cleanup_bytes: 32768,
+    )),
+)

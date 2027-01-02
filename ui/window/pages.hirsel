@@ -1,0 +1,164 @@
+// The pages that belong to no app: Home, all apps and the settings.
+
+pub fn show(
+    mut cx: ui.Cx,
+    th: lit.theme.Theme,
+    s: model.State,
+    w: f32,
+    take lead: Option[ui.Element[model.Msg]],
+) -> ui.Element[model.Msg] {
+    let level = ui.group(mut cx, s.here)
+    let gutter = chat.edge_of(th, w)
+    let inner = std.float.min_f32(w - gutter * 2.0, 960.0)
+    let (name, take body): (String, ui.Element[model.Msg]) = if s.here == model.SETTINGS {
+        ("Settings", settings(mut cx, th, s, std.float.min_f32(inner, 480.0)))
+    } else if s.here == model.APPS {
+        ("All apps", apps(mut cx, th, s, inner, all(s)))
+    } else {
+        ("Home", home(mut cx, th, s, inner))
+    }
+    let mut head: List[ui.Element[model.Msg]] = list.new()
+    let mut left = gutter
+    if let Some(take button) = take lead {
+        left = if th.touch {
+            lit.theme.S1
+        } else {
+            lit.theme.S2
+        }
+        list.push(mut head, take button)
+        list.push(mut head, ui_core.vnode.box_v([W(lit.theme.S2), Shrink(0.0)], []))
+    }
+    list.push(mut head, heading(th, Section, lit.theme.TITLE, 1, name))
+    let scroll = ui.key(mut cx, "scroll")
+    ui.leave(mut cx, take level)
+    ui_core.vnode.col(
+        [W(w), HPct(1.0), AlignItems(AlignStretch), Bg(th.paper)],
+        [
+            ui_core.vnode.row(
+                [
+                    H(chat.bar(th)),
+                    Shrink(0.0),
+                    AlignItems(AlignCenter),
+                    PadEdges(
+                        ui_core.geom.Edges(top: 0.0, right: gutter, bottom: 0.0, left),
+                    ),
+                ],
+                take head,
+            ),
+            ui_core.vnode.scroll(
+                scroll,
+                [HGrow(1.0), MinH(0.0), Shrink(1.0), WPct(1.0)],
+                ui_core.vnode.SCROLL_KEEP,
+                ui_core.vnode.SCROLL_KEEP,
+                ui_core.vnode.box_v([PadXY(x: gutter, y: lit.theme.S2)], [take body]),
+            ),
+        ],
+    )
+}
+
+fn heading(
+    th: lit.theme.Theme,
+    role: lit.theme.Role,
+    face: u32,
+    level: u32,
+    words: String,
+) -> ui.Element[model.Msg] {
+    let more: List[lit.theme.Op] = [SemRole(RoleHeading), SemLevel(level)]
+    ui_core.vnode.text_v(
+        string.from(words),
+        lit.theme.with(lit.theme.type_ops(th, role, face, th.ink), more),
+    )
+}
+
+fn all(s: model.State) -> List[u64] {
+    let mut out: List[u64] = list.new()
+    for i in 0u64 .. list.len(s.apps) {
+        list.push(mut out, i)
+    }
+    out
+}
+
+// Apps as tiles with their names, as many beside each other as fit.
+fn apps(
+    mut cx: ui.Cx,
+    th: lit.theme.Theme,
+    s: model.State,
+    w: f32,
+    which: List[u64],
+) -> ui.Element[model.Msg] {
+    let columns: u64 = std.order.max(
+        1,
+        result.unwrap(float.to_int(float.floor(w / 200.0))),
+    )
+    let gap = lit.theme.S3
+    let n: f32 = float.from_int(columns)
+    let each = float.floor((w - gap * (n - 1.0)) / n)
+    let mut rows: List[ui.Element[model.Msg]] = list.new()
+    let mut row: List[ui.Element[model.Msg]] = list.new()
+    for at in which {
+        let a = s.apps[at]
+        let place = side.place(th, s, a)
+        list.push(
+            mut row,
+            lit.press.target(
+                th,
+                ui.key(mut cx, a.id),
+                a.name,
+                Soft,
+                [
+                    W(each),
+                    H(lit.theme.S8 + lit.theme.S2),
+                    PadXY(x: lit.theme.S3, y: 0.0),
+                    Gap(lit.theme.S3),
+                ],
+                Some(Go(string.from(a.id))),
+                [
+                    lit.tile.show(th, place.color, place.mark, 32.0, 32.0),
+                    lit.theme.one_line(th, Read, lit.theme.MEDIUM, th.ink, a.name),
+                ],
+            ),
+        )
+        if list.len(row) == columns {
+            list.push(mut rows, ui_core.vnode.row([Gap(gap)], replace(mut row, list.new())))
+        }
+    }
+    if !list.is_empty(row) {
+        list.push(mut rows, ui_core.vnode.row([Gap(gap)], take row))
+    }
+    ui_core.vnode.col([Gap(gap)], take rows)
+}
+
+fn home(mut cx: ui.Cx, th: lit.theme.Theme, s: model.State, w: f32) -> ui.Element[model.Msg] {
+    let mut waits: List[u64] = list.new()
+    let mut works: List[u64] = list.new()
+    for i in 0u64 .. list.len(s.apps) {
+        if model.asks(s, s.apps[i].id) {
+            list.push(mut waits, i)
+        } else if s.apps[i].working {
+            list.push(mut works, i)
+        }
+    }
+    let mut out: List[ui.Element[model.Msg]] = list.new()
+    for (words, which) in [("Has a question for you", waits), ("Working now", works)] {
+        if !list.is_empty(which) {
+            list.push(mut out, heading(th, Name, lit.theme.BOLD, 2, words))
+            list.push(mut out, apps(mut cx, th, s, w, which))
+        }
+    }
+    ui_core.vnode.col([Gap(lit.theme.S3)], take out)
+}
+
+fn settings(
+    mut cx: ui.Cx,
+    th: lit.theme.Theme,
+    s: model.State,
+    w: f32,
+) -> ui.Element[model.Msg] {
+    ui_core.vnode.col(
+        [W(w), AlignItems(AlignStretch), Offset(x: -lit.theme.S2, y: 0.0)],
+        [
+            lit.toggle.show(mut cx, th, model.NIGHT, "Dark", s.night),
+            lit.toggle.show(mut cx, th, model.ICONS, "Only icons in the sidebar", s.icons_only),
+        ],
+    )
+}

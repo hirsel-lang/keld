@@ -1,0 +1,48 @@
+// A list of dated lines with a thin rule between them.
+
+pub type Entry: codec {
+    // A short date or name, in its own column.
+    when: String,
+    what: String,
+}
+
+// `label` names the list for screen readers.
+pub fn show[M](th: theme.Theme, label: String, items: List[Entry]) -> theme.View[M] {
+    let mut rows: List[theme.View[M]] = list.new()
+    for i in 0u64 .. list.len(items) {
+        if i > 0 {
+            list.push(mut rows, ui_core.vnode.box_v([H(1.0), Bg(th.line), SemHidden], []))
+        }
+        list.push(
+            mut rows,
+            ui_core.vnode.row(
+                [
+                    MinH(40.0),
+                    PadXY(x: 0.0, y: theme.S2),
+                    AlignItems(AlignCenter),
+                    SemRole(RoleListItem),
+                ],
+                [
+                    ui_core.vnode.text_v(
+                        string.from(items[i].when),
+                        theme.with(
+                            theme.type_ops(th, Small, theme.REGULAR, th.sub),
+                            [W(72.0 * std.float.max_f32(th.text_scale, 1.0)), Shrink(0.0)],
+                        ),
+                    ),
+                    ui_core.vnode.text_v(
+                        string.from(items[i].what),
+                        theme.with(
+                            theme.type_ops(th, Read, theme.REGULAR, th.ink),
+                            [Shrink(1.0), MinW(0.0)],
+                        ),
+                    ),
+                ],
+            ),
+        )
+    }
+    ui_core.vnode.named(
+        ui_core.vnode.col([AlignItems(AlignStretch), SemRole(RoleList)], take rows),
+        string.from(label),
+    )
+}

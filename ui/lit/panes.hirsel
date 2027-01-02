@@ -1,0 +1,116 @@
+// Two areas side by side with a hairline you can drag between them. Hirsel UI's split and
+// resize handle do the work; only the line is drawn here.
+
+// How near the line the pointer has to be.
+const REACH: f32 = 4.0
+
+// Registered once per window. `send` gets the width when a drag of `edge` moves or ends.
+pub fn bind[M: codec + shareable](
+    send: fn(String, take ui.slider.Out) -> M nowait,
+) -> ui.Definition[M] {
+    ui.resize.bind(send)
+}
+
+// A sidebar's outer edge: a line `height` long to drag or to move with the arrow keys.
+// Gives the width to use now and the edge itself, to put in a row after the sidebar.
+pub fn edge[M: codec + shareable](
+    mut cx: ui.Cx,
+    th: theme.Theme,
+    name: String,
+    label: String,
+    width: f32,
+    low: f32,
+    high: f32,
+    height: f32,
+) -> (f32, theme.View[M]) {
+    let outer = replace(mut cx.item, Some(string.from(name)))
+    let stock = cx.theme
+    cx.theme.border = ui_core.geom.transparent()
+    cx.theme.hover = th.field
+    cx.theme.accent = th.focus
+    let (now, take grip): (
+        f32,
+        theme.View[M],
+    ) = ui.resize.handle(mut cx, name, label, width, low, high, 12.0, false, height)
+    cx.theme = stock
+    cx.item = take outer
+    (
+        now,
+        ui_core.vnode.box_v(
+            [W(1.0), H(height), Shrink(0.0), Bg(th.line)],
+            [
+                ui_core.vnode.overlay(
+                    0,
+                    ui_core.vnode.spec_inline(AnchorTopLeft, AnchorTopLeft, -3.0, 0.0),
+                    [],
+                    take grip,
+                ),
+            ],
+        ),
+    )
+}
+
+// Two areas that share `width`. The first starts at `share` of it, and neither gets
+// narrower than its least width. The split keeps what the reader sets.
+pub fn beside[M: codec + shareable](
+    mut cx: ui.Cx,
+    th: theme.Theme,
+    name: String,
+    label: String,
+    width: f32,
+    share: f32,
+    least: (f32, f32),
+    first: scoped fn(mut ui.Cx, f32) -> theme.View[M],
+    second: scoped fn(mut ui.Cx, f32) -> theme.View[M],
+) -> theme.View[M] {
+    let (low, low_second) = least
+    let p = ui.split.layout(
+        mut cx,
+        name,
+        width + ui_widgets.split.HANDLE,
+        true,
+        ui_widgets.split.split_new(share, low, low_second, false),
+    )
+    let right = width - p.first - 1.0
+    // A drag or a key moves the line, and a press does nothing.
+    let no_press: Option[ui_core.vnode.Activation[M]] = None
+    let line = ui_core.vnode.named(
+        ui_core.vnode.press_target(
+            p.key,
+            [
+                W(1.0),
+                HGrow(1.0),
+                Shrink(0.0),
+                HitSlop(x: REACH, y: 0.0),
+                Bg(
+                    if p.lit {
+                        th.focus
+                    } else {
+                        th.line
+                    },
+                ),
+                Cursor(CursorColResize),
+                Draggable,
+                SemRole(RoleSeparator),
+                SemAdjustable,
+                SemVertical,
+                SemRange(now: p.first / width * 100.0, min: 0.0, max: 100.0),
+            ],
+            [Bg(th.field)],
+            [Bg(th.focus)],
+            take no_press,
+            [],
+        ),
+        string.from(label),
+    )
+    let a = first(mut cx, p.first)
+    let b = second(mut cx, right)
+    ui_core.vnode.row(
+        [W(width), HPct(1.0), AlignItems(AlignStretch)],
+        [
+            ui_core.vnode.col([W(p.first), HPct(1.0), Clip, AlignItems(AlignStretch), Shrink(0.0)], [take a]),
+            take line,
+            ui_core.vnode.col([W(right), HPct(1.0), Clip, AlignItems(AlignStretch), Shrink(0.0)], [take b]),
+        ],
+    )
+}

@@ -1,0 +1,237 @@
+// The Plant diary itself, as the window shows it beside its chat.
+
+// `w` is the width it gets. `alone` is when it has the window without its chat.
+pub fn show(
+    mut cx: ui.Cx,
+    th: lit.theme.Theme,
+    s: model.State,
+    w: f32,
+    alone: bool,
+) -> ui.Element[model.Msg] {
+    let level = ui.group(mut cx, "plant")
+    let pad: f32 = if th.touch {
+        lit.theme.S4
+    } else {
+        lit.theme.S6
+    }
+    let head = title(mut cx, th, s, pad - lit.theme.S2, alone)
+    let inner = std.float.min_f32(w - pad * 2.0, 1120.0)
+    // Where there is room, the entries go beside the photo.
+    let split = float.ge(inner, 800.0f32)
+    let gap = if split {
+        lit.theme.S7
+    } else {
+        lit.theme.S6
+    }
+    let left = if split {
+        float.round((inner - gap) * 0.6)
+    } else {
+        inner
+    }
+    let right = if split {
+        inner - gap - left
+    } else {
+        inner
+    }
+    let day = photo(mut cx, th, s, left)
+    let notes = diary(mut cx, th, s, right)
+    let body: ui.Element[model.Msg] = if split {
+        ui_core.vnode.row([Gap(gap), AlignItems(AlignStart)], [take day, take notes])
+    } else {
+        ui_core.vnode.col([Gap(gap)], [take day, take notes])
+    }
+    let scroll = ui.key(mut cx, "scroll")
+    ui.leave(mut cx, take level)
+    ui_core.vnode.named(
+        ui_core.vnode.col(
+            [W(w), HPct(1.0), AlignItems(AlignStretch), Bg(th.paper), SemRole(RoleGroup)],
+            [
+                take head,
+                ui_core.vnode.scroll(
+                    scroll,
+                    [HGrow(1.0), MinH(0.0), Shrink(1.0), WPct(1.0)],
+                    ui_core.vnode.SCROLL_KEEP,
+                    ui_core.vnode.SCROLL_KEEP,
+                    ui_core.vnode.row(
+                        [
+                            JustifyContent(JustifyCenter),
+                            PadEdges(
+                                ui_core.geom.Edges(top: 0.0, right: 0.0, bottom: pad, left: 0.0),
+                            ),
+                        ],
+                        [ui_core.vnode.col([W(inner), Shrink(0.0)], [take body])],
+                    ),
+                ),
+            ],
+        ),
+        "Plant diary",
+    )
+}
+
+fn title(
+    mut cx: ui.Cx,
+    th: lit.theme.Theme,
+    s: model.State,
+    side: f32,
+    alone: bool,
+) -> ui.Element[model.Msg] {
+    let edition: ui.Element[model.Msg] = lit.menu.show(
+        mut cx,
+        th,
+        "edition",
+        "Edition",
+        sample.editions(),
+        s.edition,
+        180.0,
+    )
+    let pad: List[
+        lit.theme.Op,
+    ] = [PadXY(x: lit.theme.S2, y: 0.0), Gap(lit.theme.S2), MinW(0.0), Shrink(1.0)]
+    let mut parts: List[ui.Element[model.Msg]] = list.new()
+    if alone {
+        let (words, label, on): (String, String, model.Msg) = if s.full == AppOnly {
+            ("Plant diary", "Back to the chat", Fill(AppOnly))
+        } else {
+            ("Chat", "Back to the chat", ShowApp(false))
+        }
+        list.push(
+            mut parts,
+            lit.press.target(
+                th,
+                ui.key(mut cx, "back"),
+                label,
+                Clear,
+                pad,
+                Some(take on),
+                [
+                    lit.icon.show(lit.icon.BACK, th.ink),
+                    lit.theme.one_line(th, Read, lit.theme.MEDIUM, th.ink, words),
+                ],
+            ),
+        )
+    } else {
+        list.push(
+            mut parts,
+            lit.press.target(
+                th,
+                ui.key(mut cx, "open"),
+                "Open Plant diary",
+                Clear,
+                pad,
+                Some(Fill(AppOnly)),
+                [
+                    lit.theme.one_line(
+                        th,
+                        Read,
+                        lit.theme.MEDIUM,
+                        th.ink,
+                        "Open Plant diary",
+                    ),
+                    lit.icon.show(lit.icon.ARROW, th.ink),
+                ],
+            ),
+        )
+    }
+    list.push(mut parts, ui_core.vnode.box_v([WGrow(1.0)], []))
+    list.push(mut parts, take edition)
+    if !th.touch {
+        let (label, mark) = if s.full == AppOnly {
+            ("Leave full screen", lit.icon.SHRINK)
+        } else {
+            ("Plant diary in full screen", lit.icon.EXPAND)
+        }
+        list.push(mut parts, ui_core.vnode.box_v([W(lit.theme.S3), Shrink(0.0)], []))
+        list.push(
+            mut parts,
+            lit.press.symbol(mut cx, th, "fill", label, mark, Clear, Some(Fill(AppOnly))),
+        )
+    }
+    ui_core.vnode.row(
+        [
+            H(chat.bar(th)),
+            Shrink(0.0),
+            AlignItems(AlignCenter),
+            PadXY(x: side, y: 0.0),
+            WindowDrag,
+        ],
+        take parts,
+    )
+}
+
+fn heading(th: lit.theme.Theme, words: String) -> ui.Element[model.Msg] {
+    let more: List[lit.theme.Op] = [SemRole(RoleHeading), SemLevel(2)]
+    ui_core.vnode.text_v(
+        string.from(words),
+        lit.theme.with(lit.theme.type_ops(th, Name, lit.theme.BOLD, th.ink), more),
+    )
+}
+
+fn photo(mut cx: ui.Cx, th: lit.theme.Theme, s: model.State, w: f32) -> ui.Element[model.Msg] {
+    let top = ui_core.geom.Corners(tl: lit.theme.OUTER, tr: lit.theme.OUTER, br: 0.0, bl: 0.0)
+    let bottom = ui_core.geom.Corners(tl: 0.0, tr: 0.0, br: lit.theme.OUTER, bl: lit.theme.OUTER)
+    let (size, _) = lit.theme.size_of(th, Read)
+    let change = lit.press.target(
+        th,
+        ui.key(mut cx, "change"),
+        "Change photo",
+        Clear,
+        [PadXY(x: lit.theme.S2, y: 0.0)],
+        Some(model.ChangePhoto),
+        [
+            ui_core.vnode.rich_text(
+                [ui_core.vnode.span("Change photo", lit.theme.MEDIUM, size, th.ink, true)],
+                lit.theme.type_ops(th, Read, lit.theme.MEDIUM, th.ink),
+            ),
+        ],
+    )
+    ui_core.vnode.col(
+        [W(w), Shrink(0.0)],
+        [
+            ui_core.vnode.row(
+                [W(w), AlignItems(AlignCenter), JustifyContent(JustifyBetween)],
+                [
+                    heading(th, sample.DAY),
+                    ui_core.vnode.box_v([Offset(x: lit.theme.S2, y: 0.0)], [take change]),
+                ],
+            ),
+            ui_core.vnode.box_v([H(lit.theme.S2)], []),
+            ui_core.vnode.named(
+                ui_core.vnode.image(0, s.photo, [W(w), H(w * 2.0 / 3.0), Radii(top)]),
+                "Hibiscus leaf with several brown spots",
+            ),
+            lit.glass.surface(
+                th,
+                Flush,
+                bottom,
+                [W(w), Pad(lit.theme.S4)],
+                [
+                    lit.glass.cut(th, w, bottom),
+                    heading(th, sample.finding(s.edition)),
+                ],
+            ),
+        ],
+    )
+}
+
+fn diary(mut cx: ui.Cx, th: lit.theme.Theme, s: model.State, w: f32) -> ui.Element[model.Msg] {
+    let add = lit.press.words(mut cx, th, "add", "Add", Strong, Some(model.AddNote))
+    let field = lit.field.show(
+        mut cx,
+        th,
+        model.NOTE,
+        "Add an observation",
+        s.note,
+        [WGrow(1.0), MinW(0.0), Shrink(1.0)],
+        Some(model.AddNote),
+    )
+    ui_core.vnode.col(
+        [W(w), Shrink(0.0), AlignItems(AlignStretch)],
+        [
+            heading(th, "Diary entries"),
+            ui_core.vnode.box_v([H(lit.theme.S3)], []),
+            ui_core.vnode.row([Gap(lit.theme.S2)], [take field, take add]),
+            ui_core.vnode.box_v([H(lit.theme.S3)], []),
+            lit.entries.show(th, "Diary entries", s.entries),
+        ],
+    )
+}

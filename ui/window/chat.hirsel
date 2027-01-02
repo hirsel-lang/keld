@@ -1,0 +1,416 @@
+// The chat of one app: what was said, the open question and the place to write.
+
+// `w` is the width it gets. `alone` is when the app isn't beside it. `lead` is what goes
+// before the name: a button to open the sidebar, or nothing.
+pub fn show(
+    mut cx: ui.Cx,
+    th: lit.theme.Theme,
+    s: model.State,
+    a: sample.App,
+    w: f32,
+    alone: bool,
+    take lead: Option[ui.Element[model.Msg]],
+) -> ui.Element[model.Msg] {
+    let Some(at) = model.chat_of(s, a.id) else {
+        return ui_core.vnode.box_v([], [])
+    }
+    let chat = s.chats[at]
+    let level = ui.group(mut cx, "chat \(a.id)")
+    let gutter = edge_of(th, w)
+    let wide = std.float.min_f32(w - gutter * 2.0, lit.theme.MEASURE)
+    let pane = ui.key(mut cx, "pane")
+    let head = title(mut cx, th, s, a, pane, gutter, alone, take lead)
+    let mut said: List[ui.Element[model.Msg]] = list.new()
+    let mut after_work = false
+    for i in 0u64 .. list.len(chat.turns) {
+        let work = if let Work = chat.turns[i] {
+            true
+        } else {
+            false
+        }
+        if let Shown = chat.turns[i] {
+            if !alone {
+                continue
+            }
+        }
+        if i > 0 {
+            let gap: f32 = if work || after_work {
+                if th.touch {
+                    0.0
+                } else {
+                    lit.theme.S2
+                }
+            } else if th.touch {
+                lit.theme.S3
+            } else {
+                lit.theme.S6
+            }
+            list.push(mut said, ui_core.vnode.box_v([H(gap), Shrink(0.0)], []))
+        }
+        after_work = work
+        list.push(mut said, turn(mut cx, th, s, chat.turns[i], i, wide))
+    }
+    let end = if th.touch {
+        lit.theme.S4
+    } else {
+        lit.theme.S6
+    }
+    let words = lit.history.show(
+        mut cx,
+        "said",
+        "Messages",
+        list.len(chat.turns),
+        ui_core.vnode.row(
+            [
+                JustifyContent(JustifyCenter),
+                PadEdges(ui_core.geom.Edges(top: 0.0, right: 0.0, bottom: end, left: 0.0)),
+            ],
+            [ui_core.vnode.col([W(wide), AlignItems(AlignStretch), Shrink(0.0)], take said)],
+        ),
+    )
+    let write = lit.composer.show(
+        mut cx,
+        th,
+        model.MESSAGE,
+        "Say anything",
+        chat.draft,
+        chat.photo,
+        model.Attach,
+        model.Send,
+    )
+    lit.keys.focus_on(mut cx, "to message", model.MESSAGE, s.to_message, s.to_message > 0)
+    let (above, below): (f32, f32) = if th.touch {
+        (lit.theme.S2, lit.theme.S3)
+    } else {
+        (lit.theme.S3, lit.theme.S6)
+    }
+    ui.leave(mut cx, take level)
+    ui_core.vnode.keyed_box(
+        pane,
+        [Col, W(w), HPct(1.0), AlignItems(AlignStretch), Bg(th.paper)],
+        [
+            take head,
+            take words,
+            ui_core.vnode.row(
+                [
+                    JustifyContent(JustifyCenter),
+                    Shrink(0.0),
+                    PadEdges(
+                        ui_core.geom.Edges(top: above, right: 0.0, bottom: below, left: 0.0),
+                    ),
+                ],
+                [ui_core.vnode.col([W(wide), AlignItems(AlignStretch)], [take write])],
+            ),
+        ],
+    )
+}
+
+// The space at the sides of a page `w` wide.
+pub fn edge_of(th: lit.theme.Theme, w: f32) -> f32 {
+    if th.touch {
+        lit.theme.S4
+    } else if float.lt(w, 560.0f32) {
+        lit.theme.S6
+    } else {
+        lit.theme.S7
+    }
+}
+
+// The height of the line with the name.
+pub fn bar(th: lit.theme.Theme) -> f32 {
+    if th.touch {
+        64.0
+    } else {
+        72.0
+    }
+}
+
+fn title(
+    mut cx: ui.Cx,
+    th: lit.theme.Theme,
+    s: model.State,
+    a: sample.App,
+    pane: u64,
+    gutter: f32,
+    alone: bool,
+    take lead: Option[ui.Element[model.Msg]],
+) -> ui.Element[model.Msg] {
+    let mut parts: List[ui.Element[model.Msg]] = list.new()
+    let mut left = gutter
+    if let Some(take button) = take lead {
+        left = if th.touch {
+            lit.theme.S1
+        } else {
+            lit.theme.S2
+        }
+        let after = if th.touch {
+            lit.theme.S4
+        } else {
+            lit.theme.S2
+        }
+        list.push(mut parts, take button)
+        list.push(mut parts, ui_core.vnode.box_v([W(after), Shrink(0.0)], []))
+    }
+    list.push(mut parts, lit.step.name_tab(th, a.name))
+    list.push(mut parts, ui_core.vnode.box_v([WGrow(1.0)], []))
+    let has_app = a.id == sample.PLANT
+    let mut right = lit.theme.S6
+    if has_app && alone && s.full != ChatOnly {
+        right = if th.touch {
+            lit.theme.S2
+        } else {
+            lit.theme.S6
+        }
+        let words = "Open \(a.name)"
+        list.push(
+            mut parts,
+            lit.press.target(
+                th,
+                ui.key(mut cx, "open"),
+                "Open \(a.name)",
+                Clear,
+                [PadXY(x: lit.theme.S2, y: 0.0), Gap(lit.theme.S1), MinW(0.0), Shrink(1.0)],
+                Some(ShowApp(true)),
+                [
+                    lit.theme.one_line(th, Read, lit.theme.MEDIUM, th.ink, words),
+                    lit.icon.show(lit.icon.ARROW, th.ink),
+                ],
+            ),
+        )
+    } else if !th.touch && (has_app || s.full == ChatOnly) {
+        let seen = s.full == ChatOnly || option.is_some(lit.keys.near(mut cx, "near", [pane]))
+        let (label, mark) = if s.full == ChatOnly {
+            ("Leave full screen", lit.icon.SHRINK)
+        } else {
+            ("Chat in full screen", lit.icon.EXPAND)
+        }
+        let button = lit.press.symbol(
+            mut cx,
+            th,
+            "fill",
+            label,
+            mark,
+            Clear,
+            Some(model.Fill(ChatOnly)),
+        )
+        list.push(
+            mut parts,
+            ui_core.vnode.box_v(
+                [
+                    Opacity(
+                        if seen {
+                            1.0
+                        } else {
+                            0.0
+                        },
+                    ),
+                ],
+                [take button],
+            ),
+        )
+    }
+    ui_core.vnode.row(
+        [
+            H(bar(th)),
+            Shrink(0.0),
+            // A window without a title bar is moved by its top.
+            WindowDrag,
+            AlignItems(AlignCenter),
+            PadEdges(ui_core.geom.Edges(top: 0.0, right, bottom: 0.0, left)),
+        ],
+        take parts,
+    )
+}
+
+fn turn(
+    mut cx: ui.Cx,
+    th: lit.theme.Theme,
+    s: model.State,
+    t: sample.Turn,
+    i: u64,
+    wide: f32,
+) -> ui.Element[model.Msg] {
+    match t {
+        Mine(words, photo) => lit.message.mine(
+            th,
+            words,
+            photo,
+            if th.touch {
+                wide - 64.0
+            } else {
+                wide - lit.theme.S8
+            },
+        ),
+        Theirs(words) => lit.message.theirs(mut cx, th, "turn \(i)", words),
+        Work => work(mut cx, th, s),
+        Shown => shown(mut cx, th, s, wide),
+        Asked(words, choices, chosen) => lit.question.show(
+            mut cx,
+            th,
+            "turn \(i)",
+            words,
+            choices,
+            chosen,
+            fn(choice: u64) -> model.Msg {
+                Answer(turn: i, choice)
+            },
+        ),
+    }
+}
+
+// What the app shows now, as a card that opens it.
+fn shown(
+    mut cx: ui.Cx,
+    th: lit.theme.Theme,
+    s: model.State,
+    wide: f32,
+) -> ui.Element[model.Msg] {
+    let corners = ui_core.geom.corners_all(lit.theme.OUTER)
+    let name = string.from(sample.editions()[s.edition])
+    let what = sample.finding(s.edition)
+    let ops: List[
+        lit.theme.Op,
+    ] = [
+        Col,
+        W(wide),
+        PadXY(x: lit.theme.S3, y: lit.theme.S2),
+        AlignItems(AlignStretch),
+        Cursor(CursorPointer),
+    ]
+    ui_core.vnode.named(
+        ui_core.vnode.press_target(
+            ui.key(mut cx, "shown"),
+            lit.theme.with(lit.glass.glass_ops(th, Raised, corners), ops),
+            [Border(width: 1.0, color: th.sub)],
+            [Opacity(0.8)],
+            Some(Send(ShowApp(true))),
+            [
+                ui_core.vnode.row(
+                    [Gap(lit.theme.S1), AlignItems(AlignCenter)],
+                    [
+                        lit.theme.one_line(th, Name, lit.theme.BOLD, th.ink, name),
+                        lit.icon.show(lit.icon.ARROW, th.ink),
+                    ],
+                ),
+                lit.theme.one_line(th, Small, lit.theme.MEDIUM, th.ink, what),
+            ],
+        ),
+        "Open \(name). \(what)",
+    )
+}
+
+fn small(th: lit.theme.Theme, color: lit.theme.Color, words: String) -> ui.Element[model.Msg] {
+    lit.theme.text(th, Small, lit.theme.REGULAR, color, words)
+}
+
+fn work(mut cx: ui.Cx, th: lit.theme.Theme, s: model.State) -> ui.Element[model.Msg] {
+    let level = ui.group(mut cx, "work")
+    let mut files: List[ui.Element[model.Msg]] = list.new()
+    for f in sample.files() {
+        let copier: ui.Element[model.Msg] = lit.clipboard.show(
+            mut cx,
+            th,
+            "copy \(f.name)",
+            "Copy \(f.name)",
+            f.text,
+        )
+        list.push(
+            mut files,
+            ui_core.vnode.row(
+                [AlignItems(AlignCenter), JustifyContent(JustifyBetween)],
+                [
+                    lit.theme.one_line(th, Small, lit.theme.MEDIUM, th.ink, f.name),
+                    take copier,
+                ],
+            ),
+        )
+        list.push(mut files, lit.work.changes(mut cx, th, f.name, f.lines))
+    }
+    let changes = lit.work.show(
+        mut cx,
+        th,
+        "changes",
+        "Changes · diagnose, entry",
+        th.sub,
+        false,
+        take files,
+    )
+    let failed = lit.work.show(
+        mut cx,
+        th,
+        "failed",
+        "Failed · uncertain_photo_asks",
+        th.danger,
+        false,
+        [
+            small(th, th.ink, "Expected ask, received likely at 0.62"),
+            small(
+                th,
+                th.ink,
+                "The first version gave advice on a weak match. Below 0.7 it now asks a question.",
+            ),
+        ],
+    )
+    let tests = lit.work.show(
+        mut cx,
+        th,
+        "tests",
+        "Tests · 6 passed after 1 fix",
+        th.sub,
+        false,
+        [
+            take failed,
+            ui_core.vnode.row(
+                [Gap(lit.theme.S2), AlignItems(AlignCenter)],
+                [
+                    lit.icon.show(lit.icon.CHECK, th.good),
+                    small(th, th.good, "All 6 passed on the next run."),
+                ],
+            ),
+        ],
+    )
+    let inspect = lit.press.words(
+        mut cx,
+        th,
+        "inspect",
+        "Inspect edition 14",
+        Raised,
+        Some(
+            if th.touch {
+                model.ShowApp(true)
+            } else {
+                model.Fill(AppOnly)
+            },
+        ),
+    )
+    let live = if s.edition == 0 {
+        "Edition 14 live · 38 s · 6 tests passed · 1 retry"
+    } else {
+        "Edition 14 · 38 s · 6 tests passed · 1 retry"
+    }
+    let body = lit.work.panel(
+        th,
+        [
+            small(th, th.ink, live),
+            small(
+                th,
+                th.ink,
+                "Read 4 parts of Plant diary. Looked at 2 pages about leaf diseases.",
+            ),
+            take changes,
+            take tests,
+            ui_core.vnode.row([], [take inspect]),
+        ],
+    )
+    let out = lit.work.show(
+        mut cx,
+        th,
+        "edition",
+        "Edition 14 in 38 s. All 6 checks passed after a fix.",
+        th.sub,
+        false,
+        [take body],
+    )
+    ui.leave(mut cx, take level)
+    take out
+}

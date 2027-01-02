@@ -1,0 +1,472 @@
+// A list of places down the side of a window. Open it shows names, folded only marks.
+
+pub type Form: key + codec = Open | Folded
+
+// How wide the folded sidebar is.
+pub const FOLDED: f32 = 64.0
+
+// What a place is doing. `Asks` shows the small dot and `Working` a turning line.
+pub type State: key + codec = Quiet | Asks | Working
+
+pub type Place: codec {
+    // Stays the same while the place does; the messages carry it.
+    id: String,
+    name: String,
+    mark: tile.Inside,
+    color: theme.Tint,
+    state: State,
+    // The one that is shown now.
+    current: bool,
+}
+
+// A small button on a row, shown when the pointer or the focus is there.
+pub type Action: codec {
+    id: String,
+    // Read aloud, with the place's name after it.
+    label: String,
+    icon: u32,
+    // Whether it says what is shown now.
+    on: bool,
+}
+
+pub type Out: codec + shareable = Choose(id: String) | Act(id: String, action: String)
+
+// The panel itself: `top` and `foot` stay, and `body` scrolls between them.
+pub fn panel[M: codec + shareable](
+    mut cx: ui.Cx,
+    th: theme.Theme,
+    name: String,
+    form: Form,
+    width: f32,
+    take top: theme.View[M],
+    take body: List[theme.View[M]],
+    take foot: theme.View[M],
+) -> theme.View[M] {
+    let pad: f32 = if form == Folded {
+        theme.S2
+    } else {
+        theme.S3
+    }
+    // The scrolling part reaches a little past its content, for the dots and focus rings.
+    let inner = ui_core.vnode.col(
+        [AlignItems(AlignStretch), PadXY(x: theme.S1, y: theme.S1)],
+        take body,
+    )
+    ui_core.vnode.named(
+        ui_core.vnode.col(
+            [
+                W(width),
+                HPct(1.0),
+                Shrink(0.0),
+                Bg(th.soft),
+                PadEdges(ui_core.geom.Edges(top: 0.0, right: pad, bottom: theme.S3, left: pad)),
+                AlignItems(AlignStretch),
+                Clip,
+                SemRole(RoleGroup),
+            ],
+            [
+                take top,
+                ui_core.vnode.box_v(
+                    [HGrow(1.0), MinH(0.0), Shrink(1.0), AlignItems(AlignStretch)],
+                    [
+                        ui_core.vnode.scroll(
+                            ui.key(mut cx, name),
+                            [
+                                W(width - pad * 2.0 + theme.S2),
+                                HGrow(1.0),
+                                Offset(x: -theme.S1, y: -theme.S1),
+                            ],
+                            ui_core.vnode.SCROLL_KEEP,
+                            ui_core.vnode.SCROLL_KEEP,
+                            take inner,
+                        ),
+                    ],
+                ),
+                take foot,
+            ],
+        ),
+        string.from(name),
+    )
+}
+
+// Places as a grid of tiles without names: the ones always at hand.
+pub fn pins[M: codec + shareable](
+    mut cx: ui.Cx,
+    th: theme.Theme,
+    name: String,
+    form: Form,
+    width: f32,
+    places: List[Place],
+    send: fn(take Out) -> M nowait,
+) -> theme.View[M] {
+    let level = ui.group(mut cx, name)
+    let columns: u64 = if form == Folded {
+        1
+    } else {
+        4
+    }
+    let gap: f32 = if form == Folded {
+        theme.S1
+    } else {
+        theme.S2
+    }
+    let n: f32 = float.from_int(columns)
+    let w = (width - gap * (n - 1.0)) / n
+    let h: f32 = if form == Folded {
+        theme.row_height(th)
+    } else {
+        44.0
+    }
+    let mut lines: List[List[u64]] = list.new()
+    let mut current: u64 = 0
+    for i in 0u64 .. list.len(places) {
+        if i % columns == 0 {
+            list.push(mut lines, list.new())
+        }
+        let at = list.len(lines) - 1
+        list.push(mut lines[at], ui.key(mut cx, places[i].id))
+        if places[i].current {
+            current = at
+        }
+    }
+    let stop = keys.tab_stop(cx, lines, current)
+    let mut rows: List[theme.View[M]] = list.new()
+    for at in 0u64 .. list.len(lines) {
+        let mut row: List[theme.View[M]] = list.new()
+        for j in 0u64 .. list.len(lines[at]) {
+            let p = places[at * columns + j]
+            let mut ops: List[
+                theme.Op,
+            ] = [
+                W(w),
+                H(h),
+                Radius(theme.CORNER),
+                Cursor(CursorPointer),
+                SemPressed(p.current),
+                FocusRingGap(2.0),
+            ]
+            if at != stop || j != 0 && lines[at][j] != cx.focus {
+                list.push(mut ops, NoTabStop)
+            }
+            let mut inside: List[theme.View[M]] = [tile.show(th, p.color, p.mark, w, h)]
+            if p.current {
+                list.push(mut inside, outline(w, h, 2.0, th.ink))
+            }
+            if p.state == Asks {
+                list.push(mut inside, dot(th, w - 2.0, 2.0))
+            }
+            list.push(
+                mut row,
+                ui_core.vnode.named(
+                    ui_core.vnode.press_target(
+                        lines[at][j],
+                        ops,
+                        [Border(width: 1.0, color: th.sub)],
+                        [Opacity(0.8)],
+                        Some(Send(send(Choose(id: string.from(p.id))))),
+                        take inside,
+                    ),
+                    spoken(p),
+                ),
+            )
+        }
+        list.push(mut rows, ui_core.vnode.row([Gap(gap)], take row))
+    }
+    keys.arrow_keys(mut cx, "arrows", take lines, true)
+    ui.leave(mut cx, take level)
+    ui_core.vnode.named(
+        ui_core.vnode.col([Gap(gap), SemRole(RoleGroup)], take rows),
+        string.from(name),
+    )
+}
+
+// Places one under another, with their names and small buttons.
+pub fn rows[M: codec + shareable](
+    mut cx: ui.Cx,
+    th: theme.Theme,
+    name: String,
+    form: Form,
+    width: f32,
+    places: List[Place],
+    actions: fn(Place) -> List[Action] nowait,
+    send: fn(take Out) -> M nowait,
+) -> theme.View[M] {
+    let level = ui.group(mut cx, name)
+    let side = theme.row_height(th)
+    let mut boxes: List[u64] = list.new()
+    let mut lines: List[List[u64]] = list.new()
+    let mut all: List[List[Action]] = list.new()
+    let mut current: u64 = 0
+    for i in 0u64 .. list.len(places) {
+        let p = places[i]
+        let here: List[Action] = if form == Folded {
+            []
+        } else {
+            actions(p)
+        }
+        let mut line: List[u64] = [ui.key(mut cx, p.id)]
+        for a in here {
+            list.push(mut line, ui.key(mut cx, "\(p.id) \(a.id)"))
+        }
+        list.push(mut boxes, ui.key(mut cx, "\(p.id) row"))
+        list.push(mut lines, take line)
+        list.push(mut all, take here)
+        if p.current {
+            current = i
+        }
+    }
+    let over = keys.near(mut cx, "near", boxes)
+    let stop = keys.tab_stop(cx, lines, current)
+    let mut out: List[theme.View[M]] = list.new()
+    for i in 0u64 .. list.len(places) {
+        let p = places[i]
+        let lit = over == Some(i)
+        let mut focused = false
+        for key in lines[i] {
+            if key == cx.focus {
+                focused = true
+            }
+        }
+        let show_all = form == Open && (lit || focused || p.current || th.touch)
+        let fill = if lit {
+            th.hover
+        } else if p.current {
+            th.raised
+        } else {
+            ui_core.geom.transparent()
+        }
+        let skip = i != stop
+        let mut parts: List[theme.View[M]] = [
+            main(
+                th,
+                p,
+                lines[i][0],
+                form,
+                width,
+                skip,
+                show_all,
+                send(Choose(id: string.from(p.id))),
+            ),
+        ]
+        if show_all {
+            for j in 0u64 .. list.len(all[i]) {
+                let a = all[i][j]
+                let mut ops: List[
+                    theme.Op,
+                ] = [W(side), JustifyContent(JustifyCenter), Shrink(0.0), FocusRingInset]
+                if a.on {
+                    list.push(mut ops, Bg(th.press))
+                    list.push(mut ops, SemPressed(true))
+                }
+                if skip {
+                    list.push(mut ops, NoTabStop)
+                }
+                list.push(
+                    mut parts,
+                    press.target(
+                        th,
+                        lines[i][j + 1],
+                        "\(a.label) \(p.name)",
+                        Clear,
+                        ops,
+                        Some(send(Act(id: string.from(p.id), action: string.from(a.id)))),
+                        [icon.show(a.icon, th.ink)],
+                    ),
+                )
+            }
+        }
+        list.push(
+            mut out,
+            ui_core.vnode.keyed_box(
+                boxes[i],
+                [Row, H(side), Radius(theme.CORNER), Bg(fill), AlignItems(AlignStretch)],
+                take parts,
+            ),
+        )
+    }
+    keys.arrow_keys(mut cx, "arrows", take lines, false)
+    ui.leave(mut cx, take level)
+    ui_core.vnode.named(
+        ui_core.vnode.col([AlignItems(AlignStretch), SemRole(RoleGroup)], take out),
+        string.from(name),
+    )
+}
+
+fn main[M](
+    th: theme.Theme,
+    p: Place,
+    key: u64,
+    form: Form,
+    width: f32,
+    skip: bool,
+    busy_end: bool,
+    take on: M,
+) -> theme.View[M] {
+    let mut mark: List[
+        theme.View[M],
+    ] = if p.state == Working && p.current {
+        [
+            ui_core.vnode.box_v(
+                [W(tile.MARK), H(tile.MARK), Pad(theme.S1), Radius(theme.CORNER), Bg(p.color.face)],
+                [turning(p.color.deep, 16.0)],
+            ),
+        ]
+    } else {
+        [tile.show(th, p.color, p.mark, tile.MARK, tile.MARK)]
+    }
+    if p.state == Asks {
+        list.push(mut mark, dot(th, tile.MARK - 2.0, 2.0))
+    }
+    let mut inside: List[
+        theme.View[M],
+    ] = [ui_core.vnode.box_v([W(tile.MARK), H(tile.MARK), Shrink(0.0)], take mark)]
+    if form == Open {
+        let face = if p.current {
+            theme.BOLD
+        } else {
+            theme.MEDIUM
+        }
+        list.push(mut inside, theme.one_line(th, Read, face, th.ink, p.name))
+        if p.state == Working && !busy_end {
+            list.push(mut inside, ui_core.vnode.box_v([WGrow(1.0)], []))
+            list.push(mut inside, turning(th.sub, icon.SIZE))
+        }
+    }
+    let mut ops: List[
+        theme.Op,
+    ] = [
+        Row,
+        WGrow(1.0),
+        MinW(0.0),
+        Shrink(1.0),
+        PadXY(x: theme.S2, y: 0.0),
+        Gap(theme.S2),
+        AlignItems(AlignCenter),
+        Radius(theme.CORNER),
+        Cursor(CursorPointer),
+        SemPressed(p.current),
+        FocusRingInset,
+    ]
+    if form == Folded {
+        ops = [
+            Row,
+            W(width),
+            AlignItems(AlignCenter),
+            JustifyContent(JustifyCenter),
+            Radius(theme.CORNER),
+            Cursor(CursorPointer),
+            SemPressed(p.current),
+            FocusRingInset,
+        ]
+    }
+    if skip {
+        list.push(mut ops, NoTabStop)
+    }
+    ui_core.vnode.named(
+        ui_core.vnode.press_target(
+            key,
+            ops,
+            [],
+            [Bg(th.press)],
+            Some(Send(take on)),
+            take inside,
+        ),
+        spoken(p),
+    )
+}
+
+// One more line in the same shape: an icon and words, and a quiet note at the end.
+pub fn item[M: codec + shareable](
+    mut cx: ui.Cx,
+    th: theme.Theme,
+    name: String,
+    form: Form,
+    label: String,
+    mark: u32,
+    note: String,
+    take on: M,
+) -> theme.View[M] {
+    let mut inside: List[theme.View[M]] = [icon.show(mark, th.ink)]
+    let right = if string.is_empty(note) {
+        theme.S1
+    } else {
+        theme.S2
+    }
+    let mut ops: List[
+        theme.Op,
+    ] = [
+        PadEdges(ui_core.geom.Edges(top: 0.0, right: right, bottom: 0.0, left: theme.S2)),
+        Gap(theme.S3),
+        FocusRingInset,
+    ]
+    if form == Folded {
+        ops = [JustifyContent(JustifyCenter), FocusRingInset]
+    } else {
+        list.push(mut inside, theme.one_line(th, Read, theme.MEDIUM, th.ink, label))
+        if !string.is_empty(note) {
+            list.push(mut inside, ui_core.vnode.box_v([WGrow(1.0)], []))
+            list.push(mut inside, theme.one_line(th, Small, theme.REGULAR, th.sub, note))
+        }
+    }
+    press.target(th, ui.key(mut cx, name), label, Clear, ops, Some(take on), take inside)
+}
+
+fn spoken(p: Place) -> String {
+    match p.state {
+        Quiet => string.from(p.name),
+        Asks => "\(p.name), has a question",
+        Working => "\(p.name), working",
+    }
+}
+
+// The small mark of something that waits. Its middle is at `x`, `y` of what it is put in.
+pub fn dot[M](th: theme.Theme, x: f32, y: f32) -> theme.View[M] {
+    theme.over(
+        x - 6.0,
+        y - 6.0,
+        ui_core.vnode.box_v(
+            [W(12.0), H(12.0), Pad(2.0), Radius(6.0), Bg(th.soft)],
+            [ui_core.vnode.box_v([W(8.0), H(8.0), Radius(4.0), Bg(th.waiting)], [])],
+        ),
+    )
+}
+
+// Three quarters of a ring: something is at work.
+pub fn turning[M](color: theme.Color, size: f32) -> theme.View[M] {
+    ui_core.vnode.box_v(
+        [
+            W(size),
+            H(size),
+            Pad(size * 0.08),
+            Shrink(0.0),
+            SemHidden,
+        ],
+        [
+            ui_core.vnode.box_v(
+                [
+                    W(size * 0.84),
+                    H(size * 0.84),
+                    Arc(from: 0.0, sweep: 0.75, width: size * 0.065, color),
+                ],
+                [],
+            ),
+        ],
+    )
+}
+
+fn outline[M](w: f32, h: f32, gap: f32, color: theme.Color) -> theme.View[M] {
+    let out = gap + 2.0
+    theme.over(
+        -out,
+        -out,
+        ui_core.vnode.box_v(
+            [
+                W(w + out * 2.0),
+                H(h + out * 2.0),
+                Radius(theme.CORNER + out),
+                Border(width: 2.0, color),
+            ],
+            [],
+        ),
+    )
+}

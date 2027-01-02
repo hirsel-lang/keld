@@ -1,0 +1,109 @@
+// One turn of a conversation.
+
+// What the reader wrote, on the right. `picture` is the id of an image, if they sent one.
+pub fn mine[M](
+    th: theme.Theme,
+    words: String,
+    picture: Option[u32],
+    widest: f32,
+) -> theme.View[M] {
+    let (pad_x, pad_y) = if th.touch {
+        (theme.S3, theme.S2)
+    } else {
+        (theme.S4, if option.is_some(picture) {
+            theme.S2
+        } else {
+            theme.S3
+        })
+    }
+    let (_, line) = theme.size_of(th, Read)
+    let mut inside: List[
+        theme.View[M],
+    ] = [
+        ui_core.vnode.text_v(
+            string.from(words),
+            theme.with(
+                theme.type_ops(th, Read, theme.REGULAR, th.ink),
+                [LineHeight(line + looser(th)), Shrink(1.0), MinW(0.0)],
+            ),
+        ),
+    ]
+    if let Some(image) = picture {
+        let w: f32 = if th.touch {
+            64.0
+        } else {
+            72.0
+        }
+        list.push(
+            mut inside,
+            ui_core.vnode.named(
+                ui_core.vnode.image(0, image, [W(w), H(56.0), Radius(theme.CORNER), Shrink(0.0)]),
+                "Photo",
+            ),
+        )
+    }
+    ui_core.vnode.row(
+        [JustifyContent(JustifyEnd)],
+        [
+            ui_core.vnode.row(
+                [
+                    PadXY(x: pad_x, y: pad_y),
+                    Gap(theme.S3),
+                    AlignItems(AlignCenter),
+                    Radius(theme.OUTER),
+                    Bg(th.bubble),
+                    MaxW(widest),
+                    Shrink(1.0),
+                ],
+                take inside,
+            ),
+        ],
+    )
+}
+
+// What came back, as Markdown across the column. Keep `words` in the app's state and push
+// each new piece to it: text that is already there is not laid out again.
+pub fn theirs[M: codec + shareable](
+    mut cx: ui.Cx,
+    th: theme.Theme,
+    name: String,
+    words: ui_widgets.md_stream.Stream,
+) -> theme.View[M] {
+    let key = ui.key(mut cx, name)
+    let look = prose(cx, th)
+    ui_widgets.md_view.doc_view(mut cx.regions, look, key, words.doc, [])
+}
+
+// Light words on a dark page read better with a little more room between lines.
+fn looser(th: theme.Theme) -> f32 noalloc {
+    if !th.night {
+        0.0
+    } else if th.touch {
+        1.0
+    } else {
+        2.0
+    }
+}
+
+// Hirsel UI's Markdown in Lit's type.
+pub fn prose(cx: ui.Cx, th: theme.Theme) -> ui_widgets.md_view.Look {
+    let mut look = ui_widgets.md_view.look_for(cx.theme, theme.BOLD, 0)
+    let (size, line) = theme.size_of(th, Read)
+    let (big, big_line) = theme.size_of(th, Section)
+    let (mid, mid_line) = theme.size_of(th, Name)
+    look.text = th.ink
+    look.muted = th.app.deep
+    look.accent = th.app.deep
+    look.raised = th.soft
+    look.sizes.size = size
+    look.sizes.line_h = line + looser(th)
+    look.sizes.gap = theme.S3
+    look.sizes.h1 = big
+    look.sizes.h1_line = big_line
+    look.sizes.h2 = mid
+    look.sizes.h2_line = mid_line
+    look.sizes.h3 = mid
+    look.sizes.h3_line = mid_line
+    look.sizes.item_gap = 0.0
+    look
+}

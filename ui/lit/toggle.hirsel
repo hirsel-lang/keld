@@ -1,0 +1,71 @@
+// A switch: on or off, at once. Hirsel UI's toggle does the work.
+
+const KIND: String = "lit.switch"
+
+// Registered once per window. `send` gets the switch's name and its new value.
+pub fn bind[M: codec + shareable](send: fn(String, take bool) -> M nowait) -> ui.Definition[M] {
+    ui.bind(ui.toggle.setting(KIND), send)
+}
+
+pub fn show[M: codec + shareable](
+    mut cx: ui.Cx,
+    th: theme.Theme,
+    name: String,
+    label: String,
+    on: bool,
+) -> theme.View[M] {
+    let (id, _) = control.mount(mut cx, name, ui.toggle.setting(KIND), on)
+    let at = std.float.clamp(
+        ui.spring(
+            mut cx,
+            id,
+            if on {
+                1.0
+            } else {
+                0.0
+            },
+        ),
+        0.0f32,
+        1.0f32,
+    )
+    let track = ui_widgets.palette.mix_oklab(th.sub, th.app.deep, at)
+    ui_core.vnode.named(
+        ui_core.vnode.press_target(
+            id,
+            [
+                Row,
+                MinH(theme.row_height(th)),
+                Gap(theme.S3),
+                PadXY(x: theme.S2, y: 0.0),
+                AlignItems(AlignCenter),
+                JustifyContent(JustifyBetween),
+                Radius(theme.CORNER),
+                Cursor(CursorPointer),
+                SemRole(RoleSwitch),
+                SemChecked(on),
+            ],
+            [Bg(th.hover)],
+            [Bg(th.press)],
+            Some(Invoke(id)),
+            [
+                theme.one_line(th, Read, theme.MEDIUM, th.ink, label),
+                ui_core.vnode.row(
+                    [
+                        W(36.0),
+                        H(20.0),
+                        Pad(2.0),
+                        Radius(10.0),
+                        Bg(track),
+                        Shrink(0.0),
+                        SemHidden,
+                    ],
+                    [
+                        ui_core.vnode.box_v([W(at * 16.0), H(1.0)], []),
+                        ui_core.vnode.box_v([W(16.0), H(16.0), Radius(8.0), Bg(th.paper)], []),
+                    ],
+                ),
+            ],
+        ),
+        string.from(label),
+    )
+}

@@ -1,0 +1,222 @@
+// Keld's window: a sidebar, and the chat of an app beside the app itself. It only draws
+// what is in `model.State` and answers with `model.Msg`, so any host can run it.
+
+pub fn program() -> ui.Program[model.State, model.Msg] {
+    ui.Program(
+        init: model.start,
+        update: model.update,
+        view: screen,
+        widgets: lit.setup.widgets(
+            fn(name: String, take text: String) -> model.Msg {
+                Typed(name: string.from(name), text: take text)
+            },
+            fn(name: String, take on: bool) -> model.Msg {
+                Switched(name: string.from(name), on)
+            },
+            fn(name: String, take to: ui.slider.Out) -> model.Msg {
+                Sized(name: string.from(name), to: take to)
+            },
+            fn(name: String, take _: ()) -> model.Msg {
+                Shortcut(string.from(name))
+            },
+            fn(name: String, take at: u32) -> model.Msg {
+                Picked(name: string.from(name), at)
+            },
+        ),
+    )
+}
+
+// The files a host hands over when the window opens, each with the name it has on disk:
+// the four fonts, then the sample pictures.
+pub fn fonts() -> List[String] {
+    [
+    "Geist-Regular.ttf",
+    "Geist-Medium.ttf",
+    "Geist-Bold.ttf",
+    "Geist-Title.ttf",
+    ]
+}
+
+pub fn pictures() -> List[String] {
+    sample.pictures()
+}
+
+// Adds the icons of the sample apps. Lit adds its own.
+pub fn install(mut root: ui.Root[model.Msg]) {
+    lit.icon.install(mut root.fonts.outlines)
+    for (id, path) in sample.icons() {
+        lit.icon.register(mut root.fonts.outlines, id, path)
+    }
+}
+
+// Up to this width the window is a phone's.
+const PHONE: f32 = 740.0
+
+// What the chat and the app need to stand beside each other.
+const BOTH: f32 = 1000.0
+
+fn screen(mut cx: ui.Cx, s: model.State) -> ui.Element[model.Msg] {
+    let w = cx.limits.width
+    let h = cx.limits.height
+    let phone = float.le(w, PHONE)
+    let here = model.app_of(s, s.here)
+    let hue: f32 = if let Some(at) = here {
+        s.apps[at].hue
+    } else {
+        260.0
+    }
+    let mut th = if s.night {
+        lit.theme.night(hue)
+    } else {
+        lit.theme.light(hue)
+    }
+    if let Some(at) = here {
+        th.app = lit.theme.tint_of(th, hue, s.apps[at].strength)
+    }
+    th.touch = phone
+    th.text_scale = cx.theme.text_scale
+    lit.setup.begin(mut cx, th)
+    shortcuts(mut cx, s, phone)
+    if phone && s.menu {
+        let page = side.show(mut cx, th, s, Open, w, true)
+        return frame(th, w, h, [take page])
+    }
+    let has_app = s.here == sample.PLANT
+    if has_app && s.full == AppOnly {
+        let app = plant.show(mut cx, th, s, w, true)
+        return frame(th, w, h, [take app])
+    }
+    let mut parts: List[ui.Element[model.Msg]] = list.new()
+    let mut room = w
+    let mut lead: Option[ui.Element[model.Msg]] = None
+    if phone {
+        lead = Some(opener(mut cx, th, s))
+    } else if s.full == Shared {
+        if s.side == Hidden {
+            lead = Some(opener(mut cx, th, s))
+        } else if s.side == Folded || s.icons_only {
+            list.push(
+                mut parts,
+                side.show(mut cx, th, s, Folded, lit.sidebar.FOLDED, false),
+            )
+            list.push(mut parts, ui_core.vnode.box_v([W(1.0), H(h), Bg(th.line)], []))
+            room = w - lit.sidebar.FOLDED - 1.0
+        } else {
+            let (now, take edge): (
+                f32,
+                ui.Element[model.Msg],
+            ) = lit.panes.edge(
+                mut cx,
+                th,
+                model.SIDE,
+                "Width of the sidebar",
+                s.side_width,
+                184.0,
+                340.0,
+                h,
+            )
+            list.push(mut parts, side.show(mut cx, th, s, Open, now - 1.0, false))
+            list.push(mut parts, take edge)
+            room = w - now
+        }
+    }
+    let Some(at) = here else {
+        list.push(mut parts, pages.show(mut cx, th, s, room, take lead))
+        return frame(th, w, h, take parts)
+    }
+    let a = s.apps[at]
+    let single = !has_app || s.full == ChatOnly || float.le(room, BOTH)
+    if has_app && single && s.app_first && s.full == Shared {
+        list.push(mut parts, plant.show(mut cx, th, s, room, true))
+    } else if single {
+        list.push(mut parts, chat.show(mut cx, th, s, a, room, true, take lead))
+    } else {
+        list.push(
+            mut parts,
+            lit.panes.beside(
+                mut cx,
+                th,
+                "chat and app",
+                "Width of the chat",
+                room,
+                0.59,
+                (420.0, 360.0),
+                fn(mut cx: ui.Cx, w: f32) -> ui.Element[model.Msg] {
+                    chat.show(mut cx, th, s, a, w, false, replace(mut lead, None))
+                },
+                fn(mut cx: ui.Cx, w: f32) -> ui.Element[model.Msg] {
+                    plant.show(mut cx, th, s, w, false)
+                },
+            ),
+        )
+    }
+    frame(th, w, h, take parts)
+}
+
+fn frame(
+    th: lit.theme.Theme,
+    w: f32,
+    h: f32,
+    take parts: List[ui.Element[model.Msg]],
+) -> ui.Element[model.Msg] {
+    ui_core.vnode.row([W(w), H(h), Bg(th.paper), AlignItems(AlignStretch), Clip], take parts)
+}
+
+// The button that brings the sidebar back. Its dot says that another app waits.
+fn opener(mut cx: ui.Cx, th: lit.theme.Theme, s: model.State) -> ui.Element[model.Msg] {
+    let mut waits = false
+    for a in s.apps {
+        if a.id != s.here && model.asks(s, a.id) {
+            waits = true
+        }
+    }
+    let side = lit.theme.row_height(th)
+    let mut inside: List[
+        ui.Element[model.Msg],
+    ] = [lit.icon.show(lit.icon.SIDEBAR, th.ink)]
+    if waits {
+        // On the corner of the icon, which stands in the middle.
+        list.push(mut inside, lit.sidebar.dot(th, side * 0.5 + 10.0, side * 0.5 - 10.0))
+    }
+    lit.press.target(
+        th,
+        ui.key(mut cx, "opener"),
+        if waits {
+            "Open the sidebar. An app has a question"
+        } else {
+            "Open the sidebar"
+        },
+        Clear,
+        [W(side), JustifyContent(JustifyCenter), Shrink(0.0)],
+        Some(
+            if th.touch {
+                Menu(true)
+            } else {
+                NextSide
+            },
+        ),
+        take inside,
+    )
+}
+
+fn shortcuts(mut cx: ui.Cx, s: model.State, phone: bool) {
+    let ctrl = ui_core.root.MOD_CTRL
+    let alt = ui_core.root.MOD_ALT
+    let shift = ui_core.root.MOD_SHIFT
+    let enter = ui_core.root.KEY_ENTER
+    lit.keys.shortcut(mut cx, "find", lit.keys.Chord(code: 75, mods: ctrl))
+    lit.keys.shortcut(mut cx, "sidebar", lit.keys.Chord(code: 66, mods: ctrl))
+    lit.keys.shortcut(mut cx, "icons", lit.keys.Chord(code: 66, mods: alt))
+    lit.keys.shortcut(mut cx, "write", lit.keys.Chord(code: 77, mods: alt))
+    lit.keys.shortcut(mut cx, "chat", lit.keys.Chord(code: enter, mods: alt | shift))
+    if s.here == sample.PLANT {
+        lit.keys.shortcut(mut cx, "app", lit.keys.Chord(code: enter, mods: alt))
+    }
+    if option.is_some(s.find) || s.full != Shared || phone && s.menu {
+        lit.keys.shortcut(
+            mut cx,
+            "escape",
+            lit.keys.Chord(code: ui_core.root.KEY_ESCAPE, mods: 0),
+        )
+    }
+}

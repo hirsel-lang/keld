@@ -1,0 +1,43 @@
+// The one place that knows how glass is drawn: a vertical blend of two colours.
+// When Hirsel UI can blend at an angle through several colours, change it here.
+
+// `Flush` is set into a panel and has an outline, like a tile. `Raised` stands over the
+// page on its shadow, like a card.
+pub type Lift: key = Flush | Raised
+
+pub fn surface[M](
+    th: theme.Theme,
+    lift: Lift,
+    radii: ui_core.geom.Corners,
+    ops: List[theme.Op],
+    take children: List[theme.View[M]],
+) -> theme.View[M] {
+    ui_core.vnode.box_v(theme.with(glass_ops(th, lift, radii), ops), take children)
+}
+
+// The glass as style, for a node that is already a button or a row.
+pub fn glass_ops(th: theme.Theme, lift: Lift, radii: ui_core.geom.Corners) -> List[theme.Op] {
+    let blend = fill.blend(th.glass_top, th.glass_bottom)
+    if lift == Flush {
+        return [blend, Border(width: 1.0, color: th.under), Radii(radii)]
+    }
+    // A clear border keeps the text still when a pointed-at card gains a line.
+    let clear = ui_core.geom.rgba_u8(0, 0, 0, 0)
+    [
+        blend,
+        Border(width: 1.0, color: clear),
+        Radii(radii),
+        Shadow(blur: 6.0, dy: 3.0, color: th.drop),
+    ]
+}
+
+// The bright upper edge, to put inside a surface `width` points wide.
+pub fn cut[M](th: theme.Theme, width: f32, radii: ui_core.geom.Corners) -> theme.View[M] {
+    let left = std.float.max_f32(radii.tl * 0.5, 1.0)
+    let right = std.float.max_f32(radii.tr * 0.5, 1.0)
+    theme.over(
+        left,
+        0.0,
+        ui_core.vnode.box_v([W(width - left - right), H(1.5), Bg(th.cut), Radius(0.75)], []),
+    )
+}

@@ -1,0 +1,47 @@
+// Keld's window as a web page. `index.html` loads it.
+
+pub type Window { browser: platform.runner.Browser[window.model.State, window.model.Msg] }
+
+pub fn open(width: f32, height: f32, scale: f32) -> Window {
+    let mut w = Window(
+        browser: platform.runner.open(window.program(), "Keld", width, height, scale),
+    )
+    window.install(mut w.browser.session.root)
+    w
+}
+
+// Starts at night. Before the first `step`.
+pub fn at_night(mut w: Window) {
+    w.browser.session.state.night = true
+    w.browser.session.changed = true
+}
+
+pub fn stage_font_chunk(mut w: Window, chunk: Bytes) -> u64 {
+    platform.protocol.stage_font_chunk(mut w.browser.host, chunk)
+}
+
+// The page hands over the files of `window.fonts` and then those of `window.pictures`, in
+// order. 0 says the file could not be read.
+pub fn commit_font(mut w: Window, slot: u32) -> u32 {
+    let raw = platform.protocol.take_staged_font(mut w.browser.host)
+    w.browser.session.changed = true
+    if int.widen(slot) < list.len(window.fonts()) {
+        match ui_text.text.register_ttf(mut w.browser.session.root.fonts, take raw) {
+            Ok(id) => id,
+            Error(_) => 0,
+        }
+    } else {
+        match ui_core.image.register_png(mut w.browser.session.root.images, raw) {
+            Ok(id) => id,
+            Error(_) => 0,
+        }
+    }
+}
+
+pub fn step(
+    mut w: Window,
+    take events: List[platform.protocol.WebEvent],
+    now_ms: f64,
+) -> platform.protocol.WebFrame {
+    platform.runner.step(mut w.browser, window.program(), take events, now_ms)
+}

@@ -1,0 +1,116 @@
+// hirsel.lock: written by hirsel; do not edit.
+pkg_v1.Lock(
+    packages: [
+        ("hirsel.ai/spatial_rtree@0", LockRow(
+            kind: Published(
+                version: "0.1.0",
+                root: "sha256:582fa61c615e5f7e15e9b4ecbb1d49fe4ee2c9df3530d3d30a8243477033d17c",
+                source: Via("hirsel.ai/ui_widgets@0"),
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/ui_app@0", LockRow(
+            kind: Published(
+                version: "0.1.0",
+                root: "sha256:828096c74dd95e708673e4af774e114d87b7a7fffe4d597adde943acac90942e",
+                source: Git(url: "https://github.com/hirsel-lang/ui", rev: "3c58865247d97e6c88d9d024e052883740a63deb", dir: Some("ui_app")),
+            ),
+            edges: ["hirsel.ai/ui_core@0", "hirsel.ai/ui_text@0", "hirsel.ai/ui_widgets@0", "std@1"],
+        )),
+        ("hirsel.ai/ui_core@0", LockRow(
+            kind: Published(
+                version: "0.1.0",
+                root: "sha256:59c6c147cc16e85494908b969c70153b4b738d4f030ef89b68f10e69117f2aa1",
+                source: Via("hirsel.ai/ui_app@0"),
+            ),
+            edges: ["hirsel.ai/ui_edit@0", "hirsel.ai/ui_text@0", "std@1"],
+        )),
+        ("hirsel.ai/ui_edit@0", LockRow(
+            kind: Published(
+                version: "0.1.0",
+                root: "sha256:159e9409295e7d20d601307e71b43be1f729a714a07fa2e414a804cdcba5519d",
+                source: Via("hirsel.ai/ui_core@0"),
+            ),
+            edges: ["hirsel.ai/ui_text@0", "std@1"],
+        )),
+        ("hirsel.ai/ui_host_linux@0", LockRow(
+            kind: Published(
+                version: "0.1.0",
+                root: "sha256:0ee5680953c2975b865741a63d308ef155a9b4083c2b2ec788a79f563ca7f7b0",
+                source: Git(url: "https://github.com/hirsel-lang/ui", rev: "3c58865247d97e6c88d9d024e052883740a63deb", dir: Some("ui_host_linux")),
+            ),
+            edges: ["hirsel.ai/ui_app@0", "hirsel.ai/ui_core@0", "hirsel.ai/ui_text@0", "std@1"],
+        )),
+        ("hirsel.ai/ui_host_web@0", LockRow(
+            kind: Published(
+                version: "0.1.1",
+                root: "sha256:adae4df73d81af48929edd1cca2ae80b54a5203cb2d666e89c9efcbbd58907e1",
+                source: Git(url: "https://github.com/hirsel-lang/ui", rev: "3c58865247d97e6c88d9d024e052883740a63deb", dir: Some("ui_host_web")),
+            ),
+            edges: ["hirsel.ai/ui_app@0", "hirsel.ai/ui_core@0", "hirsel.ai/ui_text@0", "std@1"],
+        )),
+        ("hirsel.ai/ui_test@0", LockRow(
+            kind: Published(
+                version: "0.1.0",
+                root: "sha256:b31967208015ac3c560962c860efe0222fb460a78686db5d573d48dddd17c4dc",
+                source: Store,
+            ),
+            edges: ["hirsel.ai/ui_core@0", "hirsel.ai/ui_text@0", "std@1"],
+        )),
+        ("hirsel.ai/ui_text@0", LockRow(
+            kind: Published(
+                version: "0.1.0",
+                root: "sha256:d72c94351033300a408815269ccd660faf516e69b8786fd268f4e49d55cc757b",
+                source: Via("hirsel.ai/ui_app@0"),
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/ui_widgets@0", LockRow(
+            kind: Published(
+                version: "0.1.1",
+                root: "sha256:f5ec60299545b1da0c4936615029604c76c4bae011b7835c05670120c03de8f7",
+                source: Via("hirsel.ai/ui_app@0"),
+            ),
+            edges: ["hirsel.ai/spatial_rtree@0", "hirsel.ai/ui_core@0", "hirsel.ai/ui_edit@0", "hirsel.ai/ui_text@0", "std@1"],
+        )),
+        ("local/lit@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "lit",
+            ),
+            edges: ["hirsel.ai/ui_app@0", "hirsel.ai/ui_core@0", "hirsel.ai/ui_text@0", "hirsel.ai/ui_widgets@0", "std@1"],
+        )),
+        ("local/window@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "window",
+            ),
+            edges: ["hirsel.ai/ui_app@0", "hirsel.ai/ui_core@0", "hirsel.ai/ui_widgets@0", "local/lit@0", "std@1"],
+        )),
+        ("local/window_linux@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "window/linux",
+            ),
+            edges: ["hirsel.ai/ui_app@0", "hirsel.ai/ui_core@0", "hirsel.ai/ui_host_linux@0", "hirsel.ai/ui_text@0", "local/lit@0", "local/window@0", "std@1"],
+        )),
+        ("local/window_picture@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "window/picture",
+            ),
+            edges: ["hirsel.ai/ui_app@0", "hirsel.ai/ui_core@0", "hirsel.ai/ui_test@0", "hirsel.ai/ui_text@0", "local/lit@0", "local/window@0", "std@1"],
+        )),
+        ("local/window_web@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "window/web",
+            ),
+            edges: ["hirsel.ai/ui_app@0", "hirsel.ai/ui_core@0", "hirsel.ai/ui_host_web@0", "hirsel.ai/ui_text@0", "local/window@0", "std@1"],
+        )),
+        ("std@1", LockRow(
+            kind: Toolchain,
+            edges: [],
+        )),
+    ],
+)

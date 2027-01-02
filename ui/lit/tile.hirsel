@@ -1,0 +1,50 @@
+// A glass tile: an app's mark in a list, or a larger one that shows a value or a picture.
+
+// What a tile holds. `Progress` adds a step at `at`, from 0 to 1. `Picture` is the id
+// of an image in the window.
+pub type Inside: codec = Icon(u32) | Progress(icon: u32, at: f32) | Picture(u32)
+
+// The side of a mark in a row, in points.
+pub const MARK: f32 = 24.0
+
+// The tile itself. It is drawing only: put it in a button or a row that has a name.
+pub fn show[M](
+    th: theme.Theme,
+    t: theme.Tint,
+    inside: Inside,
+    w: f32,
+    h: f32,
+) -> theme.View[M] {
+    let corners = ui_core.geom.corners_all(theme.CORNER)
+    if let Picture(id) = inside {
+        return ui_core.vnode.box_v(
+            [W(w), H(h), Radius(theme.CORNER), Clip, NoPointer, SemHidden],
+            [cover(id, w, h)],
+        )
+    }
+    let mut parts: List[theme.View[M]] = list.new()
+    let mut mark: u32 = 0
+    if let Progress(icon, at) = inside {
+        mark = icon
+        list.push(mut parts, theme.over(0.0, 0.0, step.show(th, t, w, h, at, Bright, theme.CORNER)))
+    }
+    if let Icon(icon) = inside {
+        mark = icon
+    }
+    list.push(
+        mut parts,
+        theme.over((w - icon.SIZE) * 0.5, (h - icon.SIZE) * 0.5, icon.show(mark, t.deep)),
+    )
+    list.push(mut parts, glass.cut(th, w, corners))
+    glass.surface(
+        th,
+        Flush,
+        corners,
+        [W(w), H(h), Clip, NoPointer, SemHidden],
+        take parts,
+    )
+}
+
+fn cover[M](id: u32, w: f32, h: f32) -> theme.View[M] {
+    ui_core.vnode.image(0, id, [W(w), H(h)])
+}

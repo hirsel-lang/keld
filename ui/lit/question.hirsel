@@ -1,0 +1,104 @@
+// A question that waits for an answer. Yellow is for this and nothing else, and it goes
+// when the question is answered.
+
+// `answer` makes the message for a choice, by its place in `choices`.
+pub fn show[M: codec + shareable](
+    mut cx: ui.Cx,
+    th: theme.Theme,
+    name: String,
+    words: String,
+    choices: List[String],
+    chosen: Option[u64],
+    answer: scoped fn(u64) -> M nowait,
+) -> theme.View[M] {
+    let level = ui.group(mut cx, name)
+    let open = option.is_none(chosen)
+    let glow_key = ui.key(mut cx, "glow")
+    let glow = ui.spring(
+        mut cx,
+        glow_key,
+        if open {
+            1.0
+        } else {
+            0.0
+        },
+    )
+    let on = std.float.clamp(glow, 0.0f32, 1.0f32)
+    let mut answers: List[theme.View[M]] = list.new()
+    for i in 0u64 .. list.len(choices) {
+        let picked = chosen == Some(i)
+        let tone: press.Tone = if picked {
+            Ink
+        } else {
+            Raised
+        }
+        let ink = press.ink_of(th, tone)
+        let mut inside: List[theme.View[M]] = list.new()
+        if picked {
+            list.push(mut inside, icon.show(icon.CHECK, ink))
+        }
+        list.push(mut inside, theme.one_line(th, Read, theme.MEDIUM, ink, choices[i]))
+        let mut ops: List[
+            theme.Op,
+        ] = [
+            FlexGrow(1.0),
+            FlexBasis(0.0),
+            MinW(0.0),
+            Gap(theme.S2),
+            JustifyContent(JustifyCenter),
+            SemPressed(picked),
+        ]
+        if th.touch {
+            ops = [WGrow(1.0), Gap(theme.S2), JustifyContent(JustifyCenter), SemPressed(picked)]
+        }
+        list.push(
+            mut answers,
+            press.target(
+                th,
+                ui.key(mut cx, "answer \(i)"),
+                choices[i],
+                tone,
+                ops,
+                Some(answer(i)),
+                take inside,
+            ),
+        )
+    }
+    ui.leave(mut cx, take level)
+    let (pad, gap): (f32, f32) = if th.touch {
+        (theme.S3, theme.S2)
+    } else {
+        (theme.S4, theme.S3)
+    }
+    let bottom = theme.mix(th.soft, th.question, on)
+    let ink = if open {
+        th.on_question
+    } else {
+        th.ink
+    }
+    ui_core.vnode.named(
+        ui_core.vnode.col(
+            [
+                Pad(pad),
+                Gap(gap),
+                Radius(theme.OUTER),
+                AlignItems(AlignStretch),
+                fill.blend(theme.mix(th.soft, th.question_top, on), bottom),
+                Border(
+                    width: 1.0,
+                    color: ui_core.geom.color_scale_alpha(th.question_line, on),
+                ),
+                SemRole(RoleGroup),
+            ],
+            [
+                theme.text(th, Read, theme.MEDIUM, ink, words),
+                if th.touch {
+                    ui_core.vnode.col([Gap(theme.S2), AlignItems(AlignStretch)], take answers)
+                } else {
+                    ui_core.vnode.row([Gap(theme.S2)], take answers)
+                },
+            ],
+        ),
+        string.from(words),
+    )
+}

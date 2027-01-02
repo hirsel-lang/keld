@@ -1,0 +1,94 @@
+// A button that puts a text on the clipboard. The window does it, so the app hears nothing.
+
+type State: codec {
+    // Pressed, and the text not yet handed over.
+    asked: bool,
+    // When the tick goes away again.
+    until: Option[f64],
+}
+
+// How long the tick stays, in seconds.
+const SHOWN: f64 = 1.6
+
+fn copies() -> ui.Kind[State, String, ()] {
+    ui.Kind(
+        name: "lit.copy",
+        initial: fn(_: String) -> State {
+            State(asked: false, until: None)
+        },
+        update: fn(mut s: State, _: String, take e: ui.Event) -> Option[()] {
+            if let Activate = e {
+                s.asked = true
+            }
+            None
+        },
+    )
+}
+
+pub fn bind[M: codec + shareable]() -> ui.Definition[M] {
+    ui.passive(
+        copies(),
+        fn(mut s: State, words: String, mut root: ui.Root[M], _: u64) -> (ui.Schedule, bool) {
+            if s.asked {
+                ui_core.root.clipboard_store(mut root, string.from(words))
+                s.asked = false
+                s.until = Some(root.now + SHOWN)
+                return (Wake(root.now + SHOWN), true)
+            }
+            if let Some(end) = s.until {
+                if float.lt(root.now, end) {
+                    return (Wake(end), false)
+                }
+                s.until = None
+                return (Still, true)
+            }
+            (Still, false)
+        },
+    )
+}
+
+// `label` is read aloud, like "Copy diagnose.hg".
+pub fn show[M: codec + shareable](
+    mut cx: ui.Cx,
+    th: theme.Theme,
+    name: String,
+    label: String,
+    words: String,
+) -> theme.View[M] {
+    let (id, s) = ui.mount(mut cx, name, copies(), string.from(words))
+    ui.watch(mut cx, id)
+    let done = option.is_some(s.until)
+    ui_core.vnode.named(
+        ui_core.vnode.press_target(
+            id,
+            [
+                Row,
+                W(theme.row_height(th)),
+                H(theme.row_height(th)),
+                AlignItems(AlignCenter),
+                JustifyContent(JustifyCenter),
+                Radius(theme.CORNER),
+                Shrink(0.0),
+                Cursor(CursorPointer),
+            ],
+            [Bg(th.hover)],
+            [Bg(th.press)],
+            Some(Invoke(id)),
+            [
+                icon.show(
+                    if done {
+                        icon.CHECK
+                    } else {
+                        icon.COPY
+                    },
+                    th.ink,
+                ),
+            ],
+        ),
+        if done {
+            "Copied"
+        } else {
+            string.from(label)
+        },
+    )
+}

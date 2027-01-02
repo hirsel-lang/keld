@@ -1,0 +1,87 @@
+// A list that grows at the end. It goes there when something new arrives, and stays there
+// when the window changes size.
+
+type State: codec {
+    seen: u64,
+    // Views left in which the end may still move, while new text is laid out.
+    left: u32,
+    // The size it had and how much was in it.
+    width: f32,
+    height: f32,
+    inside: f32,
+}
+
+type Input: codec {
+    // The scrolling node.
+    key: u64,
+    count: u64,
+}
+
+fn follows() -> ui.Kind[State, Input, ()] {
+    ui.Kind(
+        name: "lit.follow",
+        initial: fn(_: Input) -> State {
+            State(seen: 0, left: 0, width: 0.0, height: 0.0, inside: 0.0)
+        },
+        update: fn(mut _: State, _: Input, take _: ui.Event) -> Option[()] {
+            None
+        },
+    )
+}
+
+pub fn bind[M: codec + shareable]() -> ui.Definition[M] {
+    ui.passive(
+        follows(),
+        fn(mut s: State, i: Input, mut root: ui.Root[M], _: u64) -> (ui.Schedule, bool) {
+            let node = ui_core.root.node_of_key(root, i.key)
+            if node == ui_core.arena.NONE_NODE {
+                return (Still, false)
+            }
+            let at: u64 = int.widen(node)
+            let box = root.tree.local_rects[at]
+            let scrolled = root.tree.scrolls[at]
+            let sized = !float.eq(box.w, s.width) || !float.eq(box.h, s.height)
+            if i.count != s.seen
+                || sized && float.ge(scrolled.offset_y, s.inside - s.height - 2.0) {
+                s.seen = i.count
+                s.left = 2
+            }
+            s.width = box.w
+            s.height = box.h
+            s.inside = scrolled.content_h
+            if s.left == 0 {
+                return (Still, false)
+            }
+            s.left -= 1
+            ui_core.root.set_scroll(mut root, node, 0.0, 1.0e9)
+            (if s.left == 0 {
+                Still
+            } else {
+                Animate
+            }, false)
+        },
+    )
+}
+
+// `count` says how much there is. When it changes, the end comes into view.
+pub fn show[M: codec + shareable](
+    mut cx: ui.Cx,
+    name: String,
+    label: String,
+    count: u64,
+    take inside: theme.View[M],
+) -> theme.View[M] {
+    let key = ui.key(mut cx, "\(name) scroll")
+    let (id, _) = ui.mount(mut cx, name, follows(), Input(key, count))
+    ui.watch(mut cx, id)
+    ui_core.vnode.named(
+        ui_core.vnode.scroll(
+            key,
+            [HGrow(1.0), MinH(0.0), Shrink(1.0), WPct(1.0)],
+            ui_core.vnode.SCROLL_KEEP,
+            ui_core.vnode.SCROLL_KEEP,
+            take inside,
+        ),
+        string.from(label),
+    )
+}

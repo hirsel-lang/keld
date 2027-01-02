@@ -1,0 +1,60 @@
+// Places to type. The app holds the words: each change sends the new text, and the app
+// gives it back as `value`.
+
+fn typing() -> ui.Kind[(), (), String] {
+    ui.Kind(
+        name: "lit.text",
+        initial: fn(_: ()) -> () {
+            ()
+        },
+        update: fn(mut _: (), _: (), take e: ui.Event) -> Option[String] {
+            if let Edit(take words) = take e {
+                return Some(take words)
+            }
+            None
+        },
+    )
+}
+
+// Registered once per window. `send` gets the name of the field and its new text.
+pub fn bind[M: codec + shareable](send: fn(String, take String) -> M nowait) -> ui.Definition[M] {
+    ui.bind(typing(), send)
+}
+
+// Mounts a text field and gives its key, for a component with a look of its own.
+pub fn mount(mut cx: ui.Cx, name: String) -> u64 {
+    let (id, _) = control.mount(mut cx, name, typing(), ())
+    id
+}
+
+// One line. `label` is read aloud and shown while the field is empty. Enter sends `submit`.
+pub fn show[M: codec + shareable](
+    mut cx: ui.Cx,
+    th: theme.Theme,
+    name: String,
+    label: String,
+    value: String,
+    ops: List[theme.Op],
+    take submit: Option[M],
+) -> theme.View[M] {
+    let id = mount(mut cx, name)
+    let (_, line) = theme.size_of(th, Read)
+    let h = theme.row_height(th)
+    let mut all = theme.type_ops(th, Read, theme.REGULAR, th.ink)
+    list.push(mut all, H(h))
+    list.push(mut all, PadXY(x: theme.S3, y: std.float.max_f32((h - line) * 0.5, 0.0)))
+    list.push(mut all, Bg(th.raised))
+    list.push(mut all, Radius(theme.CORNER))
+    list.push(mut all, Border(width: 1.0, color: th.field))
+    ui_core.vnode.named(
+        ui_core.vnode.text_input(
+            id,
+            string.from(value),
+            string.from(label),
+            theme.with(take all, ops),
+            [Border(width: 2.0, color: th.focus)],
+            take submit,
+        ),
+        string.from(label),
+    )
+}

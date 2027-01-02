@@ -1,0 +1,122 @@
+// Keld's window on Linux. It needs a Wayland desktop and a GPU.
+
+pub type WindowError = NoFont(String) | NoPicture(String) | Host(ui_host_linux.host.HostError)
+
+fn read(files: Dir, name: String) -> Option[Bytes] {
+    let mut raw: Bytes = list.new()
+    match std.file.read(files, mut raw, name) {
+        Ok(_) => Some(raw),
+        Error(_) => None,
+    }
+}
+
+fn seconds(clock: Clock) -> f64 {
+    let ns: f64 = float.from_int(core.host.mono_ns(clock))
+    ns / 1000000000.0
+}
+
+// Gives the window its input and does what it asks for, until it has nothing more to say.
+// Returns how long to wait for the next input.
+fn settle(
+    mut w: ui_host_linux.host.LinuxWindow,
+    mut s: ui.Session[window.model.State, window.model.Msg],
+    p: ui.Program[window.model.State, window.model.Msg],
+    take first: List[ui.Input[window.model.Msg]],
+    now: f64,
+) -> u32 {
+    let mut inputs = take first
+    loop {
+        let out = ui.turn(mut s, p, replace(mut inputs, []), now)
+        for command in out.commands {
+            ui_host_linux.host.perform_command(mut w, mut s.root, command)
+        }
+        if list.is_empty(s.root.signals) {
+            return ui.wait_ms(out.deadline, now)
+        }
+    }
+}
+
+fn prepare(
+    mut s: ui.Session[window.model.State, window.model.Msg],
+    fonts: Dir,
+    pictures: Dir,
+) -> Result[(), WindowError] {
+    window.install(mut s.root)
+    for name in window.fonts() {
+        let Some(take file) = read(fonts, name) else {
+            return Error(NoFont(string.from(name)))
+        }
+        let Ok(_) = ui_text.text.register_ttf(mut s.root.fonts, take file) else {
+            return Error(NoFont(string.from(name)))
+        }
+    }
+    for name in window.pictures() {
+        let Some(take file) = read(pictures, name) else {
+            return Error(NoPicture(string.from(name)))
+        }
+        let Ok(_) = ui_core.image.register_png(mut s.root.images, file) else {
+            return Error(NoPicture(string.from(name)))
+        }
+    }
+    Ok(())
+}
+
+fn run(
+    mut w: ui_host_linux.host.LinuxWindow,
+    clock: Clock,
+    fonts: Dir,
+    pictures: Dir,
+) -> Result[(), WindowError] {
+    let p = window.program()
+    let mut s = ui.open(p, 1440.0, 900.0, ui_host_linux.host.scale_factor(w))
+    prepare(mut s, fonts, pictures)?
+    ui_host_linux.host.set_min_size(w, 360, 480)
+    let desk = ui_host_linux.host.system_settings(w)
+    ui_core.root.set_reduce_motion(mut s.root, desk.reduce_motion)
+    ui_core.root.set_text_scale(mut s.root, desk.text_scale)
+    let mut first: List[ui.Input[window.model.Msg]] = []
+    if desk.dark {
+        list.push(mut first, Message(Night))
+    }
+    let mut wait = settle(mut w, mut s, p, take first, seconds(clock))
+    while !ui_host_linux.host.should_close(w) {
+        match ui_host_linux.host.present_root(mut w, mut s.root, s.cx.theme.bg) {
+            Ok(shown) => if shown {
+                let _ = ui_core.root.record_presented_frame(
+                    mut s.root,
+                    core.host.mono_ns(clock),
+                )
+            },
+            Error(e) => return Error(Host(e)),
+        }
+        let n = ui_host_linux.host.poll(mut w, wait)
+        let now = seconds(clock)
+        ui_core.root.reset_stats(mut s.root)
+        ui_core.root.tick(mut s.root, now)
+        for i in 0 .. n {
+            ui_host_linux.host.dispatch(mut w, mut s.root, i)
+            let _ = settle(mut w, mut s, p, [], now)
+        }
+        ui_host_linux.host.deliver(mut w, mut s.root)
+        wait = settle(mut w, mut s, p, [], now)
+    }
+    Ok(())
+}
+
+pub fn main(
+    win: Foreign[ui_host_linux.host.LinuxWin],
+    gpu: Foreign[ui_host_linux.host.LinuxGpu],
+    clock: Clock,
+    fonts: Dir,
+    pictures: Dir,
+) -> Result[(), WindowError] {
+    match ui_host_linux.host.open_window(win, gpu, "Keld", 1440, 900, [], []) {
+        Ok(take opened) => {
+            let mut w = take opened
+            let done = run(mut w, clock, fonts, pictures)
+            ui_host_linux.host.close_window(take w)
+            done
+        },
+        Error(e) => Error(Host(e)),
+    }
+}

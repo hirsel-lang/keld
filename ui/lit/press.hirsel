@@ -1,0 +1,126 @@
+// Buttons. Each has a name that is unique among its neighbours, and words that say what
+// it does, for people and for screen readers.
+
+// How much a button stands out. `Clear` has no fill until the pointer is on it, `Strong`
+// is the app's colour for the one main action, `Ink` marks the chosen one.
+pub type Tone: key + codec = Clear | Soft | Raised | Strong | Ink
+
+type Paint {
+    fill: theme.Color,
+    hover: theme.Color,
+    press: theme.Color,
+    ink: theme.Color,
+}
+
+fn paint(th: theme.Theme, tone: Tone) -> Paint noalloc {
+    match tone {
+        Clear => Paint(
+            fill: ui_core.geom.transparent(),
+            hover: th.hover,
+            press: th.press,
+            ink: th.ink,
+        ),
+        Soft => Paint(fill: th.soft, hover: th.hover, press: th.press, ink: th.ink),
+        Raised => Paint(fill: th.raised, hover: th.hover, press: th.press, ink: th.ink),
+        Strong => Paint(
+            fill: th.app.deep,
+            hover: theme.mix(th.app.deep, th.app.on_deep, 0.1),
+            press: theme.mix(th.app.deep, th.app.on_deep, 0.2),
+            ink: th.app.on_deep,
+        ),
+        Ink => Paint(
+            fill: th.ink,
+            hover: theme.mix(th.ink, th.paper, 0.1),
+            press: theme.mix(th.ink, th.paper, 0.2),
+            ink: th.paper,
+        ),
+    }
+}
+
+// The colour of words and icons on a button.
+pub fn ink_of(th: theme.Theme, tone: Tone) -> theme.Color noalloc {
+    paint(th, tone).ink
+}
+
+// A button with words.
+pub fn words[M: codec + shareable](
+    mut cx: ui.Cx,
+    th: theme.Theme,
+    name: String,
+    label: String,
+    tone: Tone,
+    take on: Option[M],
+) -> theme.View[M] {
+    target(
+        th,
+        ui.key(mut cx, name),
+        label,
+        tone,
+        [PadXY(x: theme.S4, y: 0.0), JustifyContent(JustifyCenter), Shrink(0.0)],
+        take on,
+        [theme.one_line(th, Read, theme.MEDIUM, ink_of(th, tone), label)],
+    )
+}
+
+// A square button with an icon. `label` is read aloud.
+pub fn symbol[M: codec + shareable](
+    mut cx: ui.Cx,
+    th: theme.Theme,
+    name: String,
+    label: String,
+    mark: u32,
+    tone: Tone,
+    take on: Option[M],
+) -> theme.View[M] {
+    target(
+        th,
+        ui.key(mut cx, name),
+        label,
+        tone,
+        [W(theme.row_height(th)), JustifyContent(JustifyCenter), Shrink(0.0)],
+        take on,
+        [icon.show(mark, ink_of(th, tone))],
+    )
+}
+
+// Any button: one row high, with what you put in it. `on` is None when it can't be used.
+pub fn target[M](
+    th: theme.Theme,
+    key: u64,
+    label: String,
+    tone: Tone,
+    ops: List[theme.Op],
+    take on: Option[M],
+    take inside: List[theme.View[M]],
+) -> theme.View[M] {
+    let p = paint(th, tone)
+    let mut all: List[
+        theme.Op,
+    ] = [
+        Row,
+        H(theme.row_height(th)),
+        AlignItems(AlignCenter),
+        Radius(theme.CORNER),
+        Bg(p.fill),
+        Cursor(CursorPointer),
+    ]
+    if option.is_none(on) {
+        list.push(mut all, Opacity(0.48))
+        list.push(mut all, SemDisabled)
+    }
+    let act: Option[ui_core.vnode.Activation[M]] = match take on {
+        Some(take m) => Some(Send(take m)),
+        None => None,
+    }
+    ui_core.vnode.named(
+        ui_core.vnode.press_target(
+            key,
+            theme.with(take all, ops),
+            [Bg(p.hover)],
+            [Bg(p.press)],
+            take act,
+            take inside,
+        ),
+        string.from(label),
+    )
+}

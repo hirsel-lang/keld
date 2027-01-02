@@ -1,0 +1,380 @@
+// What the window knows and what can happen in it. It opens with sample data.
+
+pub type Side: key + codec = Open | Folded | Hidden
+
+// What fills the window when it is not shared.
+pub type Full: key + codec = Shared | ChatOnly | AppOnly
+
+pub type Chat: codec {
+    app: String,
+    draft: String,
+    photo: Option[u32],
+    turns: List[sample.Turn],
+}
+
+pub type State: codec {
+    night: bool,
+    side: Side,
+    side_width: f32,
+    // On a phone the sidebar is a page of its own.
+    menu: bool,
+    icons_only: bool,
+    apps: List[sample.App],
+    rows: List[String],
+    // The row closed last and where it was, to put it back.
+    closed: Option[(String, u64)],
+    // The id of an app, or one of the pages below.
+    here: String,
+    full: Full,
+    // In a window too narrow for both, whether the app shows and not the chat.
+    app_first: bool,
+    find: Option[String],
+    // Counted up to move the focus to Find and to the message.
+    to_find: u64,
+    to_message: u64,
+    chats: List[Chat],
+    made: u32,
+    edition: u64,
+    photo: u32,
+    entries: List[lit.entries.Entry],
+    note: String,
+}
+
+pub const HOME: String = "page home"
+
+pub const APPS: String = "page apps"
+
+pub const SETTINGS: String = "page settings"
+
+// The names of the controls that send a message with their name.
+pub const MESSAGE: String = "message"
+
+pub const NOTE: String = "note"
+
+pub const FIND: String = "find"
+
+pub const NIGHT: String = "night"
+
+pub const ICONS: String = "icons"
+
+pub const SIDE: String = "sidebar width"
+
+pub type Msg: codec + shareable =
+    Row(lit.sidebar.Out)
+    | Go(String)
+    | Typed(name: String, text: String)
+    | Switched(name: String, on: bool)
+    | Sized(name: String, to: ui.slider.Out)
+    | Picked(name: String, at: u32)
+    | Shortcut(String)
+    | Answer(turn: u64, choice: u64)
+    | Night
+    | NextSide
+    | Menu(bool)
+    | StartFind
+    | EndFind
+    | OpenFound
+    | New
+    | Undo
+    | Send
+    | Attach
+    | AddNote
+    | ChangePhoto
+    | Fill(Full)
+    | ShowApp(bool)
+
+pub fn start() -> State {
+    State(
+        night: false,
+        side: Open,
+        side_width: 232.0,
+        menu: false,
+        icons_only: false,
+        apps: sample.apps(),
+        rows: sample.open_rows(),
+        closed: None,
+        here: string.from(sample.PLANT),
+        full: Shared,
+        app_first: false,
+        find: None,
+        to_find: 0,
+        to_message: 0,
+        chats: [
+            opened(sample.PLANT, "Plant diary"),
+            opened("ticket", "Ticket watcher"),
+        ],
+        made: 0,
+        edition: 0,
+        photo: sample.LEAF_PHOTO,
+        entries: sample.entries(),
+        note: "",
+    )
+}
+
+fn opened(app: String, name: String) -> Chat {
+    Chat(app: string.from(app), draft: "", photo: None, turns: sample.chat(app, name))
+}
+
+pub fn app_of(s: State, id: String) -> Option[u64] {
+    for i in 0u64 .. list.len(s.apps) {
+        if s.apps[i].id == id {
+            return Some(i)
+        }
+    }
+    None
+}
+
+pub fn chat_of(s: State, id: String) -> Option[u64] {
+    for i in 0u64 .. list.len(s.chats) {
+        if s.chats[i].app == id {
+            return Some(i)
+        }
+    }
+    None
+}
+
+pub fn asks(s: State, id: String) -> bool {
+    if let Some(at) = chat_of(s, id) {
+        for turn in s.chats[at].turns {
+            if let Asked(chosen: None, ..) = turn {
+                return true
+            }
+        }
+    }
+    false
+}
+
+// Whether the name of `a` has what is typed in Find.
+pub fn found(s: State, a: sample.App) -> bool {
+    if let Some(words) = s.find {
+        let mut want = string.new()
+        let mut name = string.new()
+        std.string.push_lower(mut want, string.trim(words))
+        std.string.push_lower(mut name, a.name)
+        string.contains(name, want)
+    } else {
+        true
+    }
+}
+
+fn go(mut s: State, id: String) {
+    s.here = string.from(id)
+    s.menu = false
+    s.find = None
+    s.app_first = false
+    s.full = Shared
+    s.to_message = 0
+    if let Some(at) = app_of(s, id) {
+        let name = string.from(s.apps[at].name)
+        if !s.apps[at].pinned && option.is_none(row_of(s, id)) {
+            list.push(mut s.rows, string.from(id))
+        }
+        if option.is_none(chat_of(s, id)) {
+            list.push(mut s.chats, opened(id, name))
+        }
+    }
+}
+
+fn row_of(s: State, id: String) -> Option[u64] {
+    for i in 0u64 .. list.len(s.rows) {
+        if s.rows[i] == id {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn close(mut s: State, id: String) {
+    let Some(at) = row_of(s, id) else {
+        return
+    }
+    let _ = std.list.remove(mut s.rows, at)
+    s.closed = Some((string.from(id), at))
+    if s.here == id {
+        if list.is_empty(s.rows) {
+            go(mut s, HOME)
+        } else {
+            let next = string.from(s.rows[std.order.min(at, list.len(s.rows) - 1)])
+            go(mut s, next)
+        }
+    }
+}
+
+fn say(mut s: State) {
+    let id = string.from(s.here)
+    let Some(at) = chat_of(s, id) else {
+        return
+    }
+    let words = string.from(string.trim(s.chats[at].draft))
+    let photo = s.chats[at].photo
+    if string.is_empty(words) && option.is_none(photo) {
+        return
+    }
+    s.chats[at].draft = ""
+    s.chats[at].photo = None
+    list.push(mut s.chats[at].turns, Mine(words, photo))
+    list.push(mut s.chats[at].turns, sample.said(sample.reply()))
+}
+
+fn answer(mut s: State, turn: u64, choice: u64) {
+    let id = string.from(s.here)
+    let Some(at) = chat_of(s, id) else {
+        return
+    }
+    if turn >= list.len(s.chats[at].turns) {
+        return
+    }
+    let mut first = false
+    if let Asked(words, choices, chosen) = s.chats[at].turns[turn] {
+        first = option.is_none(chosen)
+        let now: sample.Turn = Asked(
+            words: string.from(words),
+            choices: clone(choices),
+            chosen: Some(choice),
+        )
+        s.chats[at].turns[turn] = take now
+    }
+    let words = sample.settled(id, choice)
+    if first {
+        list.push(mut s.chats[at].turns, sample.said(words))
+    } else if turn + 1 < list.len(s.chats[at].turns) {
+        // Another answer replaces what followed from the first.
+        s.chats[at].turns[turn + 1] = sample.said(words)
+    }
+}
+
+fn escape(mut s: State) {
+    if option.is_some(s.find) {
+        s.find = None
+        s.to_find += 1
+    } else if s.menu {
+        s.menu = false
+    } else {
+        s.full = Shared
+    }
+}
+
+pub fn update(mut s: State, take msg: Msg) {
+    match take msg {
+        Row(Choose(id)) | Go(id) => go(mut s, id),
+        Row(Act(id, action)) => if action == "close" {
+            close(mut s, id)
+        } else {
+            go(mut s, id)
+        },
+        Typed(name, text) => if name == NOTE {
+            s.note = take text
+        } else if name == FIND {
+            s.find = Some(take text)
+        } else if let Some(at) = chat_of(s, s.here) {
+            s.chats[at].draft = take text
+        },
+        Switched(name, on) => if name == NIGHT {
+            s.night = on
+        } else {
+            s.icons_only = on
+        },
+        Sized(to: Commit(w), ..) => {
+            s.side_width = w
+        },
+        Sized(..) => {},
+        Picked(at, ..) => {
+            s.edition = int.widen(at)
+        },
+        Shortcut(name) => if name == "find" {
+            update(mut s, StartFind)
+        } else if name == "sidebar" {
+            update(mut s, NextSide)
+        } else if name == "icons" {
+            s.icons_only = !s.icons_only
+        } else if name == "app" {
+            update(mut s, Fill(AppOnly))
+        } else if name == "chat" {
+            update(mut s, Fill(ChatOnly))
+        } else if name == "write" {
+            s.app_first = false
+            s.to_message += 1
+        } else {
+            escape(mut s)
+        },
+        Answer(turn, choice) => answer(mut s, turn, choice),
+        Night => {
+            s.night = !s.night
+        },
+        NextSide => {
+            s.side = match s.side {
+                Open => Folded,
+                Folded => Hidden,
+                Hidden => Open,
+            }
+        },
+        Menu(on) => {
+            s.menu = on
+        },
+        StartFind => {
+            s.find = Some("")
+            s.menu = true
+            if s.side != Open {
+                s.side = Open
+            }
+        },
+        EndFind => escape(mut s),
+        OpenFound => {
+            let mut id: Option[String] = None
+            for a in s.apps {
+                if option.is_none(id) && found(s, a) {
+                    id = Some(string.from(a.id))
+                }
+            }
+            if let Some(id) = id {
+                go(mut s, id)
+            }
+        },
+        New => {
+            s.made += 1
+            let id = "new \(s.made)"
+            list.push(mut s.apps, sample.blank(id))
+            go(mut s, id)
+            s.to_message += 1
+        },
+        Undo => if let Some((id, at)) = replace(mut s.closed, None) {
+            std.list.insert(mut s.rows, std.order.min(at, list.len(s.rows)), take id)
+        },
+        Send => say(mut s),
+        Attach => if let Some(at) = chat_of(s, s.here) {
+            s.chats[at].photo = if option.is_some(s.chats[at].photo) {
+                None
+            } else {
+                Some(sample.LEAF_SMALL)
+            }
+        },
+        AddNote => {
+            let words = string.from(string.trim(s.note))
+            if !string.is_empty(words) {
+                std.list.insert(
+                    mut s.entries,
+                    0,
+                    lit.entries.Entry(when: string.from(sample.DAY), what: take words),
+                )
+                s.note = ""
+            }
+        },
+        ChangePhoto => {
+            s.photo = if s.photo == sample.LEAF_PHOTO {
+                sample.LEAF_TOP_PHOTO
+            } else {
+                sample.LEAF_PHOTO
+            }
+        },
+        Fill(what) => {
+            s.full = if s.full == what {
+                Shared
+            } else {
+                what
+            }
+        },
+        ShowApp(on) => {
+            s.app_first = on
+        },
+    }
+}

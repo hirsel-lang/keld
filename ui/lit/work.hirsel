@@ -1,0 +1,168 @@
+// A line that says what was done, with the details folded inside it.
+
+fn folds() -> ui.Kind[bool, bool, ()] {
+    ui.Kind(
+        name: "lit.fold",
+        initial: fn(open: bool) -> bool {
+            open
+        },
+        update: fn(mut open: bool, _: bool, take e: ui.Event) -> Option[()] {
+            if let Activate = e {
+                open = !open
+            } else if let Key(code, ..) = e {
+                if code == ui_core.root.KEY_RIGHT {
+                    open = true
+                } else if code == ui_core.root.KEY_LEFT {
+                    open = false
+                }
+            }
+            None
+        },
+    )
+}
+
+pub fn bind[M: codec + shareable]() -> ui.Definition[M] {
+    ui.local(folds())
+}
+
+// `title` is always there and `inside` only while the line is open. `starts_open` counts
+// the first time it is shown; after that the line keeps what the reader chose.
+pub fn show[M: codec + shareable](
+    mut cx: ui.Cx,
+    th: theme.Theme,
+    name: String,
+    title: String,
+    color: theme.Color,
+    starts_open: bool,
+    take inside: List[theme.View[M]],
+) -> theme.View[M] {
+    let (id, open) = ui.mount(mut cx, name, folds(), starts_open)
+    let head: theme.View[M] = ui_core.vnode.named(
+        ui_core.vnode.press_target(
+            id,
+            [
+                Row,
+                MinH(theme.row_height(th)),
+                Gap(theme.S2),
+                AlignItems(AlignCenter),
+                Radius(theme.CORNER),
+                Cursor(CursorPointer),
+                SemExpanded(open),
+            ],
+            [Bg(th.hover)],
+            [Bg(th.press)],
+            Some(Invoke(id)),
+            [
+                icon.show(
+                    if open {
+                        icon.DOWN
+                    } else {
+                        icon.NEXT
+                    },
+                    color,
+                ),
+                ui_core.vnode.text_v(
+                    string.from(title),
+                    theme.with(
+                        theme.type_ops(th, Small, theme.MEDIUM, color),
+                        [Shrink(1.0), MinW(0.0)],
+                    ),
+                ),
+            ],
+        ),
+        string.from(title),
+    )
+    let mut parts: List[theme.View[M]] = [take head]
+    if open {
+        for take part in take inside {
+            list.push(mut parts, take part)
+        }
+    }
+    ui_core.vnode.col([AlignItems(AlignStretch)], take parts)
+}
+
+// The soft panel that the details of a work line stand on.
+pub fn panel[M](th: theme.Theme, take inside: List[theme.View[M]]) -> theme.View[M] {
+    ui_core.vnode.col(
+        [
+            Pad(
+                if th.touch {
+                    theme.S2
+                } else {
+                    theme.S4
+                },
+            ),
+            Gap(theme.S2),
+            Radius(theme.OUTER),
+            Bg(th.soft),
+            AlignItems(AlignStretch),
+        ],
+        take inside,
+    )
+}
+
+// One line of a change to a file. `before` and `after` are line numbers, 0 for none.
+pub type Change: codec = Same | Added | Removed
+
+pub type Line: codec {
+    change: Change,
+    before: u32,
+    after: u32,
+    text: String,
+}
+
+// A file's changed lines. They keep their width and scroll sideways.
+pub fn changes[M: codec + shareable](
+    mut cx: ui.Cx,
+    th: theme.Theme,
+    name: String,
+    lines: List[Line],
+) -> theme.View[M] {
+    let key = ui.key(mut cx, name)
+    let mut rows: List[theme.View[M]] = list.new()
+    for l in lines {
+        let (fill, sign) = match l.change {
+            Same => (ui_core.geom.transparent(), " "),
+            Added => (th.added, "+"),
+            Removed => (th.removed, "\u{2212}"),
+        }
+        list.push(
+            mut rows,
+            ui_core.vnode.row(
+                [Bg(fill), MinH(20.0)],
+                [
+                    cell(th, th.sub, number(l.before), 24.0),
+                    cell(th, th.sub, number(l.after), 24.0),
+                    cell(th, th.ink, sign, 16.0),
+                    cell(th, th.ink, l.text, 0.0),
+                ],
+            ),
+        )
+    }
+    ui_core.vnode.named(
+        ui_core.vnode.scroll_free(
+            key,
+            [ScrollXY, Pad(theme.S2), Radius(theme.CORNER), Bg(th.raised)],
+            ui_core.vnode.col([AlignItems(AlignStretch)], take rows),
+        ),
+        string.from(name),
+    )
+}
+
+fn number(n: u32) -> String {
+    if n == 0 {
+        string.new()
+    } else {
+        "\(n)"
+    }
+}
+
+fn cell[M](th: theme.Theme, color: theme.Color, words: String, w: f32) -> theme.View[M] {
+    let mut ops = theme.type_ops(th, Small, theme.REGULAR, color)
+    list.push(mut ops, NoWrap)
+    if float.gt(w, 0.0f32) {
+        list.push(mut ops, W(w))
+        list.push(mut ops, Shrink(0.0))
+    }
+    ui_core.vnode.text_v(string.from(words), ops)
+}

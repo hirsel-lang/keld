@@ -1,0 +1,249 @@
+// Pointer and keyboard behaviour shared by several components. Each part here is a widget
+// kind with plain data for its state, so a server can send the view and a client run it.
+
+// ---- shortcuts ----------------------------------------------------------------
+
+pub type Chord: codec {
+    code: u32,
+    mods: u32,
+}
+
+fn shortcuts() -> ui.Kind[(), (), ()] {
+    ui.Kind(
+        name: "lit.shortcut",
+        initial: fn(_: ()) -> () {
+            ()
+        },
+        update: fn(mut _: (), _: (), take e: ui.Event) -> Option[()] {
+            if let Activate = e {
+                return Some(())
+            }
+            None
+        },
+    )
+}
+
+// Registered once per window. `send` gets the shortcut's name.
+pub fn bind_shortcuts[M: codec + shareable](
+    send: fn(String, take ()) -> M nowait,
+) -> ui.Definition[M] {
+    ui.bind(shortcuts(), send)
+}
+
+// While this is in the view, `chord` sends the message bound to `name`.
+pub fn shortcut(mut cx: ui.Cx, name: String, chord: Chord) {
+    let (id, _) = control.mount(mut cx, name, shortcuts(), ())
+    ui.accelerator(mut cx, id, chord.code, chord.mods)
+    // A letter arrives in either case, depending on the system.
+    if chord.code >= 65 && chord.code <= 90 {
+        ui.accelerator(mut cx, id, chord.code + 32, chord.mods)
+    }
+}
+
+// ---- what the pointer or the focus is on -----------------------------------------
+
+fn nearby() -> ui.Kind[Option[u32], List[u64], ()] {
+    ui.Kind(
+        name: "lit.near",
+        initial: fn(_: List[u64]) -> Option[u32] {
+            None
+        },
+        update: fn(mut _: Option[u32], _: List[u64], take _: ui.Event) -> Option[()] {
+            None
+        },
+    )
+}
+
+pub fn bind_near[M: codec + shareable]() -> ui.Definition[M] {
+    ui.passive(
+        nearby(),
+        fn(
+            mut at: Option[u32],
+            places: List[u64],
+            mut root: ui.Root[M],
+            _: u64,
+        ) -> (ui.Schedule, bool) {
+            let mut next: Option[u32] = None
+            for i in 0u64 .. list.len(places) {
+                if ui_core.root.hover_within(root, places[i])
+                    || (
+                        option.is_none(next)
+                            && ui_core.root.focused_by_keyboard(root)
+                            && ui_core.root.focus_within(root, places[i])
+                    ) {
+                    next = Some(int.narrow(i))
+                }
+            }
+            let old = replace(mut at, next)
+            (Still, old != next)
+        },
+    )
+}
+
+// Which of `places`, by their keys, the pointer or the keyboard focus is in. Use it to
+// show controls that stay out of the way until then.
+pub fn near(mut cx: ui.Cx, name: String, places: List[u64]) -> Option[u64] {
+    let (id, at) = control.mount(mut cx, name, nearby(), places)
+    ui.watch(mut cx, id)
+    match at {
+        Some(i) => Some(int.widen(i)),
+        None => None,
+    }
+}
+
+// ---- arrow keys in a group ---------------------------------------------------------
+
+type Group: codec {
+    // The keys of the controls, line by line.
+    lines: List[List[u64]],
+    // Up and Down keep the column, as in a grid. Otherwise they go to the first control.
+    grid: bool,
+}
+
+const COLUMNS: u64 = 16
+
+fn arrows() -> ui.Kind[Option[u64], Group, ()] {
+    ui.Kind(
+        name: "lit.arrows",
+        initial: fn(_: Group) -> Option[u64] {
+            None
+        },
+        update: fn(mut want: Option[u64], g: Group, take e: ui.Event) -> Option[()] {
+            if let Key(code, part: Some(at), ..) = e {
+                want = step_to(g, int.widen(at) / COLUMNS, int.widen(at) % COLUMNS, code)
+            }
+            None
+        },
+    )
+}
+
+fn step_to(g: Group, line: u64, column: u64, code: u32) -> Option[u64] {
+    let lines = list.len(g.lines)
+    if line >= lines {
+        return None
+    }
+    let mut row = line
+    let mut col = column
+    if code == ui_core.root.KEY_UP && line > 0 {
+        row = line - 1
+    } else if code == ui_core.root.KEY_DOWN && line + 1 < lines {
+        row = line + 1
+    } else if code == ui_core.root.KEY_LEFT && column > 0 {
+        col = column - 1
+    } else if code == ui_core.root.KEY_RIGHT && column + 1 < list.len(g.lines[line]) {
+        col = column + 1
+    } else if code == ui_core.root.KEY_HOME {
+        row = 0
+        col = 0
+    } else if code == ui_core.root.KEY_END {
+        row = lines - 1
+        col = 0
+    } else {
+        return None
+    }
+    if row != line && !g.grid {
+        col = 0
+    }
+    let wide = list.len(g.lines[row])
+    if wide == 0 {
+        return None
+    }
+    Some(g.lines[row][std.order.min(col, wide - 1)])
+}
+
+pub fn bind_arrows[M: codec + shareable]() -> ui.Definition[M] {
+    ui.passive(
+        arrows(),
+        fn(
+            mut want: Option[u64],
+            _: Group,
+            mut root: ui.Root[M],
+            _: u64,
+        ) -> (ui.Schedule, bool) {
+            if let Some(key) = replace(mut want, None) {
+                let _ = ui_core.root.focus_key(mut root, key)
+            }
+            (Still, false)
+        },
+    )
+}
+
+// Makes the controls in `lines` one stop for Tab, with arrow keys between them. Each line
+// holds at most 16. Give every control but `tab_stop`'s line the `NoTabStop` style.
+pub fn arrow_keys(mut cx: ui.Cx, name: String, take lines: List[List[u64]], grid: bool) {
+    let g = Group(lines: take lines, grid)
+    let (id, _) = control.mount(mut cx, name, arrows(), g)
+    ui.watch(mut cx, id)
+    for i in 0u64 .. list.len(g.lines) {
+        for j in 0u64 .. list.len(g.lines[i]) {
+            ui.attach(mut cx, id, g.lines[i][j], int.narrow(i * COLUMNS + j))
+        }
+    }
+}
+
+// The line that Tab stops at: the one with the focus, else `current`.
+pub fn tab_stop(cx: ui.Cx, lines: List[List[u64]], current: u64) -> u64 {
+    for i in 0u64 .. list.len(lines) {
+        for key in lines[i] {
+            if key == cx.focus {
+                return i
+            }
+        }
+    }
+    if current < list.len(lines) {
+        current
+    } else {
+        0
+    }
+}
+
+// ---- moving the focus ---------------------------------------------------------------
+
+type Aim: codec {
+    group: u64,
+    target: String,
+    count: u64,
+    // Also take the focus when this is first shown.
+    at_once: bool,
+}
+
+fn aims() -> ui.Kind[Option[u64], Aim, ()] {
+    ui.Kind(
+        name: "lit.focus",
+        initial: fn(a: Aim) -> Option[u64] {
+            if a.at_once {
+                None
+            } else {
+                Some(a.count)
+            }
+        },
+        update: fn(mut _: Option[u64], _: Aim, take _: ui.Event) -> Option[()] {
+            None
+        },
+    )
+}
+
+pub fn bind_focus[M: codec + shareable]() -> ui.Definition[M] {
+    ui.passive(
+        aims(),
+        fn(mut done: Option[u64], a: Aim, mut root: ui.Root[M], _: u64) -> (ui.Schedule, bool) {
+            if done == Some(a.count) {
+                return (Still, false)
+            }
+            if let Some(key) = map.get(root.widgets.names, (a.group, string.from(a.target))) {
+                if ui_core.root.focus_key(mut root, key) {
+                    done = Some(a.count)
+                }
+            }
+            (Still, false)
+        },
+    )
+}
+
+// Gives the focus to the control called `target`, in the same group, each time `count`
+// changes. With `at_once` also when it first appears.
+pub fn focus_on(mut cx: ui.Cx, name: String, target: String, count: u64, at_once: bool) {
+    let aim = Aim(group: cx.at, target: string.from(target), count, at_once)
+    let (id, _) = control.mount(mut cx, name, aims(), aim)
+    ui.watch(mut cx, id)
+}

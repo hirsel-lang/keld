@@ -1,0 +1,32 @@
+// Geist, in the four cuts Lit uses. A window calls `install` once, before it registers
+// any other font.
+
+pub type Files {
+    regular: Bytes,
+    medium: Bytes,
+    bold: Bytes,
+    title: Bytes,
+}
+
+// False when a file is not a font or another font came first.
+pub fn install[M](mut root: ui_core.root.RenderRoot[M], take files: Files) -> bool {
+    let Files(
+        regular: take regular,
+        medium: take medium,
+        bold: take bold,
+        title: take title,
+    ) = take files
+    icon.install(mut root.fonts.outlines)
+    add(mut root, theme.REGULAR, take regular)
+        && add(mut root, theme.MEDIUM, take medium)
+        && add(mut root, theme.BOLD, take bold)
+        && add(mut root, theme.TITLE, take title)
+}
+
+// One file at a time, for a window that receives them in pieces.
+pub fn add[M](mut root: ui_core.root.RenderRoot[M], id: u32, take file: Bytes) -> bool {
+    let Ok(got) = ui_text.text.register_ttf(mut root.fonts, take file) else {
+        return false
+    }
+    got == id
+}

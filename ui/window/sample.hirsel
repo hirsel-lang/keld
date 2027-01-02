@@ -1,0 +1,296 @@
+// Everything the window shows that is not real yet: apps, a conversation and a diary.
+// A Keld server will send these. Nothing else in this package holds sample data.
+
+pub type App: codec {
+    id: String,
+    name: String,
+    hue: f32,
+    // How much colour it has, 0 for grey.
+    strength: f32,
+    icon: u32,
+    // A value between 0 and 1 to show in its tile.
+    at: Option[f32],
+    picture: Option[u32],
+    pinned: bool,
+    working: bool,
+}
+
+pub type Turn: codec =
+    // What the reader wrote.
+    Mine(words: String, photo: Option[u32])
+    | Theirs(ui_widgets.md_stream.Stream)
+    // The folded line with the details of edition 14.
+    | Work
+    // What the app shows now, for a window too narrow to show it beside the chat.
+    | Shown
+    | Asked(words: String, choices: List[String], chosen: Option[u64])
+
+const CLOCK: u32 = 2000
+
+const LOCATE: u32 = 2001
+
+const MUSIC: u32 = 2002
+
+const TODAY: u32 = 2003
+
+const MONEY: u32 = 2004
+
+const HOUSE: u32 = 2005
+
+const LEAF: u32 = 2006
+
+const TICKET: u32 = 2007
+
+const MAIL: u32 = 2008
+
+const PHOTOS: u32 = 2009
+
+const VIDEO: u32 = 2010
+
+const PAINT: u32 = 2011
+
+const CALL: u32 = 2012
+
+const KELD: u32 = 2013
+
+const PERSON: u32 = 2014
+
+// The icons above, as SVG paths on a 24 by 24 grid.
+pub fn icons() -> List[(u32, String)] {
+    [
+        (CLOCK, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2"),
+        (LOCATE, "M3 11l18-8-8 18-2-8z"),
+        (MUSIC, "M8 17V6l12-3v12M8 17a3 3 0 1 1-3-3h3m12 1a3 3 0 1 1-3-3h3"),
+        (TODAY, "M4 5h16v16H4ZM4 10h16M8 3v5m8-5v5"),
+        (MONEY, "M21 7H3v12h18ZM3 7l13-4v4M21 12h-6v3h6"),
+        (HOUSE, "M8 3h8l4 11H4ZM12 14v7M7 21h10M17 14v3"),
+        (LEAF, "M21 3C8 3 2 6 6 18c12 3 14-4 15-15ZM3 21 15 9"),
+        (TICKET, "M3 6h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4ZM15 6v2m0 3v2m0 3v2"),
+        (MAIL, "M3 7h18v12H3ZM3 7l9 7 9-7"),
+        (PHOTOS, "M3 4h18v16H3ZM3 17l6-6 4 4 3-3 5 5M15 8h1"),
+        (VIDEO, "M2 5h13v14H2ZM15 11l7-4v10l-7-4"),
+        (PAINT, "M2 21q4 0 4-4a3 3 0 1 1 3 4ZM10 14 20 3l1 2-9 11"),
+        (CALL, "M5 3l4 5-2 3q2 4 6 6l3-2 5 4q-5 5-13-3Q1 11 5 3Z"),
+        (KELD, "M12 2 2 8l10 6 10-6ZM2 13l10 6 10-6"),
+        (PERSON, "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21c0-5 3-7 8-7s8 2 8 7"),
+    ]
+}
+
+// Files in `pictures`, in the order the window registers them: the first has the id 1.
+pub fn pictures() -> List[String] {
+    [
+    "leaf.png",
+    "leaf-top.png",
+    "leaf-small.png",
+    "lake.png",
+    "ada.png",
+    ]
+}
+
+pub const LEAF_PHOTO: u32 = 1
+
+pub const LEAF_TOP_PHOTO: u32 = 2
+
+pub const LEAF_SMALL: u32 = 3
+
+const LAKE: u32 = 4
+
+const ADA: u32 = 5
+
+fn app(id: String, name: String, hue: f32, icon: u32) -> App {
+    App(
+        id: string.from(id),
+        name: string.from(name),
+        hue,
+        strength: 1.0,
+        icon,
+        at: None,
+        picture: None,
+        pinned: false,
+        working: false,
+    )
+}
+
+fn pin(take a: App, at: Option[f32]) -> App {
+    a.pinned = true
+    a.at = at
+    a
+}
+
+// The app with the diary beside its chat.
+pub const PLANT: String = "plant"
+
+pub fn apps() -> List[App] {
+    let mut photos = pin(app("photos", "Photos", 220.0, PHOTOS), None)
+    photos.picture = Some(LAKE)
+    let mut ada = app("ada", "Ada", 241.0, PERSON)
+    ada.picture = Some(ADA)
+    let mut keld = app("keld", "Keld", 260.0, KELD)
+    keld.strength = 0.1
+    keld.working = true
+    [
+        pin(app("bread", "Bread", 48.0, CLOCK), Some(0.25)),
+        pin(app("walk", "Walks", 256.0, LOCATE), None),
+        pin(app("music", "Music", 18.0, MUSIC), Some(0.42)),
+        take photos,
+        pin(app("today", "Today", 303.0, TODAY), None),
+        pin(app("money", "Money", 165.0, MONEY), None),
+        pin(app("house", "House", 206.0, HOUSE), None),
+        app(PLANT, "Plant diary", 130.0, LEAF),
+        app("ticket", "Ticket watcher", 275.0, TICKET),
+        take keld,
+        app("quiet", "Quiet things", 346.0, MAIL),
+        take ada,
+        app("video", "Video", 37.0, VIDEO),
+        app("paint", "Painting", 292.0, PAINT),
+        app("call", "Call", 180.0, CALL),
+        app("choir", "Choir rota", 326.0, MUSIC),
+    ]
+}
+
+// A new app, before it has a name.
+pub fn blank(id: String) -> App {
+    let mut a = app(id, "New app", 260.0, lit.icon.ADD)
+    a.strength = 0.1
+    a
+}
+
+// The rows under the pins when the window opens.
+pub fn open_rows() -> List[String] {
+    ["plant", "ticket", "keld", "quiet", "ada", "video", "paint", "call"]
+}
+
+pub fn said(words: String) -> Turn {
+    let mut s = ui_widgets.md_stream.stream_new(ui_widgets.markdown.dialect_default())
+    ui_widgets.md_stream.push(mut s, words)
+    ui_widgets.md_stream.finish(mut s)
+    Theirs(take s)
+}
+
+// What has been said in the chat of an app.
+pub fn chat(id: String, name: String) -> List[Turn] {
+    if id == PLANT {
+        return [
+            Mine(
+                words: "Plant diary should know what’s wrong from a photo, not just store it.",
+                photo: Some(LEAF_SMALL),
+            ),
+            said(
+                "I’ll look for marks on the leaf and suggest what to do next. I’ll keep the photo with the entry.",
+            ),
+            Work,
+            said(
+                "**Plant diary now reads photos.** For this leaf, I’d suggest two things.\n\n- Hold off on watering for a week.\n- Check the soil before watering again.\n\nI’m unsure whether the marks come from too much water or a leaf disease.",
+            ),
+            Shown,
+            Mine(words: "Say it nicer, and ask me when you are not sure.", photo: None),
+            Asked(
+                words: "When I’m unsure, should I ask about the plant or ask for another photo?",
+                choices: ["Ask about the plant", "Ask for a photo"],
+                chosen: None,
+            ),
+        ]
+    }
+    if id == "ticket" {
+        return [
+            Asked(
+                words: "Two seats in row F for 48, or wait for row C?",
+                choices: ["Take row F", "Wait for row C"],
+                chosen: None,
+            ),
+        ]
+    }
+    if id == "keld" {
+        return [said("I’m tidying the sidebar. You can keep using everything else.")]
+    }
+    [said("What would you like to change in \(name)?")]
+}
+
+// What comes back in this sample when you answer a question or send a message.
+pub fn settled(id: String, choice: u64) -> String {
+    if id == PLANT {
+        if choice == 0 {
+            "I’ll ask about the plant when I’m unsure."
+        } else {
+            "I’ll ask for another photo when I’m unsure."
+        }
+    } else if choice == 0 {
+        "Taking the two seats in row F for 48."
+    } else {
+        "Watching for two seats in row C."
+    }
+}
+
+pub fn reply() -> String {
+    "This window shows sample data and isn’t connected to Keld yet, so nothing was changed."
+}
+
+// ---- edition 14 of Plant diary -----------------------------------------------------
+
+pub fn editions() -> List[String] {
+    ["Edition 14", "Edition 13"]
+}
+
+pub fn finding(edition: u64) -> String {
+    if edition == 0 {
+        "Probably too much water. Let it dry for a week."
+    } else {
+        "Photo saved."
+    }
+}
+
+pub const DAY: String = "16 April"
+
+pub fn entries() -> List[lit.entries.Entry] {
+    [
+        lit.entries.Entry(when: "16 April", what: "Dark spots with pale edges."),
+        lit.entries.Entry(when: "12 April", what: "Watered the plant."),
+    ]
+}
+
+// A changed file: its name, its new text and the lines that differ.
+pub type File {
+    name: String,
+    text: String,
+    lines: List[lit.work.Line],
+}
+
+fn line(change: lit.work.Change, before: u32, after: u32, text: String) -> lit.work.Line {
+    lit.work.Line(change, before, after, text: string.from(text))
+}
+
+fn file(name: String, take lines: List[lit.work.Line]) -> File {
+    let mut text = string.new()
+    for l in lines {
+        if l.after > 0 {
+            string.push(mut text, l.text)
+            string.push(mut text, "\n")
+        }
+    }
+    File(name: string.from(name), text: take text, lines: take lines)
+}
+
+pub fn files() -> List[File] {
+    [
+        file(
+            "diagnose.hg",
+            [
+                line(Same, 1, 1, "pub fn diagnose(photo: Photo) -> Finding {"),
+                line(Removed, 2, 0, "    Finding::unknown(photo)"),
+                line(Added, 0, 2, "    let seen = vision.look(photo, plants.names())"),
+                line(Added, 0, 3, "    match seen.sure >= 0.7 {"),
+                line(Added, 0, 4, "        true => Finding::likely(seen.cause, seen.care)"),
+                line(Added, 0, 5, "        false => Finding::ask(seen.question)"),
+                line(Added, 0, 6, "    }"),
+                line(Same, 3, 7, "}"),
+            ],
+        ),
+        file(
+            "entry.hg",
+            [
+                line(Removed, 1, 0, "Entry(photo)"),
+                line(Added, 0, 1, "Entry(photo, diagnose(photo))"),
+            ],
+        ),
+    ]
+}

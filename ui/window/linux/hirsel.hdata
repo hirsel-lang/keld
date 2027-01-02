@@ -1,0 +1,66 @@
+pkg_v1.Package(
+    name: "local/window_linux",
+    version: "0.1.0",
+    min_hirsel: "0.6.0",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("lit", Path(package: "local/lit", major: 0, path: "../../lit", authority: [])),
+        ("window", Path(package: "local/window", major: 0, path: "..", authority: [])),
+        (
+            "ui_host_linux",
+            Published(
+                package: "hirsel.ai/ui_host_linux",
+                major: 0,
+                root: "sha256:0ee5680953c2975b865741a63d308ef155a9b4083c2b2ec788a79f563ca7f7b0",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/ui",
+                    rev: "3c58865247d97e6c88d9d024e052883740a63deb",
+                    dir: Some("ui_host_linux"),
+                ),
+                authority: [Clock, Foreign],
+            ),
+        ),
+        (
+            "ui",
+            Published(
+                package: "hirsel.ai/ui_app",
+                major: 0,
+                root: "sha256:828096c74dd95e708673e4af774e114d87b7a7fffe4d597adde943acac90942e",
+                locator: Store,
+                authority: [],
+            ),
+        ),
+        (
+            "ui_core",
+            Published(
+                package: "hirsel.ai/ui_core",
+                major: 0,
+                root: "sha256:59c6c147cc16e85494908b969c70153b4b738d4f030ef89b68f10e69117f2aa1",
+                locator: Store,
+                authority: [],
+            ),
+        ),
+        (
+            "ui_text",
+            Published(
+                package: "hirsel.ai/ui_text",
+                major: 0,
+                root: "sha256:d72c94351033300a408815269ccd660faf516e69b8786fd268f4e49d55cc757b",
+                locator: Store,
+                authority: [],
+            ),
+        ),
+    ],
+    program: Some(Program(
+        grants: Some([
+            Foreign("hirsel.ai/ui_host_linux@0/host/LinuxWin"),
+            Foreign("hirsel.ai/ui_host_linux@0/host/LinuxGpu"),
+            Clock,
+            ReadOnlyDir("../../lit/fonts"),
+            ReadOnlyDir("../pictures"),
+        ]),
+    )),
+    build: Some(Build(root_limit: Some(268435456))),
+)

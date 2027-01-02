@@ -1,0 +1,126 @@
+// The step is the one shape Lit uses to say something: a value, a boundary or an
+// app's name. It never decorates.
+//
+// This is the one place that knows how the edge is drawn. It is straight for now.
+// When Hirsel UI has the curve, change it here.
+
+// `Bright` is the line of a value, lit from the left. `Plain` is the end of a coloured area.
+pub type Edge: key = Bright | Plain
+
+// A surface `w` by `h`, filled from the left up to `at` (0 to 1).
+pub fn show[M](
+    th: theme.Theme,
+    t: theme.Tint,
+    w: f32,
+    h: f32,
+    at: f32,
+    edge: Edge,
+    radius: f32,
+) -> theme.View[M] {
+    let x = std.float.clamp(at, 0.0f32, 1.0f32) * w
+    let rim: f32 = if edge == Bright && float.gt(x, 0.0f32) && float.lt(x, w) {
+        3.0
+    } else {
+        0.0
+    }
+    let (near, far) = if edge == Bright {
+        glow(th, t)
+    } else {
+        (t.face, t.face)
+    }
+    let mut parts: List[
+        theme.View[M],
+    ] = [
+        ui_core.vnode.box_v(
+            [W(std.float.max_f32(x - rim * 0.5, 0.0f32)), H(h), fill.blend(near, far)],
+            [],
+        ),
+    ]
+    if float.gt(rim, 0.0f32) {
+        list.push(mut parts, ui_core.vnode.box_v([W(rim), H(h), Bg(rim_color(th, t))], []))
+        list.push(
+            mut parts,
+            ui_core.vnode.box_v(
+                [W(std.float.max_f32(w - x - rim * 0.5, 0.0f32)), H(h), Bg(spill(th, t))],
+                [],
+            ),
+        )
+    }
+    ui_core.vnode.box_v(
+        [Row, W(w), H(h), Radius(radius), Clip, NoPointer, SemHidden],
+        take parts,
+    )
+}
+
+// The line between two coloured areas, `h` high.
+pub fn divider[M](th: theme.Theme, h: f32) -> theme.View[M] {
+    ui_core.vnode.box_v([W(3.0), H(h), Bg(rim_color(th, th.app)), SemHidden], [])
+}
+
+// An app's name on its own colour. It ends in the step.
+pub fn name_tab[M](th: theme.Theme, name: String) -> theme.View[M] {
+    let h = theme.row_height(th)
+    let role: theme.Role = if th.touch {
+        Name
+    } else {
+        Section
+    }
+    let side = if th.touch {
+        theme.S2
+    } else {
+        theme.S3
+    }
+    let corners = ui_core.geom.Corners(
+        tl: theme.CORNER,
+        tr: 0.0,
+        br: 0.0,
+        bl: theme.CORNER,
+    )
+    let mut words = theme.type_ops(th, role, theme.TITLE, th.ink)
+    list.push(mut words, NoWrap)
+    list.push(mut words, Ellipsis)
+    list.push(mut words, MinW(0.0))
+    list.push(mut words, Shrink(1.0))
+    list.push(mut words, SemRole(RoleHeading))
+    list.push(mut words, SemLevel(1))
+    ui_core.vnode.row(
+        [
+            H(h),
+            PadEdges(ui_core.geom.Edges(top: 0.0, right: 20.0, bottom: 0.0, left: side)),
+            AlignItems(AlignCenter),
+            MinW(0.0),
+            Shrink(1.0),
+            Bg(th.app.face),
+            Radii(corners),
+        ],
+        [ui_core.vnode.text_v(string.from(name), words)],
+    )
+}
+
+fn glow(th: theme.Theme, t: theme.Tint) -> (theme.Color, theme.Color) noalloc {
+    if th.night {
+        (ui_core.geom.color_scale_alpha(t.mid, 0.62), ui_core.geom.color_scale_alpha(t.mid, 0.46))
+    } else {
+        (ui_core.geom.color_scale_alpha(t.mid, 0.66), ui_core.geom.color_scale_alpha(t.mid, 0.5))
+    }
+}
+
+// The light that passes the edge.
+fn spill(th: theme.Theme, t: theme.Tint) -> theme.Color noalloc {
+    ui_core.geom.color_scale_alpha(
+        t.mid,
+        if th.night {
+            0.34
+        } else {
+            0.26
+        },
+    )
+}
+
+fn rim_color(th: theme.Theme, t: theme.Tint) -> theme.Color noalloc {
+    if th.night {
+        ui_widgets.palette.mix_oklab(t.deep, ui_core.geom.hex(0xFFFFFF), 0.2)
+    } else {
+        ui_core.geom.hex(0xFFFFFF)
+    }
+}

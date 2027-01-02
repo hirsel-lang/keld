@@ -1,0 +1,59 @@
+// What a window does once to use Lit: put `widgets` in its program, call `faces.install`
+// when it opens, and call `begin` first in its view.
+
+// Every widget kind of Lit. Each function makes the app's message from the name the app
+// gave the control and what happened: new text, a switch, a width, a shortcut, a choice.
+pub fn widgets[M: codec + shareable](
+    typed: fn(String, take String) -> M nowait,
+    switched: fn(String, take bool) -> M nowait,
+    resized: fn(String, take ui.slider.Out) -> M nowait,
+    shortcut: fn(String, take ()) -> M nowait,
+    picked: fn(String, take u32) -> M nowait,
+) -> List[ui.Definition[M]] {
+    [
+        field.bind(typed),
+        toggle.bind(switched),
+        panes.bind(resized),
+        ui.split.bind(),
+        keys.bind_shortcuts(shortcut),
+        menu.bind(picked),
+        keys.bind_near(),
+        keys.bind_arrows(),
+        keys.bind_focus(),
+        work.bind(),
+        clipboard.bind(),
+        history.bind(),
+        look(),
+    ]
+}
+
+fn looks() -> ui.Kind[(), theme.Theme, ()] {
+    ui.Kind(
+        name: "lit.look",
+        initial: fn(_: theme.Theme) -> () {
+            ()
+        },
+        update: fn(mut _: (), _: theme.Theme, take _: ui.Event) -> Option[()] {
+            None
+        },
+    )
+}
+
+fn look[M: codec + shareable]() -> ui.Definition[M] {
+    ui.passive(
+        looks(),
+        fn(mut _: (), th: theme.Theme, mut root: ui.Root[M], _: u64) -> (ui.Schedule, bool) {
+            let mut ring = ui_widgets.theme.focus_look(theme.stock(th))
+            ring.placeholder = th.sub
+            let _ = ui_core.root.set_focus_look(mut root, ring)
+            (Still, false)
+        },
+    )
+}
+
+// Gives Hirsel UI's own widgets and the focus ring Lit's colours.
+pub fn begin(mut cx: ui.Cx, th: theme.Theme) {
+    cx.theme = theme.stock(th)
+    let (id, _) = ui.mount(mut cx, "lit.look", looks(), th)
+    ui.watch(mut cx, id)
+}

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Keld</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f4f6fa }
+  @media (prefers-color-scheme: dark) { html, body { background: #0a0c0f } }
+  canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; outline: none }
+  #mirror { position: absolute; inset: 0; overflow: hidden; opacity: 0; pointer-events: none }
+  textarea { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none }
+  p { padding: 24px; font: 16px/24px system-ui, sans-serif }
+</style>
+<canvas tabindex="0" role="application" aria-label="Keld"></canvas>
+<div id="mirror"></div>
+<textarea tabindex="-1" aria-hidden="true"></textarea>
+<script type="module">
+  import * as sdkModule from './sdk/index.js';
+  import { digest } from './sdk/artifact.js';
+  import { mountHirselApp } from './host/platform/web/host.js';
+
+  // `?theme=dark` or `?theme=light` overrules what the system prefers.
+  const asked = new URLSearchParams(location.search).get('theme');
+  const dark = asked ? asked === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+
+  // The order of `fonts` and `pictures` in `window.hirsel`, which is the order of their ids.
+  const fonts = ['Regular', 'Medium', 'Bold', 'Title'].map(name => `./fonts/Geist-${name}.ttf`);
+  const pictures = ['leaf', 'leaf-top', 'leaf-small', 'lake', 'ada'].map(name => `./pictures/${name}.png`);
+
+  mountHirselApp({
+    canvas: document.querySelector('canvas'),
+    a11yRoot: document.querySelector('#mirror'),
+    imeInput: document.querySelector('textarea'),
+    sdkModule,
+    wasmDigest: digest,
+    wasmUrl: './sdk/compute.wasm',
+    shaderBaseUrl: './host/platform/web/shaders',
+    // `commit_font` in `web.hirsel` takes the pictures after the fonts.
+    fonts: [...fonts, ...pictures],
+    keys: ['k', 'b'],
+    setup: dark ? (web, limits) => web.at_night(limits) : null,
+  }).catch(error => {
+    const line = document.createElement('p');
+    line.textContent = `Keld couldn't start. ${error.message}`;
+    document.body.replaceChildren(line);
+    throw error;
+  });
+</script>
+</html>

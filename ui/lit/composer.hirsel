@@ -1,0 +1,118 @@
+// Where you write a message: a button to attach something, the words, and Send. Enter
+// sends and Shift+Enter starts a new line.
+
+// The tallest the words get before they scroll.
+const TALLEST: f32 = 132.0
+
+// `name` is the field's name in the message of `field.bind`. `photo` is the id of an
+// image that goes with the words. Send stays quiet until there
+// is something to send.
+pub fn show[M: codec + shareable](
+    mut cx: ui.Cx,
+    th: theme.Theme,
+    name: String,
+    placeholder: String,
+    value: String,
+    photo: Option[u32],
+    attach: M,
+    send: M,
+) -> theme.View[M] {
+    let id = field.mount(mut cx, name)
+    let ready = option.is_some(photo) || !string.is_empty(string.trim(value))
+    let side = theme.row_height(th)
+    let (_, line) = theme.size_of(th, Read)
+    let room = std.float.max_f32((side - line) * 0.5, 0.0)
+    let shape: List[
+        theme.Op,
+    ] = [
+        WGrow(1.0),
+        MinW(0.0),
+        Shrink(1.0),
+        MinH(side),
+        MaxH(TALLEST),
+        PadEdges(
+            ui_core.geom.Edges(
+                top: room + 1.0,
+                right: theme.S1,
+                bottom: std.float.max_f32(room - 1.0, 0.0),
+                left: theme.S1,
+            ),
+        ),
+        EnterSubmits,
+        Radius(theme.CORNER),
+    ]
+    let ops = theme.with(theme.type_ops(th, Read, theme.REGULAR, th.ink), shape)
+    let clip: theme.View[M] = if let Some(image) = photo {
+        press.target(
+            th,
+            ui.key(mut cx, "attach"),
+            "Remove the photo",
+            Soft,
+            [W(side), JustifyContent(JustifyCenter), Shrink(0.0)],
+            Some(clone(attach)),
+            [tile.show(th, th.app, Picture(image), tile.MARK, tile.MARK)],
+        )
+    } else {
+        press.symbol(mut cx, th, "attach", "Add a photo", icon.ATTACH, Clear, Some(clone(attach)))
+    }
+    let tone: press.Tone = if ready {
+        Strong
+    } else {
+        Soft
+    }
+    let go: theme.View[M] = press.target(
+        th,
+        ui.key(mut cx, "send"),
+        "Send",
+        tone,
+        [W(side), JustifyContent(JustifyCenter), Shrink(0.0)],
+        Some(clone(send)),
+        [
+            icon.show(
+                icon.SEND,
+                if ready {
+                    press.ink_of(th, tone)
+                } else {
+                    th.sub
+                },
+            ),
+        ],
+    )
+    let on = cx.focus == id
+    ui_core.vnode.row(
+        [
+            Pad(theme.S1),
+            Gap(theme.S1),
+            AlignItems(AlignEnd),
+            Radius(theme.CORNER),
+            Bg(th.raised),
+            Border(
+                width: if on {
+                    2.0
+                } else {
+                    1.0
+                },
+                color: if on {
+                    th.focus
+                } else {
+                    th.field
+                },
+            ),
+        ],
+        [
+            take clip,
+            ui_core.vnode.named(
+                ui_core.vnode.text_area(
+                    id,
+                    string.from(value),
+                    string.from(placeholder),
+                    ops,
+                    [],
+                    Some(clone(send)),
+                ),
+                "Message",
+            ),
+            take go,
+        ],
+    )
+}

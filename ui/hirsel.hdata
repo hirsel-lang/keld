@@ -1,0 +1,3 @@
+pkg_v1.Workspace(
+    members: ["lit", "window", "window/linux", "window/picture", "window/web"],
+)

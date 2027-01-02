@@ -1,0 +1,321 @@
+// Lit is clear glass with no colour of its own. An app brings one hue, and the
+// light inside the glass takes that colour.
+
+pub type Color = ui_core.geom.Color
+
+pub type Op = ui_core.style.StyleOp
+
+pub type View[M] = ui_core.vnode.Element[M]
+
+// Corners, in points. `CORNER` is for controls, `OUTER` for cards and panels.
+pub const CORNER: f32 = 5.0
+
+pub const OUTER: f32 = 10.0
+
+// Spaces, in points.
+pub const S1: f32 = 4.0
+
+pub const S2: f32 = 8.0
+
+pub const S3: f32 = 12.0
+
+pub const S4: f32 = 16.0
+
+pub const S5: f32 = 20.0
+
+pub const S6: f32 = 24.0
+
+pub const S7: f32 = 32.0
+
+pub const S8: f32 = 48.0
+
+// Motion, in seconds: a press or a fold, and a change of surface.
+pub const QUICK: f64 = 0.14
+
+pub const CROSS: f64 = 0.42
+
+// The widest line of prose that is still easy to read.
+pub const MEASURE: f32 = 720.0
+
+// The four Geist files, registered first and in this order by `faces.install`.
+pub const REGULAR: u32 = 1
+
+pub const MEDIUM: u32 = 2
+
+pub const BOLD: u32 = 3
+
+// Bold with the letters set closer, for 20 points and up.
+pub const TITLE: u32 = 4
+
+// What a text is for. Each has one size and one line height.
+pub type Role: key = Small | Read | Name | Section | Headline | Lead
+
+pub type Theme: codec {
+    night: bool,
+    // Larger targets and text, for fingers and narrow windows.
+    touch: bool,
+    // The system's text size, 1 for normal.
+    text_scale: f32,
+    paper: Color,
+    ink: Color,
+    // Quieter text, at least 4.5:1 on every surface here.
+    sub: Color,
+    // A panel set into the page: the sidebar, an opened work line.
+    soft: Color,
+    // What the reader wrote.
+    bubble: Color,
+    hover: Color,
+    press: Color,
+    line: Color,
+    // The outline of a place to type.
+    field: Color,
+    // A control that stands on a panel.
+    raised: Color,
+    glass_top: Color,
+    glass_bottom: Color,
+    // The lit upper edge of the glass and its dark outline.
+    cut: Color,
+    under: Color,
+    drop: Color,
+    focus: Color,
+    danger: Color,
+    good: Color,
+    added: Color,
+    removed: Color,
+    // For an unanswered question and nothing else.
+    question_top: Color,
+    question: Color,
+    question_line: Color,
+    on_question: Color,
+    // The small mark on anything else that waits.
+    waiting: Color,
+    // The app's own colours, from its hue.
+    app: Tint,
+}
+
+// The colours one hue gives.
+pub type Tint: codec {
+    face: Color,
+    mid: Color,
+    deep: Color,
+    // Text on `deep`.
+    on_deep: Color,
+}
+
+fn hex(rgb: u32) -> Color noalloc {
+    ui_core.geom.hex(rgb)
+}
+
+fn lch(l: f32, c: f32, hue: f32) -> Color noalloc {
+    ui_widgets.palette.oklch(l, c, hue)
+}
+
+// `hue` is the app's, in degrees round the OKLCH wheel: 48 is orange, 130 green, 256 blue.
+pub fn light(hue: f32) -> Theme {
+    let yellow = lch(0.89, 0.15, 93.0)
+    Theme(
+        night: false,
+        touch: false,
+        text_scale: 1.0,
+        paper: hex(0xF5F6F8),
+        ink: hex(0x101316),
+        sub: hex(0x575D66),
+        soft: hex(0xECEEF1),
+        bubble: hex(0xECEEF1),
+        hover: hex(0xE1E4E9),
+        press: hex(0xCFD4DB),
+        line: hex(0xDCE0E5),
+        field: hex(0xB4BBC5),
+        raised: hex(0xFFFFFF),
+        glass_top: hex(0xFFFFFF),
+        glass_bottom: hex(0xEDF0F3),
+        cut: hex(0xFFFFFF),
+        under: ui_core.geom.rgba_u8(24, 34, 48, 38),
+        drop: ui_core.geom.rgba_u8(24, 34, 48, 24),
+        focus: hex(0x2854BE),
+        danger: hex(0x9C352D),
+        good: hex(0x18623F),
+        added: hex(0xE6F5EB),
+        removed: hex(0xFCECE9),
+        question_top: ui_widgets.palette.mix_oklab(yellow, hex(0xFFFFFF), 0.14),
+        question: yellow,
+        question_line: ui_core.geom.rgba_u8(90, 70, 0, 41),
+        on_question: hex(0x191A1C),
+        waiting: lch(0.84, 0.166, 94.0),
+        app: shades(false, hue, 1.0),
+    )
+}
+
+pub fn night(hue: f32) -> Theme {
+    let mut th = light(hue)
+    th.night = true
+    th.paper = hex(0x0C0E11)
+    th.ink = hex(0xF1F3F5)
+    th.sub = hex(0xA2A9B3)
+    th.soft = hex(0x121519)
+    th.bubble = hex(0x1B2026)
+    th.hover = hex(0x1F242A)
+    th.press = hex(0x2F363E)
+    th.line = hex(0x242A31)
+    th.field = hex(0x4A545F)
+    th.raised = hex(0x1B2026)
+    th.glass_top = hex(0x262C33)
+    th.glass_bottom = hex(0x14181C)
+    th.cut = ui_core.geom.rgba_u8(255, 255, 255, 66)
+    th.under = ui_core.geom.rgba_u8(0, 0, 0, 153)
+    th.drop = ui_core.geom.rgba_u8(0, 0, 0, 102)
+    th.focus = hex(0x9ABBFF)
+    th.danger = hex(0xFFAEA1)
+    th.good = hex(0x85E1AC)
+    th.added = hex(0x1B3829)
+    th.removed = hex(0x462A2A)
+    th.app = shades(true, hue, 1.0)
+    th
+}
+
+// Another app's colours, for its mark beside this one.
+pub fn tint(th: Theme, hue: f32) -> Tint noalloc {
+    shades(th.night, hue, 1.0)
+}
+
+// The same with less colour: 0 is grey.
+pub fn tint_of(th: Theme, hue: f32, strength: f32) -> Tint noalloc {
+    shades(th.night, hue, strength)
+}
+
+fn shades(night: bool, hue: f32, strength: f32) -> Tint noalloc {
+    if night {
+        Tint(
+            face: lch(0.36, 0.075 * strength, hue),
+            mid: lch(0.58, 0.15 * strength, hue),
+            deep: lch(0.87, 0.1 * strength, hue),
+            on_deep: hex(0x0C0E11),
+        )
+    } else {
+        Tint(
+            face: lch(0.86, 0.085 * strength, hue),
+            mid: lch(0.76, 0.155 * strength, hue),
+            deep: lch(0.38, 0.12 * strength, hue),
+            on_deep: hex(0xF5F6F8),
+        )
+    }
+}
+
+// `a` with `part` of `b` in it, evenly to the eye.
+pub fn mix(a: Color, b: Color, part: f32) -> Color noalloc {
+    ui_widgets.palette.mix_oklab(a, b, part)
+}
+
+// Height of a button, a row and a field. It grows with the system's text size.
+pub fn row_height(th: Theme) -> f32 noalloc {
+    let h: f32 = if th.touch {
+        44.0
+    } else {
+        36.0
+    }
+    h * std.float.max_f32(th.text_scale, 1.0)
+}
+
+pub fn size_of(th: Theme, role: Role) -> (f32, f32) noalloc {
+    let (size, line): (f32, f32) = match role {
+        Small => (13.0, 20.0),
+        Read => if th.touch {
+            (16.0, 24.0)
+        } else {
+            (15.0, 24.0)
+        },
+        Name => (16.0, 24.0),
+        Section => (20.0, 28.0),
+        Headline => (24.0, 32.0),
+        Lead => (40.0, 48.0),
+    }
+    (size * th.text_scale, line * th.text_scale)
+}
+
+// The type of `role` in one of Lit's faces.
+pub fn type_ops(th: Theme, role: Role, face: u32, color: Color) -> List[Op] {
+    let (size, line) = size_of(th, role)
+    [FontSize(size), LineHeight(line), FontId(face), TextColor(color)]
+}
+
+pub fn text[M](
+    th: Theme,
+    role: Role,
+    face: u32,
+    color: Color,
+    words: String,
+) -> View[M] {
+    ui_core.vnode.text_v(string.from(words), type_ops(th, role, face, color))
+}
+
+// Keep to one line, and end it with an ellipsis where it does not fit.
+pub fn one_line[M](
+    th: Theme,
+    role: Role,
+    face: u32,
+    color: Color,
+    words: String,
+) -> View[M] {
+    let mut ops = type_ops(th, role, face, color)
+    list.push(mut ops, NoWrap)
+    list.push(mut ops, Ellipsis)
+    list.push(mut ops, MinW(0.0))
+    list.push(mut ops, Shrink(1.0))
+    ui_core.vnode.text_v(string.from(words), ops)
+}
+
+// `ops` with `more` after them, so `more` wins.
+pub fn with(take ops: List[Op], more: List[Op]) -> List[Op] {
+    let mut out = take ops
+    for op in more {
+        list.push(mut out, op)
+    }
+    out
+}
+
+// Hirsel UI's own theme in these colours, for its Markdown, menus and focus ring.
+// `setup.begin` uses it.
+pub fn stock(th: Theme) -> ui_widgets.theme.Theme noalloc {
+    let mut s = if th.night {
+        ui_widgets.theme.theme_dark()
+    } else {
+        ui_widgets.theme.theme_light()
+    }
+    s.text_scale = th.text_scale
+    s.bg = th.paper
+    s.surface = th.raised
+    s.surface_alt = th.soft
+    s.surface_raised = th.soft
+    s.surface_lifted = th.raised
+    s.border = th.line
+    s.border_focus = th.focus
+    s.text = th.ink
+    s.text_muted = th.sub
+    s.text_inverse = th.paper
+    s.accent = th.app.deep
+    s.accent_hover = th.app.deep
+    s.on_accent = th.app.on_deep
+    s.hover = th.hover
+    s.pressed = th.press
+    s.selected = th.press
+    s.selected_hover = th.press
+    s.success = th.good
+    s.danger = th.danger
+    s.radius_sm = CORNER
+    s.radius_md = CORNER
+    s.radius_lg = OUTER
+    s.font_ui = REGULAR
+    s.font_mono = REGULAR
+    s
+}
+
+// Lays `child` over its parent with their top left corners together, moved by `x` and
+// `y`. It takes no room and no input.
+pub fn over[M](x: f32, y: f32, take child: View[M]) -> View[M] {
+    ui_core.vnode.overlay(
+        0,
+        ui_core.vnode.spec_inline(AnchorTopLeft, AnchorTopLeft, x, y),
+        [NoPointer, SemHidden],
+        take child,
+    )
+}

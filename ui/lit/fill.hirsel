@@ -1,0 +1,7 @@
+// The one place that fills a surface with a blend of colours. Glass, the question card and
+// the step all ask for theirs here.
+
+// From `top` down to `bottom`.
+pub fn blend(top: theme.Color, bottom: theme.Color) -> theme.Op noalloc {
+    BgGradient(top, bottom)
+}

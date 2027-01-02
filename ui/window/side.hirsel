@@ -1,0 +1,353 @@
+// The sidebar: pins, rows and the few things about the window itself.
+
+pub fn place(th: lit.theme.Theme, s: model.State, a: sample.App) -> lit.sidebar.Place {
+    let color = lit.theme.tint_of(th, a.hue, a.strength)
+    let mark: lit.tile.Inside = if let Some(id) = a.picture {
+        Picture(id)
+    } else if let Some(at) = a.at {
+        Progress(icon: a.icon, at)
+    } else {
+        Icon(a.icon)
+    }
+    lit.sidebar.Place(
+        id: string.from(a.id),
+        name: string.from(a.name),
+        mark,
+        color,
+        state: if model.asks(s, a.id) {
+            Asks
+        } else if a.working {
+            Working
+        } else {
+            Quiet
+        },
+        current: s.here == a.id,
+    )
+}
+
+fn home(th: lit.theme.Theme, s: model.State) -> lit.sidebar.Place {
+    let plain = lit.theme.Tint(face: th.hover, mid: th.hover, deep: th.ink, on_deep: th.paper)
+    lit.sidebar.Place(
+        id: string.from(model.HOME),
+        name: "Home",
+        mark: Icon(lit.icon.HOME),
+        color: plain,
+        state: Quiet,
+        current: s.here == model.HOME,
+    )
+}
+
+// `width` is what the whole sidebar gets. `page` is a phone's, across the window.
+pub fn show(
+    mut cx: ui.Cx,
+    th: lit.theme.Theme,
+    s: model.State,
+    form: lit.sidebar.Form,
+    width: f32,
+    page: bool,
+) -> ui.Element[model.Msg] {
+    let level = ui.group(mut cx, "side")
+    let pad: f32 = if form == Folded {
+        lit.theme.S2
+    } else {
+        lit.theme.S3
+    }
+    let inner = width - pad * 2.0
+    let mut pinned: List[lit.sidebar.Place] = list.new()
+    let mut rows: List[lit.sidebar.Place] = list.new()
+    if option.is_none(s.find) {
+        list.push(mut pinned, home(th, s))
+    }
+    for a in s.apps {
+        if a.pinned && model.found(s, a) {
+            list.push(mut pinned, place(th, s, a))
+        }
+    }
+    for id in s.rows {
+        if let Some(at) = model.app_of(s, id) {
+            if !s.apps[at].pinned && model.found(s, s.apps[at]) {
+                list.push(mut rows, place(th, s, s.apps[at]))
+            }
+        }
+    }
+    let nothing = list.is_empty(pinned) && list.is_empty(rows)
+    let mut body: List[ui.Element[model.Msg]] = list.new()
+    if !list.is_empty(pinned) {
+        list.push(
+            mut body,
+            lit.sidebar.pins(
+                mut cx,
+                th,
+                "Pinned apps",
+                form,
+                inner,
+                pinned,
+                fn(take out: lit.sidebar.Out) -> model.Msg {
+                    Row(take out)
+                },
+            ),
+        )
+    }
+    if !list.is_empty(pinned) && !list.is_empty(rows) {
+        list.push(
+            mut body,
+            ui_core.vnode.box_v(
+                [
+                    PadEdges(ui_core.geom.Edges(top: 16.0, right: 0.0, bottom: 12.0, left: 0.0)),
+                    SemHidden,
+                ],
+                [ui_core.vnode.box_v([H(1.0), WPct(1.0), Bg(th.line)], [])],
+            ),
+        )
+    }
+    if !list.is_empty(rows) {
+        list.push(
+            mut body,
+            lit.sidebar.rows(
+                mut cx,
+                th,
+                "Apps and chats",
+                form,
+                inner,
+                rows,
+                fn(p: lit.sidebar.Place) -> List[lit.sidebar.Action] {
+                    [
+                        lit.sidebar.Action(
+                            id: "chat",
+                            label: "Chat with",
+                            icon: lit.icon.CHAT,
+                            on: p.current,
+                        ),
+                        lit.sidebar.Action(
+                            id: "close",
+                            label: "Close",
+                            icon: lit.icon.CLOSE,
+                            on: false,
+                        ),
+                    ]
+                },
+                fn(take out: lit.sidebar.Out) -> model.Msg {
+                    Row(take out)
+                },
+            ),
+        )
+    }
+    if nothing {
+        list.push(
+            mut body,
+            ui_core.vnode.box_v(
+                [PadXY(x: 8.0, y: 8.0)],
+                [lit.theme.text(th, Read, lit.theme.REGULAR, th.sub, "No app has that name.")],
+            ),
+        )
+    }
+    if option.is_none(s.find) {
+        list.push(
+            mut body,
+            lit.sidebar.item(mut cx, th, "new", form, "New", lit.icon.ADD, "", New),
+        )
+    }
+    let top = head(mut cx, th, s, form, inner, page)
+    let foot = bottom(mut cx, th, s, form)
+    let out = lit.sidebar.panel(
+        mut cx,
+        th,
+        "My apps",
+        form,
+        width,
+        take top,
+        take body,
+        take foot,
+    )
+    ui.leave(mut cx, take level)
+    take out
+}
+
+fn head(
+    mut cx: ui.Cx,
+    th: lit.theme.Theme,
+    s: model.State,
+    form: lit.sidebar.Form,
+    inner: f32,
+    page: bool,
+) -> ui.Element[model.Msg] {
+    let side = lit.theme.row_height(th)
+    let fold: ui.Element[model.Msg] = if page {
+        lit.press.symbol(
+            mut cx,
+            th,
+            "fold",
+            "Close the list",
+            lit.icon.CLOSE,
+            Clear,
+            Some(Menu(false)),
+        )
+    } else {
+        lit.press.symbol(
+            mut cx,
+            th,
+            "fold",
+            if form == Folded {
+                "Hide the sidebar"
+            } else {
+                "Fold the sidebar"
+            },
+            lit.icon.SIDEBAR,
+            Clear,
+            Some(NextSide),
+        )
+    }
+    lit.keys.focus_on(mut cx, "from find", "open find", s.to_find, false)
+    if let Some(words) = s.find {
+        let field = lit.field.show(
+            mut cx,
+            th,
+            model.FIND,
+            "Find an app",
+            words,
+            [W(inner - side - lit.theme.S1)],
+            Some(model.OpenFound),
+        )
+        lit.keys.focus_on(mut cx, "to find", model.FIND, 1, true)
+        return ui_core.vnode.row(
+            [H(72.0), Gap(lit.theme.S1), AlignItems(AlignCenter), Shrink(0.0), WindowDrag],
+            [
+                take field,
+                lit.press.symbol(
+                    mut cx,
+                    th,
+                    "stop finding",
+                    "Stop finding",
+                    lit.icon.CLOSE,
+                    Clear,
+                    Some(EndFind),
+                ),
+            ],
+        )
+    }
+    let note = if th.touch {
+        ""
+    } else {
+        "Ctrl K"
+    }
+    let find = lit.sidebar.item(
+        mut cx,
+        th,
+        "open find",
+        form,
+        "Find",
+        lit.icon.FIND,
+        note,
+        model.StartFind,
+    )
+    if form == Folded {
+        return ui_core.vnode.col(
+            [
+                PadEdges(ui_core.geom.Edges(top: 18.0, right: 0.0, bottom: 14.0, left: 0.0)),
+                Gap(lit.theme.S1),
+                AlignItems(AlignStretch),
+                Shrink(0.0),
+            ],
+            [ui_core.vnode.row([JustifyContent(JustifyCenter)], [take fold]), take find],
+        )
+    }
+    ui_core.vnode.row(
+        [H(72.0), AlignItems(AlignCenter), Shrink(0.0), WindowDrag],
+        [
+            ui_core.vnode.col([W(inner - side), AlignItems(AlignStretch)], [take find]),
+            take fold,
+        ],
+    )
+}
+
+fn bottom(
+    mut cx: ui.Cx,
+    th: lit.theme.Theme,
+    s: model.State,
+    form: lit.sidebar.Form,
+) -> ui.Element[model.Msg] {
+    let mut out: List[ui.Element[model.Msg]] = list.new()
+    if let Some((id, _)) = s.closed {
+        if let Some(at) = model.app_of(s, id) {
+            if form == Open {
+                list.push(
+                    mut out,
+                    ui_core.vnode.row(
+                        [
+                            PadEdges(
+                                ui_core.geom.Edges(top: 0.0, right: 0.0, bottom: 0.0, left: 8.0),
+                            ),
+                            AlignItems(AlignCenter),
+                            Gap(lit.theme.S2),
+                        ],
+                        [
+                            lit.theme.one_line(
+                                th,
+                                Small,
+                                lit.theme.REGULAR,
+                                th.sub,
+                                "\(s.apps[at].name) closed",
+                            ),
+                            ui_core.vnode.box_v([WGrow(1.0)], []),
+                            lit.press.target(
+                                th,
+                                ui.key(mut cx, "undo"),
+                                "Undo",
+                                Clear,
+                                [PadXY(x: lit.theme.S2, y: 0.0), Shrink(0.0)],
+                                Some(Undo),
+                                [lit.theme.one_line(th, Small, lit.theme.MEDIUM, th.ink, "Undo")],
+                            ),
+                        ],
+                    ),
+                )
+            }
+        }
+    }
+    let count = list.len(s.apps)
+    list.push(
+        mut out,
+        lit.sidebar.item(
+            mut cx,
+            th,
+            "all",
+            form,
+            "All \(count) apps",
+            lit.icon.APPS,
+            "",
+            Go(string.from(model.APPS)),
+        ),
+    )
+    let (word, mark) = if s.night {
+        ("Light", lit.icon.SUN)
+    } else {
+        ("Dark", lit.icon.MOON)
+    }
+    let night = lit.sidebar.item(mut cx, th, "night", form, word, mark, "", model.Night)
+    let settings = lit.sidebar.item(
+        mut cx,
+        th,
+        "settings",
+        form,
+        "Settings",
+        lit.icon.SETTINGS,
+        "",
+        model.Go(string.from(model.SETTINGS)),
+    )
+    if form == Folded {
+        list.push(mut out, take night)
+        list.push(mut out, take settings)
+    } else {
+        let half: List[
+            lit.theme.Op,
+        ] = [FlexGrow(1.0), FlexBasis(0.0), MinW(0.0), AlignItems(AlignStretch)]
+        list.push(
+            mut out,
+            ui_core.vnode.row(
+                [],
+                [ui_core.vnode.col(half, [take night]), ui_core.vnode.col(half, [take settings])],
+            ),
+        )
+    }
+    ui_core.vnode.col([AlignItems(AlignStretch), Shrink(0.0)], take out)
+}

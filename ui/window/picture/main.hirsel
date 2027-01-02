@@ -1,0 +1,194 @@
+// Draws the window to PNG files with no compositor and no GPU, at twice the size, and
+// uses it from a script: each argument is one step. For work on the window itself.
+//
+//   size 1440 900       the window's size, in points
+//   click Find          press the control with this name
+//   over Plant diary    only move the pointer there
+//   away                move the pointer off the window
+//   drag Width of the sidebar 40
+//   key 27 0            a key code and its modifiers, as in `ui_core.root`
+//   type some words
+//   shot wide           draw `out/ui/wide.png`
+//   text 1.5            how much larger the person wants text
+//   tree                write what a screen reader gets to `out/ui/steps.txt`
+//   focus               the same, of the control that has the focus
+
+type Run {
+    s: ui.Session[window.model.State, window.model.Msg],
+    p: ui.Program[window.model.State, window.model.Msg],
+    now: f64,
+    // What `tree` and the steps that failed say, for `out/ui/steps.txt`.
+    log: String,
+}
+
+fn read(files: Dir, name: String) -> Bytes {
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.file.read(files, mut raw, name))
+    raw
+}
+
+fn px(v: f32) -> u32 {
+    result.unwrap(float.to_int(float.round(v)))
+}
+
+fn open(fonts: Dir, pictures: Dir) -> Run {
+    let p = window.program()
+    let mut s = ui.open(p, 1440.0, 900.0, 2.0)
+    window.install(mut s.root)
+    for name in window.fonts() {
+        let _ = result.unwrap(ui_text.text.register_ttf(mut s.root.fonts, read(fonts, name)))
+    }
+    for name in window.pictures() {
+        let _ = result.unwrap(ui_core.image.register_png(mut s.root.images, read(pictures, name)))
+    }
+    let mut r = Run(s: take s, p: take p, now: 0.0, log: string.new())
+    settle(mut r)
+    r
+}
+
+// Takes one input and lets every spring and fade come to rest.
+fn give(mut r: Run, take input: ui.Input[window.model.Msg]) {
+    let _ = ui.turn(mut r.s, r.p, [take input], r.now)
+    settle(mut r)
+}
+
+fn settle(mut r: Run) {
+    for _ in 0u64 .. 40 {
+        r.now += 0.05
+        ui_core.root.tick(mut r.s.root, r.now)
+        let _ = ui.turn(mut r.s, r.p, [], r.now)
+    }
+}
+
+fn middle(mut r: Run, name: String) -> Option[(f32, f32)] {
+    let _ = ui_core.root.sync_a11y(mut r.s.root)
+    for n in r.s.root.a11y.nodes {
+        if n.label == name && (n.clickable || n.role == RoleTextInput || n.role == RoleSeparator) {
+            return Some((n.bounds.x + n.bounds.w * 0.5, n.bounds.y + n.bounds.h * 0.5))
+        }
+    }
+    string.push(mut r.log, "not there: \(name)\n")
+    None
+}
+
+fn number(words: List[String], at: u64) -> f32 {
+    result.unwrap(float.parse32(words[at]))
+}
+
+fn key(mut r: Run, codepoint: u32, code: u32, mods: u32) {
+    give(mut r, Keyboard(KeyDown(codepoint, key_code: code, mods)))
+    give(mut r, Keyboard(KeyUp(key_code: code, mods)))
+}
+
+fn step(mut r: Run, out: Dir, line: String) {
+    let mut words: List[String] = list.new()
+    let pieces = string.split(line, " ")
+    for i in 0u64 .. std.string.piece_count(pieces) {
+        list.push(mut words, string.from(option.unwrap(std.string.piece(pieces, i))))
+    }
+    let verb = words[0]
+    let n = string.byte_len(line)
+    let rest = string.from(string.slice(line, std.order.min(string.byte_len(verb) + 1, n), n))
+    if verb == "size" {
+        let mut limits = r.s.cx.limits
+        limits.width = number(words, 1)
+        limits.height = number(words, 2)
+        give(mut r, Viewport(limits))
+    } else if verb == "click" || verb == "over" {
+        if let Some((x, y)) = middle(mut r, rest) {
+            give(mut r, Pointer(PointerMove(x, y)))
+            if verb == "click" {
+                give(mut r, Pointer(PointerDown(x, y, button: 0, mods: 0, clicks: 1)))
+                give(mut r, Pointer(PointerUp(x, y, button: 0, mods: 0)))
+            }
+        }
+    } else if verb == "away" {
+        give(mut r, Pointer(PointerMove(x: -10.0, y: -10.0)))
+    } else if verb == "drag" {
+        let by = words[list.len(words) - 1]
+        let size = string.byte_len(rest) - string.byte_len(by) - 1
+        if let Some((x, y)) = middle(mut r, string.slice(rest, 0, size)) {
+            let to = x + number(words, list.len(words) - 1)
+            give(mut r, Pointer(PointerMove(x, y)))
+            give(mut r, Pointer(PointerDown(x, y, button: 0, mods: 0, clicks: 1)))
+            give(mut r, Pointer(PointerMove(x: (x + to) * 0.5, y)))
+            give(mut r, Pointer(PointerMove(x: to, y)))
+            give(mut r, Pointer(PointerUp(x: to, y, button: 0, mods: 0)))
+        }
+    } else if verb == "key" {
+        let code = px(number(words, 1))
+        key(mut r, 0, code, px(number(words, 2)))
+    } else if verb == "type" {
+        let mut at: u64 = 0
+        while let Some((c, next)) = string.next_scalar(rest, at) {
+            let point = char.to_u32(c)
+            key(mut r, point, point, 0)
+            at = next
+        }
+    } else if verb == "text" {
+        ui_core.root.set_text_scale(mut r.s.root, number(words, 1))
+        settle(mut r)
+    } else if verb == "shot" {
+        draw(mut r.s, out, "\(rest).png")
+    } else if verb == "tree" {
+        tree(mut r, false)
+    } else if verb == "focus" {
+        tree(mut r, true)
+    } else {
+        string.push(mut r.log, "no such step: \(line)\n")
+    }
+}
+
+// Writes what a screen reader gets, or only the control that has the focus.
+fn tree(mut r: Run, focused: bool) {
+    let _ = ui_core.root.sync_a11y(mut r.s.root)
+    for n in r.s.root.a11y.nodes {
+        if focused && !n.focused {
+            continue
+        }
+        let mut state = string.new()
+        if n.focused {
+            string.push(mut state, " focused")
+        }
+        if n.disabled {
+            string.push(mut state, " disabled")
+        }
+        if n.clickable {
+            string.push(mut state, " press")
+        }
+        let b = n.bounds
+        let line = "\(n.depth) \(ui_core.a11y.role_to_u32(n.role)) \(b.x),\(b.y) \(b.w)x\(b.h)\(state) | \(n.label) | \(n.value)\n"
+        string.push(mut r.log, line)
+    }
+}
+
+fn draw(
+    mut s: ui.Session[window.model.State, window.model.Msg],
+    out: Dir,
+    name: String,
+) {
+    ui_core.root.redraw(mut s.root)
+    let scale = s.root.scale_factor
+    let fb = ui_test.raster.render_scene_with_images(
+        s.root.scene,
+        s.root.fonts.outlines,
+        s.root.images,
+        px(s.root.viewport.w * scale),
+        px(s.root.viewport.h * scale),
+        scale,
+        s.cx.theme.bg,
+    )
+    result.unwrap(std.file.write(out, name, ui_test.png.encode_rgba(fb)))
+}
+
+pub fn main(argv: Args, fonts: Dir, pictures: Dir, out: Dir) -> Result[(), ()] {
+    let mut r = open(fonts, pictures)
+    for i in 0u64 .. args.len(argv) {
+        if let Some(line) = args.get(argv, i) {
+            string.push(mut r.log, "> \(line)\n")
+            step(mut r, out, line)
+        }
+    }
+    result.unwrap(std.file.write(out, "steps.txt", string.as_bytes(r.log)))
+    Ok(())
+}

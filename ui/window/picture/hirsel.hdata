@@ -1,0 +1,56 @@
+pkg_v1.Package(
+    name: "local/window_picture",
+    version: "0.1.0",
+    min_hirsel: "0.6.0",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("lit", Path(package: "local/lit", major: 0, path: "../../lit", authority: [])),
+        ("window", Path(package: "local/window", major: 0, path: "..", authority: [])),
+        (
+            "ui",
+            Published(
+                package: "hirsel.ai/ui_app",
+                major: 0,
+                root: "sha256:828096c74dd95e708673e4af774e114d87b7a7fffe4d597adde943acac90942e",
+                locator: Store,
+                authority: [],
+            ),
+        ),
+        (
+            "ui_core",
+            Published(
+                package: "hirsel.ai/ui_core",
+                major: 0,
+                root: "sha256:59c6c147cc16e85494908b969c70153b4b738d4f030ef89b68f10e69117f2aa1",
+                locator: Store,
+                authority: [],
+            ),
+        ),
+        (
+            "ui_text",
+            Published(
+                package: "hirsel.ai/ui_text",
+                major: 0,
+                root: "sha256:d72c94351033300a408815269ccd660faf516e69b8786fd268f4e49d55cc757b",
+                locator: Store,
+                authority: [],
+            ),
+        ),
+        (
+            "ui_test",
+            Published(
+                package: "hirsel.ai/ui_test",
+                major: 0,
+                root: "sha256:b31967208015ac3c560962c860efe0222fb460a78686db5d573d48dddd17c4dc",
+                locator: Store,
+                authority: [],
+            ),
+        ),
+    ],
+    program: Some(Program(
+        grants: Some([Args, ReadOnlyDir("../../lit/fonts"), ReadOnlyDir("../pictures"), Dir("../../../out/ui")]),
+    )),
+    build: Some(Build(root_limit: Some(268435456))),
+)
