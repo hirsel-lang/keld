@@ -13,7 +13,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/ui_app",
                 major: 0,
-                root: "sha256:828096c74dd95e708673e4af774e114d87b7a7fffe4d597adde943acac90942e",
+                root: "sha256:0900920681f746b01d5560176a711ae0e836c5d435292c6d2a5e2c81fccb10d1",
                 locator: Store,
                 authority: [],
             ),
@@ -23,7 +23,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/ui_core",
                 major: 0,
-                root: "sha256:59c6c147cc16e85494908b969c70153b4b738d4f030ef89b68f10e69117f2aa1",
+                root: "sha256:d26313e62d6db7382c06a76f63d2616e86bd0b44d6e1d149be727e3bdcda04e4",
                 locator: Store,
                 authority: [],
             ),
@@ -33,7 +33,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/ui_text",
                 major: 0,
-                root: "sha256:d72c94351033300a408815269ccd660faf516e69b8786fd268f4e49d55cc757b",
+                root: "sha256:a463de5fa57996c2ad14cfa99ae9f0600523be3fd9ee8054ec5fd499403d7819",
                 locator: Store,
                 authority: [],
             ),
@@ -43,7 +43,7 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/ui_test",
                 major: 0,
-                root: "sha256:b31967208015ac3c560962c860efe0222fb460a78686db5d573d48dddd17c4dc",
+                root: "sha256:fb4b0d209b5d8c6cda01fc8d95b5c49adca0b14993397332f8d75c36f8cb0bad",
                 locator: Store,
                 authority: [],
             ),

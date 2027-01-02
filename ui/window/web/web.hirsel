@@ -1,6 +1,8 @@
 // Keld's window as a web page. `index.html` loads it.
 
-pub type Window { browser: platform.runner.Browser[window.model.State, window.model.Msg] }
+pub type Window {
+    browser: platform.runner.Browser[window.model.State, window.model.Msg]
+}
 
 pub fn open(width: f32, height: f32, scale: f32) -> Window {
     let mut w = Window(

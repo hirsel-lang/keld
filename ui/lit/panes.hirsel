@@ -6,7 +6,7 @@ const REACH: f32 = 4.0
 
 // Registered once per window. `send` gets the width when a drag of `edge` moves or ends.
 pub fn bind[M: codec + shareable](
-    send: fn(String, take ui.slider.Out) -> M nowait,
+    send: fn(ui.Source, take ui.slider.Out) -> M nowait,
 ) -> ui.Definition[M] {
     ui.resize.bind(send)
 }
@@ -23,31 +23,21 @@ pub fn edge[M: codec + shareable](
     high: f32,
     height: f32,
 ) -> (f32, theme.View[M]) {
-    let outer = replace(mut cx.item, Some(string.from(name)))
-    let stock = cx.theme
-    cx.theme.border = ui_core.geom.transparent()
-    cx.theme.hover = th.field
-    cx.theme.accent = th.focus
-    let (now, take grip): (
-        f32,
-        theme.View[M],
-    ) = ui.resize.handle(mut cx, name, label, width, low, high, 12.0, false, height)
-    cx.theme = stock
-    cx.item = take outer
-    (
-        now,
-        ui_core.vnode.box_v(
-            [W(1.0), H(height), Shrink(0.0), Bg(th.line)],
-            [
-                ui_core.vnode.overlay(
-                    0,
-                    ui_core.vnode.spec_inline(AnchorTopLeft, AnchorTopLeft, -3.0, 0.0),
-                    [],
-                    take grip,
-                ),
-            ],
-        ),
+    let at = ui.resize.layout(mut cx, name, width, low, high, 12.0, false)
+    let line = if at.focused || at.dragging {
+        th.focus
+    } else {
+        th.line
+    }
+    let face: ui.Face[
+        M,
+    ] = ui.face(
+        [W(1.0), H(height), Shrink(0.0), HitSlop(x: REACH, y: 0.0), Bg(line)],
+        [Bg(th.field)],
+        [Bg(th.focus)],
+        [],
     )
+    (at.value, ui.resize.show(at, label, take face))
 }
 
 // Two areas that share `width`. The first starts at `share` of it, and neither gets
@@ -106,11 +96,17 @@ pub fn beside[M: codec + shareable](
     let a = first(mut cx, p.first)
     let b = second(mut cx, right)
     ui_core.vnode.row(
-        [W(width), HPct(1.0), AlignItems(AlignStretch)],
+        [W(width), HGrow(1.0), AlignItems(AlignStretch)],
         [
-            ui_core.vnode.col([W(p.first), HPct(1.0), Clip, AlignItems(AlignStretch), Shrink(0.0)], [take a]),
+            ui_core.vnode.col(
+                [W(p.first), HGrow(1.0), Clip, AlignItems(AlignStretch), Shrink(0.0)],
+                [take a],
+            ),
             take line,
-            ui_core.vnode.col([W(right), HPct(1.0), Clip, AlignItems(AlignStretch), Shrink(0.0)], [take b]),
+            ui_core.vnode.col(
+                [W(right), HGrow(1.0), Clip, AlignItems(AlignStretch), Shrink(0.0)],
+                [take b],
+            ),
         ],
     )
 }

@@ -2,8 +2,8 @@
 
 const KIND: String = "lit.switch"
 
-// Registered once per window. `send` gets the switch's name and its new value.
-pub fn bind[M: codec + shareable](send: fn(String, take bool) -> M nowait) -> ui.Definition[M] {
+// Registered once per window. `send` gets where the switch is and its new value.
+pub fn bind[M: codec + shareable](send: fn(ui.Source, take bool) -> M nowait) -> ui.Definition[M] {
     ui.bind(ui.toggle.setting(KIND), send)
 }
 
@@ -14,7 +14,7 @@ pub fn show[M: codec + shareable](
     label: String,
     on: bool,
 ) -> theme.View[M] {
-    let (id, _) = control.mount(mut cx, name, ui.toggle.setting(KIND), on)
+    let (id, _) = ui.mount(mut cx, name, ui.toggle.setting(KIND), on)
     let at = std.float.clamp(
         ui.spring(
             mut cx,
@@ -50,15 +50,7 @@ pub fn show[M: codec + shareable](
             [
                 theme.one_line(th, Read, theme.MEDIUM, th.ink, label),
                 ui_core.vnode.row(
-                    [
-                        W(36.0),
-                        H(20.0),
-                        Pad(2.0),
-                        Radius(10.0),
-                        Bg(track),
-                        Shrink(0.0),
-                        SemHidden,
-                    ],
+                    [W(36.0), H(20.0), Pad(2.0), Radius(10.0), Bg(track), Shrink(0.0), SemHidden],
                     [
                         ui_core.vnode.box_v([W(at * 16.0), H(1.0)], []),
                         ui_core.vnode.box_v([W(16.0), H(16.0), Radius(8.0), Bg(th.paper)], []),

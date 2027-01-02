@@ -55,16 +55,25 @@ const HALF: f32 = 0.8
 
 // Adds Lit's own icons to a window. `faces.install` calls it.
 pub fn install(mut store: ui_text.outline.OutlineStore) {
-    for (id, path) in [
+    for (
+        id,
+        path,
+    ) in [
         (FIND, "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6"),
         (SIDEBAR, "M3 4h18v16H3ZM10 4v16"),
         (CLOSE, "M5 5l14 14M19 5L5 19"),
         (CHAT, "M3 4h18v13H9l-6 4Z"),
         (ADD, "M4 12h16M12 4v16"),
         (APPS, "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"),
-        (SUN, "M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1m-14 0 1-1M18 6l1-1M16.5 12a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0"),
+        (
+            SUN,
+            "M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1m-14 0 1-1M18 6l1-1M16.5 12a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0",
+        ),
         (MOON, "M20 14.5A9 9 0 0 1 9.5 4 8.7 8.7 0 1 0 20 14.5Z"),
-        (SETTINGS, "M4 6h6m4 0h6M4 18h10m4 0h2M4 12h1m4 0h11M10 4h4v4h-4zM5 10h4v4H5zM14 16h4v4h-4z"),
+        (
+            SETTINGS,
+            "M4 6h6m4 0h6M4 18h10m4 0h2M4 12h1m4 0h11M10 4h4v4h-4zM5 10h4v4H5zM14 16h4v4h-4z",
+        ),
         (ATTACH, "M9 13l6-6a2 2 0 0 1 3 3l-8 8a4.2 4.2 0 0 1-6-6l9-9a5.8 5.8 0 0 1 8 8L10 22"),
         (SEND, "M12 21V3M4 11l8-8 8 8"),
         (NEXT, "M9 5l7 7-7 7"),
@@ -445,12 +454,7 @@ fn arc(
         let end = from + step * (k + 1.0)
         let middle = from + step * (k + 0.5)
         let next = At(x: c.x + r * cos(end), y: c.y + r * sin(end))
-        bow(
-            mut out,
-            last,
-            At(x: c.x + reach * cos(middle), y: c.y + reach * sin(middle)),
-            next,
-        )
+        bow(mut out, last, At(x: c.x + reach * cos(middle), y: c.y + reach * sin(middle)), next)
         last = next
     }
     dot(mut out, b)

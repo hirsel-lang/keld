@@ -16,7 +16,7 @@ pub type App: codec {
 }
 
 pub type Turn: codec =
-    // What the reader wrote.
+// What the reader wrote.
     Mine(words: String, photo: Option[u32])
     | Theirs(ui_widgets.md_stream.Stream)
     // The folded line with the details of edition 14.
@@ -78,13 +78,7 @@ pub fn icons() -> List[(u32, String)] {
 
 // Files in `pictures`, in the order the window registers them: the first has the id 1.
 pub fn pictures() -> List[String] {
-    [
-    "leaf.png",
-    "leaf-top.png",
-    "leaf-small.png",
-    "lake.png",
-    "ada.png",
-    ]
+    ["leaf.png", "leaf-top.png", "leaf-small.png", "lake.png", "ada.png"]
 }
 
 pub const LEAF_PHOTO: u32 = 1

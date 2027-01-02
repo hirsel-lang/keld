@@ -87,7 +87,7 @@ pub fn show(
     ui.leave(mut cx, take level)
     ui_core.vnode.keyed_box(
         pane,
-        [Col, W(w), HPct(1.0), AlignItems(AlignStretch), Bg(th.paper)],
+        [Col, W(w), HGrow(1.0), AlignItems(AlignStretch), Bg(th.paper)],
         [
             take head,
             take words,
@@ -95,9 +95,7 @@ pub fn show(
                 [
                     JustifyContent(JustifyCenter),
                     Shrink(0.0),
-                    PadEdges(
-                        ui_core.geom.Edges(top: above, right: 0.0, bottom: below, left: 0.0),
-                    ),
+                    PadEdges(ui_core.geom.Edges(top: above, right: 0.0, bottom: below, left: 0.0)),
                 ],
                 [ui_core.vnode.col([W(wide), AlignItems(AlignStretch)], [take write])],
             ),
@@ -166,8 +164,7 @@ fn title(
             mut parts,
             lit.press.target(
                 th,
-                ui.key(mut cx, "open"),
-                "Open \(a.name)",
+                ui.key(mut cx, "open"), "Open \(a.name)",
                 Clear,
                 [PadXY(x: lit.theme.S2, y: 0.0), Gap(lit.theme.S1), MinW(0.0), Shrink(1.0)],
                 Some(ShowApp(true)),
@@ -244,10 +241,13 @@ fn turn(
         Theirs(words) => lit.message.theirs(mut cx, th, "turn \(i)", words),
         Work => work(mut cx, th, s),
         Shown => shown(mut cx, th, s, wide),
-        Asked(words, choices, chosen) => lit.question.show(
+        Asked(
+            words,
+            choices,
+            chosen,
+        ) => lit.question.show(
             mut cx,
-            th,
-            "turn \(i)",
+            th, "turn \(i)",
             words,
             choices,
             chosen,
@@ -259,12 +259,7 @@ fn turn(
 }
 
 // What the app shows now, as a card that opens it.
-fn shown(
-    mut cx: ui.Cx,
-    th: lit.theme.Theme,
-    s: model.State,
-    wide: f32,
-) -> ui.Element[model.Msg] {
+fn shown(mut cx: ui.Cx, th: lit.theme.Theme, s: model.State, wide: f32) -> ui.Element[model.Msg] {
     let corners = ui_core.geom.corners_all(lit.theme.OUTER)
     let name = string.from(sample.editions()[s.edition])
     let what = sample.finding(s.edition)
@@ -294,8 +289,7 @@ fn shown(
                 ),
                 lit.theme.one_line(th, Small, lit.theme.MEDIUM, th.ink, what),
             ],
-        ),
-        "Open \(name). \(what)",
+        ), "Open \(name). \(what)",
     )
 }
 
@@ -307,21 +301,14 @@ fn work(mut cx: ui.Cx, th: lit.theme.Theme, s: model.State) -> ui.Element[model.
     let level = ui.group(mut cx, "work")
     let mut files: List[ui.Element[model.Msg]] = list.new()
     for f in sample.files() {
-        let copier: ui.Element[model.Msg] = lit.clipboard.show(
-            mut cx,
-            th,
-            "copy \(f.name)",
-            "Copy \(f.name)",
-            f.text,
-        )
+        let copier: ui.Element[
+            model.Msg,
+        ] = lit.clipboard.show(mut cx, th, "copy \(f.name)", "Copy \(f.name)", f.text)
         list.push(
             mut files,
             ui_core.vnode.row(
                 [AlignItems(AlignCenter), JustifyContent(JustifyBetween)],
-                [
-                    lit.theme.one_line(th, Small, lit.theme.MEDIUM, th.ink, f.name),
-                    take copier,
-                ],
+                [lit.theme.one_line(th, Small, lit.theme.MEDIUM, th.ink, f.name), take copier],
             ),
         )
         list.push(mut files, lit.work.changes(mut cx, th, f.name, f.lines))

@@ -142,23 +142,11 @@ pub fn show(
         )
     }
     if option.is_none(s.find) {
-        list.push(
-            mut body,
-            lit.sidebar.item(mut cx, th, "new", form, "New", lit.icon.ADD, "", New),
-        )
+        list.push(mut body, lit.sidebar.item(mut cx, th, "new", form, "New", lit.icon.ADD, "", New))
     }
     let top = head(mut cx, th, s, form, inner, page)
     let foot = bottom(mut cx, th, s, form)
-    let out = lit.sidebar.panel(
-        mut cx,
-        th,
-        "My apps",
-        form,
-        width,
-        take top,
-        take body,
-        take foot,
-    )
+    let out = lit.sidebar.panel(mut cx, th, "My apps", form, width, take top, take body, take foot)
     ui.leave(mut cx, take level)
     take out
 }
@@ -253,10 +241,7 @@ fn head(
     }
     ui_core.vnode.row(
         [H(72.0), AlignItems(AlignCenter), Shrink(0.0), WindowDrag],
-        [
-            ui_core.vnode.col([W(inner - side), AlignItems(AlignStretch)], [take find]),
-            take fold,
-        ],
+        [ui_core.vnode.col([W(inner - side), AlignItems(AlignStretch)], [take find]), take fold],
     )
 }
 
@@ -274,9 +259,12 @@ fn bottom(
                     mut out,
                     ui_core.vnode.row(
                         [
-                            PadEdges(
-                                ui_core.geom.Edges(top: 0.0, right: 0.0, bottom: 0.0, left: 8.0),
-                            ),
+                            PadEdges(ui_core.geom.Edges(
+                                top: 0.0,
+                                right: 0.0,
+                                bottom: 0.0,
+                                left: 8.0,
+                            )),
                             AlignItems(AlignCenter),
                             Gap(lit.theme.S2),
                         ],
@@ -285,8 +273,7 @@ fn bottom(
                                 th,
                                 Small,
                                 lit.theme.REGULAR,
-                                th.sub,
-                                "\(s.apps[at].name) closed",
+                                th.sub, "\(s.apps[at].name) closed",
                             ),
                             ui_core.vnode.box_v([WGrow(1.0)], []),
                             lit.press.target(
@@ -311,8 +298,7 @@ fn bottom(
             mut cx,
             th,
             "all",
-            form,
-            "All \(count) apps",
+            form, "All \(count) apps",
             lit.icon.APPS,
             "",
             Go(string.from(model.APPS)),

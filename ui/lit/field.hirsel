@@ -16,14 +16,16 @@ fn typing() -> ui.Kind[(), (), String] {
     )
 }
 
-// Registered once per window. `send` gets the name of the field and its new text.
-pub fn bind[M: codec + shareable](send: fn(String, take String) -> M nowait) -> ui.Definition[M] {
+// Registered once per window. `send` gets where the field is and its new text.
+pub fn bind[M: codec + shareable](
+    send: fn(ui.Source, take String) -> M nowait,
+) -> ui.Definition[M] {
     ui.bind(typing(), send)
 }
 
 // Mounts a text field and gives its key, for a component with a look of its own.
 pub fn mount(mut cx: ui.Cx, name: String) -> u64 {
-    let (id, _) = control.mount(mut cx, name, typing(), ())
+    let (id, _) = ui.mount(mut cx, name, typing(), ())
     id
 }
 

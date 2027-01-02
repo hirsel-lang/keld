@@ -162,11 +162,7 @@ fn tree(mut r: Run, focused: bool) {
     }
 }
 
-fn draw(
-    mut s: ui.Session[window.model.State, window.model.Msg],
-    out: Dir,
-    name: String,
-) {
+fn draw(mut s: ui.Session[window.model.State, window.model.Msg], out: Dir, name: String) {
     ui_core.root.redraw(mut s.root)
     let scale = s.root.scale_factor
     let fb = ui_test.raster.render_scene_with_images(

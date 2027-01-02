@@ -1,14 +1,13 @@
 // What a window does once to use Lit: put `widgets` in its program, call `faces.install`
 // when it opens, and call `begin` first in its view.
 
-// Every widget kind of Lit. Each function makes the app's message from the name the app
-// gave the control and what happened: new text, a switch, a width, a shortcut, a choice.
+// Every widget kind of Lit. Each function makes the app's message from where the
+// control is and what happened: new text, a switch, a width, a shortcut.
 pub fn widgets[M: codec + shareable](
-    typed: fn(String, take String) -> M nowait,
-    switched: fn(String, take bool) -> M nowait,
-    resized: fn(String, take ui.slider.Out) -> M nowait,
-    shortcut: fn(String, take ()) -> M nowait,
-    picked: fn(String, take u32) -> M nowait,
+    typed: fn(ui.Source, take String) -> M nowait,
+    switched: fn(ui.Source, take bool) -> M nowait,
+    resized: fn(ui.Source, take ui.slider.Out) -> M nowait,
+    shortcut: fn(ui.Source, take ()) -> M nowait,
 ) -> List[ui.Definition[M]] {
     [
         field.bind(typed),
@@ -16,7 +15,7 @@ pub fn widgets[M: codec + shareable](
         panes.bind(resized),
         ui.split.bind(),
         keys.bind_shortcuts(shortcut),
-        menu.bind(picked),
+        ui.popover.actions(),
         keys.bind_near(),
         keys.bind_arrows(),
         keys.bind_focus(),
@@ -43,9 +42,10 @@ fn look[M: codec + shareable]() -> ui.Definition[M] {
     ui.passive(
         looks(),
         fn(mut _: (), th: theme.Theme, mut root: ui.Root[M], _: u64) -> (ui.Schedule, bool) {
-            let mut ring = ui_widgets.theme.focus_look(theme.stock(th))
-            ring.placeholder = th.sub
-            let _ = ui_core.root.set_focus_look(mut root, ring)
+            let _ = ui_core.root.set_focus_look(
+                mut root,
+                ui_widgets.theme.focus_look(theme.stock(th)),
+            )
             (Still, false)
         },
     )

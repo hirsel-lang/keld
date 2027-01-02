@@ -7,20 +7,17 @@ pub fn program() -> ui.Program[model.State, model.Msg] {
         update: model.update,
         view: screen,
         widgets: lit.setup.widgets(
-            fn(name: String, take text: String) -> model.Msg {
-                Typed(name: string.from(name), text: take text)
+            fn(from: ui.Source, take text: String) -> model.Msg {
+                Typed(name: string.from(from.name), text: take text)
             },
-            fn(name: String, take on: bool) -> model.Msg {
-                Switched(name: string.from(name), on)
+            fn(from: ui.Source, take on: bool) -> model.Msg {
+                Switched(name: string.from(from.name), on)
             },
-            fn(name: String, take to: ui.slider.Out) -> model.Msg {
-                Sized(name: string.from(name), to: take to)
+            fn(from: ui.Source, take to: ui.slider.Out) -> model.Msg {
+                Sized(name: string.from(from.name), to: take to)
             },
-            fn(name: String, take _: ()) -> model.Msg {
-                Shortcut(string.from(name))
-            },
-            fn(name: String, take at: u32) -> model.Msg {
-                Picked(name: string.from(name), at)
+            fn(from: ui.Source, take _: ()) -> model.Msg {
+                Shortcut(string.from(from.name))
             },
         ),
     )
@@ -29,12 +26,7 @@ pub fn program() -> ui.Program[model.State, model.Msg] {
 // The files a host hands over when the window opens, each with the name it has on disk:
 // the four fonts, then the sample pictures.
 pub fn fonts() -> List[String] {
-    [
-    "Geist-Regular.ttf",
-    "Geist-Medium.ttf",
-    "Geist-Bold.ttf",
-    "Geist-Title.ttf",
-    ]
+    ["Geist-Regular.ttf", "Geist-Medium.ttf", "Geist-Bold.ttf", "Geist-Title.ttf"]
 }
 
 pub fn pictures() -> List[String] {
@@ -95,14 +87,14 @@ fn screen(mut cx: ui.Cx, s: model.State) -> ui.Element[model.Msg] {
         if s.side == Hidden {
             lead = Some(opener(mut cx, th, s))
         } else if s.side == Folded || s.icons_only {
-            list.push(
-                mut parts,
-                side.show(mut cx, th, s, Folded, lit.sidebar.FOLDED, false),
-            )
+            list.push(mut parts, side.show(mut cx, th, s, Folded, lit.sidebar.FOLDED, false))
             list.push(mut parts, ui_core.vnode.box_v([W(1.0), H(h), Bg(th.line)], []))
             room = w - lit.sidebar.FOLDED - 1.0
         } else {
-            let (now, take edge): (
+            let (
+                now,
+                take edge,
+            ): (
                 f32,
                 ui.Element[model.Msg],
             ) = lit.panes.edge(
@@ -171,9 +163,7 @@ fn opener(mut cx: ui.Cx, th: lit.theme.Theme, s: model.State) -> ui.Element[mode
         }
     }
     let side = lit.theme.row_height(th)
-    let mut inside: List[
-        ui.Element[model.Msg],
-    ] = [lit.icon.show(lit.icon.SIDEBAR, th.ink)]
+    let mut inside: List[ui.Element[model.Msg]] = [lit.icon.show(lit.icon.SIDEBAR, th.ink)]
     if waits {
         // On the corner of the icon, which stands in the middle.
         list.push(mut inside, lit.sidebar.dot(th, side * 0.5 + 10.0, side * 0.5 - 10.0))
@@ -213,10 +203,6 @@ fn shortcuts(mut cx: ui.Cx, s: model.State, phone: bool) {
         lit.keys.shortcut(mut cx, "app", lit.keys.Chord(code: enter, mods: alt))
     }
     if option.is_some(s.find) || s.full != Shared || phone && s.menu {
-        lit.keys.shortcut(
-            mut cx,
-            "escape",
-            lit.keys.Chord(code: ui_core.root.KEY_ESCAPE, mods: 0),
-        )
+        lit.keys.shortcut(mut cx, "escape", lit.keys.Chord(code: ui_core.root.KEY_ESCAPE, mods: 0))
     }
 }

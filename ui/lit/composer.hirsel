@@ -30,14 +30,12 @@ pub fn show[M: codec + shareable](
         Shrink(1.0),
         MinH(side),
         MaxH(TALLEST),
-        PadEdges(
-            ui_core.geom.Edges(
-                top: room + 1.0,
-                right: theme.S1,
-                bottom: std.float.max_f32(room - 1.0, 0.0),
-                left: theme.S1,
-            ),
-        ),
+        PadEdges(ui_core.geom.Edges(
+            top: room + 1.0,
+            right: theme.S1,
+            bottom: std.float.max_f32(room - 1.0, 0.0),
+            left: theme.S1,
+        )),
         EnterSubmits,
         Radius(theme.CORNER),
     ]
@@ -60,7 +58,9 @@ pub fn show[M: codec + shareable](
     } else {
         Soft
     }
-    let go: theme.View[M] = press.target(
+    let go: theme.View[
+        M,
+    ] = press.target(
         th,
         ui.key(mut cx, "send"),
         "Send",

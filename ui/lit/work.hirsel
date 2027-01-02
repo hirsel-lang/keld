@@ -37,7 +37,9 @@ pub fn show[M: codec + shareable](
     take inside: List[theme.View[M]],
 ) -> theme.View[M] {
     let (id, open) = ui.mount(mut cx, name, folds(), starts_open)
-    let head: theme.View[M] = ui_core.vnode.named(
+    let head: theme.View[
+        M,
+    ] = ui_core.vnode.named(
         ui_core.vnode.press_target(
             id,
             [

@@ -65,7 +65,7 @@ pub type Msg: codec + shareable =
     | Typed(name: String, text: String)
     | Switched(name: String, on: bool)
     | Sized(name: String, to: ui.slider.Out)
-    | Picked(name: String, at: u32)
+    | Edition(u64)
     | Shortcut(String)
     | Answer(turn: u64, choice: u64)
     | Night
@@ -99,10 +99,7 @@ pub fn start() -> State {
         find: None,
         to_find: 0,
         to_message: 0,
-        chats: [
-            opened(sample.PLANT, "Plant diary"),
-            opened("ticket", "Ticket watcher"),
-        ],
+        chats: [opened(sample.PLANT, "Plant diary"), opened("ticket", "Ticket watcher")],
         made: 0,
         edition: 0,
         photo: sample.LEAF_PHOTO,
@@ -278,8 +275,8 @@ pub fn update(mut s: State, take msg: Msg) {
             s.side_width = w
         },
         Sized(..) => {},
-        Picked(at, ..) => {
-            s.edition = int.widen(at)
+        Edition(at) => {
+            s.edition = at
         },
         Shortcut(name) => if name == "find" {
             update(mut s, StartFind)

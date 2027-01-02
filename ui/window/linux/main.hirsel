@@ -82,10 +82,7 @@ fn run(
     while !ui_host_linux.host.should_close(w) {
         match ui_host_linux.host.present_root(mut w, mut s.root, s.cx.theme.bg) {
             Ok(shown) => if shown {
-                let _ = ui_core.root.record_presented_frame(
-                    mut s.root,
-                    core.host.mono_ns(clock),
-                )
+                let _ = ui_core.root.record_presented_frame(mut s.root, core.host.mono_ns(clock))
             },
             Error(e) => return Error(Host(e)),
         }

@@ -56,7 +56,7 @@ pub fn panel[M: codec + shareable](
         ui_core.vnode.col(
             [
                 W(width),
-                HPct(1.0),
+                HGrow(1.0),
                 Shrink(0.0),
                 Bg(th.soft),
                 PadEdges(ui_core.geom.Edges(top: 0.0, right: pad, bottom: theme.S3, left: pad)),
@@ -236,7 +236,9 @@ pub fn rows[M: codec + shareable](
             ui_core.geom.transparent()
         }
         let skip = i != stop
-        let mut parts: List[theme.View[M]] = [
+        let mut parts: List[
+            theme.View[M],
+        ] = [
             main(
                 th,
                 p,
@@ -265,8 +267,7 @@ pub fn rows[M: codec + shareable](
                     mut parts,
                     press.target(
                         th,
-                        lines[i][j + 1],
-                        "\(a.label) \(p.name)",
+                        lines[i][j + 1], "\(a.label) \(p.name)",
                         Clear,
                         ops,
                         Some(send(Act(id: string.from(p.id), action: string.from(a.id)))),
@@ -302,9 +303,7 @@ fn main[M](
     busy_end: bool,
     take on: M,
 ) -> theme.View[M] {
-    let mut mark: List[
-        theme.View[M],
-    ] = if p.state == Working && p.current {
+    let mut mark: List[theme.View[M]] = if p.state == Working && p.current {
         [
             ui_core.vnode.box_v(
                 [W(tile.MARK), H(tile.MARK), Pad(theme.S1), Radius(theme.CORNER), Bg(p.color.face)],
@@ -363,14 +362,7 @@ fn main[M](
         list.push(mut ops, NoTabStop)
     }
     ui_core.vnode.named(
-        ui_core.vnode.press_target(
-            key,
-            ops,
-            [],
-            [Bg(th.press)],
-            Some(Send(take on)),
-            take inside,
-        ),
+        ui_core.vnode.press_target(key, ops, [], [Bg(th.press)], Some(Send(take on)), take inside),
         spoken(p),
     )
 }
@@ -434,13 +426,7 @@ pub fn dot[M](th: theme.Theme, x: f32, y: f32) -> theme.View[M] {
 // Three quarters of a ring: something is at work.
 pub fn turning[M](color: theme.Color, size: f32) -> theme.View[M] {
     ui_core.vnode.box_v(
-        [
-            W(size),
-            H(size),
-            Pad(size * 0.08),
-            Shrink(0.0),
-            SemHidden,
-        ],
+        [W(size), H(size), Pad(size * 0.08), Shrink(0.0), SemHidden],
         [
             ui_core.vnode.box_v(
                 [

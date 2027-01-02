@@ -238,24 +238,12 @@ pub fn type_ops(th: Theme, role: Role, face: u32, color: Color) -> List[Op] {
     [FontSize(size), LineHeight(line), FontId(face), TextColor(color)]
 }
 
-pub fn text[M](
-    th: Theme,
-    role: Role,
-    face: u32,
-    color: Color,
-    words: String,
-) -> View[M] {
+pub fn text[M](th: Theme, role: Role, face: u32, color: Color, words: String) -> View[M] {
     ui_core.vnode.text_v(string.from(words), type_ops(th, role, face, color))
 }
 
 // Keep to one line, and end it with an ellipsis where it does not fit.
-pub fn one_line[M](
-    th: Theme,
-    role: Role,
-    face: u32,
-    color: Color,
-    words: String,
-) -> View[M] {
+pub fn one_line[M](th: Theme, role: Role, face: u32, color: Color, words: String) -> View[M] {
     let mut ops = type_ops(th, role, face, color)
     list.push(mut ops, NoWrap)
     list.push(mut ops, Ellipsis)

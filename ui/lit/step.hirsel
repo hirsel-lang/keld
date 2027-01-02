@@ -46,10 +46,7 @@ pub fn show[M](
             ),
         )
     }
-    ui_core.vnode.box_v(
-        [Row, W(w), H(h), Radius(radius), Clip, NoPointer, SemHidden],
-        take parts,
-    )
+    ui_core.vnode.box_v([Row, W(w), H(h), Radius(radius), Clip, NoPointer, SemHidden], take parts)
 }
 
 // The line between two coloured areas, `h` high.
@@ -70,12 +67,7 @@ pub fn name_tab[M](th: theme.Theme, name: String) -> theme.View[M] {
     } else {
         theme.S3
     }
-    let corners = ui_core.geom.Corners(
-        tl: theme.CORNER,
-        tr: 0.0,
-        br: 0.0,
-        bl: theme.CORNER,
-    )
+    let corners = ui_core.geom.Corners(tl: theme.CORNER, tr: 0.0, br: 0.0, bl: theme.CORNER)
     let mut words = theme.type_ops(th, role, theme.TITLE, th.ink)
     list.push(mut words, NoWrap)
     list.push(mut words, Ellipsis)

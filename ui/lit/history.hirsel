@@ -54,11 +54,14 @@ pub fn bind[M: codec + shareable]() -> ui.Definition[M] {
             }
             s.left -= 1
             ui_core.root.set_scroll(mut root, node, 0.0, 1.0e9)
-            (if s.left == 0 {
-                Still
-            } else {
-                Animate
-            }, false)
+            (
+                if s.left == 0 {
+                    Still
+                } else {
+                    Animate
+                },
+                false,
+            )
         },
     )
 }

@@ -1,20 +1,18 @@
 // One turn of a conversation.
 
 // What the reader wrote, on the right. `picture` is the id of an image, if they sent one.
-pub fn mine[M](
-    th: theme.Theme,
-    words: String,
-    picture: Option[u32],
-    widest: f32,
-) -> theme.View[M] {
+pub fn mine[M](th: theme.Theme, words: String, picture: Option[u32], widest: f32) -> theme.View[M] {
     let (pad_x, pad_y) = if th.touch {
         (theme.S3, theme.S2)
     } else {
-        (theme.S4, if option.is_some(picture) {
-            theme.S2
-        } else {
-            theme.S3
-        })
+        (
+            theme.S4,
+            if option.is_some(picture) {
+                theme.S2
+            } else {
+                theme.S3
+            },
+        )
     }
     let (_, line) = theme.size_of(th, Read)
     let mut inside: List[

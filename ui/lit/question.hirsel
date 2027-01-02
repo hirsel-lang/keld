@@ -84,10 +84,7 @@ pub fn show[M: codec + shareable](
                 Radius(theme.OUTER),
                 AlignItems(AlignStretch),
                 fill.blend(theme.mix(th.soft, th.question_top, on), bottom),
-                Border(
-                    width: 1.0,
-                    color: ui_core.geom.color_scale_alpha(th.question_line, on),
-                ),
+                Border(width: 1.0, color: ui_core.geom.color_scale_alpha(th.question_line, on)),
                 SemRole(RoleGroup),
             ],
             [

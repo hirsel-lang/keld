@@ -8,13 +8,7 @@ pub type Inside: codec = Icon(u32) | Progress(icon: u32, at: f32) | Picture(u32)
 pub const MARK: f32 = 24.0
 
 // The tile itself. It is drawing only: put it in a button or a row that has a name.
-pub fn show[M](
-    th: theme.Theme,
-    t: theme.Tint,
-    inside: Inside,
-    w: f32,
-    h: f32,
-) -> theme.View[M] {
+pub fn show[M](th: theme.Theme, t: theme.Tint, inside: Inside, w: f32, h: f32) -> theme.View[M] {
     let corners = ui_core.geom.corners_all(theme.CORNER)
     if let Picture(id) = inside {
         return ui_core.vnode.box_v(
@@ -36,13 +30,7 @@ pub fn show[M](
         theme.over((w - icon.SIZE) * 0.5, (h - icon.SIZE) * 0.5, icon.show(mark, t.deep)),
     )
     list.push(mut parts, glass.cut(th, w, corners))
-    glass.surface(
-        th,
-        Flush,
-        corners,
-        [W(w), H(h), Clip, NoPointer, SemHidden],
-        take parts,
-    )
+    glass.surface(th, Flush, corners, [W(w), H(h), Clip, NoPointer, SemHidden], take parts)
 }
 
 fn cover[M](id: u32, w: f32, h: f32) -> theme.View[M] {

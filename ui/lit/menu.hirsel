@@ -1,188 +1,75 @@
-// A button that opens a short list to choose from. Hirsel UI's popover places the list,
-// closes it and moves the focus back.
+// A button that opens a short list to choose from. Hirsel UI's popover opens and closes
+// it, moves the focus and sends the choice; only the look is here.
 
-type State: codec {
-    open: bool,
-    // The choice that should get the focus next.
-    want: Option[u64],
-    fade: ui_widgets.fade.Fade,
-}
-
-fn menus() -> ui.Kind[State, List[u64], u32] {
-    ui.Kind(
-        name: "lit.menu",
-        initial: fn(_: List[u64]) -> State {
-            State(open: false, want: None, fade: ui_widgets.fade.fade_new())
-        },
-        update: fn(mut s: State, choices: List[u64], take e: ui.Event) -> Option[u32] {
-            match take e {
-                Activate => open(mut s, !s.open),
-                Cancel => open(mut s, false),
-                Choice(n) => {
-                    open(mut s, false)
-                    return Some(n)
-                },
-                Key(code, part, ..) => {
-                    let enter = code == ui_core.root.KEY_ENTER || code == ui_core.root.KEY_SPACE
-                    if let Some(n) = part {
-                        if enter {
-                            open(mut s, false)
-                            return Some(n)
-                        }
-                        s.want = next(int.widen(n), code, list.len(choices))
-                    } else if enter || code == ui_core.root.KEY_DOWN {
-                        open(mut s, true)
-                    }
-                },
-                ui.Edit(..)
-                    | ui.Drag(..)
-                    | ui.Release
-                    | ui.Step(..)
-                    | ui.Set(..)
-                    | ui.LongPress
-                    | ui.DoubleTap
-                    | ui.Pinch(..) => {},
-            }
-            None
-        },
-    )
-}
-
-fn open(mut s: State, on: bool) {
-    s.open = on
-    s.want = if on {
-        Some(0)
-    } else {
-        None
-    }
-}
-
-fn next(at: u64, code: u32, count: u64) -> Option[u64] {
-    if code == ui_core.root.KEY_DOWN {
-        Some((at + 1) % count)
-    } else if code == ui_core.root.KEY_UP {
-        Some((at + count - 1) % count)
-    } else if code == ui_core.root.KEY_HOME {
-        Some(0)
-    } else if code == ui_core.root.KEY_END {
-        Some(count - 1)
-    } else {
-        None
-    }
-}
-
-// Registered once per window. `send` gets the menu's name and the place of the choice.
-pub fn bind[M: codec + shareable](send: fn(String, take u32) -> M nowait) -> ui.Definition[M] {
-    ui.measured(
-        menus(),
-        send,
-        fn(mut s: State, choices: List[u64], mut root: ui.Root[M], _: u64) -> ui.Schedule {
-            if let Some(at) = s.want {
-                if at < list.len(choices) && ui_core.root.focus_key(mut root, choices[at]) {
-                    s.want = None
-                }
-            }
-            let _ = ui_widgets.fade.fade_step(mut s.fade, s.open, root.now, root.reduce_motion)
-            if ui_widgets.fade.fade_moving(s.fade, s.open) {
-                Animate
-            } else {
-                Still
-            }
-        },
-    )
-}
-
-// The button shows the choice made last, `chosen`.
+// Each choice sends its own message. The button shows `chosen`.
 pub fn show[M: codec + shareable](
     mut cx: ui.Cx,
     th: theme.Theme,
     name: String,
     label: String,
-    choices: List[String],
+    choices: List[(String, M)],
     chosen: u64,
     width: f32,
 ) -> theme.View[M] {
-    let level = ui.group(mut cx, name)
-    let mut places: List[u64] = list.new()
+    let mut items: List[ui.popover.Item[M]] = list.new()
     for i in 0u64 .. list.len(choices) {
-        list.push(mut places, ui.key(mut cx, "choice \(i)"))
+        let (title, message) = choices[i]
+        list.push(
+            mut items,
+            ui.popover.Item(
+                name: "choice \(i)",
+                title: string.from(title),
+                icon: 0,
+                selected: i == chosen,
+                message: clone(message),
+            ),
+        )
     }
-    let outer = replace(mut cx.item, Some(string.from(name)))
-    let (id, s) = ui.mount(mut cx, "menu", menus(), places)
-    cx.item = take outer
-    ui.watch(mut cx, id)
-    let mut inside: List[theme.View[M]] = list.new()
-    if s.open || ui_widgets.fade.fade_visible(s.fade, false) {
-        for i in 0u64 .. list.len(choices) {
-            let on = i == chosen
+    let m = ui.popover.layout(mut cx, name, items)
+    let mut rows: List[ui.Face[M]] = list.new()
+    if m.visible {
+        for item in items {
             let mut row: List[
                 theme.View[M],
-            ] = [theme.one_line(th, Read, theme.MEDIUM, th.ink, choices[i])]
-            if on {
+            ] = [theme.one_line(th, Read, theme.MEDIUM, th.ink, item.title)]
+            if item.selected {
                 list.push(mut row, ui_core.vnode.box_v([WGrow(1.0)], []))
                 list.push(mut row, icon.show(icon.CHECK, th.ink))
             }
-            list.push(
-                mut inside,
-                ui_core.vnode.named(
-                    ui_core.vnode.press_target(
-                        places[i],
-                        [
-                            Row,
-                            H(theme.row_height(th)),
-                            PadXY(x: theme.S2, y: 0.0),
-                            AlignItems(AlignCenter),
-                            Radius(theme.CORNER),
-                            Cursor(CursorPointer),
-                            SemPressed(on),
-                            NoTabStop,
-                        ],
-                        [Bg(th.hover)],
-                        [Bg(th.press)],
-                        Some(Select(id, int.narrow(i))),
-                        take row,
-                    ),
-                    string.from(choices[i]),
-                ),
-            )
+            list.push(mut rows, face(th, [], take row))
         }
     }
-    let panel = ui.key(mut cx, "panel")
-    ui.leave(mut cx, take level)
-    let button: theme.View[M] = ui_core.vnode.named(
-        ui_core.vnode.press_target(
-            id,
+    let (now, _) = choices[chosen]
+    ui.popover.show(
+        cx.theme,
+        m, "\(label), \(now)",
+        label,
+        PlaceBottomEnd,
+        width,
+        face(
+            th,
+            [Gap(theme.S1)],
+            [theme.one_line(th, Read, theme.MEDIUM, th.ink, now), icon.show(icon.DOWN, th.ink)],
+        ),
+        take rows,
+    )
+}
+
+fn face[M](th: theme.Theme, ops: List[theme.Op], take inside: List[theme.View[M]]) -> ui.Face[M] {
+    ui.face(
+        theme.with(
             [
                 Row,
                 H(theme.row_height(th)),
                 PadXY(x: theme.S2, y: 0.0),
-                Gap(theme.S1),
                 AlignItems(AlignCenter),
                 Radius(theme.CORNER),
                 Cursor(CursorPointer),
-                SemPopup,
-                SemExpanded(s.open),
             ],
-            [Bg(th.hover)],
-            [Bg(th.press)],
-            Some(Invoke(id)),
-            [
-                theme.one_line(th, Read, theme.MEDIUM, th.ink, choices[chosen]),
-                icon.show(icon.DOWN, th.ink),
-            ],
+            ops,
         ),
-        "\(label), \(choices[chosen])",
-    )
-    ui_widgets.popover.panel(
-        cx.theme,
-        panel,
-        s.open,
-        s.fade,
-        PlaceBottomEnd,
-        width,
-        string.from(label),
-        take button,
-        Dismiss(id),
+        [Bg(th.hover)],
+        [Bg(th.press)],
         take inside,
     )
 }

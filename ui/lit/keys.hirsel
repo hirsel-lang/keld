@@ -23,16 +23,16 @@ fn shortcuts() -> ui.Kind[(), (), ()] {
     )
 }
 
-// Registered once per window. `send` gets the shortcut's name.
+// Registered once per window. `send` gets where the shortcut is, with its name.
 pub fn bind_shortcuts[M: codec + shareable](
-    send: fn(String, take ()) -> M nowait,
+    send: fn(ui.Source, take ()) -> M nowait,
 ) -> ui.Definition[M] {
     ui.bind(shortcuts(), send)
 }
 
 // While this is in the view, `chord` sends the message bound to `name`.
 pub fn shortcut(mut cx: ui.Cx, name: String, chord: Chord) {
-    let (id, _) = control.mount(mut cx, name, shortcuts(), ())
+    let (id, _) = ui.mount(mut cx, name, shortcuts(), ())
     ui.accelerator(mut cx, id, chord.code, chord.mods)
     // A letter arrives in either case, depending on the system.
     if chord.code >= 65 && chord.code <= 90 {
@@ -83,7 +83,7 @@ pub fn bind_near[M: codec + shareable]() -> ui.Definition[M] {
 // Which of `places`, by their keys, the pointer or the keyboard focus is in. Use it to
 // show controls that stay out of the way until then.
 pub fn near(mut cx: ui.Cx, name: String, places: List[u64]) -> Option[u64] {
-    let (id, at) = control.mount(mut cx, name, nearby(), places)
+    let (id, at) = ui.mount(mut cx, name, nearby(), places)
     ui.watch(mut cx, id)
     match at {
         Some(i) => Some(int.widen(i)),
@@ -154,12 +154,7 @@ fn step_to(g: Group, line: u64, column: u64, code: u32) -> Option[u64] {
 pub fn bind_arrows[M: codec + shareable]() -> ui.Definition[M] {
     ui.passive(
         arrows(),
-        fn(
-            mut want: Option[u64],
-            _: Group,
-            mut root: ui.Root[M],
-            _: u64,
-        ) -> (ui.Schedule, bool) {
+        fn(mut want: Option[u64], _: Group, mut root: ui.Root[M], _: u64) -> (ui.Schedule, bool) {
             if let Some(key) = replace(mut want, None) {
                 let _ = ui_core.root.focus_key(mut root, key)
             }
@@ -172,7 +167,7 @@ pub fn bind_arrows[M: codec + shareable]() -> ui.Definition[M] {
 // holds at most 16. Give every control but `tab_stop`'s line the `NoTabStop` style.
 pub fn arrow_keys(mut cx: ui.Cx, name: String, take lines: List[List[u64]], grid: bool) {
     let g = Group(lines: take lines, grid)
-    let (id, _) = control.mount(mut cx, name, arrows(), g)
+    let (id, _) = ui.mount(mut cx, name, arrows(), g)
     ui.watch(mut cx, id)
     for i in 0u64 .. list.len(g.lines) {
         for j in 0u64 .. list.len(g.lines[i]) {
@@ -244,6 +239,6 @@ pub fn bind_focus[M: codec + shareable]() -> ui.Definition[M] {
 // changes. With `at_once` also when it first appears.
 pub fn focus_on(mut cx: ui.Cx, name: String, target: String, count: u64, at_once: bool) {
     let aim = Aim(group: cx.at, target: string.from(target), count, at_once)
-    let (id, _) = control.mount(mut cx, name, aims(), aim)
+    let (id, _) = ui.mount(mut cx, name, aims(), aim)
     ui.watch(mut cx, id)
 }

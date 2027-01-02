@@ -32,16 +32,14 @@ pub fn show(
     let scroll = ui.key(mut cx, "scroll")
     ui.leave(mut cx, take level)
     ui_core.vnode.col(
-        [W(w), HPct(1.0), AlignItems(AlignStretch), Bg(th.paper)],
+        [W(w), HGrow(1.0), AlignItems(AlignStretch), Bg(th.paper)],
         [
             ui_core.vnode.row(
                 [
                     H(chat.bar(th)),
                     Shrink(0.0),
                     AlignItems(AlignCenter),
-                    PadEdges(
-                        ui_core.geom.Edges(top: 0.0, right: gutter, bottom: 0.0, left),
-                    ),
+                    PadEdges(ui_core.geom.Edges(top: 0.0, right: gutter, bottom: 0.0, left)),
                 ],
                 take head,
             ),
@@ -86,10 +84,7 @@ fn apps(
     w: f32,
     which: List[u64],
 ) -> ui.Element[model.Msg] {
-    let columns: u64 = std.order.max(
-        1,
-        result.unwrap(float.to_int(float.floor(w / 200.0))),
-    )
+    let columns: u64 = std.order.max(1, result.unwrap(float.to_int(float.floor(w / 200.0))))
     let gap = lit.theme.S3
     let n: f32 = float.from_int(columns)
     let each = float.floor((w - gap * (n - 1.0)) / n)
@@ -148,12 +143,7 @@ fn home(mut cx: ui.Cx, th: lit.theme.Theme, s: model.State, w: f32) -> ui.Elemen
     ui_core.vnode.col([Gap(lit.theme.S3)], take out)
 }
 
-fn settings(
-    mut cx: ui.Cx,
-    th: lit.theme.Theme,
-    s: model.State,
-    w: f32,
-) -> ui.Element[model.Msg] {
+fn settings(mut cx: ui.Cx, th: lit.theme.Theme, s: model.State, w: f32) -> ui.Element[model.Msg] {
     ui_core.vnode.col(
         [W(w), AlignItems(AlignStretch), Offset(x: -lit.theme.S2, y: 0.0)],
         [
